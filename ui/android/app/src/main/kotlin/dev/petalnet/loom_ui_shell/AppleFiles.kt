@@ -29,3 +29,14 @@ internal fun eraseAppleDrafts(directory: File) {
         check(file.delete() || !file.exists())
     }
 }
+
+/** Whether [directory] holds a sign-in, registration, messages, history or
+ * drafts of an iMessage login. Only names are read. The imported engine and
+ * the notification settings are not account data. */
+internal fun hasAppleData(directory: File): Boolean {
+    val names = checkNotNull(directory.list())
+    return File(directory, "local-bridges/openbubbles").walk().any(File::isFile) ||
+        liveScopes(names).isNotEmpty() ||
+        appleDrafts(names).isNotEmpty() ||
+        names.any { it in setOf("openbubbles-history", "openbubbles-history.bak", "openbubbles-history.new") }
+}

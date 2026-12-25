@@ -29,7 +29,8 @@ engine's keys in the Android Keystore are erased from this phone, along with
 iMessage drafts and their key. The imported engine file is not account data and
 stays, so the next account does not have to import it again. Sign-out is
 local: it does not contact Apple, whose servers drop the registration when
-it lapses. **Stop connection** remains the way to pause iMessage without
+it lapses. **Sign out of iMessage** on the iMessage page erases the same and
+leaves the Matrix account signed in. **Stop connection** remains the way to pause iMessage without
 signing out.
 
 ## Android delivery

@@ -130,6 +130,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// iMessage is being signed out of this phone.
   bool get signingOut => _signingOut;
 
+  /// Busy with something asked of it. The poll that comes round every two
+  /// seconds is left out, so nothing on screen blinks with it.
+  bool get working => _signingOut || (busy && !_polling);
+  bool _polling = false;
+
   // A switch change can race a poll or a previous resume. Recheck policy
   // after that operation without ever resubmitting its payload.
   void _drainResume() {
@@ -692,6 +697,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     final poll = type == "poll";
     var publish = true;
     busy = true;
+    _polling = poll;
     _poll?.cancel();
     if (!poll) {
       error = null;
@@ -833,6 +839,21 @@ class OpenBubblesNetwork extends ChangeNotifier {
       _idle = null;
       if (!_closed && publish) notifyListeners();
       _drainResume();
+    }
+  }
+
+  /// Whether a login, or anything one saved, is on this phone. Asked because
+  /// a stopped connection leaves no trace here after a restart. It only looks
+  /// for files and never starts the worker.
+  Future<bool> hasSavedData() async {
+    if (_closed || !localAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>("hasData") ?? false;
+    } on MissingPluginException {
+      return false;
+    } on Object {
+      // What can't be ruled out must stay possible to sign out of.
+      return true;
     }
   }
 

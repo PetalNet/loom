@@ -78,6 +78,24 @@ fun main() {
         // So does a folder that can't be read.
         check(runCatching { eraseAppleDrafts(dir.resolve("missing")) }.isFailure)
         dir.resolve("imessage-draft-$draft").deleteRecursively()
+
+        // "Sign out of iMessage" is offered for as long as any of a login is
+        // here, and not for what stays after it.
+        val state = dir.resolve("local-bridges/openbubbles/$instance").apply { mkdirs() }
+        dir.resolve("local-alerts.json").writeText("{}")
+        dir.resolve("local-people.json").writeText("{}")
+        check(!hasAppleData(dir))
+        for (file in listOf(
+            state.resolve("loom-history-scope"),
+            dir.resolve("loom-live-$a"), dir.resolve("loom-live-$a.bak"),
+            dir.resolve("openbubbles-history"), dir.resolve("openbubbles-history.bak"),
+            dir.resolve("imessage-draft-$draft.new"),
+        )) {
+            file.writeText("x")
+            check(hasAppleData(dir)) { file.name }
+            check(file.delete() && !hasAppleData(dir))
+        }
+        check(runCatching { hasAppleData(dir.resolve("missing")) }.isFailure)
     } finally {
         dir.deleteRecursively()
     }

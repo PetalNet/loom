@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -196,7 +197,11 @@ Future<
     File record,
   })
 >
-_phone(WidgetTester t, {Completer<void>? slow}) async {
+_phone(
+  WidgetTester t, {
+  Completer<void>? slow,
+  OpenBubblesNetwork? imessage,
+}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.android;
   final session = _Stored();
   final String user = session.userId();
@@ -227,6 +232,7 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
     );
   final TestDefaultBinaryMessenger messenger = t.binding.defaultBinaryMessenger;
   MediaDrafts.reset();
+  HistoryStore.reset();
   const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
   const paths = MethodChannel("plugins.flutter.io/path_provider");
   messenger
@@ -247,7 +253,7 @@ _phone(WidgetTester t, {Completer<void>? slow}) async {
         cacheStorageProvider.overrideWithValue(null),
         deviceSettingsProvider.overrideWithValue(store),
         transcriptsProvider.overrideWithValue(null),
-        openBubblesProvider.overrideWithValue(phone),
+        openBubblesProvider.overrideWithValue(imessage ?? phone),
       ],
       child: MaterialApp(home: AccountDevices(service: account)),
     ),
@@ -573,6 +579,112 @@ void main() {
     check(account.log).deepEquals(["media", "imessage"]);
     check(find.textContaining("iMessage is still on this phone").evaluate())
         .isEmpty();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("signing out of just iMessage leaves the Matrix account alone", (
+    t,
+  ) async {
+    // Freshly started: iMessage is stopped, its engine file is gone, and only
+    // the phone knows that a login is still saved.
+    var saved = true;
+    final calls = <String>[];
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    final handlers = <String, Object? Function(MethodCall)>{
+      "local_imessage": (call) {
+        calls.add(call.method);
+        if (call.method == "hasData") return saved;
+        if (call.method == "signOut") {
+          saved = false;
+          return true;
+        }
+        return false;
+      },
+      "engine_file": (_) => "missing",
+      "openbubbles_history": (_) => null,
+      "imessage_alerts": (_) => <String, Object?>{"background": false},
+    };
+    for (final MapEntry(:key, :value) in handlers.entries) {
+      final channel = MethodChannel("dev.petalnet.loom/$key");
+      messenger.setMockMethodCallHandler(channel, (call) async => value(call));
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+    final network = OpenBubblesNetwork();
+    addTearDown(network.dispose);
+    final (
+      :MockLoom session,
+      :_Account account,
+      :_Phone phone,
+      :SharedPreferences store,
+      :File record,
+    ) = await _phone(
+      t,
+      imessage: network,
+    );
+    final Set<String> kept = store.getKeys();
+    await t.tap(find.text("iMessage"));
+    await t.pump();
+    await t.pump(Durations.extralong4);
+    await t.pump(Durations.extralong4);
+    check(find.text("Import OpenBubbles engine").evaluate()).isNotEmpty();
+    final Finder row = find.text("Sign out of iMessage");
+    await t.scrollUntilVisible(
+      row,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await t.pump(Durations.extralong4);
+    // Asking whether anything is saved is all that reached the phone.
+    check(calls.toSet()).deepEquals({"hasData"});
+
+    await t.tap(row);
+    await t.pump(Durations.extralong4);
+    for (final said in [
+      "Apple sign-in",
+      "registration",
+      "saved messages",
+      "imported history",
+      "iMessage drafts",
+      "removed from this phone",
+      "Matrix account stays signed in",
+    ]) {
+      check(
+        find
+            .descendant(
+              of: find.byType(Dialog),
+              matching: find.textContaining(said),
+            )
+            .evaluate(),
+      ).isNotEmpty();
+    }
+    await t.tap(find.text("Cancel"));
+    await t.pump(Durations.extralong4);
+    check(calls.toSet()).deepEquals({"hasData"});
+    check(row.evaluate()).isNotEmpty();
+
+    await t.tap(row);
+    await t.pump(Durations.extralong4);
+    await t.tap(find.text("Sign out"));
+    await t.pump();
+    await t.pump(Durations.extralong4);
+    await t.pump(Durations.extralong4);
+    await t.pump(Durations.extralong4);
+    check(calls.where((c) => c == "signOut")).length.equals(1);
+    check(calls).not((it) => it.contains("request"));
+    check(row.evaluate()).isEmpty();
+
+    // The Matrix login, its caches and its drafts were never touched.
+    check(account.log).isEmpty();
+    check(store.getKeys()).deepEquals(kept);
+    check(record.existsSync()).isTrue();
+
+    await t.pageBack();
+    await t.pump();
+    await t.pump(Durations.extralong4);
+    check(find.text("On this phone · Not connected").evaluate()).length
+        .equals(1);
+    check(find.text("Needs attention").evaluate()).isEmpty();
     debugDefaultTargetPlatformOverride = null;
   });
 

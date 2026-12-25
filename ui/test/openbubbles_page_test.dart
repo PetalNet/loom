@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
@@ -5,11 +6,15 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
@@ -202,4 +207,166 @@ void main() {
       check(calls.last).equals("stop");
     },
   );
+
+  group("signing out of just iMessage", () {
+    final Finder row = find.text("Sign out of iMessage");
+    const stuck = "iMessage is still on this phone";
+    late List<String> calls;
+    late bool saved;
+    late bool erases;
+    late Completer<void>? hold;
+
+    Future<OpenBubblesNetwork> page(
+      WidgetTester t, {
+      String engine = "ready",
+      bool local = true,
+    }) async {
+      MediaDrafts.reset();
+      HistoryStore.reset();
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
+      final handlers = <String, Future<Object?> Function(MethodCall)>{
+        "local_imessage": (call) async {
+          if (call.method == "hasData") return saved;
+          if (call.method == "signOut") {
+            calls.add("signOut");
+            await hold?.future;
+            if (!erases) throw PlatformException(code: "erase_failed");
+            saved = false;
+            return true;
+          }
+          if (call.method != "request") return false;
+          final request = jsonDecode(call.arguments as String) as Wire;
+          calls.add(request["type"]! as String);
+          await hold?.future;
+          return '{"stage":"needs_hardware"}';
+        },
+        "engine_file": (call) async {
+          if (call.method != "status") calls.add("engine.${call.method}");
+          return engine;
+        },
+        "openbubbles_history": (_) async => null,
+        "imessage_alerts": (_) async => <String, Object?>{"background": false},
+      };
+      for (final MapEntry(:key, :value) in handlers.entries) {
+        final channel = MethodChannel("dev.petalnet.loom/$key");
+        messenger.setMockMethodCallHandler(channel, value);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      // The whole page at once, as its list only builds what is near.
+      t.view
+        ..physicalSize = const Size(800, 3000)
+        ..devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => MockLoom()),
+            cacheStorageProvider.overrideWithValue(null),
+            localIMessageProvider.overrideWithValue(local),
+            openBubblesProvider.overrideWithValue(network),
+          ],
+          child: const MaterialApp(home: LocalIMessagePage()),
+        ),
+      );
+      await t.pumpAndSettle();
+      return network;
+    }
+
+    setUp(() {
+      calls = [];
+      saved = true;
+      erases = true;
+      hold = null;
+    });
+
+    Future<void> confirm(WidgetTester t) async {
+      await t.tap(row);
+      await t.pumpAndSettle();
+      await t.tap(find.text("Sign out"));
+    }
+
+    testWidgets("is not offered with nothing saved, or without iMessage", (
+      t,
+    ) async {
+      saved = false;
+      await page(t);
+      check(row).findsNothing();
+      check(calls).isEmpty();
+      saved = true;
+      await t.pumpWidget(const SizedBox());
+      await page(t, local: false);
+      check(row).findsNothing();
+    });
+
+    testWidgets("says so when it fails, and can be tried again", (t) async {
+      erases = false;
+      final OpenBubblesNetwork network = await page(t);
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(find.textContaining(stuck)).findsOne();
+      check(find.byType(SnackBar)).findsNothing();
+      check(network.connected).isFalse();
+      check(network.error).isNull();
+      erases = true;
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(calls).deepEquals(["signOut", "signOut"]);
+      check(find.textContaining(stuck)).findsNothing();
+      check(row).findsNothing();
+    });
+
+    testWidgets("waits while iMessage is at work or already signing out", (
+      t,
+    ) async {
+      final OpenBubblesNetwork network = await page(t);
+      VoidCallback? tap() => t
+          .widget<SettingsRow>(
+            find.ancestor(of: row, matching: find.byType(SettingsRow)),
+          )
+          .onTap;
+      check(tap()).isNotNull();
+      hold = Completer();
+      final Future<bool> restore = network.request("restore");
+      await t.pump();
+      check(tap()).isNull();
+      hold!.complete();
+      hold = null;
+      await restore;
+      await t.pumpAndSettle();
+      check(tap()).isNotNull();
+
+      hold = Completer();
+      calls.clear();
+      await confirm(t);
+      await t.pump();
+      await t.pump(Durations.extralong4);
+      check(tap()).isNull();
+      // Nothing can be started under it, and a second call joins the first.
+      check(await network.request("restore")).isFalse();
+      final Future<void> again = network.signOut();
+      hold!.complete();
+      await again;
+      await t.pumpAndSettle();
+      check(calls).deepEquals(["signOut"]);
+      check(row).findsNothing();
+    });
+
+    testWidgets("leaves setup ready to start without the engine again", (
+      t,
+    ) async {
+      final OpenBubblesNetwork network = await page(t);
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(network.stage).equals("stopped");
+      calls.clear();
+      await t.tap(connect);
+      await t.pumpAndSettle();
+      check(calls).deepEquals(["restore"]);
+      check(find.text("Mac registration key")).findsOne();
+      check(pick).findsNothing();
+    });
+  });
 }

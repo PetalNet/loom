@@ -113,6 +113,16 @@ class LocalIMessageChannel(private val activity: Activity) {
                     }
                     return@setMethodCallHandler
                 }
+                if (call.method == "hasData") {
+                    // Looks at names only. Never starts the worker.
+                    io.execute {
+                        val found = runCatching { hasAppleData(app.noBackupFilesDir) }
+                        activity.runOnUiThread {
+                            found.fold(result::success) { result.error("unreadable", null, null) }
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method == "signOut") {
                     // Signing out of Loom covers iMessage. Success means the
                     // worker is gone and nothing of the login is left here.

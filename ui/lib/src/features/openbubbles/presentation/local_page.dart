@@ -9,6 +9,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../../components/identity.dart";
 import "../../../components/settings_rows.dart";
 import "../../conversation/presentation/conversation_page.dart"
@@ -86,6 +87,7 @@ class LocalIMessagePage extends HookConsumerWidget {
             else
               const BackupSection(),
             if (localAndroid) const IMessageDelivery(),
+            if (ref.watch(localIMessageProvider)) const _SignOut(),
             if (network.chats.isNotEmpty)
               SettingsGroup("Direct messages", [
                 for (final route in network.chats.keys.toList().reversed)
@@ -226,11 +228,83 @@ class _EngineSetupState extends State<_EngineSetup> {
   }
 }
 
+/// Signs just iMessage out of this phone, offered while a login or anything
+/// it saved is here. The connection may be stopped and the engine missing, so
+/// it stands apart from both.
+class _SignOut extends HookConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
+    final ValueNotifier<bool> saved = useState(false);
+    final ValueNotifier<bool> failed = useState(false);
+    // A login in memory. After a restart there may be one nothing here knows
+    // of, so the phone is asked as well.
+    final bool known =
+        n.stage != "stopped" || n.historyScope != null || n.backup != null;
+    useEffect(() {
+      if (n.signingOut) return null;
+      var current = true;
+      unawaited(
+        n.hasSavedData().then((found) {
+          if (current) saved.value = found || known;
+        }),
+      );
+      return () => current = false;
+    }, [n, n.signingOut, known]);
+    final bool here = known || saved.value || failed.value || n.signingOut;
+
+    Future<void> signOut() async {
+      if (!await c.confirm(
+        title: "Sign out of iMessage?",
+        action: "Sign out",
+        icon: Symbols.logout_rounded,
+        network: Network.imessage,
+        note: "Your Apple sign-in, registration, saved messages, imported history and iMessage drafts are removed from this phone. Your Matrix account stays signed in.",
+      )) {
+        return;
+      }
+      if (c.mounted) failed.value = false;
+      try {
+        await n.signOut();
+        if (c.mounted) saved.value = false;
+      } on Object {
+        if (c.mounted) failed.value = true;
+      }
+    }
+
+    return SettingsGroup(null, [
+      SettingsReveal(
+        show: here,
+        child: SettingsRow(
+          "Sign out of iMessage",
+          detail: n.signingOut ? "Removing it from this phone…" : null,
+          leading: const Icon(Symbols.logout_rounded),
+          onTap: n.working ? null : signOut,
+        ),
+      ),
+      if (failed.value)
+        Semantics(
+          liveRegion: true,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              "Couldn’t finish signing out. iMessage is still on this phone. Try again.",
+              style: type(14, FontWeight.w500, Theme.of(c).colorScheme.error),
+            ),
+          ),
+        ),
+    ]);
+  }
+}
+
 class _Connection extends HookConsumerWidget {
   const new();
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
+    final bool busy = n.busy || n.signingOut;
     final TextEditingController key = useTextEditingController();
     final TextEditingController user = useTextEditingController();
     final TextEditingController password = useTextEditingController();
@@ -245,7 +319,7 @@ class _Connection extends HookConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
       child: TextField(
         controller: controller,
-        enabled: !n.busy,
+        enabled: !busy,
         decoration: InputDecoration(labelText: label),
         obscureText: secret,
         autocorrect: false,
@@ -256,7 +330,7 @@ class _Connection extends HookConsumerWidget {
     Widget action(String label, String type, [Wire Function()? payload]) =>
         SettingsRow(
           label,
-          onTap: n.busy
+          onTap: busy
               ? null
               : () {
                   problem.value = null;
@@ -353,7 +427,7 @@ class _Connection extends HookConsumerWidget {
           )
         else if (stage == "registered")
           const SettingsRow("Waiting for the local connection"),
-        if (n.busy) const LinearProgressIndicator(),
+        if (busy) const LinearProgressIndicator(),
         if (problem.value ?? n.error case final warning?)
           Padding(
             padding: const EdgeInsets.all(16),
@@ -372,7 +446,7 @@ class _Connection extends HookConsumerWidget {
             "Clear connection history",
             detail:
                 "Remove live and recovered iCloud messages from this phone.",
-            onTap: n.busy
+            onTap: busy
                 ? null
                 : () async {
                     final String? scope = n.historyScope;
@@ -388,7 +462,7 @@ class _Connection extends HookConsumerWidget {
           SettingsRow(
             "Stop connection",
             detail: "Closes live chats. Your registration, encrypted messages and imported history stay on this phone.",
-            onTap: n.busy
+            onTap: busy
                 ? null
                 : () async {
                     password.clear();
