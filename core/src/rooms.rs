@@ -575,7 +575,7 @@ mod tests {
         Mock::given(method(verb))
             .and(path_regex("/account_data/m\\.direct$"))
             .and(move |_: &Request| {
-                more.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                more.try_update(SeqCst, SeqCst, |n| n.checked_sub(1))
                     .is_ok()
             })
             .respond_with(
