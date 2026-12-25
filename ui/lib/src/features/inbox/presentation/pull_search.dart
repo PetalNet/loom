@@ -29,6 +29,12 @@ class _SearchPull {
 
   bool get resting => at.value == 0 || at.value == 1;
 
+  /// Lets go at once, on Search or not.
+  void drop({required bool searching}) {
+    armed.value = false;
+    at.value = searching ? 1 : 0;
+  }
+
   /// Follows a pull [pulled] times [distance] long, stiffer once it is armed.
   void follow(double pulled, {required bool closing}) {
     final double p = pulled <= 1
@@ -144,7 +150,7 @@ class _PullStage extends HookWidget {
         if (!armed) buzz(HapticFeedback.heavyImpact);
         onRelease(speed / _SearchPull.distance * _SearchPull.armedAt);
       } else if (still) {
-        pull.armed.value = false;
+        pull.drop(searching: searching);
       } else {
         unawaited(pull.settle(searching ? 1 : 0));
       }
@@ -166,7 +172,7 @@ class _PullStage extends HookWidget {
       }
       final double pulled =
           math.max(0, d.dy - kTouchSlop) / _SearchPull.distance;
-      if (!still) pull.follow(pulled, closing: searching);
+      pull.follow(pulled, closing: searching);
       final bool armed = pulled >= 1;
       if (armed != pull.armed.value) {
         pull.armed.value = armed;
@@ -248,6 +254,9 @@ class _Droplet extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ColorScheme cs = Theme.of(c).colorScheme;
+    // It still follows the finger with reduced motion, but nothing in it
+    // moves by itself.
+    final bool still = MediaQuery.disableAnimationsOf(c);
     return AnimatedBuilder(
       animation: Listenable.merge([pull.at, pull.armed]),
       builder: (c, _) {
@@ -272,11 +281,16 @@ class _Droplet extends StatelessWidget {
                     // The real bar is under it by now.
                     opacity: 1 - _eased(0.88, 1, p),
                     child: AnimatedScale(
+                      key: const ValueKey("pull droplet"),
                       scale: lit && p < _SearchPull.held ? 1.14 : 1,
-                      duration: const Duration(milliseconds: 260),
+                      duration: still
+                          ? Duration.zero
+                          : const Duration(milliseconds: 260),
                       curve: Curves.easeOutBack,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
+                        duration: still
+                            ? Duration.zero
+                            : const Duration(milliseconds: 160),
                         clipBehavior: Clip.hardEdge,
                         decoration: BoxDecoration(
                           color: lit ? cs.primary : cs.surfaceContainerHigh,

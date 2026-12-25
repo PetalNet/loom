@@ -378,6 +378,35 @@ class GhostHeaderPill extends ConsumerWidget {
     );
     final ColorScheme cs = Theme.of(c).colorScheme;
     final bool on = chat || global;
+    final Widget pill = !on
+        ? const SizedBox.shrink()
+        : Padding(
+            key: const ValueKey("ghost pill"),
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Builder(
+              builder: (at) => ActionChip(
+                backgroundColor: cs.secondaryContainer,
+                side: BorderSide.none,
+                shape: const StadiumBorder(),
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  Symbols.visibility_off_rounded,
+                  size: 17,
+                  color: cs.onSecondaryContainer,
+                ),
+                label: _GhostLabel(
+                  chat ? chatUntil : null,
+                  suffix: chat ? null : "Everywhere",
+                  style: Theme.of(c).textTheme.labelLarge
+                      ?.copyWith(color: cs.onSecondaryContainer),
+                ),
+                onPressed: () =>
+                    showGhostPopover(at, target: target, rooms: rooms),
+              ),
+            ),
+          );
+    // At once, a pill that came in before motion was turned off too.
+    if (MediaQuery.disableAnimationsOf(c)) return pill;
     return AnimatedSwitcher(
       duration: _effect,
       transitionBuilder: (child, a) => FadeTransition(
@@ -388,33 +417,7 @@ class GhostHeaderPill extends ConsumerWidget {
           child: child,
         ),
       ),
-      child: !on
-          ? const SizedBox.shrink()
-          : Padding(
-              key: const ValueKey("ghost pill"),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Builder(
-                builder: (at) => ActionChip(
-                  backgroundColor: cs.secondaryContainer,
-                  side: BorderSide.none,
-                  shape: const StadiumBorder(),
-                  visualDensity: VisualDensity.compact,
-                  avatar: Icon(
-                    Symbols.visibility_off_rounded,
-                    size: 17,
-                    color: cs.onSecondaryContainer,
-                  ),
-                  label: _GhostLabel(
-                    chat ? chatUntil : null,
-                    suffix: chat ? null : "Everywhere",
-                    style: Theme.of(c).textTheme.labelLarge
-                        ?.copyWith(color: cs.onSecondaryContainer),
-                  ),
-                  onPressed: () =>
-                      showGhostPopover(at, target: target, rooms: rooms),
-                ),
-              ),
-            ),
+      child: pill,
     );
   }
 
@@ -443,7 +446,9 @@ class GhostHeaderTint extends ConsumerWidget {
           .select((g) => g.isProtected(target) || rooms.any(g.isRoomProtected)),
     );
     return AnimatedContainer(
-      duration: c.withTheme(_effect),
+      duration: MediaQuery.disableAnimationsOf(c)
+          ? Duration.zero
+          : c.withTheme(_effect),
       color: on
           ? Theme.of(c).colorScheme.secondaryContainer.withValues(alpha: .35)
           : Colors.transparent,

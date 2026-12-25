@@ -297,7 +297,7 @@ class _InboxPage extends HookConsumerWidget {
       final int to = _Toolbar.tabs.indexOf(open ? "Search" : window.value);
       kept.value = open ? null : view.value;
       if (tabs.still) {
-        pull.armed.value = false;
+        pull.drop(searching: open);
         return tabs.go(to);
       }
       if (pull.settling) return;
