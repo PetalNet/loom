@@ -105,6 +105,76 @@ void main() {
     await drag(t, 120, 60);
     expect(bar, findsOneWidget);
   });
+  // How much of the page the pull shows, and where the bar's marker is.
+  double bright(WidgetTester t) => t
+      .widget<Opacity>(
+        find
+            .ancestor(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(Opacity),
+            )
+            .first,
+      )
+      .opacity;
+  double marker(WidgetTester t) =>
+      t.getRect(find.byKey(const ValueKey("tab marker"))).left;
+
+  // From the next frame on, until both are where they end up.
+  Future<void> landTogether(WidgetTester t, {required bool opens}) async {
+    final double from = marker(t);
+    final marks = <double>[];
+    final pages = <double>[];
+    for (var i = 0; i < 90; i++) {
+      await t.pump(const Duration(milliseconds: 8));
+      marks.add(marker(t));
+      pages.add(bright(t));
+    }
+    await t.pumpAndSettle();
+    expect(bar, opens ? findsOneWidget : findsNothing);
+    final double to = marker(t);
+    expect((to - from).abs(), greaterThan(20));
+    var before = from;
+    for (final x in marks) {
+      // One way, with no step.
+      expect((x - before) * (to - from).sign, greaterThan(-1e-6));
+      expect((x - before).abs(), lessThan((to - from).abs() / 4));
+      before = x;
+    }
+    final int landed = marks.indexWhere((x) => (x - to).abs() < 0.01);
+    expect(landed, greaterThan(5));
+    expect(pages.lastIndexWhere((p) => p < 1) + 1, landed);
+  }
+
+  testWidgets("a pull's page and the bar's marker land together", (t) async {
+    await start(t);
+    for (final opens in [true, false]) {
+      final TestGesture g = await t.startGesture(const Offset(200, 300));
+      for (var i = 1; i <= 25; i++) {
+        await g.moveBy(
+          const Offset(0, 8),
+          timeStamp: const Duration(milliseconds: 8) * i,
+        );
+        await t.pump(const Duration(milliseconds: 8));
+      }
+      await g.up(timeStamp: const Duration(milliseconds: 200));
+      await landTogether(t, opens: opens);
+    }
+  });
+  testWidgets("Back's page and the bar's marker land together", (t) async {
+    await start(t);
+    await t.tap(find.byTooltip("Search"));
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await landTogether(t, opens: false);
+    // From Channels, the marker passes over Chats.
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Search"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Back"));
+    await landTogether(t, opens: false);
+    expect(find.byType(InboxViewSwitcher), findsNothing);
+  });
   testWidgets("a pull from a scrolled list only scrolls", (t) async {
     await start(t);
     t.view.physicalSize = const Size(384, 480);

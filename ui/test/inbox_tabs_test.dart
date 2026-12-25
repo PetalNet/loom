@@ -5,6 +5,8 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
@@ -46,6 +48,67 @@ void main() {
       )
       .opacity
       .value;
+  // Where the marker rests on each tab, and so where it is now, in tabs.
+  final rests = <double>[];
+  Future<void> openMeasured(WidgetTester t) async {
+    await open(t);
+    rests.clear();
+    for (final name in ["Search", "Channels", "Chats"]) {
+      await t.tap(find.byTooltip(name));
+      await t.pumpAndSettle();
+      rests.add(t.getRect(marker).left);
+    }
+    rests.sort();
+  }
+
+  double at(WidgetTester t) {
+    final double x = t.getRect(marker).left;
+    return x < rests[1]
+        ? (x - rests[0]) / (rests[1] - rests[0])
+        : 1 + (x - rests[1]) / (rests[2] - rests[1]);
+  }
+
+  // The tab whose page is on screen.
+  int page(WidgetTester t) => field.evaluate().isNotEmpty
+      ? 0
+      : find.byType(InboxViewSwitcher).evaluate().isNotEmpty
+      ? 1
+      : 2;
+  // The page is the one under the marker, as bright as the marker is near.
+  void inStep(WidgetTester t) {
+    final double x = at(t).clamp(0, 2);
+    check(
+      because: "the page under the marker at $x",
+      page(t),
+    ).equals(x.round());
+    check(
+      because: "its brightness at $x",
+      shown(t),
+    ).isCloseTo((1 - 2 * (x - x.round()).abs()).clamp(0, 1), .02);
+  }
+
+  const frame = Duration(milliseconds: 8);
+  // Moves a finger [step] dp a frame from [from], drawing every frame, and
+  // lets go. Returns where the marker was on each frame of the drag.
+  Future<List<double>> flick(
+    WidgetTester t,
+    String from,
+    double step, {
+    int frames = 6,
+  }) async {
+    final lefts = <double>[];
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.byTooltip(from)),
+    );
+    for (var i = 1; i <= frames; i++) {
+      await finger.moveBy(Offset(step, 0), timeStamp: frame * i);
+      await t.pump(frame);
+      lefts.add(t.getRect(marker).left);
+    }
+    await finger.up(timeStamp: frame * frames);
+    return lefts;
+  }
+
   String selected(WidgetTester t) => [
     for (final name in ["Search", "Chats", "Channels"])
       if (t.getSemantics(find.byTooltip(name)).flagsCollection.isSelected
@@ -151,8 +214,8 @@ void main() {
     final lefts = <double>[];
     final fades = <double>[];
     final swapped = <bool>[];
-    for (var i = 0; i < 40; i++) {
-      await t.pump(const Duration(milliseconds: 8));
+    for (var i = 0; i < 60; i++) {
+      await t.pump(frame);
       lefts.add(t.getRect(marker).left);
       fades.add(shown(t));
       swapped.add(channels.evaluate().isNotEmpty);
@@ -178,8 +241,266 @@ void main() {
     final double landed = t.getRect(marker).left;
     final int markerDone = lefts.indexWhere((x) => (x - landed).abs() < 0.01);
     final int pageDone = fades.indexOf(1);
+    check(markerDone).isGreaterThan(change);
     check((markerDone - pageDone).abs()).isLessOrEqual(1);
     check(selected(t)).equals("Channels");
+  });
+
+  for (final speed in [500, 1000]) {
+    testWidgets("let go at $speed dp a second, the marker keeps its speed", (
+      t,
+    ) async {
+      await openMeasured(t);
+      final double step = speed * .008;
+      final List<double> drag = await flick(
+        t,
+        "Chats",
+        step,
+        frames: speed == 500 ? 9 : 6,
+      );
+      final double finger = drag.last - drag[drag.length - 2];
+      check(finger).isGreaterThan(1);
+      double last = drag.last;
+      var before = finger;
+      for (var i = 0; i < 60; i++) {
+        await t.pump(frame);
+        final double left = t.getRect(marker).left;
+        final double now = left - last;
+        // docs/motion.md: within 15% on the first frame, and no frame after
+        // it changes speed by more than a quarter of the finger's.
+        check(
+          because: "frame $i after $before",
+          now,
+        ).isCloseTo(before, finger * (i == 0 ? .15 : .25));
+        before = now;
+        last = left;
+      }
+      await t.pumpAndSettle();
+      check(selected(t)).equals("Channels");
+      check(shown(t)).equals(1);
+    });
+  }
+
+  testWidgets("a hard flick off either end gives a little and comes back", (
+    t,
+  ) async {
+    await openMeasured(t);
+    for (final (from, step, frames, end) in [
+      ("Chats", 40.0, 3, 2),
+      ("Channels", 40.0, 3, 2),
+      // Let go short of Chats, it goes no further than Chats.
+      ("Channels", -40.0, 2, 1),
+      ("Chats", -40.0, 3, 0),
+      ("Search", -40.0, 3, 0),
+    ]) {
+      await flick(t, from, step, frames: frames);
+      for (var i = 0; i < 80; i++) {
+        await t.pump(frame);
+        // Inside the bar's own 7 dp edge, and never inside out.
+        check(at(t))
+          ..isGreaterThan(-.11)
+          ..isLessThan(2.11);
+        check(t.getRect(marker).width).isGreaterThan(37);
+      }
+      await t.pumpAndSettle();
+      check(at(t)).isCloseTo(end.toDouble(), 1e-6);
+      check(page(t)).equals(end);
+      check(shown(t)).equals(1);
+    }
+    check(t.takeException()).isNull();
+  });
+
+  testWidgets("a finger past the end comes straight back", (t) async {
+    await openMeasured(t);
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.byTooltip("Chats")),
+    );
+    await finger.moveBy(const Offset(20, 0));
+    await finger.moveBy(const Offset(400, 0));
+    await t.pump();
+    check(at(t))
+      ..isGreaterThan(2)
+      ..isLessThan(2.11);
+    check(shown(t)).equals(1);
+    await finger.moveBy(const Offset(-64, 0));
+    await t.pump();
+    check(at(t)).isLessThan(1.5);
+    inStep(t);
+    await finger.up();
+    await t.pumpAndSettle();
+    check(shown(t)).equals(1);
+  });
+
+  testWidgets("a finger that catches a running change takes the page with it", (
+    t,
+  ) async {
+    await openMeasured(t);
+    // Before and after the page has changed.
+    for (final frames in [4, 12]) {
+      await t.tap(find.byTooltip("Chats"));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Channels"));
+      await t.pump();
+      for (var i = 0; i < frames; i++) {
+        await t.pump(frame);
+        inStep(t);
+      }
+      final double caught = at(t);
+      final double bright = shown(t);
+      check(caught)
+        ..isGreaterThan(1)
+        ..isLessThan(1.97);
+      final TestGesture finger = await t.startGesture(t.getCenter(marker));
+      await finger.moveBy(const Offset(20, 0));
+      await t.pump(frame);
+      // It stays where it was caught.
+      check(at(t)).isCloseTo(caught, .001);
+      check(shown(t)).isCloseTo(bright, .01);
+      await t.pump(const Duration(seconds: 1));
+      check(at(t)).isCloseTo(caught, .001);
+      inStep(t);
+      for (var i = 0; i < 8; i++) {
+        await finger.moveBy(const Offset(-4, 0));
+        await t.pump(frame);
+        inStep(t);
+      }
+      await finger.up();
+      final int to = at(t).round();
+      await t.pumpAndSettle();
+      check(page(t)).equals(to);
+      check(at(t)).isCloseTo(to.toDouble(), 1e-6);
+      check(shown(t)).equals(1);
+    }
+  });
+
+  testWidgets("caught over Chats on the way to Channels, Chats comes in", (
+    t,
+  ) async {
+    await openMeasured(t);
+    for (final (from, to) in [("Search", "Channels"), ("Channels", "Search")]) {
+      await t.tap(find.byTooltip(from));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip(to));
+      await t.pump();
+      while (at(t).round() != 1) {
+        await t.pump(frame);
+      }
+      check(shown(t)).equals(0);
+      final double caught = at(t);
+      final TestGesture finger = await t.startGesture(
+        t.getCenter(find.byTooltip("Chats")),
+      );
+      await finger.moveBy(const Offset(20, 0));
+      await t.pump(frame);
+      check(at(t)).isCloseTo(caught, .001);
+      double before = shown(t);
+      for (var i = 0; i < 40; i++) {
+        await t.pump(frame);
+        check(shown(t)).isGreaterOrEqual(before);
+        before = shown(t);
+      }
+      // The finger is still held.
+      inStep(t);
+      check(page(t)).equals(1);
+      await finger.up();
+      await t.pumpAndSettle();
+      check(selected(t)).equals("Chats");
+      check(shown(t)).equals(1);
+    }
+  });
+
+  testWidgets("Search to Channels and back passes over Chats unseen", (
+    t,
+  ) async {
+    await openMeasured(t);
+    for (final (from, to, way) in [
+      ("Search", "Channels", 1),
+      ("Channels", "Search", -1),
+    ]) {
+      await t.tap(find.byTooltip(from));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip(to));
+      await t.pump();
+      double x = at(t);
+      double bright = shown(t);
+      var done = false;
+      for (var i = 0; i < 60; i++) {
+        await t.pump(frame);
+        check((at(t) - x) * way).isGreaterThan(-1e-9);
+        check(find.byType(InboxViewSwitcher)).findsNothing();
+        check((shown(t) - bright).abs()).isLessThan(.35);
+        x = at(t);
+        bright = shown(t);
+        // One lands with the other.
+        if (!done) check(bright == 1).equals(x == (way > 0 ? 2 : 0));
+        done = bright == 1;
+      }
+      check(done).isTrue();
+      check(selected(t)).equals(to);
+    }
+  });
+
+  testWidgets("another tab picked on the way turns the marker round", (
+    t,
+  ) async {
+    await openMeasured(t);
+    await t.tap(find.byTooltip("Channels"));
+    await t.pump();
+    for (var i = 0; i < 12; i++) {
+      await t.pump(frame);
+    }
+    double x = at(t);
+    double bright = shown(t);
+    await t.tap(find.byTooltip("Chats"));
+    for (var i = 0; i < 60; i++) {
+      await t.pump(frame);
+      check((at(t) - x).abs()).isLessThan(.2);
+      check((shown(t) - bright).abs()).isLessThan(.4);
+      x = at(t);
+      bright = shown(t);
+    }
+    check(selected(t)).equals("Chats");
+    check(bright).equals(1);
+  });
+
+  testWidgets("Back while Search is still coming in goes back", (t) async {
+    await openMeasured(t);
+    await t.tap(find.byTooltip("Search"));
+    await t.pump();
+    while (field.evaluate().isEmpty) {
+      await t.pump(frame);
+    }
+    await t.pump(frame);
+    check(shown(t)).isLessThan(1);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Chats");
+    check(field).findsNothing();
+    check(shown(t)).equals(1);
+  });
+
+  testWidgets("a finger that goes to Channels and back finds the same view", (
+    t,
+  ) async {
+    await openMeasured(t);
+    ChatsView view() =>
+        t.widget<InboxViewSwitcher>(find.byType(InboxViewSwitcher)).view;
+    t
+        .widget<InboxViewSwitcher>(find.byType(InboxViewSwitcher))
+        .onPick(ChatsView.unread);
+    await t.pumpAndSettle();
+    check(view()).equals(ChatsView.unread);
+    final TestGesture finger = await t.startGesture(t.getCenter(marker));
+    await finger.moveBy(const Offset(20, 0));
+    await finger.moveBy(const Offset(50, 0));
+    await t.pump();
+    check(page(t)).equals(2);
+    await finger.moveBy(const Offset(-50, 0));
+    await t.pump();
+    check(view()).equals(ChatsView.unread);
+    await finger.up();
+    await t.pumpAndSettle();
+    check(view()).equals(ChatsView.unread);
   });
 
   testWidgets("Search opens in place and Back returns to the window", (
@@ -211,5 +532,26 @@ void main() {
     check(channels).findsOne();
     check(shown(t)).equals(1);
     check(selected(t)).equals("Channels");
+  });
+
+  testWidgets("with reduced motion the finger moves only the marker", (
+    t,
+  ) async {
+    await open(t, still: true);
+    final Rect start = t.getRect(marker);
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.byTooltip("Chats")),
+    );
+    await finger.moveBy(const Offset(20, 0));
+    await finger.moveBy(const Offset(50, 0));
+    await t.pump();
+    check(t.getRect(marker).left).isGreaterThan(start.left + 10);
+    check(channels).findsNothing();
+    check(shown(t)).equals(1);
+    await finger.up();
+    await t.pump();
+    check(channels).findsOne();
+    check(shown(t)).equals(1);
+    check(t.hasRunningAnimations).isFalse();
   });
 }

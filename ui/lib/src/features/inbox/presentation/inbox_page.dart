@@ -19,6 +19,7 @@ import "package:flutter/foundation.dart"
 import "package:flutter/gestures.dart"
     show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kTouchSlop;
 import "package:flutter/physics.dart";
+import "package:flutter/scheduler.dart" show SchedulerBinding;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -78,6 +79,7 @@ part "channels_view.dart";
 part "inbox_list.dart";
 part "pull_search.dart";
 part "rail.dart";
+part "tab_motion.dart";
 
 /// A pin's short label: a person's first name, but a whole group name
 /// ("diddyblud, 26096" must not become "diddyblud,").
@@ -162,24 +164,20 @@ class _InboxPage extends HookConsumerWidget {
     );
     final ScrollController scroll = useScrollController();
     final FocusNode field = useFocusNode();
-    // Where the bar's marker sits, in tabs: it follows a finger on the bar
-    // and eases to the tab it lands on.
+    // The bar's marker, and the page that goes with it.
     final AnimationController position = useAnimationController(
-      upperBound: _Toolbar.tabs.length - 1,
+      lowerBound: double.negativeInfinity,
+      upperBound: double.infinity,
       initialValue: _Toolbar.tabs.indexOf(filter.tab).toDouble(),
     );
-    // How much of the page is shown, and which side it leaves or enters
-    // by. One page is ever on screen: it fades out along the way to the
-    // next tab, the tab changes while nothing shows, and the new page fades
-    // in from the other side (M3 shared axis, #386). A finger on the bar
-    // scrubs the same change: the page is gone halfway between two tabs,
-    // and the tab under the marker is the one that shows.
     final AnimationController reveal = useAnimationController(initialValue: 1);
-    final ObjectRef<double> side = useRef<double>(0);
-    final ObjectRef<bool> tracking = useRef(false);
+    final _TabMotion tabs = useMemoized(() => _TabMotion(position, reveal));
     // The window to go back to from Search, and the view it showed.
     final ObjectRef<String> window = useRef("Chats");
     final ObjectRef<ChatsView> view = useRef(ChatsView.recent);
+    // The view Chats comes back in: a finger that returns to where it started
+    // finds what was there.
+    final ObjectRef<ChatsView?> kept = useRef(null);
     // Swaps the page. Only ever called while nothing shows.
     @Dependencies([InboxPicks, InboxFilters])
     void change(String name) {
@@ -194,34 +192,15 @@ class _InboxPage extends HookConsumerWidget {
       ref.read(inboxFiltersProvider.notifier).go(name);
     }
 
-    @Dependencies([InboxPicks, InboxFilters])
-    void go(String name) {
-      final int to = _Toolbar.tabs.indexOf(name);
-      final leaving = name != current().tab;
-      final Duration out = leaving
-          ? c.motion * (0.5 * reveal.value)
-          : Duration.zero;
-      final Duration enter =
-          c.motion * (1.2 * (leaving ? 1 : 1 - reveal.value));
-      // The marker and the page arrive on the same frame.
-      position.animateTo(
-        to.toDouble(),
-        duration: out + enter,
-        curve: Curves.easeOutCubic,
-      );
-      unawaited(() async {
-        if (leaving) {
-          final int from = _Toolbar.tabs.indexOf(current().tab);
-          // A page caught on its way in leaves by the side it came from.
-          if (reveal.value == 1) side.value = to > from ? -1 : 1;
-          await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
-          if (!c.mounted) return;
-          side.value = to > from ? 1 : -1;
-          change(name);
+    tabs
+      ..still = c.motion == Duration.zero
+      ..shown = (() => _Toolbar.tabs.indexOf(current().tab))
+      ..onChange = (tab) {
+        change(_Toolbar.tabs[tab]);
+        if (current().chats && kept.value != null) {
+          ref.read(inboxFiltersProvider.notifier).show(kept.value!);
         }
-        await reveal.animateTo(1, duration: enter, curve: Curves.easeOutCubic);
-      }());
-    }
+      };
 
     // Swaps the Chats view the way a tab changes: the list fades out, the
     // view changes while nothing shows, and the new one fades in.
@@ -229,37 +208,35 @@ class _InboxPage extends HookConsumerWidget {
     void show(ChatsView view) {
       if (view == current().view) return;
       ref.read(preferencesProvider.notifier).tick();
-      final Duration out = c.motion * (0.5 * reveal.value);
-      final Duration enter = c.motion * 1.2;
+      final Duration out = c.leaveMotion * reveal.value;
+      final Duration enter = c.enterMotion;
       unawaited(() async {
-        if (reveal.value == 1) side.value = 0;
-        await reveal.animateTo(0, duration: out, curve: Curves.easeIn);
+        await reveal.animateTo(0, duration: out, curve: easeLeave);
         if (!c.mounted) return;
-        side.value = 0;
-        if (scroll.hasClients) scroll.jumpTo(0);
-        ref.read(inboxPicksProvider.notifier).clear();
-        ref.read(inboxFiltersProvider.notifier).show(view);
-        await reveal.animateTo(1, duration: enter, curve: Curves.easeOutCubic);
+        // Another tab may have been picked meanwhile.
+        if (current().chats || filter.panel) {
+          if (scroll.hasClients) scroll.jumpTo(0);
+          ref.read(inboxPicksProvider.notifier).clear();
+          ref.read(inboxFiltersProvider.notifier).show(view);
+        }
+        await reveal.animateTo(1, duration: enter, curve: easeEnter);
       }());
     }
 
-    @Dependencies([InboxPicks, InboxFilters])
+    @Dependencies([InboxFilters])
     void select(String name) {
-      if (name == current().tab && reveal.value == 1) {
-        // The tab you are on rolls its list back to the top (#390).
-        if (!scroll.hasClients) return;
-        if (c.motion == Duration.zero) {
-          scroll.jumpTo(0);
-        } else {
-          scroll.animateTo(
-            0,
-            duration: c.springMotion,
-            curve: Curves.easeOutCubic,
-          );
-        }
-        return;
+      final int tab = _Toolbar.tabs.indexOf(name);
+      if (tab != tabs.heading) {
+        kept.value = null;
+        return tabs.go(tab);
       }
-      go(name);
+      // The tab you are on rolls its list back to the top (#390).
+      if (name != current().tab || !scroll.hasClients) return;
+      if (c.motion == Duration.zero) {
+        scroll.jumpTo(0);
+      } else {
+        scroll.animateTo(0, duration: c.springMotion, curve: easeEnter);
+      }
     }
 
     // The arrows walk the rows on screen, in reading order; up from the
@@ -314,36 +291,31 @@ class _InboxPage extends HookConsumerWidget {
     final _SearchPull pull = useMemoized(() => _SearchPull(pullAt));
     useEffect(() => pull.dispose, const []);
     // Opens or closes Search the way a pull does, at the finger's [speed].
-    @Dependencies([InboxPicks, InboxFilters])
+    @Dependencies([InboxFilters])
     void turn({double speed = 0}) {
       final bool open = !current().searching;
-      final String to = open ? "Search" : window.value;
-      @Dependencies([InboxPicks, InboxFilters])
-      void swap() {
-        change(to);
-        if (!open) ref.read(inboxFiltersProvider.notifier).show(view.value);
-      }
-
-      if (c.motion == Duration.zero) {
+      final int to = _Toolbar.tabs.indexOf(open ? "Search" : window.value);
+      kept.value = open ? null : view.value;
+      if (tabs.still) {
         pull.armed.value = false;
-        position.value = _Toolbar.tabs.indexOf(to).toDouble();
-        return swap();
+        return tabs.go(to);
       }
-      if (pull.settling || reveal.value < 1) return;
+      if (pull.settling) return;
+      // The marker is still on its way: it turns back from where it is.
+      if (!tabs.resting) return tabs.go(to);
       if (pull.resting) pullAt.value = open ? 0 : 1;
-      position.animateTo(
-        _Toolbar.tabs.indexOf(to).toDouble(),
-        duration: c.motion * 1.6,
-        curve: Curves.easeOutCubic,
-      );
+      final ValueChanged<double> onMove = tabs.pull(to);
       unawaited(
-        pull.settle(
-          open ? 1 : 0,
-          speed: open ? speed : -speed,
-          onSwap: () {
-            if (c.mounted) swap();
-          },
-        ),
+        pull
+            .settle(
+              open ? 1 : 0,
+              speed: open ? speed : -speed,
+              onMove: onMove,
+              onSwap: () {
+                if (c.mounted) tabs.onChange(to);
+              },
+            )
+            .whenComplete(tabs.pulled),
       );
     }
 
@@ -375,67 +347,63 @@ class _InboxPage extends HookConsumerWidget {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: FadeTransition(
-                    opacity: reveal,
-                    child: AnimatedBuilder(
-                      animation: reveal,
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([position, reveal]),
+                    builder: (_, page) => FadeTransition(
+                      opacity: AlwaysStoppedAnimation(tabs.opacity),
                       // A page that does not show takes no taps either.
-                      builder: (_, page) => IgnorePointer(
-                        ignoring: reveal.value == 0,
+                      child: IgnorePointer(
+                        ignoring: tabs.opacity == 0,
                         child: Transform.translate(
-                          offset: Offset(
-                            side.value * 30 * (1 - reveal.value),
-                            0,
-                          ),
+                          offset: Offset(tabs.shift, 0),
                           child: page,
                         ),
                       ),
-                      child: _PullStage(
-                        pull: pull,
-                        scroll: scroll,
-                        searching: filter.searching,
-                        // The panel's search field is always there.
-                        enabled: () =>
-                            reveal.value == 1 && !picking && !filter.panel,
-                        haptics: () => ref.read(preferencesProvider).haptics,
-                        onRelease: (speed) => turn(speed: speed),
-                        child: Column(
-                          children: [
-                            if (filter.panel) ...[
-                              _SearchBar(focus: field, onQuery: find),
-                              if (!filter.searching)
-                                _PanelTabs(tab: filter.tab, onSelect: change),
-                            ] else if (filter.searching)
-                              _PullBar(
-                                pull: pull,
-                                child: _SearchBar(
-                                  focus: field,
-                                  onQuery: ref
-                                      .read(inboxFiltersProvider.notifier)
-                                      .query,
-                                  onBack: turn,
-                                ),
-                              ),
-                            Expanded(
-                              child: _PullBody(
-                                pull: pull,
-                                child: Column(
-                                  children: [
-                                    if (!filter.panel && !filter.searching)
-                                      const _AccountRow(),
-                                    Expanded(
-                                      key: const ValueKey("inbox list"),
-                                      child: _InboxList(
-                                        scroll: scroll,
-                                        onView: show,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                    ),
+                    child: _PullStage(
+                      pull: pull,
+                      scroll: scroll,
+                      searching: filter.searching,
+                      // The panel's search field is always there.
+                      enabled: () => tabs.resting && !picking && !filter.panel,
+                      haptics: () => ref.read(preferencesProvider).haptics,
+                      onRelease: (speed) => turn(speed: speed),
+                      child: Column(
+                        children: [
+                          if (filter.panel) ...[
+                            _SearchBar(focus: field, onQuery: find),
+                            if (!filter.searching)
+                              _PanelTabs(tab: filter.tab, onSelect: change),
+                          ] else if (filter.searching)
+                            _PullBar(
+                              pull: pull,
+                              child: _SearchBar(
+                                focus: field,
+                                onQuery: ref
+                                    .read(inboxFiltersProvider.notifier)
+                                    .query,
+                                onBack: turn,
                               ),
                             ),
-                          ],
-                        ),
+                          Expanded(
+                            child: _PullBody(
+                              pull: pull,
+                              child: Column(
+                                children: [
+                                  if (!filter.panel && !filter.searching)
+                                    const _AccountRow(),
+                                  Expanded(
+                                    key: const ValueKey("inbox list"),
+                                    child: _InboxList(
+                                      scroll: scroll,
+                                      onView: show,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -455,40 +423,13 @@ class _InboxPage extends HookConsumerWidget {
                       child: filter.panel
                           ? const SizedBox(height: 52)
                           : _Toolbar(
-                              position: position,
+                              motion: tabs,
                               onSelect: select,
-                              onDragStart: () {
-                                position.stop();
-                                // The page follows the finger only from rest; caught
-                                // mid-change it finishes on release.
-                                tracking.value =
-                                    reveal.value == 1 &&
-                                    c.motion > Duration.zero;
-                              },
-                              onDrag: (tabs) {
-                                position.value += tabs;
-                                if (!tracking.value) return;
-                                // The tab under the marker shows, so a held finger
-                                // never leaves the screen empty: its page fades out
-                                // toward the halfway point and the next one fades in
-                                // from there.
-                                final int near = position.value.round();
-                                final double away = position.value - near;
-                                if (_Toolbar.tabs[near] != current().tab) {
-                                  change(_Toolbar.tabs[near]);
-                                }
-                                if (away != 0) side.value = away > 0 ? -1 : 1;
-                                reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
-                              },
-                              onDragEnd: (speed) {
-                                tracking.value = false;
-                                final double at = position.value;
-                                final int to = speed.abs() < 300
-                                    ? at.round()
-                                    : speed > 0
-                                    ? at.ceil()
-                                    : at.floor();
-                                go(_Toolbar.tabs[to]);
+                              onGrab: () {
+                                kept.value = current().chats
+                                    ? current().view
+                                    : null;
+                                tabs.grab();
                               },
                               onNewChat: () =>
                                   unawaited(c.openPage<void>(_newChat(c, ref))),
@@ -1449,27 +1390,21 @@ class _SelectionSwap extends HookWidget {
 /// selected slot is as wide as its label and the others are 38 dp. Agents is
 /// off by default.
 ///
-/// One marker shows the selection. It sits at [position], counted in tabs,
-/// so it follows a finger dragged along the bar and every slot's width, icon
-/// and label move with it on the same frame (#386).
+/// One marker shows the selection. It sits where [motion] has it, so it
+/// follows a finger dragged along the bar and every slot's width, icon and
+/// label move with it on the same frame (#386).
 class _Toolbar extends StatelessWidget {
   const new({
-    required this.position,
+    required this.motion,
     required this.onSelect,
-    required this.onDragStart,
-    required this.onDrag,
-    required this.onDragEnd,
+    required this.onGrab,
     required this.onNewChat,
   });
-  final Animation<double> position;
+  final _TabMotion motion;
   final ValueChanged<String> onSelect;
-  final VoidCallback onDragStart;
 
-  /// A drag along the bar, in tabs.
-  final ValueChanged<double> onDrag;
-
-  /// The drag's end, with its speed in dp a second.
-  final ValueChanged<double> onDragEnd;
+  /// A finger takes hold of the marker.
+  final VoidCallback onGrab;
   final VoidCallback onNewChat;
 
   static const List<String> tabs = ["Search", "Chats", "Channels"];
@@ -1478,9 +1413,6 @@ class _Toolbar extends StatelessWidget {
     Symbols.chat_bubble_rounded,
     Symbols.tag_rounded,
   ];
-
-  /// The finger's travel for one tab.
-  static const double _reach = 64;
 
   @override
   Widget build(BuildContext c) {
@@ -1534,18 +1466,24 @@ class _Toolbar extends StatelessWidget {
                       PointerDeviceKind.stylus,
                       PointerDeviceKind.invertedStylus,
                     },
-                    onHorizontalDragStart: (_) => onDragStart(),
+                    onHorizontalDragStart: (_) => onGrab(),
                     onHorizontalDragUpdate: (d) =>
-                        onDrag(d.primaryDelta! / _reach),
-                    onHorizontalDragEnd: (d) => onDragEnd(d.primaryVelocity!),
+                        motion.drag(d.primaryDelta! / _TabMotion.reach),
+                    onHorizontalDragEnd: (d) =>
+                        motion.release(d.primaryVelocity!),
                     child: Padding(
                       // 7 dp all round: a 52 dp pill like the FAB, per
                       // desktop9.
                       padding: const EdgeInsets.all(7),
                       child: AnimatedBuilder(
-                        animation: position,
+                        animation: motion.position,
                         builder: (c, _) {
-                          final double at = position.value;
+                          // Only the marker goes past an end.
+                          final double seen = motion.at;
+                          final double at = seen.clamp(
+                            0,
+                            (tabs.length - 1).toDouble(),
+                          );
                           // How selected each slot is, from 0 to 1.
                           final List<double> on = [
                             for (var i = 0; i < tabs.length; i++)
@@ -1582,7 +1520,7 @@ class _Toolbar extends StatelessWidget {
                           }
 
                           final int from = at.floor().clamp(0, tabs.length - 2);
-                          final double part = at - from;
+                          final double part = seen - from;
                           final (double fromStart, double fromEnd) = rest(from);
                           final (double toStart, double toEnd) = rest(from + 1);
                           final double start =
@@ -1592,6 +1530,7 @@ class _Toolbar extends StatelessWidget {
                             width: lefts[2] + widths[2] + 3,
                             height: 38,
                             child: Stack(
+                              clipBehavior: Clip.none,
                               children: [
                                 Positioned(
                                   left: start,
@@ -1748,13 +1687,9 @@ class _Toolbar extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<Animation<double>>("position", position))
+      ..add(DiagnosticsProperty<_TabMotion>("motion", motion))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onDragStart", onDragStart))
-      ..add(ObjectFlagProperty<ValueChanged<double>>.has("onDrag", onDrag))
-      ..add(
-        ObjectFlagProperty<ValueChanged<double>>.has("onDragEnd", onDragEnd),
-      )
+      ..add(ObjectFlagProperty<VoidCallback>.has("onGrab", onGrab))
       ..add(ObjectFlagProperty<VoidCallback>.has("onNewChat", onNewChat));
   }
 }

@@ -17,6 +17,9 @@ class _SearchPull {
   static const double armedAt = 0.36;
   static const double held = 0.46;
 
+  /// The fastest a finger sends it on, in whole changes a second.
+  static const double _fastest = 7;
+
   /// Where the page changes, while neither page shows.
   static const double swap = 0.6;
 
@@ -35,15 +38,19 @@ class _SearchPull {
     at.value = closing ? 1 - p * 0.8 : p;
   }
 
-  /// Springs to [target], calling [onSwap] once as the page changes.
+  /// Springs to [target], calling [onSwap] once as the page changes, and
+  /// [onMove] on every frame with how much of the way it has come.
   Future<void> settle(
     double target, {
     double speed = 0,
     VoidCallback? onSwap,
+    ValueChanged<double>? onMove,
   }) async {
     settling = true;
     var swapped = false;
+    final double from = at.value;
     void watch() {
+      onMove?.call((at.value - from) / (target - from));
       if (swapped || (target == 1 ? at.value < swap : at.value > swap)) return;
       swapped = true;
       onSwap?.call();
@@ -52,15 +59,11 @@ class _SearchPull {
     at.addListener(watch);
     try {
       await at.animateWith(
-        SpringSimulation(
-          SpringDescription.withDampingRatio(
-            mass: 1,
-            stiffness: 240,
-            ratio: 0.92,
-          ),
-          at.value,
+        springTo(
+          pageSpring,
+          from,
           target,
-          speed.clamp(-7, 7),
+          speed: speed.clamp(-_fastest, _fastest),
         ),
       );
       at.value = target;
