@@ -3758,6 +3758,29 @@ mod recovery_tests {
     /// A fresh account with no other client (#257): no cross-signing keys,
     /// no backup, no secret storage.
     pub(super) async fn fresh_account(backup: bool) -> (MatrixMockServer, crate::LoomClient) {
+        let server = fresh_server(backup).await;
+        let loom = mira(&server, |builder| builder).await;
+        (server, loom)
+    }
+
+    /// Mira's device, on the store `stores` gives it.
+    async fn mira(
+        server: &MatrixMockServer,
+        stores: impl FnOnce(matrix_sdk::ClientBuilder) -> matrix_sdk::ClientBuilder,
+    ) -> crate::LoomClient {
+        let client = server
+            .client_builder_for_crypto_end_to_end(
+                matrix_sdk::ruma::user_id!("@mira:loom.test"),
+                matrix_sdk::ruma::device_id!("FRESHDEVICE"),
+            )
+            .on_builder(stores)
+            .build()
+            .await;
+        crate::LoomClient::new(client, std::env::temp_dir())
+    }
+
+    /// The server of [`fresh_account`], with nobody signed in.
+    async fn fresh_server(backup: bool) -> MatrixMockServer {
         let server = key_server().await;
         Mock::given(method("GET"))
             .and(path_regex(r"/_matrix/client/v3/room_keys/version"))
@@ -3790,15 +3813,7 @@ mod recovery_tests {
                 .mount(server.server())
                 .await;
         }
-        let client = server
-            .client_builder_for_crypto_end_to_end(
-                matrix_sdk::ruma::user_id!("@mira:loom.test"),
-                matrix_sdk::ruma::device_id!("FRESHDEVICE"),
-            )
-            .build()
-            .await;
-        let loom = crate::LoomClient::new(client, std::env::temp_dir());
-        (server, loom)
+        server
     }
 
     #[tokio::test]
@@ -3856,10 +3871,312 @@ mod recovery_tests {
     }
 
     async fn assert_not_set_up(loom: &crate::LoomClient) {
+        assert_reads_not_set_up(loom).await;
+        assert_eq!(loom.e2ee_status().await.unwrap().recovery, "Disabled");
+    }
+
+    /// What the app goes by to offer setup, whatever recovery says.
+    async fn assert_reads_not_set_up(loom: &crate::LoomClient) {
         let s = loom.e2ee_status().await.unwrap();
         assert!(!s.has_identity && !s.cross_signing_complete && !s.device_verified);
-        assert_eq!(s.recovery, "Disabled");
         assert!(!crate::signs_people(&loom.client).await);
+    }
+
+    async fn assert_reads_set_up(loom: &crate::LoomClient) {
+        let s = loom.e2ee_status().await.unwrap();
+        assert!(s.has_identity && s.cross_signing_complete && s.device_verified);
+        assert!(crate::signs_people(&loom.client).await);
+    }
+
+    /// Keeps the account data it is sent, as a server does.
+    async fn remembers_account_data(server: &MatrixMockServer) {
+        let kept = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::<
+            String,
+            serde_json::Value,
+        >::new()));
+        for verb in ["GET", "PUT"] {
+            let kept = kept.clone();
+            Mock::given(method(verb))
+                .and(path_regex(r"/_matrix/client/v3/user/[^/]+/account_data/.+"))
+                .respond_with(move |req: &wiremock::Request| {
+                    let mut kept = kept.lock().unwrap();
+                    let kind = req.url.path().to_owned();
+                    if req.method.as_str() == "PUT" {
+                        kept.insert(kind, req.body_json().unwrap());
+                        return ResponseTemplate::new(200).set_body_json(json!({}));
+                    }
+                    match kept.get(&kind) {
+                        Some(body) => ResponseTemplate::new(200).set_body_json(body),
+                        None => ResponseTemplate::new(404)
+                            .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"})),
+                    }
+                })
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+        }
+    }
+
+    /// What setup on its first build left behind when the server asked for
+    /// a password (#455): signing keys the server never took, recovery on,
+    /// and nothing that says so. The recovery key comes with it.
+    async fn half_set_up(server: &MatrixMockServer, loom: &crate::LoomClient) -> String {
+        remembers_account_data(server).await;
+        asks_before_taking_keys(server, "m.login.password", right_password).await;
+        let enc = loom.client.encryption();
+        assert!(enc.bootstrap_cross_signing(None).await.is_err());
+        let key = enc.recovery().enable().await.unwrap();
+        assert!(!crate::keys_unsent(&loom.client).await);
+        let s = loom.e2ee_status().await.unwrap();
+        assert_eq!(s.recovery, "Enabled");
+        assert!(s.has_identity && s.cross_signing_complete);
+        assert!(crate::signs_people(&loom.client).await);
+        key
+    }
+
+    /// Answers the next `times` key queries with `code` and `body`.
+    async fn next_queries_answer(
+        server: &MatrixMockServer,
+        times: u64,
+        code: u16,
+        body: serde_json::Value,
+    ) {
+        Mock::given(method("POST"))
+            .and(path_regex(r"/keys/query"))
+            .respond_with(ResponseTemplate::new(code).set_body_json(body))
+            .up_to_n_times(times)
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+    }
+
+    /// How often the server was asked for anyone's keys.
+    async fn queries(server: &MatrixMockServer) -> usize {
+        let all = server.server().received_requests().await.unwrap();
+        all.iter()
+            .filter(|r| r.url.path().ends_with("/keys/query"))
+            .count()
+    }
+
+    #[tokio::test]
+    async fn an_account_half_set_up_by_an_early_build_is_offered_setup_again() {
+        let (server, loom) = fresh_account(false).await;
+        let old = half_set_up(&server, &loom).await;
+        let ours = master_key(&loom.client).await.unwrap();
+
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert_reads_not_set_up(&loom).await;
+        // Once is enough.
+        let asked = queries(&server).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert_eq!(queries(&server).await, asked);
+
+        // Setup sends the keys that were made then, and finishes.
+        assert_eq!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::PasswordNeeded
+        );
+        let crate::RecoverySetup::Done(key) = loom.setup_recovery(Some(PASSWORD)).await.unwrap()
+        else {
+            panic!("setup did not finish");
+        };
+        assert!(!key.trim().is_empty() && key != old);
+        let sent = uploads(&server).await;
+        let taken: Vec<_> = sent.iter().filter(|b| right_password(b)).collect();
+        assert_eq!(taken.len(), 1);
+        let keys = taken[0]["master_key"]["keys"].as_object().unwrap();
+        assert_eq!(keys.values().next().unwrap(), &json!(ours));
+        assert!(!crate::keys_unsent(&loom.client).await);
+        assert_reads_set_up(&loom).await;
+    }
+
+    #[tokio::test]
+    async fn sync_has_the_keys_checked_and_a_restart_keeps_the_answer() {
+        let dir = std::env::temp_dir().join(format!(
+            "loom-keys-check-{}",
+            matrix_sdk::ruma::TransactionId::new()
+        ));
+        let server = fresh_server(false).await;
+        let loom = mira(&server, |b| b.sqlite_store(&dir, None)).await;
+        half_set_up(&server, &loom).await;
+        // The first answer fails to come, and is asked for again.
+        next_queries_answer(&server, 1, 403, json!({"errcode": "M_FORBIDDEN"})).await;
+        server
+            .mock_sync()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({
+                        "next_batch": "s1",
+                        "device_one_time_keys_count": {"signed_curve25519": 50},
+                    }))
+                    .set_delay(std::time::Duration::from_millis(20)),
+            )
+            .mount()
+            .await;
+        loom.observe_sync(|_| true).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            while !crate::keys_unsent(&loom.client).await || !checked(&loom).await {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the check ran");
+        assert_reads_not_set_up(&loom).await;
+        loom.stop().await;
+        drop(loom);
+
+        let back = mira(&server, |b| b.sqlite_store(&dir, None)).await;
+        let asked = queries(&server).await;
+        crate::check_keys_sent(&back.client).await.unwrap();
+        assert_eq!(queries(&server).await, asked);
+        assert_reads_not_set_up(&back).await;
+        assert_eq!(queries(&server).await, asked, "the status asks nothing");
+        back.stop().await;
+        drop(back);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    async fn checked(loom: &crate::LoomClient) -> bool {
+        let store = loom.client.state_store();
+        let kept = store.get_custom_value(crate::KEYS_CHECKED).await;
+        kept.unwrap().is_some()
+    }
+
+    #[tokio::test]
+    async fn an_account_whose_keys_the_server_has_is_never_marked() {
+        // This device's own.
+        let (_server, loom) = fresh_account(false).await;
+        assert!(matches!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::Done(_)
+        ));
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await);
+        assert_reads_set_up(&loom).await;
+
+        // Another device's, while this one holds keys of its own.
+        let (server, loom) = fresh_account(false).await;
+        half_set_up(&server, &loom).await;
+        set_up_elsewhere(&server).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+
+        // No private keys here, whatever the server has: it is not asked.
+        let (server, loom) = fresh_account(false).await;
+        let asked = queries(&server).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+        assert_eq!(queries(&server).await, asked);
+    }
+
+    #[tokio::test]
+    async fn no_answer_about_the_keys_marks_nothing_and_is_asked_for_again() {
+        let (server, loom) = fresh_account(false).await;
+        half_set_up(&server, &loom).await;
+        for (code, body) in [
+            (403, json!({"errcode": "M_FORBIDDEN", "error": "not now"})),
+            // An answer that says the server could not look.
+            (
+                200,
+                json!({"device_keys": {}, "failures": {"loom.test": {"status": 503}}}),
+            ),
+        ] {
+            next_queries_answer(&server, 1, code, body).await;
+            assert!(crate::check_keys_sent(&loom.client).await.is_err());
+            assert!(!checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+        }
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await);
+        assert_reads_not_set_up(&loom).await;
+    }
+
+    #[tokio::test]
+    async fn a_store_that_cannot_give_this_devices_key_is_no_answer() {
+        use matrix_sdk_base::crypto::store::IntoCryptoStore;
+        use matrix_sdk_common::cross_process_lock::CrossProcessLockConfig::SingleProcess;
+        let dir = std::env::temp_dir().join(format!(
+            "loom-keys-store-{}",
+            matrix_sdk::ruma::TransactionId::new()
+        ));
+        let server = fresh_server(false).await;
+        let keys = matrix_sdk::SqliteCryptoStore::open(&dir, None).await;
+        let keys = keys.unwrap().into_crypto_store();
+        let stores = matrix_sdk::config::StoreConfig::new(SingleProcess).crypto_store(keys.clone());
+        let loom = mira(&server, |b| b.store_config(stores)).await;
+        half_set_up(&server, &loom).await;
+
+        keys.close().await.unwrap();
+        assert!(crate::check_keys_sent(&loom.client).await.is_err());
+        assert!(!checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+        keys.reopen().await.unwrap();
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await);
+        assert_reads_not_set_up(&loom).await;
+        drop((loom, keys));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The check asks, a setup sends the keys and removes the mark, and only
+    /// then does the check make it.
+    #[tokio::test]
+    async fn a_check_overtaken_by_setup_leaves_no_mark() {
+        let none = json!({"device_keys": {}});
+        let (server, loom) = fresh_account(false).await;
+        assert!(matches!(
+            loom.setup_recovery(None).await.unwrap(),
+            crate::RecoverySetup::Done(_)
+        ));
+        next_queries_answer(&server, 1, 200, none.clone()).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await);
+        assert_reads_set_up(&loom).await;
+
+        // The same, with the second answer lost: settled on the next try.
+        let store = loom.client.state_store();
+        store
+            .remove_custom_value(crate::KEYS_CHECKED)
+            .await
+            .unwrap();
+        next_queries_answer(&server, 1, 200, none.clone()).await;
+        next_queries_answer(&server, 1, 403, json!({"errcode": "M_FORBIDDEN"})).await;
+        assert!(crate::check_keys_sent(&loom.client).await.is_err());
+        assert!(!checked(&loom).await);
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert_reads_set_up(&loom).await;
+
+        // Overtaken by another device's setup: theirs are the account's.
+        let (server, loom) = fresh_account(false).await;
+        half_set_up(&server, &loom).await;
+        set_up_elsewhere(&server).await;
+        next_queries_answer(&server, 1, 200, none).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+    }
+
+    #[tokio::test]
+    async fn a_recovery_key_does_not_make_unsent_keys_the_accounts() {
+        let (server, loom) = fresh_account(false).await;
+        let key = half_set_up(&server, &loom).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert_reads_not_set_up(&loom).await;
+        loom.recover(&key).await.unwrap();
+        assert_reads_not_set_up(&loom).await;
+
+        // Nor does it when the server gives no answer about them.
+        next_queries_answer(&server, 1, 403, json!({"errcode": "M_FORBIDDEN"})).await;
+        loom.check_unlocked_keys().await;
+        assert!(!checked(&loom).await);
+        assert_reads_not_set_up(&loom).await;
+
+        // Once it has them, the same key does.
+        let auth = json!({"type": "m.login.password", "session": "uiaa-1", "password": PASSWORD,
+            "identifier": {"type": "m.id.user", "user": "@mira:loom.test"}});
+        let auth = serde_json::from_value(auth).unwrap();
+        let enc = loom.client.encryption();
+        enc.bootstrap_cross_signing(Some(auth)).await.unwrap();
+        loom.recover(&key).await.unwrap();
+        assert!(!crate::keys_unsent(&loom.client).await);
+        assert_reads_set_up(&loom).await;
     }
 
     #[tokio::test]

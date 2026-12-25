@@ -1830,6 +1830,7 @@ impl LoomClient {
             self.sync_wake.notify_waiters();
             return Ok(());
         }
+        self.check_keys_once_synced();
         let wake = self.sync_wake.clone();
         let client = self.client.clone();
         let changes = self.changes.clone();
@@ -2929,8 +2930,7 @@ impl LoomClient {
             .recover(&key)
             .await
             .sdk()?;
-        // The account's keys are now the ones its recovery key unlocked.
-        let _ = set_keys_unsent(&self.client, false).await;
+        self.check_unlocked_keys().await;
         let _ = self.unlock_contacts(&key).await;
         self.notify_contacts_changed();
         // Events that failed to decrypt before now never ask the backup again.
@@ -2985,8 +2985,8 @@ impl LoomClient {
         // keys are sent when the server has none, and another identity is
         // never replaced, nor taken for this device's.
         let me = self.client.user_id().context("not logged in")?;
-        let own = self.own_master_key().await;
-        match self.server_master_key().await? {
+        let own = own_master_key(&self.client).await?;
+        match server_master_key(&self.client).await? {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
@@ -3002,7 +3002,7 @@ impl LoomClient {
                 }
                 enc.request_user_identity(me).await.sdk()?;
                 anyhow::ensure!(
-                    self.own_master_key().await.is_none(),
+                    own_master_key(&self.client).await?.is_none(),
                     "this device still holds keys the account does not use"
                 );
                 set_keys_unsent(&self.client, false).await?;
@@ -3062,38 +3062,44 @@ impl LoomClient {
         Ok(RecoverySetup::Done(key))
     }
 
-    /// The account's cross-signing master key as the server has it, asked
-    /// without touching the store; None on an account with no keys.
-    async fn server_master_key(&self) -> Result<Option<String>> {
-        use matrix_sdk::ruma::api::client::keys::get_keys;
-        let me = self.client.user_id().context("not logged in")?;
-        let mut req = get_keys::v3::Request::new();
-        req.device_keys.insert(me.to_owned(), vec![]);
-        let res = self.client.send(req).await.sdk()?;
-        // A key that cannot be read is still a key, and matches none.
-        Ok(res.master_keys.get(me).map(|key| {
-            serde_json::from_str::<serde_json::Value>(key.json().get())
-                .ok()
-                .and_then(|v| {
-                    v["keys"]
-                        .as_object()?
-                        .values()
-                        .next()?
-                        .as_str()
-                        .map(str::to_owned)
-                })
-                .unwrap_or_default()
-        }))
+    /// Has this device's signing keys compared with the server's once this
+    /// run's first sync is through (#455), in a task of its own that nothing
+    /// waits for. See [`check_keys_sent`].
+    fn check_keys_once_synced(&self) {
+        let client = self.client.clone();
+        let mut state = self.sync_state.subscribe();
+        self.spawn(async move {
+            let mut wait = KEYS_CHECK_RETRY;
+            while state.wait_for(|s| s == "synced").await.is_ok() {
+                match check_keys_sent(&client).await {
+                    Ok(()) => return,
+                    Err(e) => warn!("whether the server has this device's signing keys: {e}"),
+                }
+                sleep(wait).await;
+                wait = (wait * 2).min(std::time::Duration::from_secs(60 * 60));
+            }
+        });
     }
 
-    /// The master key this device holds the private half of.
-    async fn own_master_key(&self) -> Option<String> {
-        let enc = self.client.encryption();
-        if !enc.cross_signing_status().await?.has_master {
-            return None;
+    /// After a recovery key has unlocked the account's keys: they are not
+    /// known to be the server's until it is asked, whatever an earlier check
+    /// found of the keys that were here before.
+    async fn check_unlocked_keys(&self) {
+        let _ = self
+            .client
+            .state_store()
+            .remove_custom_value(KEYS_CHECKED)
+            .await;
+        if let Ok(None) = own_master_key(&self.client).await {
+            // Nothing was unlocked that could be waiting for the server.
+            let _ = set_keys_unsent(&self.client, false).await;
+            return;
         }
-        let identity = enc.get_user_identity(self.client.user_id()?).await;
-        Some(identity.ok()??.master_key().get_first_key()?.to_base64())
+        let check = check_keys_sent(&self.client);
+        let checked = matrix_sdk_common::timeout::timeout(check, GOODBYE).await;
+        if !matches!(checked, Ok(Ok(()))) {
+            self.check_keys_once_synced();
+        }
     }
 
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {
@@ -3416,6 +3422,113 @@ pub(crate) async fn keys_unsent(client: &Client) -> bool {
         client.state_store().get_custom_value(KEYS_UNSENT).await,
         Ok(None)
     )
+}
+
+/// Kept beside [`KEYS_UNSENT`] once the server has said whether it has this
+/// device's cross-signing keys, so it is asked once in a session's life.
+const KEYS_CHECKED: &[u8] = b"loom.cross_signing_checked";
+
+/// How soon the server is asked again when it gave no answer; twice as long
+/// after each time.
+const KEYS_CHECK_RETRY: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(50)
+} else {
+    std::time::Duration::from_secs(60)
+};
+
+/// Finds the accounts an early build of recovery setup left half set up
+/// (#455): this device holds signing keys the server refused, and nothing
+/// noted it. Marks them [`KEYS_UNSENT`], so the account reads as not set up
+/// and setup, which sends the keys, is offered again. Changes no key.
+///
+/// Only the server saying it has no key marks anything. Without an answer
+/// this fails, notes nothing as done, and is to be tried again.
+async fn check_keys_sent(client: &Client) -> Result<()> {
+    let store = client.state_store();
+    if store.get_custom_value(KEYS_CHECKED).await.sdk()?.is_some() {
+        return Ok(());
+    }
+    let status = client.encryption().cross_signing_status().await;
+    // A device without the private keys has none to send.
+    if status
+        .context("this device's keys are not loaded")?
+        .has_master
+    {
+        let own = || async {
+            let own = own_master_key(client).await?;
+            own.context("this device's own identity is not known")
+        };
+        let ours = own().await?;
+        let marked = store.get_custom_value(KEYS_UNSENT).await.sdk()?.is_some();
+        match server_master_key(client).await? {
+            // Sent after all, by a setup that ended before it could say so.
+            Some(theirs) if theirs == ours => set_keys_unsent(client, false).await?,
+            Some(_) => {}
+            None => {
+                set_keys_unsent(client, true).await?;
+                // A setup, here or in another tab, may have sent them since
+                // the server answered, and removed the mark before it was
+                // made. A key of another device's undoes only this mark.
+                if let Some(theirs) = server_master_key(client).await?
+                    && (!marked || theirs == own().await?)
+                {
+                    set_keys_unsent(client, false).await?;
+                }
+            }
+        }
+    }
+    store
+        .set_custom_value_no_read(KEYS_CHECKED, vec![1])
+        .await
+        .sdk()?;
+    Ok(())
+}
+
+/// The account's cross-signing master key as the server has it, asked
+/// without touching the store; None on an account with no keys.
+async fn server_master_key(client: &Client) -> Result<Option<String>> {
+    use matrix_sdk::ruma::api::client::keys::get_keys;
+    let me = client.user_id().context("not logged in")?;
+    let mut req = get_keys::v3::Request::new();
+    req.device_keys.insert(me.to_owned(), vec![]);
+    let res = client.send(req).await.sdk()?;
+    let key = res.master_keys.get(me);
+    // It lists the servers it could not ask; an account's own can be one,
+    // where another part of it holds the keys.
+    anyhow::ensure!(
+        key.is_some() || !res.failures.contains_key(me.server_name().as_str()),
+        "the server could not look up the account's keys"
+    );
+    // A key that cannot be read is still a key, and matches none.
+    Ok(key.map(|key| {
+        serde_json::from_str::<serde_json::Value>(key.json().get())
+            .ok()
+            .and_then(|v| {
+                v["keys"]
+                    .as_object()?
+                    .values()
+                    .next()?
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default()
+    }))
+}
+
+/// The master key this device holds the private half of; None when it holds
+/// none. Fails when the store can't say.
+async fn own_master_key(client: &Client) -> Result<Option<String>> {
+    let enc = client.encryption();
+    let status = enc.cross_signing_status().await;
+    if !status
+        .context("this device's keys are not loaded")?
+        .has_master
+    {
+        return Ok(None);
+    }
+    let me = client.user_id().context("not logged in")?;
+    let identity = enc.get_user_identity(me).await?;
+    Ok(identity.and_then(|i| Some(i.master_key().get_first_key()?.to_base64())))
 }
 
 async fn set_keys_unsent(client: &Client, unsent: bool) -> Result<()> {
@@ -6983,8 +7096,9 @@ mod tests {
             .take(3)
             .collect();
         assert_eq!(waits, ["30000", "0", "30000"]);
-        // The outbox, one worker and two observers, all owned by this account.
-        assert_eq!(loom.tasks.lock().unwrap().len(), 4);
+        // The outbox, one worker, the check of the account's keys and two
+        // observers, all owned by this account.
+        assert_eq!(loom.tasks.lock().unwrap().len(), 5);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
     }
