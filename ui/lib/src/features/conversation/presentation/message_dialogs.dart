@@ -205,6 +205,8 @@ class MessageDialogs extends _$MessageDialogs {
       // profile can sway that, and would take the delete away.
       deleteOther:
           e.delivery == Delivery.received && (powers?.canDeleteOthers ?? false),
+      endPoll:
+          _actions.canEndPoll(e) && (own || (powers?.canDeleteOthers ?? false)),
       hide: !adapter.readOnly,
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
       pinned: _actions.pinned(e),
@@ -243,6 +245,18 @@ class MessageDialogs extends _$MessageDialogs {
         openEmoji(e, at: from);
       case MessageAction.edit:
         _composer.edit(e);
+      case MessageAction.endPoll:
+        final bool ok = await context.confirm(
+          title: "End this poll?",
+          action: "End poll",
+          icon: Symbols.ballot_rounded,
+          network: _actions.network(e.roomId),
+          note:
+              "Everyone sees the final result, and nobody can vote after "
+              "this. This can't be undone.",
+        );
+        if (!ok || !ref.mounted) return;
+        await _actions.endPoll(e);
       case MessageAction.delete:
         final Network net = _actions.network(e.roomId);
         final bool ok = await context.confirm(

@@ -940,6 +940,25 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
+  /// The polls ended here, by room and item.
+  final _ended = <(String, String)>{};
+  @override
+  Future<void> endPoll({required String roomId, required String itemId}) async {
+    _ended.add((roomId, itemId));
+    _updates.add(null);
+  }
+
+  /// [poll] as it reads once it has [ended]: with everyone's votes.
+  Poll _closed(Poll poll, {required bool ended}) => !ended
+      ? poll
+      : Poll(
+          question: poll.question,
+          answers: poll.answers,
+          maxSelections: poll.maxSelections,
+          revealed: true,
+          ended: true,
+        );
+
   /// [poll] with this account's vote, if it has cast one here.
   Poll _voted(Poll poll, List<String>? mine) => mine == null
       ? poll
@@ -1386,7 +1405,10 @@ echo "$sheets sheets written to $out"''';
             },
             isOwn: e.delivery != Delivery.received,
             poll: switch (e.poll) {
-              final Poll poll? => _voted(poll, _votes[(roomId, e.id)]),
+              final Poll poll? => _voted(
+                _closed(poll, ended: _ended.contains((roomId, e.id))),
+                _votes[(roomId, e.id)],
+              ),
               null => null,
             },
             kind: e.poll != null
@@ -1769,9 +1791,28 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required String body,
     required String geoUri,
-  }) async => _append(roomId, body, geoUri);
+  }) async => _append(roomId, body, geo: geoUri);
 
-  void _append(String roomId, String body, [String? geo]) {
+  @override
+  Future<void> sendPoll({
+    required String roomId,
+    required PollDraft poll,
+  }) async => _append(
+    roomId,
+    poll.question,
+    poll: Poll(
+      question: poll.question,
+      answers: [
+        for (final (i, text) in poll.answers.indexed)
+          PollAnswer(id: "${i + 1}", text: text, voters: const [], mine: false),
+      ],
+      maxSelections: poll.maxSelections,
+      revealed: poll.disclosed,
+      ended: false,
+    ),
+  );
+
+  void _append(String roomId, String body, {String? geo, Poll? poll}) {
     final Contact p = _people.singleWhere(
       (p) => p.routes.any((e) => e.roomId == roomId),
     );
@@ -1791,6 +1832,7 @@ echo "$sheets sheets written to $out"''';
         body: body.trim(),
         delivery: Delivery.sent,
         geo: geo,
+        poll: poll,
       ),
     );
     _updates.add(null);

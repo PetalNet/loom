@@ -54,7 +54,8 @@ class LoomDialogHeader extends StatelessWidget {
         Expanded(child: Text(title, style: Theme.of(c).textTheme.titleMedium)),
         ?action,
         IconButton(
-          onPressed: () => Navigator.pop(c),
+          // A dialog holding something unsaved asks first, as on Back.
+          onPressed: () => Navigator.maybePop(c),
           tooltip: "Close",
           style: IconButton.styleFrom(
             visualDensity: VisualDensity.standard,

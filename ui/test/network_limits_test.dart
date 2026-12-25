@@ -22,6 +22,8 @@ RoomSummary room(
   bool deletes = true,
   bool reactions = true,
   bool locations = true,
+  bool polls = true,
+  String network = "gvoice",
 }) => RoomSummary(
   faces: const [],
   reactions: reactions,
@@ -30,13 +32,14 @@ RoomSummary room(
   edits: edits,
   deletes: deletes,
   locations: locations,
+  polls: polls,
   id: id,
   name: id,
   lastRead: false,
   unread: BigInt.zero,
   previewSettled: true,
   encrypted: false,
-  network: "gvoice",
+  network: network,
   dmIdentifiers: const ["tel:+15555550142"],
   isDirect: true,
   markedUnread: false,
@@ -51,7 +54,7 @@ RoomSummary room(
 );
 
 /// The preview's chats, on networks that either carry replies, edits,
-/// unsend and locations or carry none of them.
+/// unsend, locations and polls or carry none of them.
 class _Bridged extends MockLoom {
   new({required this.carries});
   final bool carries;
@@ -89,6 +92,7 @@ class _Bridged extends MockLoom {
           edits: carries,
           deletes: carries,
           locations: carries,
+          polls: carries,
         ),
     ],
   );
@@ -139,8 +143,8 @@ void main() {
       }
     });
 
-    testWidgets("a chat's attach panel has Location only where the network "
-        "$what", (t) async {
+    testWidgets("a chat's attach panel has Location and Poll only where the "
+        "network $what", (t) async {
       await _open(t, "ines", carries: carries);
       await t.tap(find.byTooltip("Attachments"));
       await t.pump();
@@ -150,6 +154,7 @@ void main() {
           find.descendant(of: panel, matching: find.text(name));
       check(pill("Contact")).findsOne();
       check(pill("Location")).findsExactly(carries ? 1 : 0);
+      check(pill("Poll")).findsExactly(carries ? 1 : 0);
     });
 
     testWidgets("with a mouse, a right click's menu has Reply, Edit and "
@@ -228,14 +233,23 @@ void main() {
       deletes: false,
       reactions: false,
       locations: false,
+      polls: false,
     );
     check(limitsNotice("Google Voice", [sms])).equals(
       "Google Voice cannot carry formatting, replies, edits, unsend, "
-      "reactions or locations, so Loom leaves them out here. "
+      "reactions, locations or polls, so Loom leaves them out here. "
       "Text goes out exactly as typed.",
     );
     check(limitsNotice("Signal", [room("!s:x", locations: false)]))
         .equals("Signal cannot carry locations, so Loom leaves them out here.");
+    check(limitsNotice("Signal", [room("!s:x", polls: false)]))
+        .equals("Signal cannot carry polls, so Loom leaves them out here.");
+    // iMessage has polls, which Loom cannot start: nothing to say of it.
+    check(
+      limitsNotice("iMessage", [
+        room("!i:x", network: "imessage", polls: false),
+      ]),
+    ).isNull();
   });
 
   test("an account only lacks what none of its chats carry", () {

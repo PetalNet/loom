@@ -108,11 +108,16 @@ Map<String, Object?> _room(RoomSummary r) => {
   "del": r.deletes,
   "loc": r.locations,
   "thr": r.threads,
+  "poll": r.polls,
+  "pollEnd": r.pollEnds,
+  "pollHide": r.hiddenPolls,
   "av": r.avatar,
   "faces": [
     for (final f in r.faces) {"u": f.userId, "n": f.name, "a": f.avatar},
   ],
 };
+
+bool _plain(Map<String, Object?> m) => (m["net"] ?? "matrix") == "matrix";
 
 RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   id: m["id"]! as String,
@@ -161,6 +166,11 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   deletes: m["del"] as bool? ?? true,
   locations: m["loc"] as bool? ?? true,
   threads: m["thr"] as bool? ?? true,
+  // Caches from before polls could be started lack these. Few bridges carry
+  // them, so only a Matrix chat has them until the live list says.
+  polls: m["poll"] as bool? ?? _plain(m),
+  pollEnds: m["pollEnd"] as bool? ?? _plain(m),
+  hiddenPolls: m["pollHide"] as bool? ?? _plain(m),
   avatar: m["av"] as String?,
   faces: [
     for (final f

@@ -11,6 +11,15 @@ export "../data/dto.dart";
 
 part "session.freezed.dart";
 
+/// A poll as it is written (#237): how many of its answers one person may
+/// choose, and whether everyone's votes show before it ends.
+typedef PollDraft = ({
+  String question,
+  List<String> answers,
+  int maxSelections,
+  bool disclosed,
+});
+
 /// What a linked page says about itself (#172). `url` is where the link
 /// ends up, after redirects and without trackers, `removed` names the
 /// trackers taken out, and `image` is downloaded. `lookalike` names the
@@ -261,6 +270,13 @@ abstract interface class LoomSession {
     required String itemId,
     required List<String> answers,
   });
+
+  /// Starts a poll in the room (#237).
+  Future<void> sendPoll({required String roomId, required PollDraft poll});
+
+  /// Ends a poll this account started or, as someone who may delete other
+  /// people's messages there, anyone's.
+  Future<void> endPoll({required String roomId, required String itemId});
   Future<void> recover({required String recoveryKey});
 
   /// Turns encryption on for an account no client has set it up for and

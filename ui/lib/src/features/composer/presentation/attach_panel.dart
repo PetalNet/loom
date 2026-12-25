@@ -167,7 +167,8 @@ class StagedPicks extends StatelessWidget {
 
 /// The locked attach panel (stock2b, 5): it takes the keyboard's place like
 /// the emoji panel, and on a computer it opens as a popover from the add
-/// button instead (Eli 12-03). A pill row of Camera, File, Location and Contact, then a
+/// button instead (Eli 12-03). A pill row of Camera, File, Location, Poll and
+/// Contact, each a name under its icon so that five fit a phone, then a
 /// three-column grid where picks are numbered in order; picked photos and
 /// videos wait in the composer for a caption. Phones show recent ones; the web
 /// and desktop have no photo library, so their grid holds the photos
@@ -180,12 +181,16 @@ class AttachPanel extends StatefulWidget {
     required this.onBrowse,
     required this.onAction,
     this.location = true,
+    this.poll = false,
     super.key,
   });
 
   /// The chat's network carries location messages; without, the Location
   /// pill is left out (#402).
   final bool location;
+
+  /// The chat can have a poll started in it (#237).
+  final bool poll;
 
   /// Picked photos in order; their position is the number on the tile.
   final List<XFile> picks;
@@ -195,7 +200,7 @@ class AttachPanel extends StatefulWidget {
   final ValueChanged<XFile> onToggle;
   final VoidCallback onBrowse;
 
-  /// Camera, File, Location or Contact.
+  /// Camera, File, Location, Poll or Contact.
   final ValueChanged<String> onAction;
 
   @override
@@ -210,7 +215,8 @@ class AttachPanel extends StatefulWidget {
       ..add(ObjectFlagProperty<ValueChanged<XFile>>.has("onToggle", onToggle))
       ..add(ObjectFlagProperty<VoidCallback>.has("onBrowse", onBrowse))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onAction", onAction))
-      ..add(DiagnosticsProperty<bool>("location", location));
+      ..add(DiagnosticsProperty<bool>("location", location))
+      ..add(DiagnosticsProperty<bool>("poll", poll));
   }
 }
 
@@ -364,12 +370,9 @@ class _AttachPanelState extends State<AttachPanel> {
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
               child: Column(
                 children: [
-                  Container(
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: s.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
+                  Material(
+                    color: s.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(22),
                     clipBehavior: Clip.antiAlias,
                     child: Row(
                       children: [
@@ -378,6 +381,8 @@ class _AttachPanelState extends State<AttachPanel> {
                           const ("File", Symbols.description_rounded),
                           if (widget.location)
                             const ("Location", Symbols.location_on_rounded),
+                          if (widget.poll)
+                            const ("Poll", Symbols.ballot_rounded),
                           const ("Contact", Symbols.contact_page_rounded),
                         ])
                           Expanded(
@@ -385,20 +390,34 @@ class _AttachPanelState extends State<AttachPanel> {
                               message: name,
                               child: InkWell(
                                 onTap: () => widget.onAction(name),
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  spacing: 6,
-                                  children: [
-                                    Icon(icon, size: 18, color: s.onSurface),
-                                    Text(
-                                      name,
-                                      style: type(
-                                        13,
-                                        FontWeight.w500,
-                                        s.onSurface,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 4,
+                                    vertical: 8,
+                                  ),
+                                  child: Column(
+                                    spacing: 2,
+                                    children: [
+                                      Icon(icon, size: 20, color: s.onSurface),
+                                      // A long name in large text shrinks to
+                                      // its place, and the row stays level.
+                                      SizedBox(
+                                        height: MediaQuery.textScalerOf(c)
+                                            .scale(16),
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            name,
+                                            style: type(
+                                              12,
+                                              FontWeight.w500,
+                                              s.onSurface,
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),

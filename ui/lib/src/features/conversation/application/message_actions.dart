@@ -28,6 +28,9 @@ final reactMessage = Mutation<void>();
 /// Votes in a poll, keyed by (session, room, item).
 final voteInPoll = Mutation<void>();
 
+/// Polls ended for everyone, keyed by (session, room, item).
+final endOpenPoll = Mutation<void>();
+
 /// Retries of a failed send, keyed by (session, room, item, null), or of a
 /// failed reaction, with its emoji last.
 final retryMessage = Mutation<void>();
@@ -123,6 +126,17 @@ class MessageActions extends _$MessageActions {
       () => chat(e.roomId).vote(e, answers),
     );
   }
+
+  /// Whether [e] is a poll still open on a network that lets it be ended.
+  bool canEndPoll(Event e) =>
+      chat(e.roomId)
+          .canEndPoll(e, ref.read(roomMapProvider(_session)).value?[e.roomId]);
+
+  Future<void> endPoll(Event e) => _run(
+    endOpenPoll((_session, e.roomId, e.id)),
+    "Poll not ended.",
+    () => chat(e.roomId).endPoll(e),
+  );
 
   /// Sends [e] again, or the [reaction] of yours on it that failed.
   Future<void> retry(Event e, {String? reaction}) async {

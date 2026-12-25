@@ -90,6 +90,26 @@ abstract class ChatAdapter {
   /// vote; none takes it back (#237). Only where the event has a poll.
   Future<void> vote(Event event, List<String> answers) =>
       throw UnsupportedError("This network has no polls");
+
+  /// A poll can be started in [room] (#237): the transport has them, and so
+  /// does the room's network. Not known to is no.
+  bool canPoll(RoomSummary? room) => false;
+
+  /// Starts a poll; only where [canPoll].
+  Future<void> poll(String room, PollDraft poll) =>
+      throw UnsupportedError("This network has no polls");
+
+  /// Whether the event is an open poll its [room]'s network lets someone
+  /// end. Who may is the room's to say.
+  bool canEndPoll(Event event, RoomSummary? room) =>
+      event.poll?.ended == false &&
+      event.eventId != null &&
+      canPoll(room) &&
+      room!.pollEnds;
+
+  /// Ends the event's poll for everyone; only where [canEndPoll].
+  Future<void> endPoll(Event event) =>
+      throw UnsupportedError("This network has no polls");
   Future<void> retry(Event event, {String? reaction});
   Future<void> hide(Control prefs, Event event);
   Future<void> remove(Event event);

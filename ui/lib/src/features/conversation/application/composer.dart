@@ -644,6 +644,22 @@ class Composer extends _$Composer {
     }
   }
 
+  /// Starts [poll] in [room], the chat its form was opened for (#237). False
+  /// when it was not taken, which the form says.
+  Future<bool> sendPoll(String room, PollDraft poll) async {
+    final ChatAdapter chat = _chat(room);
+    if (!chat.canPoll(ref.read(roomMapProvider(_session)).value?[room])) {
+      return false;
+    }
+    try {
+      await chat.poll(room, poll);
+    } on Object {
+      return false;
+    }
+    if (ref.mounted) _set(_now.copyWith(error: null, attaching: false));
+    return true;
+  }
+
   /// Starts the microphone, stops it into a draft, or drops both.
   Future<void> record({bool discard = false}) async {
     if (_readOnly) return;

@@ -137,6 +137,16 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<void> vote(Event event, List<String> answers) =>
       session.vote(roomId: event.roomId, itemId: event.id, answers: answers);
   @override
+  bool canPoll(RoomSummary? room) =>
+      // Nothing sent to an on-device bridge's room arrives (#146).
+      room != null && room.polls && !room.localBridge;
+  @override
+  Future<void> poll(String room, PollDraft poll) =>
+      session.sendPoll(roomId: room, poll: poll);
+  @override
+  Future<void> endPoll(Event event) =>
+      session.endPoll(roomId: event.roomId, itemId: event.id);
+  @override
   Future<void> retry(Event event, {String? reaction}) => reaction == null
       ? session.retry(roomId: event.roomId, itemId: event.id)
       : session.retryReaction(

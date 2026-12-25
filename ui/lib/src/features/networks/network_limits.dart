@@ -13,6 +13,8 @@ List<String> missingFeatures(Iterable<RoomSummary> rooms) {
     if (none((r) => r.deletes)) "unsend",
     if (none((r) => r.reactions)) "reactions",
     if (none((r) => r.locations)) "locations",
+    // iMessage has polls of its own: it is Loom that cannot start them.
+    if (none((r) => r.polls || r.network == "imessage")) "polls",
   ];
 }
 

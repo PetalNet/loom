@@ -40,6 +40,9 @@ final class ReactWith extends MessageChoice {
 enum MessageAction implements MessageChoice {
   reply,
   edit,
+
+  /// Close a poll for everyone (#237).
+  endPoll,
   copy,
 
   /// Keep a voice note's file.
@@ -188,6 +191,9 @@ Future<MessageChoice?> showMessageMenu(
   /// Someone else's message this account may delete for everyone: a
   /// moderator in a Matrix room (#245).
   bool deleteOther = false,
+
+  /// An open poll this account may end.
+  bool endPoll = false,
   bool save = false,
   bool moreReactions = true,
   List<String> shortcuts = quickReactions,
@@ -197,6 +203,12 @@ Future<MessageChoice?> showMessageMenu(
       const MenuEntry(Symbols.reply_rounded, "Reply", MessageAction.reply),
     if (own && edit)
       const MenuEntry(Symbols.edit_rounded, "Edit", MessageAction.edit),
+    if (endPoll)
+      const MenuEntry(
+        Symbols.ballot_rounded,
+        "End poll",
+        MessageAction.endPoll,
+      ),
     const MenuEntry(Symbols.content_copy_rounded, "Copy", MessageAction.copy),
     if (save)
       const MenuEntry(

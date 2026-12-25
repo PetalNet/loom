@@ -50,6 +50,7 @@ RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
     faces: const [],
     reactions: false,
     threads: false,
+    polls: false,
   );
 }
 
@@ -155,6 +156,7 @@ List<RoomSummary> localSummaries(
         faces: const [],
         reactions: true,
         threads: false,
+        polls: false,
       ),
     );
   }

@@ -32,6 +32,7 @@ import "../../composer/application/send.dart";
 import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
 import "../../composer/presentation/emoji_panel.dart";
+import "../../composer/presentation/poll_form.dart";
 import "../../media/presentation/review.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
@@ -220,6 +221,10 @@ class ComposerBar extends HookConsumerWidget {
       location: ref.watch(
         roomMapProvider(session)
             .select((rooms) => rooms.value?[route.roomId]?.locations ?? true),
+      ),
+      poll: ref.watch(
+        roomMapProvider(session)
+            .select((rooms) => adapter.canPoll(rooms.value?[route.roomId])),
       ),
     );
     return Column(
@@ -629,6 +634,16 @@ class ComposerBar extends HookConsumerWidget {
                 "Sent once to ${person.name} via "
                 "${ref.read(controlProvider(session)).label(route.roomId, route.network.label)}",
           ),
+        );
+      case "Poll":
+        // The chat it is for: the route can change while it is written.
+        final String room = ref.read(chatRouteProvider).roomId;
+        await showPollForm(
+          c,
+          canHide:
+              ref.read(roomMapProvider(session)).value?[room]?.hiddenPolls ??
+              false,
+          onSend: (poll) => composer.sendPoll(room, poll),
         );
       case "Contact":
         final Iterable<Contact> people =

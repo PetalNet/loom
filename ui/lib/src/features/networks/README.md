@@ -28,8 +28,8 @@ delivery.
 
 A bridged network's limits come from its bridge (`com.beeper.room_features`)
 and reach the app on `RoomSummary`: `formatting`, `replies`, `edits`,
-`deletes`, `reactions`, `locations` and `threads`. Plain Matrix carries all of
-them. The shared conversation leaves out what the network cannot carry instead
+`deletes`, `reactions`, `locations`, `threads`, `polls`, `pollEnds` and
+`hiddenPolls`. Plain Matrix carries all of them. The shared conversation leaves out what the network cannot carry instead
 of disabling it, the core sends text exactly as typed where there is no
 formatting, and `limitsNotice` is the one sentence that tells the user why. A
 Loom-only extra needs the same kind of check on the other person before it is

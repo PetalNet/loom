@@ -519,6 +519,28 @@ class LiveSession
   }
 
   @override
+  Future<void> sendPoll({required String roomId, required PollDraft poll}) =>
+      _inTurn(
+        roomId,
+        (h) => h.sendPoll(
+          roomId: roomId,
+          question: poll.question,
+          answers: poll.answers,
+          maxSelections: poll.maxSelections,
+          disclosed: poll.disclosed,
+        ),
+      );
+
+  @override
+  Future<void> endPoll({required String roomId, required String itemId}) async {
+    await (await ready).timelineAction(
+      roomId: roomId,
+      itemId: itemId,
+      action: const rust.TimelineAction.endPoll(),
+    );
+  }
+
+  @override
   Future<void> edit({
     required String roomId,
     required String itemId,
