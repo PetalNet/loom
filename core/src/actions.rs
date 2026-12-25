@@ -1790,6 +1790,9 @@ impl LoomClient {
     /// the server's whole list came in) and are the server's, how many the
     /// server counts, whether it is encrypted, or whether this run's sync is
     /// current. A changed key has to show at once (#414).
+    /// So it is called too when the SDK has read this device's keys again
+    /// because another tab had the store: what it stored since then it told
+    /// nobody who was listening before.
     /// It is also called once as soon as it is listening, so a caller that
     /// read `room_trust` first reads it again and misses nothing in between.
     pub async fn subscribe_trust(
@@ -1801,9 +1804,22 @@ impl LoomClient {
     ) -> Result<()> {
         use futures_util::StreamExt;
         use matrix_sdk::ruma::events::room::member::SyncRoomMemberEvent;
-        let enc = self.client.encryption();
-        let identities = enc.user_identities_stream().await.sdk()?;
-        let devices = enc.devices_stream().await.sdk()?;
+        let count = self.shared_store.as_ref().map(|s| s.count.subscribe());
+        let keys = key_changes(&self.client, count.clone()).await.sdk()?;
+        // Anew each time those end. Whatever was stored in between is asked
+        // for once.
+        let again = futures_util::stream::unfold(
+            (self.client.clone(), count),
+            |(client, mut count)| async move {
+                if let Some(count) = &mut count {
+                    count.borrow_and_update();
+                }
+                let keys = key_changes(&client, count.clone()).await.ok()?;
+                let keys = futures_util::stream::iter([()]).chain(keys);
+                Some((keys, (client, count)))
+            },
+        );
+        let keys = keys.chain(again.flatten());
         let moved = std::sync::Arc::new(tokio::sync::Notify::new());
         let handler = self.client.add_event_handler({
             let moved = moved.clone();
@@ -1866,7 +1882,7 @@ impl LoomClient {
         let client = self.client.clone();
         self.spawn(async move {
             let changes = futures_util::stream::select(
-                futures_util::stream::select(identities.map(|_| ()), devices.map(|_| ())),
+                keys,
                 futures_util::stream::select(
                     futures_util::stream::select(members, rosters),
                     futures_util::stream::select(checks, currency),
@@ -2145,6 +2161,30 @@ pub(crate) enum FlowEnd {
     /// The emoji compare succeeded, at this time. Not yet "done": the trust
     /// it was for has to be there too.
     Compared(web_time::Instant),
+}
+
+/// Each new or changed identity or device of anyone the SDK stores from here
+/// on, until `count` changes: the SDK may have read this device's keys again
+/// (see [`crate::SharedStore`]). These streams do not end then. They hold the
+/// keys from before themselves, and so keep the SDK's own stream of room keys
+/// from ending, by which it knows to listen anew. So they are let go.
+async fn key_changes(
+    client: &matrix_sdk::Client,
+    count: Option<tokio::sync::watch::Receiver<Option<u64>>>,
+) -> matrix_sdk::Result<impl futures_util::Stream<Item = ()> + use<>> {
+    use futures_util::StreamExt;
+    let enc = client.encryption();
+    let identities = enc.user_identities_stream().await?;
+    let devices = enc.devices_stream().await?;
+    let changes = futures_util::stream::select(identities.map(|_| ()), devices.map(|_| ()));
+    Ok(changes.take_until(async move {
+        if let Some(mut count) = count
+            && count.changed().await.is_ok()
+        {
+            return;
+        }
+        std::future::pending().await
+    }))
 }
 
 /// How long after a compare its trust may take to show (a signature

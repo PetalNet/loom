@@ -1145,12 +1145,12 @@ mod tests {
 
         // That record restores as an OAuth session.
         let record = renewed.to_string();
-        let loom_holder = loom.store_holder.clone();
+        let loom_shared = loom.shared_store.clone();
         loom.stop().await;
         drop(loom);
         let back = LoomClient::restore(&data, &record).await.unwrap();
         // One process, one store: no lease to wait for (#333).
-        for only in [&loom_holder, &back.store_holder] {
+        for only in [&loom_shared, &back.shared_store] {
             assert!(only.is_none());
         }
         assert!(back.client().oauth().client_id().is_some());
