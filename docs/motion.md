@@ -87,9 +87,11 @@ curve.
 | **Message arrival** | One value, 0 to 1 | `arrivalMotion`. The row opens on `Easing.standard` while the bubble fades in over the first 70% on `Easing.standardDecelerate`. A typing bubble leaves on the same value. More than three at once is a catch-up and shows at once | At once |
 | **List entry** | One value for each row | Opens and fades like a fold | At once |
 | **List exit** | The same value, reversed | Closes and fades like a fold. A row that was swiped away closes from where the finger left it | At once |
-| **List reorder** | One value for the whole move | Every row that changes place slides from its old one over `c.motion`, `swift`, and they land together. A row coming from off screen starts at the edge | At once |
+| **List reorder** | One value for the whole move | Every row that changes place slides from its old one over `c.motion`, `swift`, and they land together. A row coming from off screen starts at the edge. Rows that enter or leave with it go on the same value. More than three rows entering or moving at once is a catch-up and shows at once | At once |
 | **Message bar panels** (emoji, attachments, reply, recording) | The panel's height | `c.motion`, `easeEnter`. The bar and the chat above ride the height. When the keyboard gives way to a panel, the total height does not dip. Based on OpenBubbles' 250 ms `AnimatedSize` (`conversation_text_field.dart`) | At once |
 | **Reaction pills** | One value for each pill | A new pill grows from 0.6 over `c.springMotion`, `springy`, and is opaque by halfway. One that leaves shrinks and fades over `c.leaveMotion`, `easeLeave`. The line opens and closes like a fold on the same value. Your own tint changes over `c.motion` | At once |
+| **Pins, all or the first two rows** | One value for the grid | Folds like a fold: the rows, the button and the chats below it move together, and the button's icon and label turn with them. A drag shows all the pins the same way | At once |
+| **What a list is filtered by** (a chip in Search, a server in Channels) | One fade | As a view of Chats. The chips stay where they are and show the choice at once; typing a search does not fade | At once |
 | **Pin drag** | The finger, then one value | The tile lifts to 1.05 over `c.motion`, `swift`, and follows the finger exactly. The others slide aside as in a reorder. Let go, it travels from the finger to its slot on `moveSpring` with the finger's speed while it shrinks back | It follows the finger; lift, slots and drop are at once |
 | **Pane change** (another chat in a wide window) | One fade | The two chats cross over `c.motion`: `easeEnter` in, `easeLeave` out. The sidebar does not move | At once |
 | **Chat header** | How far messages have gone under it | From the page's colour to `surfaceContainer` over the first 16 dp, with what sits between it and the messages | The same: it follows the scroll |
@@ -203,12 +205,12 @@ lets go. The droplet still follows a pull, and changes size and colour at once.
 ## What does not conform yet
 
 #390 is the standing issue for animations that break the rule. When this was
-written these were still open there: chat rows entering, leaving and
-reordering; the pins grid expanding; a pin's lift and drop; the server mark's
-colour in Channels; the chips in Search swapping the list; the More chevron in
-the chat menu; the open conversation changing in a wide window; swipe to reply;
-and reaction pills, which appear without a motion of their own. The table above
-is what each should become.
+last changed these were still open there: a row that was swiped away, which
+slides back while it closes instead of closing from where the finger left it;
+channels that change places inside a server's card; the More chevron in the
+chat menu; the open conversation changing in a wide window; swipe to reply; and
+reaction pills, which appear without a motion of their own. The table above is
+what each should become.
 
 These have private times, and are not in the tables above:
 

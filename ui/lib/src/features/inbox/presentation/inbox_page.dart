@@ -15,10 +15,13 @@ import "package:flutter/foundation.dart"
         IntProperty,
         IterableProperty,
         ObjectFlagProperty,
-        StringProperty;
+        StringProperty,
+        mapEquals;
 import "package:flutter/gestures.dart"
     show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kTouchSlop;
 import "package:flutter/physics.dart";
+import "package:flutter/rendering.dart"
+    show SliverConstraints, SliverGridGeometry, SliverGridLayout;
 import "package:flutter/scheduler.dart" show SchedulerBinding;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -80,6 +83,7 @@ import "view_switcher.dart";
 
 part "channels_view.dart";
 part "inbox_list.dart";
+part "pin_board.dart";
 part "pull_search.dart";
 part "rail.dart";
 part "tab_motion.dart";

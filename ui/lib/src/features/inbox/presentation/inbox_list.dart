@@ -209,19 +209,21 @@ class _PanelTabs extends StatelessWidget {
   }
 }
 
+/// What a chip of Search narrows it to.
+typedef _Narrow = ({String folder, String? account});
+
 /// Search's logins, each with its chip name, in room order.
-@Dependencies([InboxFilters])
 class _AccountChips extends ConsumerWidget {
-  const new();
+  const new({required this.narrow, required this.onNarrow});
+  final _Narrow narrow;
+  final ValueChanged<_Narrow> onNarrow;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Map<String, RoomSummary> rooms =
         ref.watch(roomMapProvider(session)).value ?? const {};
-    final String? account = ref.watch(
-      inboxFiltersProvider.select((f) => f.account),
-    );
+    final (:String folder, :String? account) = narrow;
     final IList<({String name, Network network, String scope})> accounts = ref
         .watch(
           controlProvider(session).select((p) {
@@ -256,9 +258,8 @@ class _AccountChips extends ConsumerWidget {
                     size: 20,
                   ),
                   selected: account == x.scope,
-                  onSelected: (on) => ref
-                      .read(inboxFiltersProvider.notifier)
-                      .account(on ? x.scope : null),
+                  onSelected: (on) =>
+                      onNarrow((folder: folder, account: on ? x.scope : null)),
                 ),
               ),
           ],
@@ -266,45 +267,60 @@ class _AccountChips extends ConsumerWidget {
       ),
     );
   }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<_Narrow>("narrow", narrow))
+      ..add(
+        ObjectFlagProperty<ValueChanged<_Narrow>>.has("onNarrow", onNarrow),
+      );
+  }
 }
 
 /// Search's folders.
-@Dependencies([InboxFilters])
-class _FolderChips extends ConsumerWidget {
-  const new();
+class _FolderChips extends StatelessWidget {
+  const new({required this.narrow, required this.onNarrow});
+  final _Narrow narrow;
+  final ValueChanged<_Narrow> onNarrow;
 
   @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final String folder = ref.watch(
-      inboxFiltersProvider.select((f) => f.folder),
-    );
-    return Wrap(
-      spacing: 8,
-      children: [
-        // Archive and Low priority are views of Chats (#242); a search
-        // covers them.
-        for (final f in ["All", "Bridges"])
-          // Segmented like stock3's choices: tonal
-          // stadiums, no outlines.
-          ChoiceChip(
-            label: Text(f),
-            selected: folder == f,
-            showCheckmark: false,
-            side: BorderSide.none,
-            shape: const StadiumBorder(),
-            backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
-            selectedColor: Theme.of(c).colorScheme.secondaryContainer,
-            onSelected: (_) =>
-                ref.read(inboxFiltersProvider.notifier).folder(f),
-          ),
-      ],
-    );
+  Widget build(BuildContext c) => Wrap(
+    spacing: 8,
+    children: [
+      // Archive and Low priority are views of Chats (#242); a search
+      // covers them.
+      for (final f in ["All", "Bridges"])
+        // Segmented like stock3's choices: tonal
+        // stadiums, no outlines.
+        ChoiceChip(
+          label: Text(f),
+          selected: narrow.folder == f,
+          showCheckmark: false,
+          side: BorderSide.none,
+          shape: const StadiumBorder(),
+          backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
+          selectedColor: Theme.of(c).colorScheme.secondaryContainer,
+          onSelected: (_) => onNarrow((folder: f, account: narrow.account)),
+        ),
+    ],
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<_Narrow>("narrow", narrow))
+      ..add(
+        ObjectFlagProperty<ValueChanged<_Narrow>>.has("onNarrow", onNarrow),
+      );
   }
 }
 
 /// The page of the inbox's current tab.
 @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
-class _InboxList extends ConsumerWidget {
+class _InboxList extends HookConsumerWidget {
   const new({required this.scroll, required this.onView});
   final ScrollController scroll;
 
@@ -313,20 +329,47 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool searching, :bool channels, :bool panel) = ref.watch(
-      inboxFiltersProvider.select(
-        (f) => (searching: f.searching, channels: f.channels, panel: f.panel),
-      ),
-    );
-    final (:IList<String> visible, :bool pins, :bool waiting) = ref.watch(
+    final InboxFilter filter = ref.watch(inboxFiltersProvider);
+    final InboxFilter(:bool searching, :bool channels, :bool panel) = filter;
+    final (
+      :bool loaded,
+      :IList<String> visible,
+      :bool pins,
+      :bool waiting,
+    ) = ref.watch(
       inboxViewProvider.select(
         (v) => (
+          loaded: v.rooms.hasValue,
           visible: v.visible,
           pins: v.pinIds.isNotEmpty,
           waiting: v.waiting.isNotEmpty,
         ),
       ),
     );
+    // Another tab, view, search or login is another list: only a change of
+    // the same one moves its rows and pins (#390).
+    final Object scope = (loaded, filter);
+    // A chip of Search lights up at once, and what is under the chips changes
+    // while it does not show. Typing changes it as it is.
+    final FadeSwap swap = useFadeSwap();
+    final ValueNotifier<_Narrow?> picked = useState<_Narrow?>(null);
+    ref.listen(inboxFiltersProvider.select((f) => f.tab), (_, _) {
+      swap.cancel();
+      picked.value = null;
+    });
+    final _Narrow narrow =
+        picked.value ?? (folder: filter.folder, account: filter.account);
+    @Dependencies([InboxFilters])
+    void onNarrow(_Narrow to) {
+      picked.value = to;
+      swap.run(c, () {
+        picked.value = null;
+        ref.read(inboxFiltersProvider.notifier)
+          ..folder(to.folder)
+          ..account(to.account);
+      });
+    }
+
     return UnfadedScrollbar(
       controller: scroll,
       child: Stack(
@@ -336,22 +379,28 @@ class _InboxList extends ConsumerWidget {
             scrollBehavior: UnfadedScrollbar.none(c),
             slivers: [
               if (searching) ...[
-                const SliverToBoxAdapter(child: _AccountChips()),
-                const SliverToBoxAdapter(
+                SliverToBoxAdapter(
+                  child: _AccountChips(narrow: narrow, onNarrow: onNarrow),
+                ),
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: _FolderChips(),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: _FolderChips(narrow: narrow, onNarrow: onNarrow),
                   ),
                 ),
               ] else ...[
                 SliverToBoxAdapter(child: _ListHeader(onView: onView)),
                 const SliverToBoxAdapter(child: NewVersionBar()),
               ],
-              if (pins && !channels) const _PinGrid(),
+              if (!channels)
+                SliverFadeTransition(
+                  opacity: swap.shown,
+                  sliver: _PinGrid(scope: scope),
+                ),
               const SliverToBoxAdapter(child: SizedBox(height: 12)),
               if (!searching)
                 const SliverToBoxAdapter(child: HistoryProgress()),
-              if (visible.isEmpty && !(channels ? waiting : pins))
+              if (channels && visible.isEmpty && !waiting)
                 const SliverFillRemaining(
                   hasScrollBody: false,
                   child: _EmptyInbox(),
@@ -359,13 +408,15 @@ class _InboxList extends ConsumerWidget {
               else if (channels)
                 const _ChannelsView()
               else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: _gutter),
-                  sliver: SliverList.builder(
-                    itemCount: visible.length,
-                    findChildIndexCallback: _rowIndex(visible),
-                    itemBuilder: (_, i) => _tile((
-                      id: visible[i],
+                SliverFadeTransition(
+                  opacity: swap.shown,
+                  sliver: MovingRows(
+                    ids: visible.unlockView,
+                    scope: scope,
+                    padding: const EdgeInsets.symmetric(horizontal: _gutter),
+                    empty: pins ? null : const _EmptyInbox(),
+                    row: (id) => _tile((
+                      id: id,
                       prefix: "",
                       tagged: false,
                       compact: panel,
@@ -603,7 +654,7 @@ Widget _tile(InboxRowSpec spec) => ProviderScope(
 
 /// A chat row with its swipe, ghost wash, hover actions and hold menu.
 @Dependencies([inboxView, inboxRow, InboxFilters, InboxPicks, InboxActions])
-class _InboxTile extends ConsumerWidget {
+class _InboxTile extends HookConsumerWidget {
   const new();
 
   @override
@@ -611,9 +662,11 @@ class _InboxTile extends ConsumerWidget {
     final (:String id, prefix: _, :bool tagged, :bool compact, :bool hash) = ref
         .watch(inboxRowProvider);
     final LoomSession session = ref.watch(currentSessionProvider);
-    final InboxEntry? entry = ref.watch(
-      inboxViewProvider.select((v) => v.entries[id]),
-    );
+    // Kept once the chat has gone from the list, for as long as its row takes
+    // to close (#390).
+    final ObjectRef<InboxEntry?> last = useRef(null);
+    final InboxEntry? entry = last.value =
+        ref.watch(inboxViewProvider.select((v) => v.entries[id])) ?? last.value;
     if (entry == null) return const SizedBox.shrink();
     final InboxEntry(row: ThreadRow r, :Contact person) = entry;
     final String room = r.latest.roomId;
@@ -796,7 +849,10 @@ bool _pinHasMessage(ThreadRow? r) =>
 /// where no pin has a line under its name is shorter.
 @Dependencies([inboxView, InboxFilters, InboxActions])
 class _PinGrid extends HookConsumerWidget {
-  const new();
+  const new({required this.scope});
+
+  /// What the pins are of. See [_PinBoard.scope].
+  final Object scope;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -804,13 +860,12 @@ class _PinGrid extends HookConsumerWidget {
     final IList<String> ids = ref.watch(
       inboxViewProvider.select((v) => v.pinIds),
     );
-    final ValueNotifier<bool> dragging = useState(false);
+    // Which pin is being dragged. One that goes meanwhile never says it has
+    // been let go.
+    final ValueNotifier<String?> dragged = useState(null);
     final bool expanded = ref.watch(
       controlProvider(session).select((p) => p.value("pins.expanded", false)),
     );
-    final int shown = expanded || dragging.value
-        ? ids.length
-        : math.min(6, ids.length);
     final String? failed = ref.watch(inboxActionsProvider);
     final ISet<String> lined = ref.watch(
       inboxViewProvider.select(
@@ -820,73 +875,46 @@ class _PinGrid extends HookConsumerWidget {
         }.lock,
       ),
     );
-    return SliverMainAxisGroup(
-      slivers: [
-        for (final (i, row) in [
-          for (var at = 0; at < shown; at += 3)
-            ids.sublist(at, math.min(at + 3, shown)),
-        ].indexed)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(_gutter, i == 0 ? 16 : 4, _gutter, 0),
-            sliver: TweenAnimationBuilder<double>(
-              tween: Tween(
-                end: row.any((id) => id == failed || lined.contains(id))
-                    ? 1
-                    : 0,
-              ),
-              duration: c.motion,
-              curve: swift,
-              builder: (c, line, _) => SliverGrid.builder(
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 4,
-                  mainAxisExtent: _pinHeight(c, line: line),
-                ),
-                itemCount: row.length,
-                itemBuilder: (_, i) => _PinTile(
-                  row[i],
-                  key: ValueKey(row[i]),
-                  onDrag: (active) => dragging.value = active,
-                ),
-              ),
-            ),
-          ),
-        if (ids.length > 6)
-          SliverToBoxAdapter(
-            child: Center(
-              child: TextButton.icon(
-                onPressed: () => ref
-                    .read(controlProvider(session))
-                    .set("pins.expanded", !expanded),
-                icon: Icon(
-                  expanded
-                      ? Symbols.expand_less_rounded
-                      : Symbols.expand_more_rounded,
-                ),
-                label: Text(
-                  expanded ? "Collapse" : "Expand (+${ids.length - 6})",
-                ),
-              ),
-            ),
-          ),
-      ],
+    return _PinBoard(
+      ids: ids,
+      lined: ids.contains(failed) ? lined.add(failed!) : lined,
+      expanded: expanded || ids.contains(dragged.value),
+      scope: scope,
+      onExpand: () =>
+          ref.read(controlProvider(session)).set("pins.expanded", !expanded),
+      tile: (id, shown) => _PinTile(
+        id,
+        key: ValueKey(id),
+        shown: shown,
+        onDrag: (active) => dragged.value = active ? id : null,
+      ),
     );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<Object>("scope", scope));
   }
 }
 
 /// One pin of the grid.
 @Dependencies([inboxView, InboxFilters, InboxActions])
-class _PinTile extends ConsumerWidget {
-  const new(this.id, {required this.onDrag, super.key});
+class _PinTile extends HookConsumerWidget {
+  const new(this.id, {required this.onDrag, required this.shown, super.key});
   final String id;
+
+  /// How much of its cell shows.
+  final Animation<double> shown;
   final ValueChanged<bool> onDrag;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final InboxPin? pin = ref.watch(
-      inboxViewProvider.select((v) => v.pins[id]),
-    );
+    // Kept while the tile of a pin that has gone fades away.
+    final ObjectRef<InboxPin?> last = useRef(null);
+    final InboxPin? pin = last.value =
+        ref.watch(inboxViewProvider.select((v) => v.pins[id])) ?? last.value;
     if (pin == null) return const SizedBox.shrink();
     final (:Contact person, :InboxEntry? entry) = pin;
     final ThreadRow? r = entry?.full;
@@ -945,6 +973,7 @@ class _PinTile extends ConsumerWidget {
     return PinDrag(
       id: id,
       enabled: !filtered,
+      shown: shown,
       selected: _openChatId(c, ref) == id,
       onMove: (id, target) =>
           unawaited(ref.read(inboxActionsProvider.notifier).move(id, target)),
@@ -1055,6 +1084,7 @@ class _PinTile extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("id", id))
+      ..add(DiagnosticsProperty<Animation<double>>("shown", shown))
       ..add(ObjectFlagProperty<ValueChanged<bool>>.has("onDrag", onDrag));
   }
 }

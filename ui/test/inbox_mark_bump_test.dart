@@ -26,7 +26,8 @@ void main() {
     await t.pumpAndSettle();
 
     // The list's rows, top to bottom, that are read and wear a mark.
-    final Finder list = find.byType(SliverList);
+    // A list of its own kind, which moves its rows (#390).
+    final Finder list = find.byWidgetPredicate((w) => w is SliverList);
     String idOf(Element row) => (row.widget as GhostRowEffect).contact.id;
     List<Element> rows() =>
         find
