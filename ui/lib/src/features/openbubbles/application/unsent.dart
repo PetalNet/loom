@@ -134,9 +134,24 @@ class UnsentItems {
     }
   }
 
-  /// Forgets an item that was [sent], or that went back to its message bar.
+  /// Marks an item as never taken after all: the worker turned it away. Until
+  /// it is in its chat's draft this copy is all there is of it, so it is one
+  /// to put back.
+  void refused(String id, String itemId) {
+    final _Room room = _room(id);
+    final UnsentItem? item = room.now
+        .where((item) => item.id == itemId)
+        .firstOrNull;
+    if (item == null || !item._handed) return;
+    item._handed = false;
+    room.version++;
+    _flush(id, room).ignore();
+  }
+
+  /// Forgets an item that was [sent], or that is in its chat's draft again.
   /// There it may be all there is of a chat that is [bare]: one the worker
-  /// has no message of.
+  /// has no message of. That chat stays listed, and [chats] looks on the next
+  /// start whether its draft still holds anything.
   void remove(
     String id,
     String itemId, {
@@ -145,7 +160,11 @@ class UnsentItems {
   }) {
     final _Room room = _room(id);
     // The worker has a message of the chat now, so it needs no help.
-    if (sent) room.drafted = false;
+    if (sent) {
+      room.drafted = false;
+    } else if (bare) {
+      room.drafted = true;
+    }
     final List<UnsentItem> gone = [
       ...room.now,
       ...room.before,
@@ -154,11 +173,6 @@ class UnsentItems {
     room.before.removeWhere(gone.contains);
     room.version++;
     MediaDrafts.together((drafts) async {
-      // It was saved with the draft before this was called.
-      if (bare) {
-        room.drafted = await _hasDraft(drafts, id);
-        room.version++;
-      }
       if (gone.any((item) => item._stored)) {
         await drafts.save(_user, "$id:$itemId", []);
       }

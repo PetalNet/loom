@@ -159,6 +159,8 @@ class _Chat {
       });
     });
     await network.request("restore");
+    // The first message to someone new: the worker has none of the chat.
+    if (rows.isEmpty) network.beginDirect(route);
     {
       const record = MethodChannel("com.llfbandit.record/messages");
       messenger.setMockMethodCallHandler(record, (_) async => null);
@@ -648,13 +650,17 @@ void main() {
 
     /// Whose saved drafts the phone fails to read.
     String? broken;
+
+    /// Whether the phone has no room for a draft's words.
+    late bool full;
     setUp(() {
+      full = false;
       kept = {};
       reading = null;
       broken = null;
     });
 
-    Future<_Chat> run(WidgetTester t) async {
+    Future<_Chat> run(WidgetTester t, {bool fresh = false}) async {
       // The phone closed the app: what the old run does as it goes is lost.
       final Map<String, Uint8List> before = Map.of(kept);
       await t.pumpWidget(const SizedBox());
@@ -675,6 +681,9 @@ void main() {
           return kept[key];
         }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
+        if (full && value != null && "$key".contains(appleTextDrafts)) {
+          throw PlatformException(code: "full");
+        }
         value == null
             ? kept.remove(key)
             : kept[key! as String] = value as Uint8List;
@@ -687,6 +696,7 @@ void main() {
         ),
       );
       final chat = _Chat(unsent: UnsentItems());
+      if (fresh) chat.rows.clear();
       await chat.open(t, stores: _Stores());
       return chat;
     }
@@ -797,6 +807,75 @@ void main() {
       check(chatContainer(t).read(composerProvider).uploading).isTrue();
       return ready;
     }
+
+    /// What is saved of the chat's messages, apart from its draft.
+    Iterable<String> copies() => kept.keys.where(
+      (key) =>
+          key.contains(":unsent") &&
+          key.contains(localRoomId(route, "account-a")),
+    );
+
+    /// Leaves the chat with someone new, then fails its first message.
+    Future<void> failOnceLeft(WidgetTester t) async {
+      final _Chat chat = await run(t, fresh: true);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+      chat.code = "offline";
+      // The draft it goes back to takes a while to read.
+      reading = Completer();
+      gate.complete();
+      await t.pump(const Duration(seconds: 1));
+      check(copies()).isNotEmpty();
+      await read(t);
+    }
+
+    testWidgets("to someone new is found again if it failed once left", (
+      t,
+    ) async {
+      await failOnceLeft(t);
+      check(copies()).isEmpty();
+      // More than one start later, too.
+      for (var i = 0; i < 2; i++) {
+        final _Chat chat = await run(t, fresh: true);
+        // Listed because of what it holds, not because it is open.
+        check(chat.network.waitingSince(route)).isNotNull();
+        check(bar(t)).equals("First thought");
+        check(chat.calls).isEmpty();
+      }
+    });
+
+    testWidgets("is kept apart while the draft it goes to can't be read", (
+      t,
+    ) async {
+      broken = appleTextDrafts;
+      await failOnceLeft(t);
+      check(copies()).isNotEmpty();
+      broken = null;
+      final _Chat chat = await run(t, fresh: true);
+      check(chat.network.waitingSince(route)).isNotNull();
+      check(bar(t)).equals("First thought");
+      check(find.text("First thought")).findsOne();
+      check(chat.calls).isEmpty();
+    });
+
+    testWidgets("is kept apart until its draft could be saved", (t) async {
+      final _Chat chat = await run(t);
+      chat.code = "offline";
+      full = true;
+      await write(t, "First thought");
+      await t.pump(const Duration(seconds: 1));
+      check(bar(t)).equals("First thought");
+      check(copies()).isNotEmpty();
+      full = false;
+      await t.enterText(find.byType(EditableText), "First thought again");
+      await t.pump(const Duration(seconds: 1));
+      check(copies()).isEmpty();
+      await run(t);
+      check(bar(t)).equals("First thought again");
+    });
 
     testWidgets("holds a text that failed while files were being sent", (
       t,

@@ -374,12 +374,26 @@ class Composer extends _$Composer {
   static bool _says(ChatDraft draft) =>
       draft.text.trim().isNotEmpty || draft.reply != null;
 
+  /// Failed sends that are back in the bar and yet to be saved with its
+  /// draft. Their network keeps a copy of each until then (#447).
+  List<String> _owed = [];
+
+  /// Lets the network go of the [owed] texts the saved draft now holds.
+  void _settle(String room, List<String> owed, List<String> held) {
+    for (final text in held) {
+      if (owed.remove(text)) _chat(room).handedBack(room, text);
+    }
+  }
+
   /// Saves [_words], or first reads the draft they would replace.
   void _saveWords() {
     final String room = _route.roomId;
     final ChatDraft words = _words;
     if (!_loadingDraft) {
-      unawaited(_saveText(room, words.text, words.reply));
+      // Files have the bar's words with them, which [_storeMedia] saves.
+      final bool apart =
+          _now.hasMedia && _now.editing == null && _sending == null;
+      unawaited(_saveText(room, words.text, words.reply, apart ? null : _owed));
     } else if (_draftFailed && _says(words)) {
       _draftFailed = false;
       final Object ticket = _draftTickets[room] = Object();
@@ -403,8 +417,9 @@ class Composer extends _$Composer {
     if (!_cannotSend(room)) {
       final ChatDraft words = _words;
       if (_loadingDraft && _says(words)) {
+        final List<String> owed = _owed;
         _restoring = _restoring.then(
-          (_) => _addText(room, words.text, words.reply),
+          (_) => _addText(room, words.text, words.reply, owed),
         );
       }
       if (_loadingMedia) {
@@ -438,9 +453,17 @@ class Composer extends _$Composer {
     _draftTimer = Timer(const Duration(milliseconds: 300), saveDraft);
   }
 
-  Future<void> _saveText(String room, String text, Event? reply) async {
+  /// Saves [text] as the room's draft, with what it is [owed] in it.
+  Future<void> _saveText(
+    String room,
+    String text,
+    Event? reply, [
+    List<String>? owed,
+  ]) async {
+    final held = <String>[...?owed];
     try {
       await _chat(room).save(_drafts, room, (text: text, reply: reply));
+      if (owed != null) _settle(room, owed, held);
     } on Object {
       if (ref.mounted && _route.roomId == room) {
         report("Could not save this draft.");
@@ -484,6 +507,8 @@ class Composer extends _$Composer {
   Event? _loadDraft() {
     final String room = _route.roomId;
     _loadingDraft = _draftFailed = false;
+    // What the last bar still owed stays with its network.
+    _owed = [];
     final Event? pending = ref.read(pendingRepliesProvider).remove(room);
     final ChatAdapter adapter = _chat(room);
     if (_cannotSend(room)) {
@@ -618,13 +643,12 @@ class Composer extends _$Composer {
     }
     final int version = ++_generation;
     _storedMedia = holds;
+    final String room = _route.roomId;
+    final List<String> owed = _owed;
+    final held = <String>[if (_now.hasMedia && _sending == null) ...owed];
     try {
-      await _saveStaged(
-        _draftOwner,
-        _route.roomId,
-        _sending ?? staged(),
-        _now.voice,
-      );
+      await _saveStaged(_draftOwner, room, _sending ?? staged(), _now.voice);
+      _settle(room, owed, held);
     } on Object {
       if (ref.mounted && version == _generation) {
         _storedMedia = true;
@@ -1145,6 +1169,7 @@ class Composer extends _$Composer {
   /// way at once and fail one after another, or fail under a message being
   /// typed (#447): each comes back on a line of its own, never dropped.
   void _putBack(Endpoint target, String text, Event? reply) {
+    if (ref.mounted && _route == target) _owed.add(text);
     if (ref.mounted && _route == target && _sending != null) {
       final String joined = _rejoin(target.roomId, text, _held?.text ?? "").$1;
       _held = (text: joined, reply: _held?.reply ?? reply);
@@ -1198,6 +1223,7 @@ class Composer extends _$Composer {
         room,
         _rejoin(room, text, existing.text).$1,
         existing.reply ?? reply,
+        [text],
       );
     } on Object {
       if (ref.mounted) report("Could not recover the failed draft.");
@@ -1205,13 +1231,19 @@ class Composer extends _$Composer {
   }
 
   /// Puts what was typed in [room] under the draft it never got to join.
-  Future<void> _addText(String room, String text, Event? reply) async {
+  Future<void> _addText(
+    String room,
+    String text,
+    Event? reply,
+    List<String> owed,
+  ) async {
     try {
       final ChatDraft saved = await _chat(room).load(_drafts, room);
       await _saveText(
         room,
         [saved.text, text].where((t) => t.trim().isNotEmpty).join("\n"),
         saved.reply ?? reply,
+        owed,
       );
     } on Object {
       // What was saved is as it was.

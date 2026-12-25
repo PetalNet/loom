@@ -763,12 +763,32 @@ class OpenBubblesNetwork extends ChangeNotifier {
     if (sent) {
       _unsent?.remove(room, id, sent: true);
     } else if (_unsent case final unsent?) {
-      // The caller saves it with the chat's draft first, on this answer. The
-      // drafts are written in order, so the copy goes only after that.
       final bool bare = _bare(route);
-      Timer.run(() => unsent.remove(room, id, sent: false, bare: bare));
+      if (file == null) {
+        (_refused[room] ??= []).add((id: id, text: saved.text, bare: bare));
+      } else {
+        // The caller queues it with the chat's draft on this answer. The
+        // drafts are written in order, so the copy goes only after that.
+        Timer.run(() => unsent.remove(room, id, sent: false, bare: bare));
+      }
     }
     return sent;
+  }
+
+  /// The texts [send] answered false for, by room, whose saved copy stays
+  /// until [handedBack] says they are somewhere else.
+  final _refused = <String, List<({String id, String text, bool bare})>>{};
+
+  /// The saved draft of [room] holds a [text] that could not be sent, so the
+  /// copy of it can go. Without this it goes back into the draft on the next
+  /// start (#447).
+  void handedBack(String room, String text) {
+    final List<({String id, String text, bool bare})>? texts = _refused[room];
+    final int i = texts?.indexWhere((item) => item.text == text) ?? -1;
+    if (i < 0) return;
+    final ({bool bare, String id, String text}) item = texts!.removeAt(i);
+    if (texts.isEmpty) _refused.remove(room);
+    _unsent?.remove(room, item.id, sent: false, bare: item.bare);
   }
 
   /// When each message sent from here was tapped out, and the source its file
@@ -837,7 +857,20 @@ class OpenBubblesNetwork extends ChangeNotifier {
         await _answer();
       }
     }
-    return ready() && await _request(type, fields);
+    final bool asked = ready();
+    if (asked && await _request(type, fields)) return true;
+    // The worker says these before it sends anything. After any other answer
+    // it may have been sent, and its copy goes on saying so.
+    if (waiting != null &&
+        (!asked ||
+            !_closed &&
+                const {
+                  "offline",
+                  "invalid_send",
+                }.contains(state["errorCode"]))) {
+      _unsent?.refused(waiting, fields["id"]! as String);
+    }
+    return false;
   }
 
   /// Adds or takes off a tapback, edits or unsends. It waits its turn like a
@@ -1127,6 +1160,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
       _unsent?.reset();
+      _refused.clear();
       _unconfirmed.clear();
       _waiting.clear();
       ++_revision;

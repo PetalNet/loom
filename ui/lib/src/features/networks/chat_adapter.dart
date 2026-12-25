@@ -133,6 +133,10 @@ abstract class ChatAdapter {
     String markdown,
     Event? reply,
   );
+
+  /// The saved draft of [room] holds the [plain] text of a [send] that failed.
+  /// A network that kept a copy of it until then lets go of it.
+  void handedBack(String room, String plain) {}
   Future<String?> location(String room, String body, String geo);
   String? mediaIssue(String room, Event? reply);
 

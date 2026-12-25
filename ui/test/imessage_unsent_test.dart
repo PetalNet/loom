@@ -364,7 +364,7 @@ void main() {
       check(await network.send(other, "Hello")).isFalse();
       // The chat hands it back to its draft, on that answer.
       await saveAppleDraft(elsewhere, "Hello", null);
-      await Future<void>.delayed(Duration.zero);
+      network.handedBack(elsewhere, "Hello");
       await saved();
       network.releaseDirect(other, scope);
       check(network.chats[other]).isNotNull().isEmpty();
@@ -416,9 +416,28 @@ void main() {
     final OpenBubblesNetwork network = await start();
     code = "offline";
     check(await network.send(route, "One")).isFalse();
-    await Future<void>.delayed(Duration.zero);
+    await saved();
+    check(copies()).isNotEmpty();
+    network.handedBack(room, "One");
     await saved();
     check(storage).isEmpty();
+  });
+
+  test("a refused message that is not handed back returns later", () async {
+    final OpenBubblesNetwork network = await start();
+    code = "offline";
+    check(await network.send(route, "One")).isFalse();
+    // It may have been sent all the same, so it is not a draft again.
+    code = "send_uncertain";
+    check(await network.send(route, "Two")).isFalse();
+    await saved();
+    code = null;
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await text()).equals(("One", null));
+    check(after.chats[route]!.values.last["text"]).equals("Two");
+    check(after.chats[route]!.values.last["status"]).equals("uncertain");
+    check(asked).deepEquals(["One", "Two"]);
   });
 
   test("opening the chat again takes nothing from what still waits", () async {

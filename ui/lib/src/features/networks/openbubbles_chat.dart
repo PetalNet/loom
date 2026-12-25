@@ -201,8 +201,16 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     Event? reply,
   ) => _send(room, plain, reply);
   @override
-  Future<String?> location(String room, String body, String geo) =>
-      _send(room, "$body\n$geo", null);
+  void handedBack(String room, String plain) => network.handedBack(room, plain);
+  @override
+  Future<String?> location(String room, String body, String geo) async {
+    final text = "$body\n$geo";
+    final String? issue = await _send(room, text, null);
+    // It never was a draft, so it doesn't become one.
+    if (issue != null) handedBack(room, text);
+    return issue;
+  }
+
   @override
   String? mediaIssue(String room, Event? reply) {
     if (reply != null) {
