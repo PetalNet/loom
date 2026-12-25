@@ -3025,22 +3025,22 @@ impl LoomClient {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
-                set_keys_unsent(&self.client, false).await?;
+                set_keys_unsent(&self.client, None).await?;
             }
             Some(_) => {
                 // The account's keys are another device's, and they stand.
                 // Keys of its own that this device still holds stay marked
                 // unsent until the SDK has dropped them for the server's,
                 // which it does on reading the account's keys again.
-                if own.is_some() {
-                    set_keys_unsent(&self.client, true).await?;
+                if let Some(own) = &own {
+                    set_keys_unsent(&self.client, Some(own.as_bytes())).await?;
                 }
                 enc.request_user_identity(me).await.sdk()?;
                 anyhow::ensure!(
                     own_master_key(&self.client).await?.is_none(),
                     "this device still holds keys the account does not use"
                 );
-                set_keys_unsent(&self.client, false).await?;
+                set_keys_unsent(&self.client, None).await?;
                 return Ok(RecoverySetup::Exists);
             }
             None => {
@@ -3050,10 +3050,18 @@ impl LoomClient {
                     own.is_some() || enc.get_user_identity(me).await?.is_none(),
                     "the account has keys this device does not hold"
                 );
-                set_keys_unsent(&self.client, true).await?;
+                set_keys_unsent(&self.client, Some(ANY_KEY)).await?;
+                // Should Loom close before this ends, the next run asks how
+                // it went.
+                let store = self.client.state_store();
+                store.remove_custom_value(KEYS_CHECKED).await.sdk()?;
                 // Unauthenticated first: the server takes the keys, or
                 // opens the session a password has to be sent in.
                 if let Err(e) = enc.bootstrap_cross_signing(None).await {
+                    // They are made by now, whatever became of them.
+                    if let Some(own) = own_master_key(&self.client).await? {
+                        set_keys_unsent(&self.client, Some(own.as_bytes())).await?;
+                    }
                     let Some(asked) = e.as_uiaa_response() else {
                         return Err(e).sdk();
                     };
@@ -3084,7 +3092,7 @@ impl LoomClient {
                         return Err(e).sdk();
                     }
                 }
-                set_keys_unsent(&self.client, false).await?;
+                set_keys_unsent(&self.client, None).await?;
             }
         }
         let key = match enc.recovery().enable().await {
@@ -3127,7 +3135,7 @@ impl LoomClient {
             .await;
         if let Ok(None) = own_master_key(&self.client).await {
             // Nothing was unlocked that could be waiting for the server.
-            let _ = set_keys_unsent(&self.client, false).await;
+            let _ = set_keys_unsent(&self.client, None).await;
             return;
         }
         let check = check_keys_sent(&self.client);
@@ -3448,20 +3456,45 @@ pub(crate) async fn signs_people(client: &Client) -> bool {
 /// Kept in the SDK's state store while this device holds cross-signing keys
 /// the server has not taken (#257): the SDK stores new keys before it
 /// uploads them, and a server may refuse the upload.
+///
+/// It names the master key it is about, so it ends with that key: another
+/// device may set the account up instead, and this one be verified and given
+/// the keys in use, with nobody there to remove the mark.
 const KEYS_UNSENT: &[u8] = b"loom.cross_signing_unsent";
+
+/// What [`KEYS_UNSENT`] says while setup makes and sends keys, and what every
+/// earlier build wrote: whichever this device holds. No answer of
+/// [`check_keys_sent`] is final beside it.
+const ANY_KEY: &[u8] = &[1];
 
 /// Whether this device's cross-signing keys are waiting for the server. A
 /// store that cannot say counts as waiting.
 pub(crate) async fn keys_unsent(client: &Client) -> bool {
-    !matches!(
-        client.state_store().get_custom_value(KEYS_UNSENT).await,
-        Ok(None)
-    )
+    let mark = match client.state_store().get_custom_value(KEYS_UNSENT).await {
+        Ok(None) => return false,
+        Ok(Some(mark)) => mark,
+        Err(_) => return true,
+    };
+    match client.encryption().cross_signing_status().await {
+        // The SDK has dropped them for the account's own.
+        Some(status) if !status.has_master => return false,
+        Some(_) => {}
+        None => return true,
+    }
+    match own_master_key(client).await {
+        Ok(Some(own)) => mark == ANY_KEY || mark == own.as_bytes(),
+        _ => true,
+    }
 }
 
 /// Kept beside [`KEYS_UNSENT`] once the server has said whether it has this
 /// device's cross-signing keys, so it is asked once in a session's life.
 const KEYS_CHECKED: &[u8] = b"loom.cross_signing_checked";
+
+/// What [`KEYS_CHECKED`] says once the answer is final, and until then, when
+/// the check itself has made the mark and may have to take it back.
+const CHECKED: &[u8] = &[1];
+const CHECK_MARKED: &[u8] = &[0];
 
 /// How soon the server is asked again when it gave no answer; twice as long
 /// after each time.
@@ -3480,7 +3513,11 @@ const KEYS_CHECK_RETRY: std::time::Duration = if cfg!(test) {
 /// this fails, notes nothing as done, and is to be tried again.
 async fn check_keys_sent(client: &Client) -> Result<()> {
     let store = client.state_store();
-    if store.get_custom_value(KEYS_CHECKED).await.sdk()?.is_some() {
+    let checked = store.get_custom_value(KEYS_CHECKED).await.sdk()?;
+    let mark = store.get_custom_value(KEYS_UNSENT).await.sdk()?;
+    // A setup that ended early leaves a mark to look into, whenever it ran.
+    let open = mark.as_deref() == Some(ANY_KEY);
+    if checked.as_deref() == Some(CHECKED) && !open {
         return Ok(());
     }
     let status = client.encryption().cross_signing_status().await;
@@ -3494,26 +3531,36 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
             own.context("this device's own identity is not known")
         };
         let ours = own().await?;
-        let marked = store.get_custom_value(KEYS_UNSENT).await.sdk()?.is_some();
+        // Whether the mark is this check's to take back, or a setup's. One
+        // about other keys than these says nothing of them.
+        let marked = open || mark.as_deref() == Some(ours.as_bytes());
+        let mine = !marked || (!open && checked.as_deref() == Some(CHECK_MARKED));
         match server_master_key(client).await? {
-            // Sent after all, by a setup that ended before it could say so.
-            Some(theirs) if theirs == ours => set_keys_unsent(client, false).await?,
+            // Sent after all, by a setup that ended before it could say so;
+            // or another device's, which undo only this check's own mark.
+            Some(theirs) if mine || theirs == ours => set_keys_unsent(client, None).await?,
             Some(_) => {}
             None => {
-                set_keys_unsent(client, true).await?;
+                if mine {
+                    store
+                        .set_custom_value_no_read(KEYS_CHECKED, CHECK_MARKED.to_vec())
+                        .await
+                        .sdk()?;
+                }
+                set_keys_unsent(client, Some(ours.as_bytes())).await?;
                 // A setup, here or in another tab, may have sent them since
                 // the server answered, and removed the mark before it was
                 // made. A key of another device's undoes only this mark.
                 if let Some(theirs) = server_master_key(client).await?
-                    && (!marked || theirs == own().await?)
+                    && (mine || theirs == own().await?)
                 {
-                    set_keys_unsent(client, false).await?;
+                    set_keys_unsent(client, None).await?;
                 }
             }
         }
     }
     store
-        .set_custom_value_no_read(KEYS_CHECKED, vec![1])
+        .set_custom_value_no_read(KEYS_CHECKED, CHECKED.to_vec())
         .await
         .sdk()?;
     Ok(())
@@ -3566,11 +3613,12 @@ async fn own_master_key(client: &Client) -> Result<Option<String>> {
     Ok(identity.and_then(|i| Some(i.master_key().get_first_key()?.to_base64())))
 }
 
-async fn set_keys_unsent(client: &Client, unsent: bool) -> Result<()> {
+/// Makes the mark [`KEYS_UNSENT`] about `key`, or removes it.
+async fn set_keys_unsent(client: &Client, key: Option<&[u8]>) -> Result<()> {
     let store = client.state_store();
-    if unsent {
+    if let Some(key) = key {
         store
-            .set_custom_value_no_read(KEYS_UNSENT, vec![1])
+            .set_custom_value_no_read(KEYS_UNSENT, key.to_vec())
             .await
             .sdk()?;
     } else {

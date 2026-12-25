@@ -3990,6 +3990,35 @@ mod recovery_tests {
         assert_reads_set_up(&loom).await;
     }
 
+    async fn within_20s<T>(it: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(20), it)
+            .await
+            .expect("it came to that")
+    }
+
+    async fn until_checked(loom: &crate::LoomClient) {
+        while !checked(loom).await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Waits for more refused key queries than the SDK sends by itself.
+    async fn still_asked(
+        refused: &(
+            std::sync::atomic::AtomicBool,
+            std::sync::atomic::AtomicUsize,
+        ),
+    ) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let before = refused.1.load(SeqCst);
+        within_20s(async {
+            while refused.1.load(SeqCst) < before + 4 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn sync_has_the_keys_checked_and_a_restart_keeps_the_answer() {
         let dir = std::env::temp_dir().join(format!(
@@ -3999,8 +4028,18 @@ mod recovery_tests {
         let server = fresh_server(false).await;
         let loom = mira(&server, |b| b.sqlite_store(&dir, None)).await;
         half_set_up(&server, &loom).await;
-        // The first answer fails to come, and is asked for again.
-        next_queries_answer(&server, 1, 403, json!({"errcode": "M_FORBIDDEN"})).await;
+        let refused = queries_refused(&server).await;
+        // One sync ends, and the next waits for news that never comes. So
+        // the SDK's own key queries, one before each, come to an end too.
+        server
+            .mock_sync()
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"next_batch": "s2"}))
+                    .set_delay(std::time::Duration::from_secs(600)),
+            )
+            .mount()
+            .await;
         server
             .mock_sync()
             .respond_with(
@@ -4011,16 +4050,27 @@ mod recovery_tests {
                     }))
                     .set_delay(std::time::Duration::from_millis(20)),
             )
+            .up_to_n_times(1)
+            .with_priority(1)
             .mount()
             .await;
         loom.observe_sync(|_| true).await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_secs(20), async {
-            while !crate::keys_unsent(&loom.client).await || !checked(&loom).await {
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the check ran");
+        let mut state = loom.sync_state.subscribe();
+        within_20s(state.wait_for(|s| s == "synced")).await.unwrap();
+        // Without an answer it asks again, and again.
+        still_asked(&refused).await;
+        assert!(!checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+        refused.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        within_20s(until_checked(&loom)).await;
+        assert_reads_not_set_up(&loom).await;
+
+        // So does the check after a recovery key, once that has given up.
+        refused.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        loom.check_unlocked_keys().await;
+        still_asked(&refused).await;
+        assert!(!checked(&loom).await);
+        refused.0.store(false, std::sync::atomic::Ordering::SeqCst);
+        within_20s(until_checked(&loom)).await;
         assert_reads_not_set_up(&loom).await;
         loom.stop().await;
         drop(loom);
@@ -4039,7 +4089,36 @@ mod recovery_tests {
     async fn checked(loom: &crate::LoomClient) -> bool {
         let store = loom.client.state_store();
         let kept = store.get_custom_value(crate::KEYS_CHECKED).await;
-        kept.unwrap().is_some()
+        kept.unwrap().as_deref() == Some(crate::CHECKED)
+    }
+
+    /// Refuses key queries while the switch is on, and counts them.
+    async fn queries_refused(
+        server: &MatrixMockServer,
+    ) -> std::sync::Arc<(
+        std::sync::atomic::AtomicBool,
+        std::sync::atomic::AtomicUsize,
+    )> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let refused = std::sync::Arc::new((true.into(), 0.into()));
+        let state: std::sync::Arc<(
+            std::sync::atomic::AtomicBool,
+            std::sync::atomic::AtomicUsize,
+        )> = refused.clone();
+        Mock::given(method("POST"))
+            .and(path_regex(r"/keys/query"))
+            .and(move |_: &wiremock::Request| {
+                let on = state.0.load(SeqCst);
+                state.1.fetch_add(usize::from(on), SeqCst);
+                on
+            })
+            .respond_with(
+                ResponseTemplate::new(403).set_body_json(json!({"errcode": "M_FORBIDDEN"})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        refused
     }
 
     #[tokio::test]
@@ -4151,6 +4230,78 @@ mod recovery_tests {
         next_queries_answer(&server, 1, 200, none).await;
         crate::check_keys_sent(&loom.client).await.unwrap();
         assert!(checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+    }
+
+    /// The mark goes with the keys it is about. Nobody removes it when
+    /// another device sets the account up and this one is verified there:
+    /// left standing, it would offer a setup that replaces the recovery key
+    /// made on that device.
+    #[tokio::test]
+    async fn keys_another_device_set_up_end_the_mark_of_the_unsent_ones() {
+        // Made by the check, by a setup, or by a build that named no key.
+        for by in ["check", "setup", "older"] {
+            let (server, loom) = fresh_account(false).await;
+            half_set_up(&server, &loom).await;
+            match by {
+                "check" => crate::check_keys_sent(&loom.client).await.unwrap(),
+                "setup" => assert_eq!(
+                    loom.setup_recovery(None).await.unwrap(),
+                    crate::RecoverySetup::PasswordNeeded
+                ),
+                _ => crate::set_keys_unsent(&loom.client, Some(crate::ANY_KEY))
+                    .await
+                    .unwrap(),
+            }
+            assert_reads_not_set_up(&loom).await;
+
+            let (other, theirs) = set_up_elsewhere(&server).await;
+            // Sync brings the account's new keys, and the SDK drops this
+            // device's own.
+            let enc = loom.client.encryption();
+            let me = loom.client.user_id().unwrap();
+            enc.request_user_identity(me).await.unwrap();
+            assert_eq!(master_key(&loom.client).await, Some(theirs));
+            // One to verify, not one to set up.
+            let s = loom.e2ee_status().await.unwrap();
+            assert!(s.has_identity && !s.cross_signing_complete, "{by}");
+            assert!(!s.device_verified);
+
+            // Verified there, it is given the account's keys.
+            let store = other.encryption().secret_storage();
+            let store = store.create_secret_store().await.unwrap();
+            let key = store.secret_storage_key();
+            let store = enc.secret_storage().open_secret_store(&key).await.unwrap();
+            store.import_secrets().await.unwrap();
+            if by == "older" {
+                // Its mark could be about these. The server settles it.
+                crate::check_keys_sent(&loom.client).await.unwrap();
+            }
+            assert!(!crate::keys_unsent(&loom.client).await, "{by}");
+            assert_reads_set_up(&loom).await;
+        }
+    }
+
+    /// The check makes its mark, no second answer comes, and by the next try
+    /// the account has another device's keys.
+    #[tokio::test]
+    async fn a_mark_the_check_could_not_confirm_is_taken_back() {
+        for dropped in [false, true] {
+            let (server, loom) = fresh_account(false).await;
+            half_set_up(&server, &loom).await;
+            next_queries_answer(&server, 1, 200, json!({"device_keys": {}})).await;
+            next_queries_answer(&server, 1, 403, json!({"errcode": "M_FORBIDDEN"})).await;
+            assert!(crate::check_keys_sent(&loom.client).await.is_err());
+            assert!(!checked(&loom).await && crate::keys_unsent(&loom.client).await);
+
+            set_up_elsewhere(&server).await;
+            if dropped {
+                let me = loom.client.user_id().unwrap();
+                let enc = loom.client.encryption();
+                enc.request_user_identity(me).await.unwrap();
+            }
+            crate::check_keys_sent(&loom.client).await.unwrap();
+            assert!(checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+        }
     }
 
     #[tokio::test]
