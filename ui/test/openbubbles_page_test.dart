@@ -14,8 +14,11 @@ import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.d
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/transcripts/application/transcripts.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+
+import "transcripts_fake.dart";
 
 void main() {
   const picker = MethodChannel("dev.petalnet.loom/engine_file");
@@ -220,6 +223,7 @@ void main() {
       WidgetTester t, {
       String engine = "ready",
       bool local = true,
+      Transcripts? transcripts,
     }) async {
       MediaDrafts.reset();
       HistoryStore.reset();
@@ -239,7 +243,9 @@ void main() {
           final request = jsonDecode(call.arguments as String) as Wire;
           calls.add(request["type"]! as String);
           await hold?.future;
-          return '{"stage":"needs_hardware"}';
+          return request["type"] == "configure"
+              ? '{"stage":"needs_login"}'
+              : '{"stage":"needs_hardware"}';
         },
         "engine_file": (call) async {
           if (call.method != "status") calls.add("engine.${call.method}");
@@ -267,6 +273,7 @@ void main() {
             cacheStorageProvider.overrideWithValue(null),
             localIMessageProvider.overrideWithValue(local),
             openBubblesProvider.overrideWithValue(network),
+            transcriptsProvider.overrideWithValue(transcripts),
           ],
           child: const MaterialApp(home: LocalIMessagePage()),
         ),
@@ -299,6 +306,72 @@ void main() {
       await t.pumpWidget(const SizedBox());
       await page(t, local: false);
       check(row).findsNothing();
+    });
+
+    testWidgets("is not offered for setup alone", (t) async {
+      saved = false;
+      final OpenBubblesNetwork network = await page(t);
+      await t.tap(connect);
+      await t.pumpAndSettle();
+      check(network.stage).equals("needs_hardware");
+      check(row).findsNothing();
+      // The phone is asked again as setup goes on.
+      saved = true;
+      await network.request("configure");
+      await t.pumpAndSettle();
+      check(network.stage).equals("needs_login");
+      check(row).findsOne();
+    });
+
+    testWidgets("removes the transcripts of its voice notes", (t) async {
+      final FakeSpeech speech = await FakeSpeech.create(
+        saved: {"a" * 64: "saved"},
+      );
+      addTearDown(speech.transcripts.dispose);
+      await page(t, transcripts: speech.transcripts);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      check(find.textContaining("Voice note transcripts are removed too"))
+          .findsOne();
+      check(speech.saved).isNotEmpty();
+      await t.tap(find.text("Sign out"));
+      await t.pumpAndSettle();
+      check(speech.saved).isEmpty();
+      check(calls).deepEquals(["signOut"]);
+      check(row).findsNothing();
+    });
+
+    testWidgets("slides its messages in and out", (t) async {
+      erases = false;
+      await page(t);
+      final Finder tile = find.ancestor(
+        of: row,
+        matching: find.byType(SettingsRow),
+      );
+      final double height = t.getSize(tile).height;
+      final double top = t.getTopLeft(tile).dy;
+      await confirm(t);
+      await t.pumpAndSettle();
+      check(t.getSize(tile).height).equals(height);
+      check(t.getTopLeft(tile).dy).equals(top);
+      final Finder slide = find
+          .ancestor(
+            of: find.textContaining(stuck),
+            matching: find.byType(ClipRect),
+          )
+          .first;
+      final double full = t.getSize(slide).height;
+      hold = Completer();
+      await confirm(t);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 60));
+      await t.pump(const Duration(milliseconds: 60));
+      check(t.getSize(tile).height).equals(height);
+      check(t.getSize(slide).height)
+        ..isGreaterThan(0)
+        ..isLessThan(full);
+      hold!.complete();
+      await t.pumpAndSettle();
     });
 
     testWidgets("says so when it fails, and can be tried again", (t) async {

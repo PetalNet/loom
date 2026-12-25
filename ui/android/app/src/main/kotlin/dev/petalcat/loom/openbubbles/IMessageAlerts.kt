@@ -62,6 +62,15 @@ internal object IMessageAlerts {
         } else null
     }
 
+    /** Sign-out, once the worker has ended: takes the last message out of the
+     * shade, whatever the settings are, and forgets which chat it was from. */
+    fun signedOut(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(TAG, ID)
+        // Only salted hashes are left. An unreadable file must not keep the
+        // login from being erased.
+        runCatching { run(context, MethodCall("alertsSignedOut", null)) }
+    }
+
     // Only UI and worker callers share this file. Serialize both within this
     // process and across processes. Never use a process-local preferences cache.
     @Synchronized
@@ -180,6 +189,11 @@ internal object IMessageAlerts {
                         }
                         persist()
                         after
+                    }
+                    "alertsSignedOut" -> {
+                        for (key in listOf("posted", "postedRoom", "visible")) state.remove(key)
+                        persist()
+                        null
                     }
                     // Every contact with a phone number or email, replacing the last list.
                     "alertsPeople" -> {

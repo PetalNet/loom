@@ -61,6 +61,7 @@ class BackupSection extends HookConsumerWidget {
 
     Future<void> change({bool clear = false}) async {
       if (working.value) return;
+      final int login = network.login;
       working.value = true;
       problem.value = null;
       try {
@@ -94,11 +95,15 @@ class BackupSection extends HookConsumerWidget {
           );
           if (!c.mounted || confirmed != true) return;
         }
+        if (network.signingOut || network.login != login) {
+          problem.value = "iMessage was signed out, so nothing was imported.";
+          return;
+        }
         if (network.backup != backup) {
           problem.value = "Saved history changed. Try again.";
           return;
         }
-        await network.replaceBackup(next);
+        await network.replaceBackup(next, login: login);
       } on FormatException catch (error) {
         if (c.mounted) problem.value = error.message;
       } on Object {
@@ -128,13 +133,17 @@ class BackupSection extends HookConsumerWidget {
         backup == null ? "Import chat backup" : "Replace backup",
         detail: "Choose a legacy OpenBubbles or Loom Mac export. Text stays encrypted on this phone. Media files are excluded.",
         leading: const Icon(Symbols.file_open_rounded),
-        onTap: working.value ? null : () => unawaited(change()),
+        onTap: working.value || network.signingOut
+            ? null
+            : () => unawaited(change()),
       ),
       if (backup != null)
         SettingsRow(
           "Remove from Loom",
           leading: const Icon(Symbols.delete_outline_rounded),
-          onTap: working.value ? null : () => unawaited(change(clear: true)),
+          onTap: working.value || network.signingOut
+              ? null
+              : () => unawaited(change(clear: true)),
         ),
       if (working.value)
         const LinearProgressIndicator(semanticsLabel: "Updating history"),

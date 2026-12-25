@@ -26,7 +26,7 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
             StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()
         ).setMethodCallHandler { call, result ->
             try {
-                synchronized(lock) {
+                synchronized(draftLock) {
                     when (call.method) {
                         "count", "discardAll" -> {
                             // One Matrix login per installation. iMessage files are not
@@ -62,7 +62,7 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
     }
 
     private fun key(scope: String, create: Boolean): SecretKey {
-        val keyName = if (isAppleDraft(scope)) "$alias.imessage" else alias
+        val keyName = if (isAppleDraft(scope)) APPLE_DRAFT_KEY else alias
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey(keyName, null)?.let { return it as SecretKey }
         check(create)
@@ -119,21 +119,9 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    internal companion object {
-        private val lock = Any()
-        private const val alias = "dev.petalnet.loom.media.v1"
-        private const val transform = "AES/GCM/NoPadding"
-        private const val limit = 32 * 1024 * 1024
-
-        /** iMessage sign-out: every iMessage draft, then its key. The next
-         * draft saved makes a fresh one. Fails if anything is left, so the
-         * sign-out can be tried again. */
-        fun eraseApple(context: Context) = synchronized(lock) {
-            eraseAppleDrafts(context.noBackupFilesDir)
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.run {
-                deleteEntry("$alias.imessage")
-                check(!containsAlias("$alias.imessage"))
-            }
-        }
+    private companion object {
+        const val alias = "dev.petalnet.loom.media.v1"
+        const val transform = "AES/GCM/NoPadding"
+        const val limit = 32 * 1024 * 1024
     }
 }

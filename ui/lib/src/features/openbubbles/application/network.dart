@@ -136,6 +136,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// Goes up with every sign-out. What was waiting or under way for the login
   /// before it reaches neither the worker nor the signed-out state (#447).
   int _login = 0;
+  int get login => _login;
 
   /// The same for the files being read from the worker.
   static int _reads = 0;
@@ -251,7 +252,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> replaceBackup(Backup? value) async {
+  /// Reading a backup can outlast the [login] it was picked under. Signed out
+  /// since, it is refused rather than written back over the erase.
+  Future<void> replaceBackup(Backup? value, {required int login}) async {
+    if (_signingOut || login != _login) throw StateError("Signed out");
     final int revision = ++_revision;
     await _store.save(value);
     if (_closed || revision != _revision) return;

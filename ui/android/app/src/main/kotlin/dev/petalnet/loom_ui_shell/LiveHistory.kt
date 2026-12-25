@@ -32,10 +32,25 @@ internal fun liveScopes(names: Array<String>?): Set<String> {
     return names.orEmpty().mapNotNull { name.find(it)?.groupValues?.get(1) }.toSet()
 }
 
+private fun liveKey(scope: String) = "dev.petalnet.loom.live.v1.$scope"
+
+/** Sign-out: every login's snapshot in [directory] and its key in [keys],
+ * whichever scope wrote it. The key goes first, so a snapshot that is gone
+ * never leaves one behind. */
+internal fun eraseLiveSnapshots(directory: File, keys: KeyStore) {
+    for (scope in liveScopes(checkNotNull(directory.list()))) {
+        keys.deleteEntry(liveKey(scope))
+        for (suffix in listOf("", ".new", ".bak")) {
+            val file = File(directory, "loom-live-$scope$suffix")
+            check(file.delete() || !file.exists())
+        }
+    }
+}
+
 internal class AndroidLiveSnapshots(context: Context) : LiveSnapshots {
     private val dir = context.noBackupFilesDir
     private fun file(scope: String) = AtomicFile(File(dir, "loom-live-$scope"))
-    private fun alias(scope: String) = "dev.petalnet.loom.live.v1.$scope"
+    private fun alias(scope: String) = liveKey(scope)
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     private fun key(scope: String, create: Boolean): SecretKey {
@@ -59,9 +74,6 @@ internal class AndroidLiveSnapshots(context: Context) : LiveSnapshots {
         file.delete()
         check(!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists())
     }
-
-    /** Sign-out: every login's snapshot and key, whichever scope wrote it. */
-    fun clearAll() = liveScopes(dir.list()).forEach(::clear)
 
     override fun read(scope: String): JSONArray {
         val file = file(scope)

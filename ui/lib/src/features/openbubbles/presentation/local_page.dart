@@ -19,6 +19,7 @@ import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart" show accountProvider;
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../transcripts/application/transcripts.dart";
 import "../application/alerts.dart";
 import "../application/contacts.dart";
 import "../application/network.dart";
@@ -239,38 +240,54 @@ class _SignOut extends HookConsumerWidget {
     final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
     final ValueNotifier<bool> saved = useState(false);
     final ValueNotifier<bool> failed = useState(false);
-    // A login in memory. After a restart there may be one nothing here knows
-    // of, so the phone is asked as well.
+    final ValueNotifier<bool> leaving = useState(false);
+    // What is in memory for certain. Setup can be under way with nothing
+    // signed in yet, and after a restart there may be a login nothing here
+    // knows of, so the phone is asked too, again at every step.
     final bool known =
-        n.stage != "stopped" || n.historyScope != null || n.backup != null;
+        n.connected || n.historyScope != null || n.backup != null;
+    final String stage = n.stage;
     useEffect(() {
-      if (n.signingOut) return null;
+      if (known || n.signingOut) return null;
       var current = true;
       unawaited(
         n.hasSavedData().then((found) {
-          if (current) saved.value = found || known;
+          if (current && n.stage == stage) saved.value = found;
         }),
       );
       return () => current = false;
-    }, [n, n.signingOut, known]);
+    }, [n, n.signingOut, stage, known]);
     final bool here = known || saved.value || failed.value || n.signingOut;
 
     Future<void> signOut() async {
+      final Transcripts? transcripts = ref.read(transcriptsProvider);
+      final words = transcripts?.on ?? false
+          ? " Voice note transcripts are removed too. Loom makes them again for Matrix chats."
+          : "";
       if (!await c.confirm(
         title: "Sign out of iMessage?",
         action: "Sign out",
         icon: Symbols.logout_rounded,
         network: Network.imessage,
-        note: "Your Apple sign-in, registration, saved messages, imported history and iMessage drafts are removed from this phone. Your Matrix account stays signed in.",
+        note:
+            "Your Apple sign-in, registration, saved messages, imported history and iMessage drafts are removed from this phone. Your Matrix account stays signed in.$words",
       )) {
         return;
       }
-      if (c.mounted) failed.value = false;
+      if (c.mounted) {
+        failed.value = false;
+        leaving.value = true;
+      }
       try {
+        // Saved under hashes, so iMessage's can't be told from the others.
+        // First, as the row stays until all of it is gone.
+        await transcripts?.clear();
         await n.signOut();
         if (c.mounted) saved.value = false;
       } on Object {
         if (c.mounted) failed.value = true;
+      } finally {
+        if (c.mounted) leaving.value = false;
       }
     }
 
@@ -279,13 +296,16 @@ class _SignOut extends HookConsumerWidget {
         show: here,
         child: SettingsRow(
           "Sign out of iMessage",
-          detail: n.signingOut ? "Removing it from this phone…" : null,
+          detail: leaving.value || n.signingOut
+              ? "Removing it from this phone…"
+              : "Removes it from this phone",
           leading: const Icon(Symbols.logout_rounded),
-          onTap: n.working ? null : signOut,
+          onTap: leaving.value || n.working ? null : signOut,
         ),
       ),
-      if (failed.value)
-        Semantics(
+      SettingsReveal(
+        show: failed.value,
+        child: Semantics(
           liveRegion: true,
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -295,6 +315,7 @@ class _SignOut extends HookConsumerWidget {
             ),
           ),
         ),
+      ),
     ]);
   }
 }

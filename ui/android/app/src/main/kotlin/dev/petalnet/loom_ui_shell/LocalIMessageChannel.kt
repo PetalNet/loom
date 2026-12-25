@@ -4,12 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.util.AtomicFile
 import dev.petalcat.loom.bridges.openbubbles.OpenBubblesBroker
-import dev.petalcat.loom.openbubbles.EngineKeyAliases
+import dev.petalcat.loom.openbubbles.IMessageAlerts
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 import java.security.KeyStore
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -54,21 +52,12 @@ class LocalIMessageChannel(private val activity: Activity) {
         }
 
         // Confined to io, after the worker process has ended. Unsaved rows
-        // are dropped, never flushed. Removes the Apple sign-in, registration
-        // and Mac identity, staged and live history and media, every login's
-        // snapshot, unsent drafts, the contacts' names for notifications, and
-        // the engine's keys in the Android Keystore. The imported engine is
-        // not account data and stays.
+        // are dropped, never flushed.
         private fun erase(app: Context) {
             history = null
             refreshRequired = false
-            val state = File(app.noBackupFilesDir, "local-bridges/openbubbles")
-            state.deleteRecursively()
-            check(!state.exists())
-            AndroidLiveSnapshots(app).clearAll()
-            MediaDraftStore.eraseApple(app)
-            AtomicFile(File(app.noBackupFilesDir, "local-people.json")).delete()
-            EngineKeyAliases.eraseAll(KeyStore.getInstance("AndroidKeyStore").apply { load(null) })
+            IMessageAlerts.signedOut(app)
+            eraseAppleLogin(app.noBackupFilesDir, KeyStore.getInstance("AndroidKeyStore").apply { load(null) })
         }
 
         // Serialized with ordinary UI requests. No Activity or Flutter engine

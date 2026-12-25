@@ -1,9 +1,42 @@
 package dev.petalnet.loom_ui_shell
 
 import dev.petalcat.loom.openbubbles.EngineKeyAliases
+import java.io.InputStream
+import java.io.OutputStream
 import java.nio.file.Files
+import java.security.Key
 import java.security.KeyStore
+import java.security.KeyStoreSpi
+import java.security.cert.Certificate
+import java.util.Collections
+import java.util.Date
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
+
+/** Aliases only, and one that can refuse to go, as the Keystore can. */
+private class Aliases(val held: MutableSet<String>, var stuck: String? = null) : KeyStoreSpi() {
+    override fun engineAliases() = Collections.enumeration(held.toList())
+    override fun engineContainsAlias(alias: String) = alias in held
+    override fun engineDeleteEntry(alias: String) {
+        check(alias != stuck)
+        held.remove(alias)
+    }
+    override fun engineSize() = held.size
+    override fun engineLoad(stream: InputStream?, password: CharArray?) = Unit
+    override fun engineStore(stream: OutputStream?, password: CharArray?) = Unit
+    override fun engineGetKey(alias: String?, password: CharArray?): Key? = null
+    override fun engineGetCertificateChain(alias: String?): Array<Certificate>? = null
+    override fun engineGetCertificate(alias: String?): Certificate? = null
+    override fun engineGetCreationDate(alias: String?): Date? = null
+    override fun engineGetCertificateAlias(cert: Certificate?): String? = null
+    override fun engineIsKeyEntry(alias: String?) = true
+    override fun engineIsCertificateEntry(alias: String?) = false
+    override fun engineSetKeyEntry(a: String?, k: Key?, p: CharArray?, c: Array<Certificate>?) = error("read only")
+    override fun engineSetKeyEntry(a: String?, k: ByteArray?, c: Array<Certificate>?) = error("read only")
+    override fun engineSetCertificateEntry(a: String?, c: Certificate?) = error("read only")
+
+    fun store(): KeyStore = object : KeyStore(this, null, "test") {}.apply { load(null) }
+}
 
 // Standalone JVM exercise: compile with EngineKeyAliases.kt, LiveHistory.kt,
 // AppleFiles.kt, android.jar and org.json. A JCEKS store in memory stands in for the Android
@@ -68,15 +101,21 @@ fun main() {
         )
         (gone + left).forEach { dir.resolve(it).writeText("x") }
         check(appleDrafts(dir.list()).sorted() == gone.sorted())
-        eraseAppleDrafts(dir)
+        // Their key goes with them, so the next draft makes a fresh one. The
+        // key of the Matrix drafts stays.
+        val matrixKey = "dev.petalnet.loom.media.v1"
+        val held = Aliases(mutableSetOf(APPLE_DRAFT_KEY, matrixKey))
+        val keys = held.store()
+        eraseAppleDrafts(dir, keys)
         check(dir.list()!!.sorted() == left.sorted())
-        eraseAppleDrafts(dir)
+        check(held.held == setOf(matrixKey))
+        eraseAppleDrafts(dir, keys)
         check(appleDrafts(null).isEmpty())
         // One that can't be deleted fails the sign-out rather than being left.
         dir.resolve("imessage-draft-$draft/held").run { parentFile.mkdir(); writeText("x") }
-        check(runCatching { eraseAppleDrafts(dir) }.isFailure)
-        // So does a folder that can't be read.
-        check(runCatching { eraseAppleDrafts(dir.resolve("missing")) }.isFailure)
+        check(runCatching { eraseAppleDrafts(dir, keys) }.isFailure)
+        // So does a folder that can't be read, and a key that stays.
+        check(runCatching { eraseAppleDrafts(dir.resolve("missing"), keys) }.isFailure)
         dir.resolve("imessage-draft-$draft").deleteRecursively()
 
         // "Sign out of iMessage" is offered for as long as any of a login is
@@ -96,6 +135,47 @@ fun main() {
             check(file.delete() && !hasAppleData(dir))
         }
         check(runCatching { hasAppleData(dir.resolve("missing")) }.isFailure)
+
+        // The whole sign-out: files and keys of the login go, and nothing else.
+        state.deleteRecursively()
+        val matrix = dir.list()!!.sorted() - "local-people.json"
+        val liveKey = "dev.petalnet.loom.live.v1.$a"
+        fun login() {
+            state.mkdirs()
+            for (file in listOf(
+                state.resolve("loom-history-scope"), dir.resolve("loom-live-$a"), dir.resolve("loom-live-$a.new"),
+                dir.resolve("imessage-draft-$draft"), dir.resolve("local-people.json"),
+            )) file.writeText("x")
+            held.held.addAll(listOf(engine.physical("identity"), liveKey, APPLE_DRAFT_KEY))
+        }
+        fun gone() = dir.list()!!.sorted() == matrix &&
+            held.held == setOf(matrixKey) && !hasAppleData(dir)
+        login()
+        eraseAppleLogin(dir, keys)
+        check(gone())
+
+        // Whichever key can't be removed, the sign-out fails and the phone
+        // still says that a login is here, so it can be tried again.
+        for (key in listOf(engine.physical("identity"), liveKey, APPLE_DRAFT_KEY)) {
+            login()
+            held.stuck = key
+            check(runCatching { eraseAppleLogin(dir, keys) }.isFailure) { key }
+            check(hasAppleData(dir)) { key }
+            held.stuck = null
+            eraseAppleLogin(dir, keys)
+            check(gone()) { key }
+        }
+
+        // It waits for a draft being written, rather than erasing under it.
+        login()
+        val erasing: Thread
+        synchronized(draftLock) {
+            erasing = thread { eraseAppleLogin(dir, keys) }
+            while (erasing.state != Thread.State.BLOCKED) check(erasing.isAlive).also { Thread.sleep(1) }
+            check(dir.resolve("imessage-draft-$draft").exists())
+        }
+        erasing.join()
+        check(gone())
     } finally {
         dir.deleteRecursively()
     }

@@ -8,6 +8,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 
 void main() {
@@ -103,6 +104,24 @@ void main() {
     await network.resumeBackground();
     await t.pump(const Duration(seconds: 30));
     check(calls).isEmpty();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("a backup being read as iMessage signs out is not kept", (
+    t,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    final List<String> calls = phone();
+    final network = OpenBubblesNetwork();
+    addTearDown(network.dispose);
+    const read = Backup(chats: [], skipped: 0);
+    final int login = network.login;
+    final Future<void> gone = network.signOut();
+    await check(network.replaceBackup(read, login: login)).throws<StateError>();
+    await gone;
+    await check(network.replaceBackup(read, login: login)).throws<StateError>();
+    check(calls).not((it) => it.contains("history.save"));
+    check(network.backup).isNull();
     debugDefaultTargetPlatformOverride = null;
   });
 
