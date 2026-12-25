@@ -1,11 +1,12 @@
 package dev.petalnet.loom_ui_shell
 
 import dev.petalcat.loom.openbubbles.EngineKeyAliases
+import java.nio.file.Files
 import java.security.KeyStore
 import javax.crypto.spec.SecretKeySpec
 
 // Standalone JVM exercise: compile with EngineKeyAliases.kt, LiveHistory.kt,
-// android.jar and org.json. A JCEKS store in memory stands in for the Android
+// AppleFiles.kt, android.jar and org.json. A JCEKS store in memory stands in for the Android
 // Keystore; no device, account or network is used.
 fun main() {
     val instance = "4a647738-8024-4208-9114-d81159fc0409"
@@ -48,5 +49,37 @@ fun main() {
             )
         ) == setOf(a, b, c)
     )
+
+    // Every draft of the login is filed as one of its own, not as Matrix's.
+    for (owner in listOf("local:imessage", "local:imessage:text"))
+        check(isAppleDraft("""["loom.media.v1","$owner","local:imessage:room:id"]"""))
+    check(!isAppleDraft("""["loom.media.v1","@lena:example.org","!room:example.org"]"""))
+    check(!isAppleDraft("""["loom.media.v1","@lena:example.org","local:imessage:room"]"""))
+
+    // iMessage drafts go, half-written ones too. Matrix drafts, the imported
+    // engine and names that only look alike stay.
+    val dir = Files.createTempDirectory("loom-erase").toFile()
+    try {
+        val draft = "d".repeat(64)
+        val gone = listOf("imessage-draft-$draft", "imessage-draft-$draft.new", "imessage-draft-${"e".repeat(64)}.bak")
+        val left = listOf(
+            "draft-$draft", "draft-$draft.new", "draft-$draft.bak", "openbubbles-1.so",
+            "imessage-draft-${"d".repeat(63)}", "imessage-draft-$draft.tmp", "ximessage-draft-$draft",
+        )
+        (gone + left).forEach { dir.resolve(it).writeText("x") }
+        check(appleDrafts(dir.list()).sorted() == gone.sorted())
+        eraseAppleDrafts(dir)
+        check(dir.list()!!.sorted() == left.sorted())
+        eraseAppleDrafts(dir)
+        check(appleDrafts(null).isEmpty())
+        // One that can't be deleted fails the sign-out rather than being left.
+        dir.resolve("imessage-draft-$draft/held").run { parentFile.mkdir(); writeText("x") }
+        check(runCatching { eraseAppleDrafts(dir) }.isFailure)
+        // So does a folder that can't be read.
+        check(runCatching { eraseAppleDrafts(dir.resolve("missing")) }.isFailure)
+        dir.resolve("imessage-draft-$draft").deleteRecursively()
+    } finally {
+        dir.deleteRecursively()
+    }
     println("Sign-out erase checks passed")
 }

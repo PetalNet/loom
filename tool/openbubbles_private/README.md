@@ -25,7 +25,8 @@ iMessage belongs to the main Loom account on the phone. Signing out of Loom
 (**Settings → Account & devices → Sign out**) signs iMessage out too, after
 one confirmation: the worker ends, then the Apple sign-in, registration, Mac
 identity, live and recovered history, media, the imported backup and the
-engine's keys in the Android Keystore are erased from this phone. The imported engine file is not account data and
+engine's keys in the Android Keystore are erased from this phone, along with
+iMessage drafts and their key. The imported engine file is not account data and
 stays, so the next account does not have to import it again. Sign-out is
 local: it does not contact Apple, whose servers drop the registration when
 it lapses. **Stop connection** remains the way to pause iMessage without

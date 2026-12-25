@@ -59,14 +59,15 @@ bool isAccountCache(String key, String user) =>
 /// Loom on this device, so it names everything that goes: [apple] where
 /// iMessage runs on this phone. Text drafts travel with the account (#413),
 /// so only what hasn't reached it is counted: [text] drafts that couldn't
-/// sync, and [media] drafts, which stay on the device.
+/// sync, and [media] drafts, which stay on the device. iMessage drafts are
+/// not in either count, so the note names them.
 String signOutNote({
   required bool apple,
   required int text,
   int? media,
   bool ended = false,
 }) => [
-  "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
+  "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone and its drafts" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
   "Make sure you can recover your encrypted history first.",
   if (ended) "Your server has ended this session. This device may still be listed there.",
   if (text > 0 || media != 0)

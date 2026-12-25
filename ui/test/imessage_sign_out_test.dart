@@ -1,20 +1,25 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
   const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
   const history = MethodChannel("dev.petalnet.loom/openbubbles_history");
+  const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
   final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() {
-    for (final channel in [bridge, alerts, history]) {
+    for (final channel in [bridge, alerts, history, drafts]) {
       messenger.setMockMethodCallHandler(channel, null);
     }
   });
@@ -26,6 +31,9 @@ void main() {
 
   /// A connected phone with one saved chat. Returns what the phone was asked.
   List<String> phone({bool erases = true}) {
+    // The queue of drafts is shared, and each test has a clock of its own.
+    MediaDrafts.reset();
+    HistoryStore.reset();
     final calls = <String>[];
     messenger
       ..setMockMethodCallHandler(alerts, (call) async {
@@ -121,4 +129,97 @@ void main() {
     check(calls).isEmpty();
     debugDefaultTargetPlatformOverride = null;
   });
+
+  group("a draft saved as iMessage signs out", () {
+    const room = "local:imessage:room";
+    late Map<Object?, Object?> saved;
+    late Completer<bool> erase;
+
+    void phoneWithDrafts() {
+      saved = {};
+      erase = Completer();
+      phone();
+      messenger
+        ..setMockMethodCallHandler(drafts, (call) async {
+          if (call.method == "load") return saved[call.arguments];
+          final [Object? key, Object? value] = call.arguments as List<Object?>;
+          value == null ? saved.remove(key) : saved[key] = value;
+          return null;
+        })
+        ..setMockMethodCallHandler(bridge, (call) async {
+          if (call.method == "setBackground") return false;
+          if (call.method == "signOut") {
+            if (!await erase.future) {
+              throw PlatformException(code: "erase_failed");
+            }
+            saved.removeWhere((key, _) => "$key".contains("local:imessage"));
+            return true;
+          }
+          return jsonEncode({
+            "stage": "registered",
+            "connected": true,
+            "historyScope": "2" * 32,
+            "handles": [route.sender],
+            "messages": <Wire>[],
+          });
+        });
+    }
+
+    test("is not written back once everything is erased", () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      phoneWithDrafts();
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      await network.request("restore");
+      await saveAppleDraft(room, "Before", null);
+      await MediaDrafts.save("@lena:test", "!room:test", [_note]);
+      check(saved).length.equals(2);
+
+      final Future<void> gone = network.signOut();
+      await Future<void>.delayed(Duration.zero);
+      // The open chat saves what its bar holds while the phone erases.
+      final Future<void> late = saveAppleDraft(room, "During", null);
+      erase.complete(true);
+      await gone;
+      await late;
+      await saveAppleDraft(room, "After", null);
+      check(saved.keys.single).isA<String>().contains("@lena:test");
+      check((await loadAppleDraft(room)).text).isEmpty();
+      // Matrix drafts go on being kept.
+      await MediaDrafts.save("@lena:test", "!other:test", [_note]);
+      check(saved).length.equals(2);
+
+      // Set up again, the next login keeps its own.
+      await network.request("restore");
+      await saveAppleDraft(room, "New login", null);
+      check((await loadAppleDraft(room)).text).equals("New login");
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test("is kept when the erase fails", () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      phoneWithDrafts();
+      final network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      await network.request("restore");
+      erase.complete(false);
+      await check(network.signOut()).throws<PlatformException>();
+      await saveAppleDraft(room, "Still here", null);
+      check((await loadAppleDraft(room)).text).equals("Still here");
+      // The worker may already be gone, so nothing still reads as connected.
+      check(network.connected).isFalse();
+      check(network.chats).isEmpty();
+      check(network.error).isNull();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  });
 }
+
+final DraftItem _note = (
+  name: "a.txt",
+  mime: "text/plain",
+  bytes: Uint8List.fromList([1]),
+  caption: "",
+  voiceMs: null,
+  voiceBars: null,
+);

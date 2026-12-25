@@ -10,6 +10,7 @@ import "package:flutter/services.dart";
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
+import "../../media/data/media_drafts.dart";
 import "../../networks/reaction_catalog.dart";
 import "../data/backup.dart";
 import "../data/store.dart";
@@ -737,6 +738,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       final bool newlyConnected = !connected || scope != _scope;
       _scope = scope;
       state = next;
+      if (connected && newlyConnected) MediaDrafts.keepApple();
       if (code != null) {
         error = switch (code) {
           "cloud_trustRequired" => "Apple hasn’t approved this session for Messages in iCloud. Import a local backup instead.",
@@ -835,7 +837,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }
 
   /// Signing out of Loom signs iMessage out of this phone too. The worker
-  /// ends, then its Apple sign-in, registration, saved messages and
+  /// ends, then its Apple sign-in, registration, saved messages, drafts and
   /// imported history are erased. Throws when the phone can't confirm that,
   /// so the sign-out can be retried. The imported engine is not account data
   /// and stays. Nothing is sent to Apple or any chat.
@@ -861,9 +863,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
       } on Object {
         // The erase below stops delivery itself and fails if it can't.
       }
-      if (await _channel.invokeMethod<bool>("signOut") != true) {
-        throw StateError("iMessage is still signed in");
-      }
+      await MediaDrafts.eraseApple(() async {
+        if (await _channel.invokeMethod<bool>("signOut") != true) {
+          throw StateError("iMessage is still signed in");
+        }
+      });
       // A request cut off by the stop reports a missing worker. Let it land
       // first, so setting iMessage up again doesn't find the worker busy.
       for (var i = 0; busy && i < 100; i++) {

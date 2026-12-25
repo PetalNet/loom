@@ -327,7 +327,7 @@ void main() {
     }
     // iMessage is named only where it runs, and never as something left behind.
     final String phone = signOutNote(apple: true, text: 0, media: 0);
-    check(phone).contains("including iMessage on this phone");
+    check(phone).contains("including iMessage on this phone and its drafts");
     check(phone).not((it) => it.contains("stay"));
     // Drafts are counted only while some would be lost: text drafts sync
     // with the account, so only ones that couldn't are named.

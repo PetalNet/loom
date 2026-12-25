@@ -56,9 +56,9 @@ class LocalIMessageChannel(private val activity: Activity) {
         // Confined to io, after the worker process has ended. Unsaved rows
         // are dropped, never flushed. Removes the Apple sign-in, registration
         // and Mac identity, staged and live history and media, every login's
-        // snapshot, the contacts' names for notifications, and the engine's
-        // keys in the Android Keystore. The
-        // imported engine is not account data and stays.
+        // snapshot, unsent drafts, the contacts' names for notifications, and
+        // the engine's keys in the Android Keystore. The imported engine is
+        // not account data and stays.
         private fun erase(app: Context) {
             history = null
             refreshRequired = false
@@ -66,6 +66,7 @@ class LocalIMessageChannel(private val activity: Activity) {
             state.deleteRecursively()
             check(!state.exists())
             AndroidLiveSnapshots(app).clearAll()
+            MediaDraftStore.eraseApple(app)
             AtomicFile(File(app.noBackupFilesDir, "local-people.json")).delete()
             EngineKeyAliases.eraseAll(KeyStore.getInstance("AndroidKeyStore").apply { load(null) })
         }

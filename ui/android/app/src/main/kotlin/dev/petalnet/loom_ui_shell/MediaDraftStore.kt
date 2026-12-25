@@ -7,7 +7,6 @@ import android.util.AtomicFile
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
-import org.json.JSONArray
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.KeyStore
@@ -30,7 +29,8 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
                 synchronized(lock) {
                     when (call.method) {
                         "count", "discardAll" -> {
-                            // One Matrix login per installation. Never touch iMessage files.
+                            // One Matrix login per installation. iMessage files are not
+                            // counted or touched here: its own sign-out erases them.
                             val pattern = Regex("draft-[a-f0-9]{64}(?:[.](?:new|bak))?")
                             val files = checkNotNull(directory.listFiles()).filter { pattern.matches(it.name) }
                             if (call.method == "discardAll") {
@@ -54,24 +54,15 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    // Matrix sign-out discards the Matrix files and their keystore key.
-    // Local bridge drafts belong to the Apple account, even after logout.
-    private fun isApple(scope: String): Boolean {
-        val parts = JSONArray(scope)
-        return parts.optString(0) == "loom.media.v1" &&
-            parts.optString(1) in setOf("local:imessage", "local:imessage:text") &&
-            parts.optString(2).startsWith("local:imessage:")
-    }
-
     private fun file(scope: String): AtomicFile {
         val digest = MessageDigest.getInstance("SHA-256").digest(scope.toByteArray())
         val name = digest.joinToString("") { "%02x".format(it) }
-        val prefix = if (isApple(scope)) "imessage-draft-" else "draft-"
+        val prefix = if (isAppleDraft(scope)) "imessage-draft-" else "draft-"
         return AtomicFile(File(directory, prefix + name))
     }
 
     private fun key(scope: String, create: Boolean): SecretKey {
-        val keyName = if (isApple(scope)) "$alias.imessage" else alias
+        val keyName = if (isAppleDraft(scope)) "$alias.imessage" else alias
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         store.getKey(keyName, null)?.let { return it as SecretKey }
         check(create)
@@ -128,10 +119,21 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    private companion object {
-        val lock = Any()
-        const val alias = "dev.petalnet.loom.media.v1"
-        const val transform = "AES/GCM/NoPadding"
-        const val limit = 32 * 1024 * 1024
+    internal companion object {
+        private val lock = Any()
+        private const val alias = "dev.petalnet.loom.media.v1"
+        private const val transform = "AES/GCM/NoPadding"
+        private const val limit = 32 * 1024 * 1024
+
+        /** iMessage sign-out: every iMessage draft, then its key. The next
+         * draft saved makes a fresh one. Fails if anything is left, so the
+         * sign-out can be tried again. */
+        fun eraseApple(context: Context) = synchronized(lock) {
+            eraseAppleDrafts(context.noBackupFilesDir)
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.run {
+                deleteEntry("$alias.imessage")
+                check(!containsAlias("$alias.imessage"))
+            }
+        }
     }
 }

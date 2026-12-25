@@ -109,7 +109,26 @@ final class MediaDrafts {
   /// queued behind one from an earlier test would wait on that test's clock,
   /// which never moves again.
   @visibleForTesting
-  static void reset() => _queue._tail = Future.value();
+  static void reset() {
+    _queue._tail = Future.value();
+    _appleErased = false;
+  }
+
+  /// Whether iMessage was signed out of this phone and not set up since.
+  static bool _appleErased = false;
+
+  /// Runs iMessage's [erase], which takes its drafts with it. The chat that
+  /// was open, or a send that failed with the sign-out, saves its words as it
+  /// goes; those saves come after this one in the queue and are dropped, so
+  /// nothing of that login is written back. A failed [erase] changes nothing.
+  static Future<void> eraseApple(Future<void> Function() erase) =>
+      _queue._run(() async {
+        await erase();
+        _appleErased = true;
+      });
+
+  /// An iMessage login is on this phone again, so its drafts are kept.
+  static void keepApple() => _appleErased = false;
 
   static Future<int> count() => _queue._run(storage.countDrafts);
   static Future<void> discardAll() => _queue._run(storage.discardDrafts);
@@ -134,6 +153,7 @@ final class MediaDrafts {
   ) {
     return _queue._run(() async {
       final String scope = _scope(user, room);
+      if (_appleErased && user.startsWith("local:imessage")) return;
       final List<DraftItem> snapshot = await read();
       final Uint8List? bytes = snapshot.isEmpty
           ? null
