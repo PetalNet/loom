@@ -117,6 +117,9 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
   /// The finger's sideways travel since the swipe began; left is negative.
   final _dx = ValueNotifier<double>(0);
 
+  /// The finger's own part of [_dx], without where a caught label already was.
+  double _moved = 0;
+
   /// The network the swipe started on, while one is tracked or settling.
   Endpoint? _from;
   bool _dragging = false;
@@ -175,7 +178,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
       _gap;
 
   /// Where the swipe is: its direction, the network it leads to, and how far
-  /// along (0 at rest, 1 switched).
+  /// along (0 at rest, 1 switched, below 0 still on the other side).
   ({double dir, Endpoint? to, double p}) _pose(Endpoint from) {
     if (!_dragging) {
       return (
@@ -213,6 +216,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
     }
     _picked = false;
     _armed = false;
+    _moved = 0;
     setState(() => _dragging = true);
   }
 
@@ -220,6 +224,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
     final Endpoint? from = _from;
     if (!_dragging || from == null) return;
     _dx.value += delta;
+    _moved += delta;
     final ({double dir, double p, Endpoint? to}) at = _pose(from);
     final bool armed = at.to != null && at.p >= _commit;
     if (armed != _armed) {
@@ -231,9 +236,19 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
   void _end(double velocity, {bool cancelled = false}) {
     final Endpoint? from = _from;
     if (!_dragging || from == null) return;
-    final ({double dir, double p, Endpoint? to}) at = _pose(from);
+    ({double dir, double p, Endpoint? to}) at = _pose(from);
     final bool flick = velocity.abs() > _flick;
-    final along = velocity.sign == at.dir;
+    final double way = velocity.sign;
+    // A flick goes its own way, unless it brings back a label the finger had
+    // pulled out. The label may not be on that side yet: a quick flick can
+    // end before it moves at all, and one that catches it settling starts
+    // from the other side (a negative p).
+    if (flick && way != at.dir && _moved * way >= 0) {
+      if (_next(from, way) case final to?) {
+        at = (dir: way, to: to, p: _dx.value * way / _travel(from, to, way));
+      }
+    }
+    final along = way == at.dir;
     final bool go =
         !cancelled &&
         !widget.locked &&
@@ -296,7 +311,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
             Transform.translate(
               offset: Offset(x, 0),
               child: Opacity(
-                opacity: to == null ? 1 : 1 - p,
+                opacity: to == null ? 1 : (1 - p).clamp(0, 1),
                 child: _keyed(from),
               ),
             ),
@@ -315,7 +330,7 @@ class _NetworkSwipeLabelState extends ConsumerState<NetworkSwipeLabel>
                     child: Transform.translate(
                       offset: Offset(x, 0),
                       child: Opacity(
-                        opacity: p,
+                        opacity: p.clamp(0, 1),
                         child: ExcludeSemantics(
                           child: ConstrainedBox(
                             constraints: room,

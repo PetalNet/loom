@@ -359,4 +359,111 @@ void main() {
     check(current(t)).equals(target);
     check(shown(t)).deepEquals([1.0]);
   });
+
+  /// A quick touch flick: two moves 8 ms apart, then up.
+  Future<void> flick(WidgetTester t, Offset from, double dx) async {
+    final TestGesture g = await t.createGesture();
+    await g.down(from);
+    await g.moveBy(
+      Offset(dx / 2, 0),
+      timeStamp: const Duration(milliseconds: 8),
+    );
+    await g.moveBy(
+      Offset(dx / 2, 0),
+      timeStamp: const Duration(milliseconds: 16),
+    );
+    await g.up(timeStamp: const Duration(milliseconds: 20));
+    await t.pump();
+  }
+
+  // The drag is only recognized on the flick's last move, so the label has
+  // not moved when the finger lifts.
+  testWidgets("a flick too short to move the label still switches", (t) async {
+    await open(t);
+    final (Endpoint target, double dir) = other(t);
+    await flick(t, t.getCenter(box), dir * 30);
+    await t.pumpAndSettle();
+    check(current(t)).equals(target);
+  });
+
+  testWidgets("flicks in a row each switch, and the label never jumps", (
+    t,
+  ) async {
+    final List<Endpoint> routes = [
+      for (final n in [Network.matrix, Network.signal, Network.discord])
+        Endpoint(roomId: "!$n:example.test", network: n, handle: "ada"),
+    ];
+    final draft = TextEditingController();
+    addTearDown(draft.dispose);
+    final swipe = NetworkSwipe(draft);
+    addTearDown(swipe.dispose);
+    Endpoint on = routes.first;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [deviceSettingsProvider.overrideWithValue(null)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (c, setState) => NetworkSwipeArea(
+                swipe: swipe,
+                enabled: true,
+                child: SizedBox(
+                  height: 60,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: NetworkSwipeLabel(
+                      swipe: swipe,
+                      routes: routes,
+                      current: on,
+                      onPick: (r) => setState(() => on = r),
+                      builder: (r) =>
+                          SizedBox(width: 110, child: Text(r.network.label)),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await flick(t, const Offset(300, 30), -60);
+    check(on).equals(routes[1]);
+    await t.pump(const Duration(milliseconds: 30));
+    // Still sliding in when the second flick lands on it.
+    final Finder second = find.text(Network.signal.label);
+    final double sliding = t.getTopLeft(second).dx;
+    check(sliding).isGreaterThan(35);
+    await flick(t, const Offset(300, 30), -30);
+    check(on).equals(routes[2]);
+    check(t.getTopLeft(second).dx).isCloseTo(sliding - 30, .5);
+    await t.pumpAndSettle();
+    check(t.getTopLeft(find.text(Network.discord.label)).dx).equals(0);
+  });
+
+  testWidgets("pulling the label out and flicking it back keeps the network", (
+    t,
+  ) async {
+    await open(t);
+    final (_, double dir) = other(t);
+    final Endpoint before = current(t);
+    final TestGesture g = await t.startGesture(t.getCenter(box));
+    for (final (int ms, double dx) in [
+      (10, 30),
+      (20, 70),
+      (200, 0),
+      (210, -20),
+      (220, -20),
+      (230, -20),
+    ]) {
+      await g.moveBy(
+        Offset(dir * dx, 0),
+        timeStamp: Duration(milliseconds: ms),
+      );
+    }
+    await g.up(timeStamp: const Duration(milliseconds: 232));
+    await t.pumpAndSettle();
+    check(current(t)).equals(before);
+  });
 }
