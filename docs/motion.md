@@ -114,12 +114,21 @@ bar stays where it is while the page changes.
   the marker is halfway.
 - Its opacity is `1 − 2 × distance`, where distance is how far the marker is
   from that tab, in tabs. It is full on the tab and nothing at the halfway
-  point, which is the only place the screen is empty.
+  point, which a moving marker only passes through.
 - It moves 30 dp as it fades: out toward the side the marker leaves, and in
   from the side it comes to (M3 shared axis).
 - Changing the tab clears the ticked chats, scrolls to the top and gives a
   tick. A finger that goes to another tab and back finds Chats in the view it
   left. Search starts afresh each time.
+
+**Holding still.** A finger may stop at the halfway point, and the screen does
+not stay empty under it. Once it has been still for 80 ms (within 4 dp), the
+nearest page comes in fully on `fadeSpring`, wherever the marker is. It then
+stays until the marker comes to rest on a tab or is 0.6 of a tab from it, past
+halfway so that a trembling finger does not flick between two pages. There it
+fades out on `fadeSpring`, the tab changes while nothing shows, and the page
+under the marker comes in the same way. The sideways place still follows the
+marker.
 
 **Letting go.** Below 300 dp a second the marker goes to the nearest tab, so
 the halfway point is the threshold. From 300 dp a second it goes on to the next
@@ -164,9 +173,9 @@ Letting go settles on a tab as usual, with the page fully shown.
 never shows: Search is gone by the time the marker is halfway to Chats, and
 Channels comes in from halfway past it. A finger dragged across does show
 Chats. If the marker is caught, or Chats is tapped, while it is passing over,
-Chats fades in where it is on `fadeSpring`. That is the one time the page has a
-clock of its own, because the finger may be still and the page would otherwise
-stay empty.
+Chats fades in where it is on `fadeSpring`. This and a finger that holds still
+are the only times the page has a clock of its own, because the page would
+otherwise stay empty.
 
 **A pull or Back, to and from Search.** The pull drives the page, and the
 marker goes with it.
@@ -197,3 +206,14 @@ colour in Channels; the chips in Search swapping the list; the More chevron in
 the chat menu; the open conversation changing in a wide window; swipe to reply;
 and reaction pills, which appear without a motion of their own. The table above
 is what each should become.
+
+These have private times, and are not in the tables above:
+
+- **The droplet of a pull** (`pull_search.dart`), as it arms. It swells over
+  260 ms, its fill changes over 160 ms and its icon changes in one frame, so
+  they do not land together. One value over `c.motion` should drive all three,
+  with `springy` for the size only.
+- **Ghost Mode** (`ghost_ui.dart`): the pill, the header's tint, and the fade
+  and mark on a chat's row, all over 220 ms. The pill should open and fade like
+  a fold, the tint and the row should change over `c.motion` with `swift`, and
+  the mark should come and go on the row's value.

@@ -89,12 +89,15 @@ void main() {
 
   const frame = Duration(milliseconds: 8);
   // Moves a finger [step] dp a frame from [from], drawing every frame, and
-  // lets go. Returns where the marker was on each frame of the drag.
+  // lets go. Returns where the marker was on each frame of the drag. With
+  // [unseen], the finger goes on for half a frame before it lets go, and no
+  // frame draws that.
   Future<List<double>> flick(
     WidgetTester t,
     String from,
     double step, {
     int frames = 6,
+    bool unseen = false,
   }) async {
     final lefts = <double>[];
     final TestGesture finger = await t.startGesture(
@@ -105,7 +108,12 @@ void main() {
       await t.pump(frame);
       lefts.add(t.getRect(marker).left);
     }
-    await finger.up(timeStamp: frame * frames);
+    Duration end = frame * frames;
+    if (unseen) {
+      end += frame ~/ 2;
+      await finger.moveBy(Offset(step / 2, 0), timeStamp: end);
+    }
+    await finger.up(timeStamp: end);
     return lefts;
   }
 
@@ -206,6 +214,107 @@ void main() {
     check(shown(t)).equals(1);
   });
 
+  testWidgets("a finger held between two tabs still shows a page", (t) async {
+    await openMeasured(t);
+    // 32 dp is halfway, where the page is gone.
+    for (final double travel in [-32, 20, 29, 32, 35]) {
+      await t.tap(find.byTooltip("Chats"));
+      await t.pumpAndSettle();
+      final TestGesture finger = await t.startGesture(
+        t.getCenter(find.byTooltip("Chats")),
+      );
+      await finger.moveBy(Offset(20 * travel.sign, 0));
+      await finger.moveBy(Offset(travel, 0));
+      await t.pump(frame);
+      if (travel.abs() == 32) check(shown(t)).isLessThan(.01);
+      final int under = page(t);
+      final double held = at(t);
+      double bright = shown(t);
+      Future<void> next() async {
+        final int was = page(t);
+        await t.pump(frame);
+        // No step, and the page changes only while nothing shows.
+        check((shown(t) - bright).abs()).isLessThan(.2);
+        if (page(t) != was) check(shown(t)).isLessThan(.2);
+        bright = shown(t);
+      }
+
+      for (var i = 0; i < 50; i++) {
+        await next();
+      }
+      check(because: "held at $travel dp", bright).equals(1);
+      check(page(t)).equals(under);
+      check(at(t)).equals(held);
+      // A finger that trembles there changes nothing.
+      for (final double dx in [1, -2, 2, -1]) {
+        await finger.moveBy(Offset(dx, 0));
+        await next();
+        check(page(t)).equals(under);
+        check(bright).equals(1);
+      }
+      // Going on to the next tab, and stopping there, shows that one.
+      final double on = 64 * travel.sign - travel;
+      for (var i = 0; i < 8; i++) {
+        await finger.moveBy(Offset(on / 8, 0));
+        await next();
+      }
+      for (var i = 0; i < 60; i++) {
+        await next();
+      }
+      final to = travel > 0 ? 2 : 0;
+      check(page(t)).equals(to);
+      check(bright).equals(1);
+      await finger.up();
+      await t.pumpAndSettle();
+      check(at(t)).isCloseTo(to.toDouble(), 1e-6);
+      check(page(t)).equals(to);
+      check(shown(t)).equals(1);
+      // The next change is the finger's or the marker's alone again.
+      await t.tap(find.byTooltip("Chats"));
+      await t.pump();
+      for (var i = 0; i < 12; i++) {
+        await t.pump(frame);
+        inStep(t);
+      }
+    }
+  });
+
+  testWidgets("let go from a hold, either page lands fully shown", (t) async {
+    await openMeasured(t);
+    for (final (double step, int to) in [(0.0, 2), (6.0, 2), (-6.0, 1)]) {
+      await t.tap(find.byTooltip("Chats"));
+      await t.pumpAndSettle();
+      final TestGesture finger = await t.startGesture(
+        t.getCenter(find.byTooltip("Chats")),
+      );
+      await finger.moveBy(const Offset(20, 0));
+      await finger.moveBy(const Offset(33, 0));
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      check(shown(t)).equals(1);
+      for (var i = 1; i <= 4; i++) {
+        await finger.moveBy(
+          Offset(step, 0),
+          timeStamp: const Duration(seconds: 1) + frame * i,
+        );
+        await t.pump(frame);
+      }
+      await finger.up(timeStamp: const Duration(seconds: 1) + frame * 4);
+      double bright = shown(t);
+      for (var i = 0; i < 80; i++) {
+        final int was = page(t);
+        await t.pump(frame);
+        check((shown(t) - bright).abs()).isLessThan(.35);
+        if (page(t) != was) check(shown(t)).isLessThan(.35);
+        bright = shown(t);
+      }
+      await t.pumpAndSettle();
+      check(page(t)).equals(to);
+      check(at(t)).isCloseTo(to.toDouble(), 1e-6);
+      check(shown(t)).equals(1);
+    }
+  });
+
   testWidgets("the marker and the page move together, with no jump", (t) async {
     await open(t);
     final Rect start = t.getRect(marker);
@@ -246,10 +355,14 @@ void main() {
     check(selected(t)).equals("Channels");
   });
 
-  for (final speed in [500, 1000]) {
-    testWidgets("let go at $speed dp a second, the marker keeps its speed", (
-      t,
-    ) async {
+  for (final (speed, unseen) in [
+    (500, false),
+    (1000, false),
+    (500, true),
+    (1000, true),
+  ]) {
+    testWidgets("let go at $speed dp a second${unseen ? " between frames" : ""}"
+        ", the marker keeps its speed", (t) async {
       await openMeasured(t);
       final double step = speed * .008;
       final List<double> drag = await flick(
@@ -257,6 +370,7 @@ void main() {
         "Chats",
         step,
         frames: speed == 500 ? 9 : 6,
+        unseen: unseen,
       );
       final double finger = drag.last - drag[drag.length - 2];
       check(finger).isGreaterThan(1);
@@ -356,8 +470,6 @@ void main() {
       // It stays where it was caught.
       check(at(t)).isCloseTo(caught, .001);
       check(shown(t)).isCloseTo(bright, .01);
-      await t.pump(const Duration(seconds: 1));
-      check(at(t)).isCloseTo(caught, .001);
       inStep(t);
       for (var i = 0; i < 8; i++) {
         await finger.moveBy(const Offset(-4, 0));
@@ -400,8 +512,8 @@ void main() {
         before = shown(t);
       }
       // The finger is still held.
-      inStep(t);
       check(page(t)).equals(1);
+      check(before).isGreaterThan(.3);
       await finger.up();
       await t.pumpAndSettle();
       check(selected(t)).equals("Chats");
