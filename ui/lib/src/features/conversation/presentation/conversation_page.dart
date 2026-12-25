@@ -211,6 +211,20 @@ class ChatPage extends HookConsumerWidget {
       ),
       [controls],
     );
+    // A chat opened at a keyboard is ready to type in, unless something is
+    // already open over it.
+    useEffect(() {
+      if (!c.canHover || ref.read(chatAdapterProvider).readOnly) return null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!c.mounted) return;
+        final BuildContext around = Navigator.of(c).context;
+        if ((ModalRoute.of(c)?.isCurrent ?? true) &&
+            (ModalRoute.of(around)?.isCurrent ?? true)) {
+          controls.text.field.requestFocus();
+        }
+      });
+      return null;
+    }, [controls]);
     // Coming back to this route sends the receipts held while covered.
     final bool current = ModalRoute.isCurrentOf(c) ?? true;
     useEffect(() {

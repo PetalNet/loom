@@ -14,7 +14,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 
-/// Desktop: hovering a bubble shows React, Reply and More beside it, since
+/// Desktop: hovering a bubble, or tabbing to it, shows React, Reply and More beside it, since
 /// a mouse has no long-press. Touch never hovers, so phones are unchanged.
 ///
 /// Where the pane is too [narrow] to keep room for them they float, over the
@@ -65,6 +65,8 @@ class HoverActions extends HookWidget {
           () => resting.value?.cancel(),
       const [],
     );
+    final ValueNotifier<bool> focused = useState(false);
+    final bool shown = hover.value || focused.value;
     final ColorScheme cs = Theme.of(c).colorScheme;
     // On a phone the bar never shows, and room for it would narrow every
     // bubble (Parker 12-08).
@@ -105,10 +107,10 @@ class HoverActions extends HookWidget {
       ],
     );
     final bar = AnimatedOpacity(
-      opacity: hover.value ? 1 : 0,
+      opacity: shown ? 1 : 0,
       duration: c.motion,
       child: IgnorePointer(
-        ignoring: !hover.value,
+        ignoring: !shown,
         child: narrow
             ? Material(
                 color: cs.surfaceContainerHighest,
@@ -117,6 +119,23 @@ class HoverActions extends HookWidget {
               )
             : buttons,
       ),
+    );
+    // Tab reaches the buttons too, so they show while one has the focus.
+    final reachable = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (on) {
+        focused.value = on;
+        // Tab also reaches rows built past the screen's edge.
+        if (!on) return;
+        for (final ScrollPositionAlignmentPolicy edge in const [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ]) {
+          Scrollable.ensureVisible(c, alignmentPolicy: edge);
+        }
+      },
+      child: bar,
     );
     final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
     return MouseRegion(
@@ -129,14 +148,14 @@ class HoverActions extends HookWidget {
       child: narrow
           ? _Floating(
               barLeft: own == (Directionality.of(c) == TextDirection.ltr),
-              children: [bubble, bar],
+              children: [bubble, reachable],
             )
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (own) bar,
+                if (own) reachable,
                 Flexible(child: bubble),
-                if (!own) bar,
+                if (!own) reachable,
               ],
             ),
     );
@@ -239,4 +258,10 @@ class _RenderFloating extends RenderBox
   @override
   bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
       defaultHitTestChildren(result, position: position);
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<bool>("barLeft", barLeft));
+  }
 }

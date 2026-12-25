@@ -17,6 +17,7 @@ import "package:flutter/foundation.dart"
         ObjectFlagProperty,
         StringProperty;
 import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -144,6 +145,7 @@ class _InboxPage extends HookConsumerWidget {
       inboxPicksProvider.select((picks) => picks.isNotEmpty),
     );
     final ScrollController scroll = useScrollController();
+    final FocusNode field = useFocusNode();
     // Where the bar's marker sits, in tabs: it follows a finger on the bar
     // and eases to the tab it lands on.
     final AnimationController position = useAnimationController(
@@ -240,6 +242,38 @@ class _InboxPage extends HookConsumerWidget {
       go(name);
     }
 
+    // The arrows walk the rows on screen, in reading order; up from the
+    // first is the search field again. Enter opens the row, as a click does.
+    void walk({required bool down}) {
+      final double? at = primaryFocus?.rect.center.dy;
+      if (at == null) return;
+      final List<FocusNode> rows = [
+        for (final FocusNode n in FocusScope.of(c).traversalDescendants)
+          if (n.debugLabel == _rowFocus) n,
+      ]..sort((a, b) => a.rect.top.compareTo(b.rect.top));
+      final FocusNode? next = down
+          ? rows.where((n) => n.rect.center.dy > at + 1).firstOrNull
+          : rows.where((n) => n.rect.center.dy < at - 1).lastOrNull;
+      if (next == null) {
+        if (!down && filter.searching) field.requestFocus();
+        return;
+      }
+      next.requestFocus();
+      // Clear of the search bar and the floating toolbar.
+      final Rect page =
+          (c.findRenderObject()! as RenderBox).localToGlobal(Offset.zero) &
+          c.size!;
+      final bool over = next.rect.top < page.top + 120;
+      if (over || next.rect.bottom > page.bottom - 100) {
+        Scrollable.ensureVisible(
+          next.context!,
+          alignment: over ? .25 : .75,
+          duration: c.motion,
+          curve: Curves.easeOutCubic,
+        );
+      }
+    }
+
     return Scaffold(
       // Back from Search is the window it was opened over.
       body: PopScope<void>(
@@ -256,97 +290,114 @@ class _InboxPage extends HookConsumerWidget {
             go(window.value);
           }
         },
-        child: SafeArea(
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: FadeTransition(
-                  opacity: reveal,
-                  child: AnimatedBuilder(
-                    animation: reveal,
-                    // A page that does not show takes no taps either.
-                    builder: (_, page) => IgnorePointer(
-                      ignoring: reveal.value == 0,
-                      child: Transform.translate(
-                        offset: Offset(side.value * 30 * (1 - reveal.value), 0),
-                        child: page,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                walk(down: true),
+            const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                walk(down: false),
+          },
+          child: SafeArea(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: FadeTransition(
+                    opacity: reveal,
+                    child: AnimatedBuilder(
+                      animation: reveal,
+                      // A page that does not show takes no taps either.
+                      builder: (_, page) => IgnorePointer(
+                        ignoring: reveal.value == 0,
+                        child: Transform.translate(
+                          offset: Offset(
+                            side.value * 30 * (1 - reveal.value),
+                            0,
+                          ),
+                          child: page,
+                        ),
                       ),
-                    ),
-                    child: Column(
-                      children: [
-                        if (filter.searching)
-                          _SearchBar(onBack: () => go(window.value)),
-                        Expanded(
-                          child: _InboxList(scroll: scroll, onView: show),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              // The toolbar stays put while the page under it changes, so
-              // Search is one swipe away and one swipe back (#386).
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 18,
-                child: _SelectionBar(
-                  child: _Toolbar(
-                    position: position,
-                    onSelect: select,
-                    onDragStart: () {
-                      position.stop();
-                      // The page follows the finger only from rest; caught
-                      // mid-change it finishes on release.
-                      tracking.value =
-                          reveal.value == 1 && c.motion > Duration.zero;
-                    },
-                    onDrag: (tabs) {
-                      position.value += tabs;
-                      if (!tracking.value) return;
-                      // The tab under the marker shows, so a held finger
-                      // never leaves the screen empty: its page fades out
-                      // toward the halfway point and the next one fades in
-                      // from there.
-                      final int near = position.value.round();
-                      final double away = position.value - near;
-                      if (_Toolbar.tabs[near] != current().tab) {
-                        change(_Toolbar.tabs[near]);
-                      }
-                      if (away != 0) side.value = away > 0 ? -1 : 1;
-                      reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
-                    },
-                    onDragEnd: (speed) {
-                      tracking.value = false;
-                      final double at = position.value;
-                      final int to = speed.abs() < 300
-                          ? at.round()
-                          : speed > 0
-                          ? at.ceil()
-                          : at.floor();
-                      go(_Toolbar.tabs[to]);
-                    },
-                    onNewChat: () => unawaited(
-                      c.openPage<void>(
-                        DirectoryPage(
-                          title: "New chat",
-                          onOpen: (p, {room}) {
-                            ref.read(preferencesProvider.notifier).tick();
-                            openChat(c, p, room: room);
-                          },
-                        ),
+                      child: Column(
+                        children: [
+                          if (filter.searching)
+                            _SearchBar(
+                              focus: field,
+                              onBack: () => go(window.value),
+                            ),
+                          Expanded(
+                            child: _InboxList(scroll: scroll, onView: show),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+                // The toolbar stays put while the page under it changes, so
+                // Search is one swipe away and one swipe back (#386).
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: 18,
+                  child: _SelectionBar(
+                    child: _Toolbar(
+                      position: position,
+                      onSelect: select,
+                      onDragStart: () {
+                        position.stop();
+                        // The page follows the finger only from rest; caught
+                        // mid-change it finishes on release.
+                        tracking.value =
+                            reveal.value == 1 && c.motion > Duration.zero;
+                      },
+                      onDrag: (tabs) {
+                        position.value += tabs;
+                        if (!tracking.value) return;
+                        // The tab under the marker shows, so a held finger
+                        // never leaves the screen empty: its page fades out
+                        // toward the halfway point and the next one fades in
+                        // from there.
+                        final int near = position.value.round();
+                        final double away = position.value - near;
+                        if (_Toolbar.tabs[near] != current().tab) {
+                          change(_Toolbar.tabs[near]);
+                        }
+                        if (away != 0) side.value = away > 0 ? -1 : 1;
+                        reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
+                      },
+                      onDragEnd: (speed) {
+                        tracking.value = false;
+                        final double at = position.value;
+                        final int to = speed.abs() < 300
+                            ? at.round()
+                            : speed > 0
+                            ? at.ceil()
+                            : at.floor();
+                        go(_Toolbar.tabs[to]);
+                      },
+                      onNewChat: () => unawaited(
+                        c.openPage<void>(
+                          DirectoryPage(
+                            title: "New chat",
+                            onOpen: (p, {room}) {
+                              ref.read(preferencesProvider.notifier).tick();
+                              openChat(c, p, room: room);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 }
+
+/// What the arrow keys look for: a chat row's own focus.
+const _rowFocus = "chat row";
 
 /// Between the inbox's edges and the fills inside it, so pins, chat
 /// rows and server cards line up.
@@ -487,6 +538,7 @@ class _InboxRow extends HookWidget {
   Widget build(BuildContext c) {
     final ValueNotifier<bool> hovered = useState(false);
     final ValueNotifier<bool> overPhoto = useState(false);
+    final FocusNode focus = useFocusNode(debugLabel: _rowFocus);
 
     final ColorScheme cs = Theme.of(c).colorScheme;
     // The photo as a checkbox. Both faces sit over the photo and fade with
@@ -639,6 +691,7 @@ class _InboxRow extends HookWidget {
                       ? null
                       : () => onMenu!(row, content(hero: false), null),
                   child: InkWell(
+                    focusNode: focus,
                     borderRadius: BorderRadius.circular(16),
                     onTap: onTap,
                     onSecondaryTapDown: onMenu == null

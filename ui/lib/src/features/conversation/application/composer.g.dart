@@ -68,7 +68,7 @@ final class ComposerProvider
   }
 }
 
-String _$composerHash() => r'401b5cdbd7e2f55454d290e526a17336c9837080';
+String _$composerHash() => r'28446d96ecd0cab1cc4a925bf2f6f9546603c4c1';
 
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.

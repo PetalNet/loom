@@ -242,7 +242,16 @@ class LoomApp extends HookConsumerWidget {
       routerConfig: config,
       debugShowCheckedModeBanner: false,
       title: "Loom",
-      builder: (_, page) => ThemeChange(child: page!),
+      builder: (_, page) => Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, key) => escapeBack(
+          key,
+          router.routerDelegate.navigatorKey.currentState,
+          ref.read(accountProvider).value,
+        ),
+        child: ThemeChange(child: page!),
+      ),
       theme: theme(night: false, wallpaper: palette),
       darkTheme: theme(night: true, wallpaper: palette),
       themeAnimationDuration: MediaQuery.disableAnimationsOf(c)

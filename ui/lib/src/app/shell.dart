@@ -3,6 +3,7 @@ import "dart:async";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
+import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -297,4 +298,53 @@ String? _front(GoRouter router) {
     }
   }
   return null;
+}
+
+/// Esc goes back one step, where nothing closer to the focus took it: out of
+/// a page, a search or a selection. Beside the chat it never closes the chat
+/// itself, only what is open over it or in the sidebar.
+KeyEventResult escapeBack(
+  KeyEvent key,
+  NavigatorState? root,
+  LoomSession? session,
+) {
+  if (key is! KeyDownEvent ||
+      key.logicalKey != LogicalKeyboardKey.escape ||
+      root == null) {
+    return KeyEventResult.ignored;
+  }
+  final BuildContext? focus = primaryFocus?.context;
+  // An input method's own Esc drops the word it is composing.
+  if (focus
+          ?.findAncestorStateOfType<EditableTextState>()
+          ?.textEditingValue
+          .isComposingRangeValid ??
+      false) {
+    return KeyEventResult.ignored;
+  }
+  final NavigatorState near =
+      (focus == null ? null : Navigator.maybeOf(focus)) ?? root;
+  final NavigatorState? sidebar = session == null
+      ? null
+      : _sidebars[session]?.nav.currentState;
+  final bool beside =
+      sidebar != null &&
+      sidebar.mounted &&
+      (ModalRoute.of(sidebar.context)?.isCurrent ?? false);
+  for (final NavigatorState nav in {
+    if (!beside || near != root) near,
+    if (beside) sidebar else root,
+  }) {
+    late Route<Object?> top;
+    nav.popUntil((route) {
+      top = route;
+      return true;
+    });
+    // Menus and dialogs close on their own Esc, or refuse to.
+    if (top is PopupRoute) return KeyEventResult.ignored;
+    if (top.popDisposition == RoutePopDisposition.bubble) continue;
+    nav.maybePop();
+    return KeyEventResult.handled;
+  }
+  return KeyEventResult.ignored;
 }

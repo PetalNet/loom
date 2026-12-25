@@ -4,7 +4,8 @@ part of "inbox_page.dart";
 /// the account button.
 @Dependencies([InboxFilters])
 class _SearchBar extends ConsumerWidget {
-  const new({required this.onBack});
+  const new({required this.focus, required this.onBack});
+  final FocusNode focus;
   final VoidCallback onBack;
 
   @override
@@ -26,6 +27,7 @@ class _SearchBar extends ConsumerWidget {
             ),
             Expanded(
               child: TextField(
+                focusNode: focus,
                 autofocus: true,
                 onChanged: (v) =>
                     ref.read(inboxFiltersProvider.notifier).query(v.trim()),
@@ -59,7 +61,9 @@ class _SearchBar extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(ObjectFlagProperty<VoidCallback>.has("onBack", onBack));
+    properties
+      ..add(DiagnosticsProperty<FocusNode>("focus", focus))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onBack", onBack));
   }
 }
 

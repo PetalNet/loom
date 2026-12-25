@@ -209,6 +209,7 @@ class DirectoryPage extends HookConsumerWidget {
             Padding(
               padding: const EdgeInsets.all(16),
               child: TextField(
+                autofocus: c.canHover,
                 onChanged: (v) => query.value = v,
                 decoration: InputDecoration(
                   prefixIcon: const Icon(Symbols.search_rounded),

@@ -37,6 +37,7 @@ class ChatControls {
 
   /// On a computer: the attach panel as a popover.
   final attachMenu = MenuController();
+  final attachFocus = FocusNode(debugLabel: "attach popover");
 
   /// The whole chat, and its message bar.
   final GlobalKey page = GlobalKey();
@@ -68,9 +69,13 @@ class ChatControls {
 
   /// The composer gives up focus, so the picker takes it and Esc reaches
   /// the picker before the composer's own Esc.
-  void focusEmoji() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (emojiFocus.context != null) emojiFocus.requestFocus();
-  });
+  void focusEmoji() => _focus(emojiFocus);
+  void focusAttach() => _focus(attachFocus);
+
+  static void _focus(FocusNode popover) =>
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (popover.context != null) popover.requestFocus();
+      });
 
   /// Where the emoji popover goes beside [at], relative to the composer's
   /// emoji button that anchors it: the side of [at] with room, top-aligned
@@ -104,6 +109,7 @@ class ChatControls {
     swipe.dispose();
     text.dispose();
     emojiFocus.dispose();
+    attachFocus.dispose();
     scroll.dispose();
     unawaited(recorder.dispose());
   }

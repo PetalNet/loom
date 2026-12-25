@@ -695,8 +695,11 @@ class Composer extends _$Composer {
 
   void closePanels() => _set(_now.copyWith(panel: false, attaching: false));
 
+  /// The attach popover closed: typing goes on in the field.
   void closeAttach() {
-    if (_now.attaching) _set(_now.copyWith(attaching: false));
+    if (!_now.attaching) return;
+    _set(_now.copyWith(attaching: false));
+    _field.requestFocus();
   }
 
   /// The emoji button, and Esc in the picker.
