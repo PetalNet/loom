@@ -58,7 +58,7 @@ void main() {
       final Control p = await Control.load("@me:test");
       p.updateRooms([
         _room("pager", name: "Pager", icon: "a", host: "self"),
-        _room("twilio", name: "Twilio bridge", icon: "b"),
+        _room("twilio", name: "Twilio bridge", icon: "b", host: "self"),
         _room("instagramgo", name: "Insta", icon: "c"),
         _room("mystery"),
       ]);
@@ -76,7 +76,9 @@ void main() {
 
   test("an icon and name chosen for the account win", () async {
     final Control p = await Control.load("@me:test");
-    p.updateRooms([_room("pager", name: "Pager", icon: "a", account: "1")]);
+    p.updateRooms([
+      _room("pager", name: "Pager", icon: "a", host: "self", account: "1"),
+    ]);
     final String account = p.account("!pager:server")!;
     check(p.scopeMark(account)).equals("media:a");
     await p.set("iconData", "emoji:🌿", scope: account);
@@ -113,8 +115,8 @@ void main() {
       final Control p = await Control.load("@me:test");
       p.updateRooms([
         _room("zalo", id: "!aunt:server"),
-        _room("zalo", account: "1"),
-        _room("mystery", account: "2"),
+        _room("zalo", host: "self", account: "1"),
+        _room("mystery", host: "self", account: "2"),
       ]);
       check(p.account("!zalo:server")).equals("account:zalo:1");
       check(p.label("!zalo:server", Network.zalo.label)).equals("Family");
@@ -135,6 +137,55 @@ void main() {
           .unorderedEquals(["account:zalo:1", "account:bridge:2"]);
     },
   );
+
+  // Whoever may write state in a room can claim one network, then another.
+  test("a room nobody vouches for never moves an account's settings", () async {
+    const id = '["whatsapp","1"]';
+    const real = "account:whatsapp:$id";
+    const bogus = "account:bridge:$id";
+    final Control p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("whatsapp", host: "beeper", account: id),
+      _room("whatsapp", id: "!evil:x", account: id),
+    ]);
+    await p.set("name", "Family", scope: real);
+    await p.set("iconData", "emoji:🌿", scope: real);
+    p
+      ..updateRooms([
+        _room("whatsapp", host: "beeper", account: id),
+        _room("pager", id: "!evil:x", account: id),
+      ])
+      ..observe(_room("pager", id: "!evil:x", account: id));
+    check(p.savedAccounts).deepEquals([real]);
+    check(p.label("!whatsapp:server", "WhatsApp")).equals("Family");
+    check(p.scopeMark(real)).equals("emoji:🌿");
+    final Control again = await Control.load("@me:test");
+    check(again.scopeName(real, Network.whatsapp)).equals("Family");
+    check(again.savedAccounts).deepEquals([real]);
+
+    // What such a room moved in an earlier version comes back.
+    SharedPreferences.setMockInitialValues({
+      "loom.controls.${base64Url.encode(utf8.encode("@me:test"))}.$bogus":
+          jsonEncode({"name": "Family"}),
+    });
+    final Control moved = await Control.load("@me:test");
+    moved.updateRooms([_room("whatsapp", host: "beeper", account: id)]);
+    check(moved.scopeName(real, Network.whatsapp)).equals("Family");
+    check(moved.savedAccounts).deepEquals([real]);
+  });
+
+  test("settings follow a renamed account once its bridge is known", () async {
+    const id = '["sh-zalo","1"]';
+    final Control p = await Control.load("@me:test");
+    p.updateRooms([_room("mystery", id: "!a:x", host: "self", account: id)]);
+    await p.set("name", "Family", scope: p.account("!a:x"));
+    // A list saved before the bridge was known comes first.
+    p.updateRooms([_room("zalo", id: "!a:x", account: id)]);
+    check(p.savedAccounts).deepEquals(["account:bridge:$id"]);
+    p.updateRooms([_room("zalo", id: "!a:x", host: "self", account: id)]);
+    check(p.savedAccounts).deepEquals(["account:zalo:$id"]);
+    check(p.label("!a:x", "Zalo")).equals("Family");
+  });
 
   testWidgets(
     "the badge shows the bridge's icon, and the generic mark until it "
@@ -179,7 +230,7 @@ void main() {
       check(icon).findsNothing();
 
       container.read(controlProvider(session)).updateRooms([
-        _room("pager", name: "Pager", icon: "brick"),
+        _room("pager", name: "Pager", icon: "brick", host: "self"),
       ]);
       await t.pump();
       check(find.byType(MatrixPhoto)).findsOne();

@@ -250,12 +250,17 @@ class Control extends ChangeNotifier {
         : n == "matrix"
         ? "account:matrix:home"
         : "";
-    if (id != null &&
-        before != null &&
-        before != scope &&
-        before.startsWith("account:") &&
-        before.endsWith(":$id")) {
-      _renameAccount(before, scope);
+    // Any member can claim a login on one network and then on another, so
+    // only a room the core vouches for says that an account was renamed. What
+    // was saved while its bridge was unknown moves then too, whenever that is.
+    if (id != null && hostLabel(room.bridgeHost) != null) {
+      for (final from in {?before, "account:${Network.bridge.name}:$id"}) {
+        if (from != scope &&
+            from.startsWith("account:") &&
+            from.endsWith(":$id")) {
+          _renameAccount(from, scope);
+        }
+      }
     }
     _followAccount(room.id);
   }
