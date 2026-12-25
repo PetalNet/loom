@@ -20,6 +20,7 @@ import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/unsent.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
@@ -49,7 +50,8 @@ class _Stores extends MockLoom {
 }
 
 class _Chat {
-  final network = OpenBubblesNetwork();
+  new({UnsentItems? unsent}) : network = OpenBubblesNetwork(unsent: unsent);
+  final OpenBubblesNetwork network;
   final calls = <Wire>[];
   String scope = "account-a";
   String? code;
@@ -543,6 +545,69 @@ void main() {
     gate.complete();
     await t.pumpAndSettle();
     check(await saved()).deepEquals([("a.pdf", "The lease")]);
+  });
+
+  testWidgets("what the app was closed on is back in the bar", (t) async {
+    const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
+    final kept = <String, Uint8List>{};
+    var typed = false;
+    var lost = false;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(drafts, (
+      call,
+    ) async {
+      if (call.method == "load") return kept[call.arguments];
+      final [Object? key, Object? value] = call.arguments as List<Object?>;
+      if (value == null) {
+        kept.remove(key);
+      } else {
+        kept[key! as String] = value as Uint8List;
+      }
+      // At no moment are the words in neither the draft nor the copy.
+      final bool there = kept.values.any(
+        (bytes) => latin1.decode(bytes).contains("Second thought"),
+      );
+      typed |= there;
+      lost |= typed && !there;
+      return null;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        drafts,
+        null,
+      ),
+    );
+    MediaDrafts.reset();
+    var chat = _Chat(unsent: UnsentItems());
+    await chat.open(t, stores: _Stores());
+    chat.hold = Completer<void>().future;
+    await write(t, "First thought");
+    await t.enterText(find.byType(EditableText), "Second thought");
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    await write(t, "Third thought");
+    await t.enterText(find.byType(EditableText), "Still typing");
+    await t.pump(const Duration(seconds: 1));
+    check(chat.calls).length.equals(1);
+    check(typed).isTrue();
+    check(lost).isFalse();
+
+    // The phone closed the app: a new run starts from what was saved, before
+    // the old one could tidy up.
+    final Map<String, Uint8List> before = Map.of(kept);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
+    kept
+      ..clear()
+      ..addAll(before);
+    MediaDrafts.reset();
+    chat = _Chat(unsent: UnsentItems());
+    await chat.open(t, stores: _Stores());
+    check(bar(t)).equals("Second thought\nThird thought\nStill typing");
+    // The one the worker had is in the chat, and says so.
+    check(find.text("First thought")).findsOne();
+    await t.pump(const Duration(seconds: 10));
+    check(chat.calls).isEmpty();
   });
 
   testWidgets("restored history is never presented as an uncertain send", (

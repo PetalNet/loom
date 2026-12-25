@@ -11,10 +11,13 @@ import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../../media/data/media_drafts.dart";
+import "../../media/data/staged_drafts.dart" show levels;
 import "../../networks/reaction_catalog.dart";
 import "../data/backup.dart";
 import "../data/store.dart";
 import "alerts.dart";
+import "contacts.dart" show localRoomId;
+import "unsent.dart";
 
 export "../../networks/reaction_catalog.dart" show tapbacks;
 
@@ -27,9 +30,10 @@ bool get localAndroid =>
 final localIMessageProvider = Provider<bool>((_) => localAndroid);
 
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
-  final network = OpenBubblesNetwork();
+  final bool android = localAndroid && Platform.isAndroid;
+  final network = OpenBubblesNetwork(unsent: android ? UnsentItems() : null);
   ref.onDispose(network.dispose);
-  if (localAndroid && Platform.isAndroid) {
+  if (android) {
     unawaited(network.loadHistory());
     final listener = AppLifecycleListener(
       onResume: () => unawaited(network.resumeBackground()),
@@ -105,6 +109,16 @@ bool canChange(Wire row, {required bool unsend}) {
 /// This owner never passes Apple handles, chat IDs or messages to LoomSession.
 /// Only an explicit connection starts the private worker.
 class OpenBubblesNetwork extends ChangeNotifier {
+  new({this._unsent});
+
+  /// Saves what is waiting to go out, in case the app is closed on it.
+  final UnsentItems? _unsent;
+
+  /// What an earlier run gave the worker without hearing back, by room, until
+  /// the worker says what became of it.
+  final _unconfirmed =
+      <String, ({Direct route, String? scope, Map<String, Wire> rows})>{};
+
   static const _channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final _store = const HistoryStore();
   Backup? backup;
@@ -274,6 +288,58 @@ class OpenBubblesNetwork extends ChangeNotifier {
       address(route.peer) == route.peer &&
       !handles.any((h) => h.toLowerCase() == route.peer.toLowerCase());
 
+  /// Brings back what an earlier run of the app was closed on, for the chat
+  /// with [route]: into its draft if the worker never had it, and into the
+  /// chat as unconfirmed if it did (#447). Its place among the drafts is taken
+  /// as this is called, so a draft read after it finds everything.
+  Future<void> recoverUnsent(Direct route) async {
+    final int login = _login;
+    final String? scope = _scope;
+    final String room = localRoomId(route, scope);
+    final List<UnsentItem> handed = await _unsent?.recover(room) ?? const [];
+    if (_closed || login != _login || handed.isEmpty) return;
+    _unconfirmed[room] ??= (
+      route: route,
+      scope: scope,
+      rows: {
+        for (final item in handed)
+          item.id: {
+            "id": item.id,
+            "sender": route.sender,
+            "recipient": route.peer,
+            "time": item.time,
+            "text": item.text.isEmpty ? item.file ?? "" : item.text,
+            "replyTo": ?item.reply,
+            "mine": true,
+            "status": "uncertain",
+            "actionable": false,
+          },
+      },
+    );
+    if (_showUnconfirmed()) notifyListeners();
+  }
+
+  /// Puts the unconfirmed messages in their chats, but for those the worker
+  /// has a row of its own for. Returns whether a chat changed.
+  bool _showUnconfirmed() {
+    var changed = false;
+    for (final MapEntry(key: room, value: held) in _unconfirmed.entries) {
+      if (!connected || held.scope != _scope) continue;
+      held.rows.removeWhere((id, row) {
+        final Wire? known = chats[held.route]?[id];
+        if (known == null) {
+          (chats[held.route] ??= {})[id] = row;
+          changed = true;
+        } else if (!identical(known, row)) {
+          _unsent?.remove(room, id);
+          return true;
+        }
+        return false;
+      });
+    }
+    return changed;
+  }
+
   bool isTyping(Direct route) =>
       connected &&
       (state["typing"] as List<Object?>? ?? const []).whereType<Wire>().any(
@@ -415,6 +481,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
     required String mime,
     String caption = "",
     bool voice = false,
+    int? voiceMs,
+    List<double>? voiceBars,
   }) async {
     final String? scope = _scope;
     final bool Function() ready = _stillFor(route);
@@ -442,18 +510,37 @@ class OpenBubblesNetwork extends ChangeNotifier {
             if (caption.isNotEmpty) "caption": caption,
           },
         },
-        () async {
+        saved: UnsentItem(
+          id: id,
+          text: caption,
+          time: DateTime.now().millisecondsSinceEpoch,
+          file: voice ? "Voice message" : name,
+        ),
+        file: (
+          name: name,
+          mime: mime,
+          bytes: bytes,
+          caption: "",
+          voiceMs: voiceMs,
+          voiceBars: levels(voiceBars),
+        ),
+        (room) async {
           if (!await _stage(id, scope, bytes, ready)) return false;
-          return await _requestWhenFree("sendMedia", ready: ready, {
-            "id": id,
-            "sender": route.sender,
-            "recipient": route.peer,
-            "name": filename,
-            "mime": mime,
-            "voice": voice,
-            "caption": caption,
-            "sha256": sha256.convert(bytes).toString(),
-          });
+          return await _requestWhenFree(
+            "sendMedia",
+            ready: ready,
+            waiting: room,
+            {
+              "id": id,
+              "sender": route.sender,
+              "recipient": route.peer,
+              "name": filename,
+              "mime": mime,
+              "voice": voice,
+              "caption": caption,
+              "sha256": sha256.convert(bytes).toString(),
+            },
+          );
         },
       );
     } finally {
@@ -518,7 +605,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
     return await _show(
       route,
       {"id": id, "text": text, "replyTo": ?replyTo},
-      () => _requestWhenFree("send", ready: ready, {
+      saved: UnsentItem(
+        id: id,
+        text: text,
+        time: DateTime.now().millisecondsSinceEpoch,
+        reply: replyTo,
+      ),
+      (room) => _requestWhenFree("send", ready: ready, waiting: room, {
         "id": id,
         "sender": route.sender,
         "recipient": route.peer,
@@ -528,15 +621,20 @@ class OpenBubblesNetwork extends ChangeNotifier {
     );
   }
 
-  /// Puts [message] in the chat as still sending while [send] waits its turn
+  /// Puts [message] in the chat as still sending, and keeps a [saved] copy
+  /// with its [file] in case the app is closed, while [send] waits its turn
   /// and runs, and takes it out again if the worker never took it.
   Future<bool> _show(
     Direct route,
     Wire message,
-    Future<bool> Function() send,
-  ) async {
+    Future<bool> Function(String room) send, {
+    required UnsentItem saved,
+    DraftItem? file,
+  }) async {
     final id = message["id"]! as String;
-    final int time = DateTime.now().millisecondsSinceEpoch;
+    final int time = saved.time;
+    final String room = localRoomId(route, _scope);
+    _unsent?.add(room, saved, file);
     final Wire echo = {
       ...message,
       "sender": route.sender,
@@ -553,11 +651,17 @@ class OpenBubblesNetwork extends ChangeNotifier {
     );
     if (_sent.length > 512) _forget(_sent.keys.first);
     notifyListeners();
-    final bool sent = await _inTurn(send);
+    final bool sent = await _inTurn(() => send(room));
     if (!sent && identical(chats[route]?[id], echo)) {
       chats[route]!.remove(id);
       _forget(id);
       if (!_closed) notifyListeners();
+    }
+    if (sent) {
+      _unsent?.remove(room, id);
+    } else if (_unsent case final unsent?) {
+      // The caller puts it back in the message bar first, on this answer.
+      Timer.run(() => unsent.remove(room, id));
     }
     return sent;
   }
@@ -604,14 +708,23 @@ class OpenBubblesNetwork extends ChangeNotifier {
 
   /// Waits for the worker to be free, so a send during a poll is not turned
   /// away (#447). The wait can outlast the login or the message it was for,
-  /// so it only goes out while it is still [ready].
+  /// so it only goes out while it is still [ready]. A message with a saved
+  /// copy says which room it is [waiting] in, to mark it as handed over.
   Future<bool> _requestWhenFree(
     String type,
     Wire fields, {
     required bool Function() ready,
+    String? waiting,
   }) async {
     while (busy && !_closed) {
       await _answer();
+    }
+    if (_unsent case final unsent? when waiting != null && ready()) {
+      await unsent.handed(waiting, fields["id"]! as String);
+      // A poll may have gone out meanwhile.
+      while (busy && !_closed) {
+        await _answer();
+      }
     }
     return ready() && await _request(type, fields);
   }
@@ -729,6 +842,12 @@ class OpenBubblesNetwork extends ChangeNotifier {
         );
         return true;
       }
+      if (type == "clearHistory" && code == null) {
+        _unconfirmed.clear();
+        for (final Direct route in chats.keys) {
+          _unsent?.forget(localRoomId(route, _scope)).ignore();
+        }
+      }
       if (_scope != scope ||
           next["historyRestored"] == true ||
           type == "stop" ||
@@ -792,6 +911,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
             ? _asShown(row)
             : row;
       }
+      _showUnconfirmed();
       if (type == "stop") chats.clear();
       if (connected) {
         _attempts = 0;
@@ -894,6 +1014,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
       for (var i = 0; busy && i < 100; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
+      _unsent?.reset();
+      _unconfirmed.clear();
       ++_revision;
       await _store.save(null);
       if (_closed) return;

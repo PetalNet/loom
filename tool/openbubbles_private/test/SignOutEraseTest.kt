@@ -51,7 +51,7 @@ fun main() {
     )
 
     // Every draft of the login is filed as one of its own, not as Matrix's.
-    for (owner in listOf("local:imessage", "local:imessage:text"))
+    for (owner in listOf("local:imessage", "local:imessage:text", "local:imessage:unsent"))
         check(isAppleDraft("""["loom.media.v1","$owner","local:imessage:room:id"]"""))
     check(!isAppleDraft("""["loom.media.v1","@lena:example.org","!room:example.org"]"""))
     check(!isAppleDraft("""["loom.media.v1","@lena:example.org","local:imessage:room"]"""))

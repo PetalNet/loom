@@ -20,6 +20,9 @@ typedef DraftItem = ({
 
 const _codec = StandardMessageCodec();
 const draftItemLimit = 100;
+
+/// What is quicker to pack than starting an isolate for it.
+const int _small = 32 * 1024;
 const int draftByteLimit = 32 * 1024 * 1024;
 
 String _scope(String user, String room) {
@@ -133,12 +136,13 @@ final class MediaDrafts {
   static Future<int> count() => _queue._run(storage.countDrafts);
   static Future<void> discardAll() => _queue._run(storage.discardDrafts);
 
+  /// Several reads and writes with no other draft operation between them. The
+  /// place in the queue is taken as this is called.
+  static Future<T> together<T>(Future<T> Function(DraftAccess drafts) action) =>
+      _queue._run(() => action(const DraftAccess._()));
+
   static Future<List<DraftItem>> load(String user, String room) =>
-      _queue._run(() async {
-        final Uint8List? data = await storage.readDraft(_scope(user, room));
-        if (data == null) return <DraftItem>[];
-        return await compute(_decode, data);
-      });
+      together((drafts) => drafts.load(user, room));
 
   static Future<void> save(String user, String room, List<DraftItem> items) {
     final snapshot = List<DraftItem>.of(items);
@@ -150,15 +154,33 @@ final class MediaDrafts {
     String user,
     String room,
     Future<List<DraftItem>> Function() read,
-  ) {
-    return _queue._run(() async {
-      final String scope = _scope(user, room);
-      if (_appleErased && user.startsWith("local:imessage")) return;
-      final List<DraftItem> snapshot = await read();
-      final Uint8List? bytes = snapshot.isEmpty
+  ) => together((drafts) async => await drafts.save(user, room, await read()));
+}
+
+/// Drafts, for as long as [MediaDrafts.together] has them to itself.
+final class DraftAccess {
+  const new _();
+
+  Future<List<DraftItem>> load(String user, String room) async {
+    final Uint8List? data = await storage.readDraft(_scope(user, room));
+    if (data == null) return [];
+    return data.length < _small ? _decode(data) : await compute(_decode, data);
+  }
+
+  Future<void> save(String user, String room, List<DraftItem> items) async {
+    final String scope = _scope(user, room);
+    if (MediaDrafts._appleErased && user.startsWith("local:imessage")) return;
+    final int size = items.fold(
+      0,
+      (n, item) => n + item.bytes.length + item.caption.length,
+    );
+    await storage.writeDraft(
+      scope,
+      items.isEmpty
           ? null
-          : await compute(_encode, snapshot);
-      await storage.writeDraft(scope, bytes);
-    });
+          : size < _small
+          ? _encode(items)
+          : await compute(_encode, items),
+    );
   }
 }

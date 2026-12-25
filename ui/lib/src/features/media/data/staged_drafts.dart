@@ -12,17 +12,20 @@ typedef StagedMedia = ({
   List<double>? voiceBars,
 });
 
+/// A recorder's waveform as drafts keep it, each level from 0 to 255.
+Uint8List? levels(List<double>? bars) => bars == null
+    ? null
+    : Uint8List.fromList([
+        for (final bar in bars) (bar.clamp(0, 1) * 255).round(),
+      ]);
+
 /// Snapshot list membership and captions immediately. Opening the files is
 /// ordered with saves, clears and restores, even when the route is gone.
 final class StagedDrafts {
   new _(List<DraftPick> items, int? voiceMs, List<double>? voiceBars)
     : _items = List.of(items),
       _voiceMs = items.length == 1 ? voiceMs : null,
-      _voiceBars = voiceBars == null
-          ? null
-          : Uint8List.fromList([
-              for (final bar in voiceBars) (bar.clamp(0, 1) * 255).round(),
-            ]);
+      _voiceBars = levels(voiceBars);
 
   final List<DraftPick> _items;
   final int? _voiceMs;

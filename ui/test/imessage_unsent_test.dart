@@ -1,0 +1,445 @@
+import "dart:async";
+import "dart:convert";
+
+import "package:checks/checks.dart";
+import "package:flutter/services.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/unsent.dart";
+
+const Direct route = (
+  sender: "mailto:me@example.org",
+  peer: "tel:+14155550123",
+);
+const Direct other = (
+  sender: "mailto:me@example.org",
+  peer: "tel:+14155550188",
+);
+
+/// Loom closed by the phone while iMessages wait to go out (#447). Each
+/// start here is a new run of the app: the one before it is dropped as it
+/// was, with the worker still to answer.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final TestDefaultBinaryMessenger messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  const local = "local:imessage";
+  final String scope = "a" * 32;
+  final String room = localRoomId(route, scope);
+
+  /// The phone's encrypted store, by the owner, room and use of each draft.
+  late Map<String, Uint8List> storage;
+
+  /// Whether the store turns a write away.
+  late bool Function(String key) full;
+  late List<Wire> rows;
+  late List<String> asked;
+
+  /// While set, the worker takes a message and never answers.
+  late bool silent;
+  late String? code;
+
+  Future<OpenBubblesNetwork> start() async {
+    MediaDrafts.reset();
+    final network = OpenBubblesNetwork(unsent: UnsentItems());
+    addTearDown(network.dispose);
+    await network.request("restore");
+    return network;
+  }
+
+  /// Every draft operation asked for so far has finished.
+  Future<void> saved() async {
+    await pumpEventQueue();
+    await MediaDrafts.load(local, "local:imessage:none");
+  }
+
+  Future<(String, String?)> text([Direct chat = route]) async {
+    final AppleDraft draft = await loadAppleDraft(localRoomId(chat, scope));
+    return (draft.text, draft.reply);
+  }
+
+  Future<List<(String, String)>> files() async => [
+    for (final item in (await StagedDrafts.load(local, room)).items)
+      (item.file.name, item.caption),
+  ];
+
+  /// The keys of saved messages, without their drafts.
+  Iterable<String> copies() => storage.keys.where((k) => k.contains(":unsent"));
+
+  Future<bool> photo(
+    OpenBubblesNetwork network,
+    String name, {
+    String caption = "",
+    int size = 3,
+  }) => network.sendMedia(
+    route,
+    Uint8List(size),
+    name: name,
+    mime: "image/jpeg",
+    caption: caption,
+  );
+
+  setUp(() {
+    storage = {};
+    full = (_) => false;
+    rows = [
+      {
+        "id": "theirs",
+        "mine": false,
+        "sender": route.peer,
+        "recipient": route.sender,
+        "text": "Shall we?",
+        "time": 1,
+        "status": "received",
+        "actionable": true,
+      },
+    ];
+    asked = [];
+    silent = false;
+    code = null;
+    final handlers = <String, Future<Object?> Function(MethodCall)>{
+      "media_drafts": (call) async {
+        if (call.method == "load") return storage[call.arguments];
+        final [Object? key, Object? value] = call.arguments as List<Object?>;
+        if (value == null) {
+          storage.remove(key);
+        } else {
+          if (full(key! as String)) throw PlatformException(code: "full");
+          storage[key as String] = value as Uint8List;
+        }
+        return null;
+      },
+      "local_imessage": (call) async {
+        if (call.method == "signOut") {
+          storage.removeWhere((key, _) => key.contains(local));
+          return true;
+        }
+        if (call.method != "request") return false;
+        final cmd = jsonDecode(call.arguments as String) as Wire;
+        if (cmd["op"] == "stage") {
+          final int length = base64Decode(cmd["data"]! as String).length;
+          return jsonEncode({"offset": (cmd["offset"]! as int) + length});
+        }
+        if (cmd["type"] case "send" || "sendMedia") {
+          asked.add((cmd["text"] ?? cmd["name"])! as String);
+          if (silent) await Completer<void>().future;
+          if (code == null) {
+            rows.add({
+              "id": cmd["id"],
+              "mine": true,
+              "sender": cmd["sender"],
+              "recipient": cmd["recipient"],
+              "text": cmd["text"] ?? cmd["caption"],
+              "time": 5,
+              "status": "submitted",
+              "actionable": true,
+            });
+          }
+        }
+        if (cmd["type"] == "clearHistory") rows.clear();
+        return jsonEncode({
+          "stage": "registered",
+          "connected": true,
+          "historyScope": scope,
+          "handles": [route.sender],
+          "messages": rows,
+          if (cmd["type"] != "poll") "errorCode": ?code,
+        });
+      },
+      "imessage_alerts": (_) async => {"background": false},
+      "openbubbles_history": (_) async => null,
+    };
+    for (final MapEntry(:key, :value) in handlers.entries) {
+      final channel = MethodChannel("dev.petalnet.loom/$key");
+      messenger.setMockMethodCallHandler(channel, value);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    }
+  });
+
+  test(
+    "what never reached the worker returns to the draft, in order",
+    () async {
+      final OpenBubblesNetwork before = await start();
+      silent = true;
+      unawaited(before.send(route, "One"));
+      unawaited(before.send(route, "Two"));
+      unawaited(before.send(route, "Three"));
+      unawaited(photo(before, "garden.jpg", caption: "The beds"));
+      await saveAppleDraft(room, "Typed since", null);
+      await saved();
+      check(asked).deepEquals(["One"]);
+
+      final OpenBubblesNetwork after = await start();
+      await after.recoverUnsent(route);
+      check(await files())
+          .deepEquals([("garden.jpg", "Two\nThree\nThe beds\nTyped since")]);
+      check(await text()).equals(("", null));
+      // Nothing is sent by itself, then or later.
+      await after.request("poll");
+      await after.recoverUnsent(route);
+      check(asked).deepEquals(["One"]);
+
+      // It is a draft like any other now, so another start adds nothing to it.
+      final OpenBubblesNetwork third = await start();
+      await third.recoverUnsent(route);
+      check(await files()).length.equals(1);
+      check((await files()).single.$2)
+          .equals("Two\nThree\nThe beds\nTyped since");
+    },
+  );
+
+  test("words alone go above the draft's, with the reply they had", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    unawaited(before.send(route, "One"));
+    unawaited(before.send(route, "Two", replyTo: "theirs"));
+    unawaited(before.send(other, "Elsewhere"));
+    await saveAppleDraft(room, "Typed since", null);
+    await saved();
+
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await text()).equals(("Two\nTyped since", "theirs"));
+    check(await text(other)).equals(("", null));
+    await after.recoverUnsent(other);
+    check(await text(other)).equals(("Elsewhere", null));
+  });
+
+  test("words join the caption of files already staged", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    unawaited(before.send(route, "One"));
+    unawaited(before.send(route, "Two"));
+    await MediaDrafts.save(local, room, [
+      (
+        name: "a.pdf",
+        mime: "application/pdf",
+        bytes: Uint8List(2),
+        caption: "The lease",
+        voiceMs: null,
+        voiceBars: null,
+      ),
+    ]);
+    await saved();
+    await (await start()).recoverUnsent(route);
+    check(await files()).deepEquals([("a.pdf", "Two\nThe lease")]);
+  });
+
+  test("a voice note comes back as one", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    unawaited(before.send(route, "One"));
+    unawaited(
+      before.sendMedia(
+        route,
+        Uint8List(4),
+        name: "note.m4a",
+        mime: "audio/mp4",
+        voice: true,
+        voiceMs: 4000,
+        voiceBars: [0, 1],
+      ),
+    );
+    await saved();
+    await (await start()).recoverUnsent(route);
+    final StagedMedia staged = await StagedDrafts.load(local, room);
+    check(staged.voiceMs).equals(4000);
+    check(staged.voiceBars).isNotNull().deepEquals([0, 1]);
+  });
+
+  test(
+    "what the worker had is shown as unconfirmed, never as a draft",
+    () async {
+      final OpenBubblesNetwork before = await start();
+      silent = true;
+      unawaited(before.send(route, "One"));
+      await saved();
+      final String id = before.chats[route]!.keys.last;
+
+      OpenBubblesNetwork after = await start();
+      await after.recoverUnsent(route);
+      check(await text()).equals(("", null));
+      Wire row = after.chats[route]![id]!;
+      check(row["text"]).equals("One");
+      check(row["status"]).equals("uncertain");
+      check(canRespond(row)).isFalse();
+      // It stays through what the worker says about other messages.
+      await after.request("poll");
+      check(after.chats[route]!.keys).deepEquals(["theirs", id]);
+
+      // The worker did send it: its own row takes over, for good.
+      rows.add({...row, "status": "submitted", "text": "One", "time": 5});
+      await after.request("poll");
+      check(after.chats[route]!.keys).deepEquals(["theirs", id]);
+      row = after.chats[route]![id]!;
+      check(row["status"]).equals("submitted");
+      await saved();
+      check(copies()).isEmpty();
+      after = await start();
+      await after.recoverUnsent(route);
+      check(after.chats[route]![id]!["status"]).equals("submitted");
+      check(asked).deepEquals(["One"]);
+    },
+  );
+
+  test("clearing the history clears what is unconfirmed", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    unawaited(before.send(route, "One"));
+    await saved();
+    final OpenBubblesNetwork after = await start();
+    await after.request("clearHistory");
+    await saved();
+    check(copies()).isEmpty();
+    await (await start()).recoverUnsent(route);
+    check(after.chats).isEmpty();
+  });
+
+  test("a sent message leaves no copy behind", () async {
+    final OpenBubblesNetwork network = await start();
+    check(await network.send(route, "One")).isTrue();
+    check(await photo(network, "garden.jpg")).isTrue();
+    await saved();
+    check(storage).isEmpty();
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await text()).equals(("", null));
+    check(await files()).isEmpty();
+    check(asked).deepEquals(["One", "garden.jpg"]);
+  });
+
+  test("a refused message leaves no copy once it is handed back", () async {
+    final OpenBubblesNetwork network = await start();
+    code = "offline";
+    check(await network.send(route, "One")).isFalse();
+    await Future<void>.delayed(Duration.zero);
+    await saved();
+    check(storage).isEmpty();
+  });
+
+  test("opening the chat again takes nothing from what still waits", () async {
+    final OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(network.send(route, "Two"));
+    await network.recoverUnsent(route);
+    check(await text()).equals(("", null));
+    check(network.chats[route]!.values.map((r) => r["status"]))
+        .deepEquals(["received", "sending", "sending"]);
+  });
+
+  test("a message that can't be saved is still sent", () async {
+    full = (key) => key.contains(":unsent");
+    final OpenBubblesNetwork network = await start();
+    check(await network.send(route, "One")).isTrue();
+    check(await photo(network, "garden.jpg")).isTrue();
+    check(asked).deepEquals(["One", "garden.jpg"]);
+  });
+
+  test("a message that can't be marked as sent keeps no copy", () async {
+    final OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    // Its copy says it still waits, and the phone runs out of room.
+    await MediaDrafts.load(local, room);
+    full = (key) => key.contains(":unsent");
+    await saved();
+    check(asked).deepEquals(["One"]);
+    full = (_) => false;
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await text()).equals(("", null));
+  });
+
+  test("a file too large to save is sent, and keeps its words", () async {
+    // Only the file itself, which is saved apart from the list, is refused.
+    full = (key) =>
+        key.contains(":unsent") &&
+        jsonDecode(key) is List &&
+        ((jsonDecode(key) as List<Object?>).last! as String) != room;
+    OpenBubblesNetwork network = await start();
+    check(await photo(network, "garden.jpg")).isTrue();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(photo(network, "pond.jpg", caption: "The pond"));
+    await saved();
+    network = await start();
+    await network.recoverUnsent(route);
+    check(await files()).isEmpty();
+    check(await text()).equals(("The pond", null));
+  });
+
+  test("more than one draft can hold waits for the next start", () async {
+    const int size = 12 * 1024 * 1024;
+    final OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    for (final name in ["a.jpg", "b.jpg", "c.jpg"]) {
+      unawaited(photo(network, name, caption: name, size: size));
+    }
+    await saved();
+    await (await start()).recoverUnsent(route);
+    check(await files()).deepEquals([("a.jpg", "a.jpg"), ("b.jpg", "b.jpg")]);
+    // Those were sent since.
+    await MediaDrafts.save(local, room, []);
+    await (await start()).recoverUnsent(route);
+    check(await files()).deepEquals([("c.jpg", "c.jpg")]);
+  });
+
+  test("closed again halfway through, nothing is lost", () async {
+    final OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(network.send(route, "Two"));
+    await saved();
+    // The draft is written, but the list it came from can't be.
+    full = (key) => key.contains(":unsent");
+    await (await start()).recoverUnsent(route);
+    check(await text()).equals(("Two", null));
+    full = (_) => false;
+    await (await start()).recoverUnsent(route);
+    check((await text()).$1).contains("Two");
+    check(asked).deepEquals(["One"]);
+  });
+
+  test("an unreadable list is left alone, and sending goes on", () async {
+    OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    await saved();
+    final String key = copies().single;
+    storage[key] = Uint8List.fromList([0]);
+    silent = false;
+    network = await start();
+    await network.recoverUnsent(route);
+    check(await network.send(route, "Two")).isTrue();
+    await saved();
+    check(storage[key]).isNotNull().deepEquals([0]);
+  });
+
+  test("signing out of iMessage leaves nothing saved", () async {
+    final OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    final Future<bool> second = network.send(route, "Two");
+    unawaited(photo(network, "garden.jpg"));
+    await saved();
+    check(copies()).isNotEmpty();
+    await network.signOut();
+    await saved();
+    check(storage).isEmpty();
+    // The chat that was open hands back what it had, too late to be kept.
+    await saveAppleDraft(room, "Two", null);
+    await saved();
+    check(storage).isEmpty();
+    second.ignore();
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await text()).equals(("", null));
+    check(after.chats[route]!.keys).deepEquals(["theirs"]);
+  });
+}

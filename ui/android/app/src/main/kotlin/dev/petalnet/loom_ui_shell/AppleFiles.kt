@@ -3,14 +3,14 @@ package dev.petalnet.loom_ui_shell
 import java.io.File
 import org.json.JSONArray
 
-/** Whether a draft belongs to the Apple login on this phone: its files or its
- * words. Those have files and a key of their own. Discarding the Matrix drafts
- * leaves them alone, and signing out of iMessage erases them with everything
- * else of that login. */
+/** Whether a draft belongs to the Apple login on this phone: its files, its
+ * words, or messages still waiting to go out. Those have files and a key of
+ * their own. Discarding the Matrix drafts leaves them alone, and signing out
+ * of iMessage erases them with everything else of that login. */
 internal fun isAppleDraft(scope: String): Boolean {
     val parts = JSONArray(scope)
     return parts.optString(0) == "loom.media.v1" &&
-        parts.optString(1) in setOf("local:imessage", "local:imessage:text") &&
+        parts.optString(1) in setOf("local:imessage", "local:imessage:text", "local:imessage:unsent") &&
         parts.optString(2).startsWith("local:imessage:")
 }
 

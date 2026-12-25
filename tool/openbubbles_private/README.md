@@ -19,6 +19,11 @@ Android Keystore namespace are separate from the Matrix client. The worker opera
 live messaging need device testing. The bridge never automatically resends
 an uncertain operation. Submission is separate from delivery and read receipts.
 
+Messages waiting to go to the worker are also saved in the encrypted draft
+store. If the app is closed on them, those the worker never had go back into
+the chat's draft when it is next opened, and one it had without answering is
+shown as unconfirmed. Neither is sent again by itself.
+
 ## Signing out
 
 iMessage belongs to the main Loom account on the phone. Signing out of Loom

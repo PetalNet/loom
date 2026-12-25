@@ -957,7 +957,6 @@ class Composer extends _$Composer {
     _setReply(null);
     _typing.stop();
     _draft.clear();
-    saveDraft();
     final ChatAdapter chat = _chat(target.roomId);
     final Future<String?> answer = chat.send(
       ref,
@@ -966,6 +965,9 @@ class Composer extends _$Composer {
       text,
       quoted,
     );
+    // Only now, as a network that keeps a copy of what waits to go out has
+    // taken it over (#447).
+    saveDraft();
     // Where the message shows before the network answers, follow it down
     // now, on the frame its row comes in, not when the answer lands (#447).
     if (chat.showsBeforeConfirmed) {
