@@ -16,6 +16,10 @@ class HistoryStore {
   // Clearing during a large import must not let that save finish after clear.
   static Future<void> _tail = Future.value();
 
+  /// For widget tests, which each run on a clock of their own.
+  @visibleForTesting
+  static void reset() => _tail = Future.value();
+
   Future<T> _run<T>(Future<T> Function() action) {
     final Future<T> result = _tail.then((_) => action());
     _tail = result.then<void>((_) {}, onError: (Object _) {});

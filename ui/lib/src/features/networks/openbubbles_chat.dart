@@ -166,14 +166,22 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     String plain,
     String markdown,
   ) => _change(event, "edit", text: plain);
+
+  /// Why a send failed. It never left while iMessage is away.
+  String _failure(String unconfirmed) =>
+      network.error ??
+      (network.connected
+          ? unconfirmed
+          : "Reconnect iMessage before trying again.");
   Future<String?> _send(String room, String text, Event? reply) async {
     final apple.Direct? direct = _direct(room);
     if (direct == null || (reply != null && reply.roomId != room)) {
       return "Check your iMessage account.";
     }
     if (await network.send(direct, text, replyTo: reply?.id)) return null;
-    return network.error ??
-        "iMessage send not confirmed. Check the conversation before trying again.";
+    return _failure(
+      "iMessage send not confirmed. Check the conversation before trying again.",
+    );
   }
 
   @override
@@ -212,7 +220,8 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     )) {
       return null;
     }
-    return network.error ??
-        "iMessage attachment not confirmed. Check the chat before trying again.";
+    return _failure(
+      "iMessage attachment not confirmed. Check the chat before trying again.",
+    );
   }
 }

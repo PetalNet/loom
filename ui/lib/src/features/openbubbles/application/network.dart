@@ -118,6 +118,17 @@ class OpenBubblesNetwork extends ChangeNotifier {
   bool _stoppedByUser = false;
   int _attempts = 0;
 
+  /// Goes up with every sign-out. What was waiting or under way for the login
+  /// before it reaches neither the worker nor the signed-out state (#447).
+  int _login = 0;
+
+  /// The same for the files being read from the worker.
+  static int _reads = 0;
+  bool _signingOut = false;
+
+  /// iMessage is being signed out of this phone.
+  bool get signingOut => _signingOut;
+
   // A switch change can race a poll or a previous resume. Recheck policy
   // after that operation without ever resubmitting its payload.
   void _drainResume() {
@@ -267,7 +278,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
   // Ephemeral signals must not occupy the composer busy state, replace a
   // newer snapshot, trigger a restore or be replayed after a disconnect.
   Future<void> signal(Direct route, {bool? typing, String? read}) async {
-    if (_closed || !_validRoute(route) || (typing == null) == (read == null)) {
+    if (_closed ||
+        _signingOut ||
+        !_validRoute(route) ||
+        (typing == null) == (read == null)) {
       return;
     }
     if (read != null) {
@@ -313,8 +327,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
     final String held = _workerSource[source] ?? source;
     final String ticket = _uuid();
     final clock = Stopwatch()..start();
+    final int reads = _reads;
     Future<Wire> request(String op, [int? offset]) async {
-      if ((cancellation?.isCompleted ?? false) ||
+      // A request after a sign-out would start the worker again.
+      if (reads != _reads ||
+          (cancellation?.isCompleted ?? false) ||
           clock.elapsed > const Duration(minutes: 3)) {
         throw StateError("Attachment request cancelled");
       }
@@ -362,7 +379,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return data;
     } finally {
       try {
-        await _blob({"ticket": ticket, "source": held, "op": "media_release"});
+        if (reads == _reads) {
+          await _blob({
+            "ticket": ticket,
+            "source": held,
+            "op": "media_release",
+          });
+        }
       } on Object {
         // Worker jobs also expire on their own.
       }
@@ -388,7 +411,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
     bool voice = false,
   }) async {
     final String? scope = _scope;
-    if (!_validRoute(route) || scope == null || _closed) return false;
+    final bool Function() ready = _stillFor(route);
+    if (scope == null || !ready()) return false;
     if (bytes.isEmpty || bytes.length > _limit || caption.length > 16384) {
       error = "Choose a nonempty attachment up to 16 MB and a shorter caption.";
       return false;
@@ -413,9 +437,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
           },
         },
         () async {
-          bool ready() => !_closed && _scope == scope && _validRoute(route);
           if (!await _stage(id, scope, bytes, ready)) return false;
-          return await _requestWhenFree("sendMedia", {
+          return await _requestWhenFree("sendMedia", ready: ready, {
             "id": id,
             "sender": route.sender,
             "recipient": route.peer,
@@ -442,7 +465,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     const int chunk = 36 * 1024;
     try {
       for (var offset = 0; offset < bytes.length; offset += chunk) {
-        if (!ready()) break;
+        if (!ready()) return false;
         final int end = min(offset + chunk, bytes.length);
         final Wire result = await _blob({
           "op": "stage",
@@ -456,12 +479,24 @@ class OpenBubblesNetwork extends ChangeNotifier {
         }
       }
     } on Object {
-      error = "Couldn’t prepare the iMessage attachment.";
+      if (ready()) error = "Couldn’t prepare the iMessage attachment.";
       return false;
     }
-    if (ready()) return true;
-    error = "Reconnect iMessage to send attachments.";
-    return false;
+    return ready();
+  }
+
+  /// Whether iMessage is still what it was when something for [route] was
+  /// tapped: the same login, not signed out, and able to send there. Checked
+  /// again whenever the message had to wait (#447).
+  bool Function() _stillFor(Direct route) {
+    final String? scope = _scope;
+    final int login = _login;
+    return () =>
+        !_closed &&
+        !_signingOut &&
+        _login == login &&
+        _scope == scope &&
+        _validRoute(route);
   }
 
   /// Shows the message in its chat at once, as still sending, then sends
@@ -469,18 +504,15 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// send the worker never took leaves the chat again, so the caller can
   /// hand the text back.
   Future<bool> send(Direct route, String text, {String? replyTo}) async {
-    if (_closed ||
-        !_validRoute(route) ||
-        text.trim().isEmpty ||
-        text.length > 16384 ||
-        (replyTo != null && !canRespond(chats[route]?[replyTo]))) {
-      return false;
-    }
+    final bool Function() still = _stillFor(route);
+    bool ready() =>
+        still() && (replyTo == null || canRespond(chats[route]?[replyTo]));
+    if (text.trim().isEmpty || text.length > 16384 || !ready()) return false;
     final String id = _uuid();
     return await _show(
       route,
       {"id": id, "text": text, "replyTo": ?replyTo},
-      () => _requestWhenFree("send", {
+      () => _requestWhenFree("send", ready: ready, {
         "id": id,
         "sender": route.sender,
         "recipient": route.peer,
@@ -553,8 +585,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
   Future<void> _outbox = Future.value();
   Completer<void>? _idle;
 
-  /// Runs a send once every earlier send has had its answer, so a message
-  /// tapped out right behind another goes in order (#447).
+  /// Completes with the answer the worker is [busy] on.
+  Future<void> _answer() => (_idle ??= Completer<void>()).future;
+
+  /// Runs a send or a change once every earlier one has had its answer, so
+  /// what is tapped right behind another goes in order (#447).
   Future<bool> _inTurn(Future<bool> Function() send) {
     final Future<bool> turn = _outbox.then((_) => send());
     _outbox = turn.then<void>((_) {}, onError: (_) {});
@@ -562,14 +597,22 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }
 
   /// Waits for the worker to be free, so a send during a poll is not turned
-  /// away (#447).
-  Future<bool> _requestWhenFree(String type, Wire fields) async {
+  /// away (#447). The wait can outlast the login or the message it was for,
+  /// so it only goes out while it is still [ready].
+  Future<bool> _requestWhenFree(
+    String type,
+    Wire fields, {
+    required bool Function() ready,
+  }) async {
     while (busy && !_closed) {
-      await (_idle ??= Completer<void>()).future;
+      await _answer();
     }
-    return await _request(type, fields);
+    return ready() && await _request(type, fields);
   }
 
+  /// Adds or takes off a tapback, edits or unsends. It waits its turn like a
+  /// send, and goes out only if the message can still be changed by then. An
+  /// uncertain answer is final: nothing here is ever sent again.
   Future<bool> changeMessage(
     Direct route,
     String targetId,
@@ -577,34 +620,45 @@ class OpenBubblesNetwork extends ChangeNotifier {
     String? text,
     String? reaction,
   }) async {
-    final Wire? row = chats[route]?[targetId];
-    if (!_validRoute(route) || row == null || !canRespond(row)) return false;
-    final fields = <String, Object?>{
+    final bool Function() still = _stillFor(route);
+    bool ready() {
+      if (!still()) return false;
+      final Wire? row = chats[route]?[targetId];
+      if (row == null || !canRespond(row)) return false;
+      return switch (action) {
+        "reaction" => tapbacks.containsKey(reaction),
+        "edit" =>
+          text != null &&
+              text.trim().isNotEmpty &&
+              text.length <= 16384 &&
+              canChange(row, unsend: false),
+        "unsend" => canChange(row, unsend: true),
+        _ => false,
+      };
+    }
+
+    if (!ready()) return false;
+    bool on() =>
+        (chats[route]?[targetId]?["reactions"] as Wire?)?[route.sender] ==
+        reaction;
+    // What the person saw when they tapped says whether it goes on or off.
+    final bool? enable = action == "reaction" ? !on() : null;
+    final Wire fields = {
       "id": _uuid(),
       "sender": route.sender,
       "recipient": route.peer,
       "targetId": targetId,
+      if (enable != null) ...{"reaction": reaction, "enable": enable},
+      if (action == "edit") "text": text,
     };
-    switch (action) {
-      case "reaction":
-        if (reaction == null || !tapbacks.containsKey(reaction)) return false;
-        fields["reaction"] = reaction;
-        fields["enable"] =
-            (row["reactions"] as Wire?)?[route.sender] != reaction;
-      case "edit":
-        if (!canChange(row, unsend: false) ||
-            text == null ||
-            text.trim().isEmpty ||
-            text.length > 16384) {
-          return false;
-        }
-        fields["text"] = text;
-      case "unsend":
-        if (!canChange(row, unsend: true)) return false;
-      default:
-        return false;
-    }
-    return await request(action, fields);
+    return await _inTurn(() async {
+      while (busy && !_closed) {
+        await _answer();
+      }
+      // Already as asked, as after a second tap: there is nothing to send.
+      if (enable != null && ready() && on() == enable) return true;
+      return await _requestWhenFree(action, fields, ready: ready);
+    });
   }
 
   Future<bool> request(String type, [Wire fields = const {}]) =>
@@ -614,7 +668,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
     Wire fields, {
     bool recovering = false,
   }) async {
-    if (_closed || busy || (type == "clearHistory" && !connected)) return false;
+    if (_closed ||
+        busy ||
+        _signingOut ||
+        (type == "clearHistory" && !connected)) {
+      return false;
+    }
+    final int login = _login;
     if (type == "stop" && !recovering) {
       _stoppedByUser = true;
       _reconnect?.cancel();
@@ -645,7 +705,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           ...fields,
         }),
       );
-      if (_closed) return false;
+      if (_closed || login != _login) return false;
       final next = jsonDecode(value!) as Wire;
       publish = !poll || value != _lastResponse;
       _lastResponse = value;
@@ -740,7 +800,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
             // A failed service start must not invalidate a live connection.
             error ??= "Check iMessage in Background delivery.";
           }
-          if (_closed) return false;
+          if (_closed || login != _login) return false;
         }
       } else if (code == "runtime_failed" ||
           code == "native_owner_restart_required") {
@@ -757,6 +817,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
 
       return code == null;
     } on Object {
+      if (login != _login) return false;
       publish = true;
       state = const {"stage": "unavailable"};
       if (poll) _retryConnection();
@@ -774,42 +835,58 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }
 
   /// Signing out of Loom signs iMessage out of this phone too. The worker
-  /// ends, then its Apple sign-in, registration, saved messages and imported
-  /// history are erased. Throws when the phone can't confirm that, so the
-  /// sign-out can be retried. The imported engine is not account data and
-  /// stays. Nothing is sent to Apple or any chat.
+  /// ends, then its Apple sign-in, registration, saved messages and
+  /// imported history are erased. Throws when the phone can't confirm that,
+  /// so the sign-out can be retried. The imported engine is not account data
+  /// and stays. Nothing is sent to Apple or any chat.
   Future<void> signOut() async {
     if (_closed || !localAndroid) return;
+    return await (_leaving ??= _signOut().whenComplete(() => _leaving = null));
+  }
+
+  Future<void>? _leaving;
+
+  Future<void> _signOut() async {
+    _signingOut = true;
+    _login++;
+    _reads++;
     _stoppedByUser = true;
     _pendingResume = false;
     _reconnect?.cancel();
     _poll?.cancel();
-    try {
-      await pauseIMessageBackground();
-    } on Object {
-      // The erase below stops delivery itself and fails if it can't.
-    }
-    if (await _channel.invokeMethod<bool>("signOut") != true) {
-      throw StateError("iMessage is still signed in");
-    }
-    // A request cut off by the stop reports a missing worker. Let it land
-    // first so it can't overwrite the signed-out state.
-    for (var i = 0; busy && i < 100; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-    }
-    ++_revision;
-    await _store.save(null);
-    if (_closed) return;
-    _poll?.cancel();
-    backup = null;
-    historyFailed = false;
-    chats.clear();
-    state = const {};
-    _scope = null;
-    _lastResponse = null;
-    _attempts = 0;
-    error = null;
     notifyListeners();
+    try {
+      try {
+        await pauseIMessageBackground();
+      } on Object {
+        // The erase below stops delivery itself and fails if it can't.
+      }
+      if (await _channel.invokeMethod<bool>("signOut") != true) {
+        throw StateError("iMessage is still signed in");
+      }
+      // A request cut off by the stop reports a missing worker. Let it land
+      // first, so setting iMessage up again doesn't find the worker busy.
+      for (var i = 0; busy && i < 100; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      ++_revision;
+      await _store.save(null);
+      if (_closed) return;
+      backup = null;
+      historyFailed = false;
+    } finally {
+      _signingOut = false;
+      // The worker may be gone even when the erase failed, so nothing here
+      // goes on looking connected.
+      _poll?.cancel();
+      chats.clear();
+      state = const {};
+      _scope = null;
+      _lastResponse = null;
+      _attempts = 0;
+      error = null;
+      if (!_closed) notifyListeners();
+    }
   }
 
   @override

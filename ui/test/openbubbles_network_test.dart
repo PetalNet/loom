@@ -2,11 +2,14 @@ import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
+import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/mac_code.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -301,6 +304,270 @@ void main() {
       check(await network.send(route, "Hello")).isFalse();
       check(network.chats[route]).isNull();
       check(calls).equals(0);
+    });
+  });
+
+  group("a change made while the connection is busy (#447)", () {
+    const ({String peer, String sender}) route = (
+      sender: "mailto:me@example.org",
+      peer: "tel:+14155550123",
+    );
+
+    /// A worker with one message from each side, whose answers to polls,
+    /// sends and changes wait while [holding].
+    late OpenBubblesNetwork network;
+    late List<String> asked;
+    late List<Completer<void>> held;
+    late List<Wire> rows;
+    late String scope;
+    late Set<String> holding;
+    late String? code;
+
+    Map<String, Object?> row(String id, {required bool mine}) => {
+      "id": id,
+      "mine": mine,
+      "sender": mine ? route.sender : route.peer,
+      "recipient": mine ? route.peer : route.sender,
+      "text": id,
+      "time": DateTime.now().millisecondsSinceEpoch,
+      "status": mine ? "submitted" : "received",
+      "actionable": true,
+    };
+
+    setUp(() {
+      asked = [];
+      held = [];
+      rows = [row("mine", mine: true), row("theirs", mine: false)];
+      scope = "a" * 32;
+      holding = {};
+      code = null;
+    });
+
+    Future<void> connect() async {
+      // The queue of drafts is shared, and each test has a clock of its own.
+      MediaDrafts.reset();
+      HistoryStore.reset();
+      network = OpenBubblesNetwork();
+      addTearDown(network.dispose);
+      const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+      const history = MethodChannel("dev.petalnet.loom/openbubbles_history");
+      for (final other in [alerts, history]) {
+        messenger.setMockMethodCallHandler(
+          other,
+          (_) async => other == alerts ? {"background": false} : null,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(other, null));
+      }
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == "signOut") return true;
+        if (call.method != "request") return false;
+        final cmd = jsonDecode(call.arguments as String) as Wire;
+        final type = cmd["type"]! as String;
+        if (const {"send", "reaction", "edit", "unsend"}.contains(type)) {
+          asked.add("$type ${cmd["text"] ?? cmd["reaction"] ?? ""}".trim());
+        }
+        if (holding.contains(type)) {
+          final gate = Completer<void>();
+          held.add(gate);
+          await gate.future;
+        }
+        if (type == "send" && code == null) {
+          rows.add({...row(cmd["id"]! as String, mine: true), ...cmd});
+        }
+        if (type == "stop") return '{"stage":"stopped"}';
+        return jsonEncode({
+          "stage": "registered",
+          "connected": true,
+          "historyScope": scope,
+          "handles": [route.sender],
+          "messages": rows,
+          if (type != "poll") "errorCode": ?code,
+        });
+      });
+      await network.request("restore");
+    }
+
+    /// Lets the poll that follows connecting reach the worker and stay there.
+    Future<void> holdPoll(WidgetTester t) async {
+      holding.add("poll");
+      await t.pump(const Duration(seconds: 2));
+      check(network.busy).isTrue();
+      check(held).length.equals(1);
+    }
+
+    for (final (String action, String request) in [
+      ("reaction", "reaction heart"),
+      ("edit", "edit Revised"),
+      ("unsend", "unsend"),
+    ]) {
+      testWidgets("$action waits for a poll and goes out once", (t) async {
+        await connect();
+        await holdPoll(t);
+        final Future<bool> answer = network.changeMessage(
+          route,
+          "mine",
+          action,
+          text: action == "edit" ? "Revised" : null,
+          reaction: action == "reaction" ? "heart" : null,
+        );
+        await t.pump();
+        check(asked).isEmpty();
+        holding.clear();
+        held.single.complete();
+        check(await answer).isTrue();
+        await t.pump(const Duration(seconds: 10));
+        check(asked).deepEquals([request]);
+      });
+    }
+
+    testWidgets("goes out in the order it was tapped among sends", (t) async {
+      await connect();
+      holding.add("send");
+      final Future<bool> first = network.send(route, "One");
+      final Future<bool> tapback = network.changeMessage(
+        route,
+        "theirs",
+        "reaction",
+        reaction: "like",
+      );
+      final Future<bool> second = network.send(route, "Two");
+      await t.pump();
+      check(asked).deepEquals(["send One"]);
+      holding.clear();
+      held.single.complete();
+      check(await Future.wait([first, tapback, second]))
+          .deepEquals([true, true, true]);
+      check(asked).deepEquals(["send One", "reaction like", "send Two"]);
+    });
+
+    testWidgets("is dropped if its message can no longer be changed", (
+      t,
+    ) async {
+      await connect();
+      await holdPoll(t);
+      final Future<bool> tapback = network.changeMessage(
+        route,
+        "mine",
+        "reaction",
+        reaction: "heart",
+      );
+      final Future<bool> edit = network.changeMessage(
+        route,
+        "mine",
+        "edit",
+        text: "Revised",
+      );
+      final Future<bool> reply = network.send(route, "Yes", replyTo: "mine");
+      rows.first = {...rows.first, "unsent": true};
+      holding.clear();
+      held.single.complete();
+      check(await Future.wait([tapback, edit, reply]))
+          .deepEquals([false, false, false]);
+      check(asked).isEmpty();
+      check(network.error).isNull();
+    });
+
+    testWidgets("is dropped once the time to edit has passed", (t) async {
+      await connect();
+      await holdPoll(t);
+      final Future<bool> edit = network.changeMessage(
+        route,
+        "mine",
+        "edit",
+        text: "Revised",
+      );
+      rows.first = {
+        ...rows.first,
+        "time": DateTime.now()
+            .subtract(const Duration(minutes: 16))
+            .millisecondsSinceEpoch,
+      };
+      holding.clear();
+      held.single.complete();
+      check(await edit).isFalse();
+      check(asked).isEmpty();
+    });
+
+    testWidgets("is not sent again when it is already as asked", (t) async {
+      await connect();
+      await holdPoll(t);
+      final Future<bool> tapback = network.changeMessage(
+        route,
+        "theirs",
+        "reaction",
+        reaction: "heart",
+      );
+      // Another device added the same tapback meanwhile.
+      rows.last = {
+        ...rows.last,
+        "reactions": {route.sender: "heart"},
+      };
+      holding.clear();
+      held.single.complete();
+      check(await tapback).isTrue();
+      check(asked).isEmpty();
+    });
+
+    testWidgets("never reaches another account", (t) async {
+      await connect();
+      await holdPoll(t);
+      final Future<bool> tapback = network.changeMessage(
+        route,
+        "theirs",
+        "reaction",
+        reaction: "heart",
+      );
+      scope = "b" * 32;
+      holding.clear();
+      held.single.complete();
+      check(await tapback).isFalse();
+      check(asked).isEmpty();
+    });
+
+    testWidgets("a text waiting behind a send never reaches another account", (
+      t,
+    ) async {
+      await connect();
+      holding.add("send");
+      final Future<bool> first = network.send(route, "One");
+      final Future<bool> second = network.send(route, "Two");
+      await t.pump();
+      scope = "b" * 32;
+      held.single.complete();
+      check(await first).isTrue();
+      check(await second).isFalse();
+      check(asked).deepEquals(["send One"]);
+      check(network.chats[route]!.values.map((r) => r["text"]))
+          .not((it) => it.contains("Two"));
+      check(network.error).isNull();
+    });
+
+    testWidgets("signing out drops what waits, and a late answer", (t) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await connect();
+      holding.add("send");
+      final Future<bool> first = network.send(route, "One");
+      final Future<bool> second = network.send(route, "Two");
+      await t.pump();
+      check(asked).deepEquals(["send One"]);
+      final Future<void> gone = network.signOut();
+      // The worker never lets the first one go in time.
+      await t.pump(const Duration(milliseconds: 1000));
+      check(await network.send(route, "Three")).isFalse();
+      await t.pump(const Duration(milliseconds: 1500));
+      await gone;
+      check(network.stage).equals("stopped");
+      held.single.complete();
+      check(await first).isFalse();
+      check(await second).isFalse();
+      await t.pump(const Duration(seconds: 30));
+      check(asked).deepEquals(["send One"]);
+      check(network.stage).equals("stopped");
+      check(network.connected).isFalse();
+      check(network.chats).isEmpty();
+      check(network.historyScope).isNull();
+      check(network.error).isNull();
+      debugDefaultTargetPlatformOverride = null;
     });
   });
 }

@@ -851,6 +851,14 @@ class Composer extends _$Composer {
 
   (TextEditingValue, Event?)? _beforeEdit;
 
+  /// The edit open in the bar, to tell it from one opened later, and the one
+  /// last submitted while its answer is still to come (#447).
+  Object? _edit;
+  Object? _savingEdit;
+
+  /// What the message being edited says, with the edits submitted so far.
+  String? _editedTo;
+
   /// The words of [e] an edit changes: of a file, its caption. The body of a
   /// file with no caption is its name.
   String _words(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
@@ -873,6 +881,8 @@ class Composer extends _$Composer {
       saveDraft();
       _beforeEdit = (_draft.value, _now.reply);
     }
+    _edit = Object();
+    _editedTo = null;
     _set(
       _now.copyWith(
         editing: e,
@@ -891,6 +901,7 @@ class Composer extends _$Composer {
   }
 
   void cancelEdit() {
+    _edit = _editedTo = null;
     _set(_now.copyWith(editing: null));
     _draft.value = _beforeEdit?.$1 ?? TextEditingValue.empty;
     _setReply(_beforeEdit?.$2);
@@ -899,23 +910,44 @@ class Composer extends _$Composer {
 
   // Sending.
 
+  /// Submits the edit of [e] once, however often Send is tapped while it
+  /// waits. Its answer closes only the edit it is about.
+  Future<void> _saveEdit(Event e, String raw, String text) async {
+    final Object? edit = _edit;
+    _savingEdit = edit;
+    var saved = false;
+    try {
+      saved = await _chat(e.roomId).edit(ref, e, raw, text);
+    } finally {
+      if (identical(_savingEdit, edit)) _savingEdit = null;
+    }
+    if (!ref.mounted) return;
+    if (!identical(_edit, edit)) {
+      // Another edit's bar is no place to report on this one.
+      if (!saved && _now.editing == null) report("Edit not confirmed.");
+    } else if (!saved) {
+      report("Edit not confirmed.");
+    } else if (_draft.text.trim() == raw) {
+      cancelEdit();
+    } else {
+      // The words were changed again meanwhile, and are still to be sent.
+      _editedTo = raw;
+    }
+  }
+
   Future<void> send() async {
     if (_readOnly || _now.busy) return;
     final String raw = _draft.text.trim();
     if (raw.isEmpty) return;
+    if (_savingEdit != null && identical(_savingEdit, _edit)) return;
     _tick();
     report(null);
     final Endpoint target = _route;
     final Event? quoted = _now.reply;
     final String text = _controls.text.draft.toMarkdown(raw);
     if (_now.editing case final e?) {
-      if (raw == _words(e)) return cancelEdit();
-      if (await _chat(e.roomId).edit(ref, e, raw, text)) {
-        if (ref.mounted) cancelEdit();
-      } else if (ref.mounted) {
-        report("Edit not confirmed.");
-      }
-      return;
+      if (raw == (_editedTo ?? _words(e))) return cancelEdit();
+      return await _saveEdit(e, raw, text);
     }
     if (quoted != null && quoted.roomId != target.roomId) {
       return report("Choose the original network to reply.");

@@ -55,7 +55,7 @@ class _Chat {
   String? code;
   bool unavailable = false;
 
-  /// While set, the worker's answer to a send waits for it.
+  /// While set, the worker's answer to a send or change waits for it.
   Future<void>? hold;
   final rows = <Wire>[
     for (final mine in [true, false])
@@ -107,7 +107,15 @@ class _Chat {
         final int length = base64Decode(request["data"]! as String).length;
         return jsonEncode({"offset": (request["offset"]! as int) + length});
       }
-      if (const {"send", "sendMedia"}.contains(request["type"])) await hold;
+      if (const {
+        "send",
+        "sendMedia",
+        "reaction",
+        "edit",
+        "unsend",
+      }.contains(request["type"])) {
+        await hold;
+      }
       if (request["type"] == "clearHistory" && code == null) rows.clear();
       return jsonEncode({
         "stage": "registered",
@@ -719,6 +727,90 @@ void main() {
     check(chat.calls.last["type"]).equals("unsend");
     check(chat.calls.last["id"]).not((it) => it.equals(chat.calls.first["id"]));
     check(chat.calls.last["targetId"]).equals("one");
+  });
+
+  testWidgets("an edit sent twice while it waits goes out once", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    await t.enterText(find.byType(EditableText), "Unrelated draft");
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await t.enterText(find.byType(EditableText), "Revised");
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pump();
+    gate.complete();
+    await t.pumpAndSettle();
+    check(chat.calls.map((c) => c["type"])).deepEquals(["edit"]);
+    check(bar(t)).equals("Unrelated draft");
+  });
+
+  testWidgets("a refused edit can be sent again", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    chat.code = "offline";
+    await write(t, "Revised");
+    check(find.textContaining("Edit not confirmed")).findsOne();
+    check(bar(t)).equals("Revised");
+    chat.code = null;
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.map((c) => c["type"])).deepEquals(["edit", "edit"]);
+    check(bar(t)).equals("");
+  });
+
+  testWidgets("an edit's late answer leaves the edit started since alone", (
+    t,
+  ) async {
+    final chat = _Chat();
+    chat.rows.add({...chat.rows.first, "id": "three", "text": "Also mine"});
+    await chat.open(t);
+    await t.enterText(find.byType(EditableText), "Unrelated draft");
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "Revised");
+    await t.tap(find.byTooltip("Cancel edit"));
+    await t.pumpAndSettle();
+    await menu(t, "Also mine");
+    await tap(t, "Edit");
+    await t.enterText(find.byType(EditableText), "Another");
+    gate.complete();
+    await t.pumpAndSettle();
+    check(bar(t)).equals("Another");
+    chat.hold = null;
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.map((c) => (c["targetId"], c["text"])))
+        .deepEquals([("one", "Revised"), ("three", "Another")]);
+    check(bar(t)).equals("Unrelated draft");
+  });
+
+  testWidgets("words changed while an edit waits stay to be sent", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "Revised");
+    await t.enterText(find.byType(EditableText), "Revised again");
+    gate.complete();
+    await t.pumpAndSettle();
+    check(bar(t)).equals("Revised again");
+    chat.hold = null;
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.map((c) => c["text"]))
+        .deepEquals(["Revised", "Revised again"]);
+    check(bar(t)).equals("");
   });
 
   testWidgets(
