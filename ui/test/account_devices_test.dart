@@ -8,6 +8,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
+import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -28,6 +29,12 @@ const _saved = SavedAs(
   user: "@quill:example.org",
   device: "AAAAAAAA",
   store: "store-1700000000000-0",
+);
+
+/// A 1 by 1 PNG.
+final Uint8List _png = base64Decode(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwAD"
+  "hgGAWjR9awAAAABJRU5ErkJggg==",
 );
 
 /// A made-up account with three devices.
@@ -73,8 +80,11 @@ class _Account implements AccountService {
   @override
   Future<void> setName(String value) async => name = value;
 
+  /// The photo last set.
+  Uint8List? photo;
+
   @override
-  Future<void> setPhoto(Uint8List bytes) async {}
+  Future<void> setPhoto(Uint8List bytes) async => photo = bytes;
 
   @override
   Future<void> renameDevice(String id, String name) async =>
@@ -97,6 +107,26 @@ class _Account implements AccountService {
 class _Stored extends MockLoom {
   @override
   bool get storesOnDevice => true;
+}
+
+/// Its photo is "before" until [account] has been given another.
+class _Pictured extends _Stored {
+  _Account? account;
+  int asked = 0;
+
+  @override
+  Future<String?> ownAvatar() async {
+    asked++;
+    return account?.photo == null ? "before" : "after";
+  }
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async => _png;
 }
 
 /// Sync statuses come from the test, as the core reports them.
@@ -379,6 +409,52 @@ void main() {
     await t.tap(find.byTooltip("Cancel"));
     await t.pumpAndSettle();
     check(account.name).equals("Wren O.");
+  });
+
+  // #118: the photo's address is kept for the whole session, so nothing else
+  // would show the new one.
+  testWidgets("a photo just chosen replaces the one shown", (t) async {
+    final session = _Pictured();
+    final _Account account = (await _open(t, session: session))!;
+    session.account = account;
+    MatrixPhoto shown() => t.widget(
+      find.descendant(
+        of: find.byType(AccountPhoto),
+        matching: find.byType(MatrixPhoto),
+      ),
+    );
+    check(shown().source).equals("before");
+    check(session.asked).equals(1);
+
+    const picker = MethodChannel("plugins.flutter.io/image_picker");
+    final Directory folder = Directory.systemTemp.createTempSync("loom-photo");
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File("${folder.path}/picked")..writeAsBytesSync(_png);
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(picker, (_) async => file.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    await t.tap(find.byType(AccountPhoto));
+    // The picked file is read and decoded in real time.
+    for (var i = 0; i < 100 && account.photo == null; i++) {
+      await t.runAsync(() => Future<void>.delayed(Durations.short1));
+      await t.pump(Durations.short2);
+      final Finder yes = find.text("Use photo");
+      if (yes.evaluate().isNotEmpty) await t.tap(yes, warnIfMissed: false);
+    }
+    await t.pumpAndSettle();
+    check(account.photo).isNotNull().deepEquals(_png);
+    check(session.asked).equals(2);
+    check(shown().source).equals("after");
+    check(
+      find
+          .descendant(
+            of: find.byType(AccountPhoto),
+            matching: find.byType(Image),
+          )
+          .evaluate(),
+    ).isNotEmpty();
   });
 
   testWidgets("one sync indicator opens the detail for each thing", (t) async {
