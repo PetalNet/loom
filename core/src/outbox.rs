@@ -12,8 +12,8 @@
 //!
 //! A message held up by a lost connection gets the server's time of when it
 //! finally went out. When a room's queue stops, everything waiting in it gets
-//! the time it was written, in its content (#461). What sends straight away
-//! doesn't carry it.
+//! the time it was written, in its content (#461), and so does what is still
+//! waiting when Loom starts. What sends straight away doesn't carry it.
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -242,6 +242,21 @@ impl Outbox {
         // Paused only to park a reply, or running again.
         if !room.send_queue().is_enabled() {
             self.date_waiting(room).await;
+        }
+    }
+
+    /// Notes when each message an earlier run left was written, in case it
+    /// closed before it could. Must run before anything asks for a room's
+    /// queue, which starts it: what it sends first would go without.
+    pub(crate) async fn date_left(client: &Client) {
+        let rooms = match client.state_store().load_rooms_with_unsent_requests().await {
+            Ok(rooms) => rooms,
+            Err(e) => return warn!("load unsent rooms: {e}"),
+        };
+        // `recover` finds the parked replies again once Loom runs.
+        let outbox = Self::default();
+        for room in rooms.iter().filter_map(|id| client.get_room(id)) {
+            outbox.date_waiting(&room).await;
         }
     }
 
@@ -664,7 +679,7 @@ mod tests {
             let client = self
                 .server
                 .client_builder()
-                .on_builder(|b| b.sqlite_store(&self.store, None))
+                .on_builder(|b| b.sqlite_store(self.store.join("store"), None))
                 .build()
                 .await;
             let room = <&RoomId>::try_from(ROOM).unwrap();
@@ -686,20 +701,35 @@ mod tests {
                     .await;
                 client.sync_once(Default::default()).await.unwrap();
             }
+            Outbox::date_left(&client).await;
             LoomClient::new(client, self.store.clone())
         }
 
         async fn reopen(&self, loom: LoomClient) -> LoomClient {
+            self.close(loom).await;
+            self.open().await
+        }
+
+        /// Loom as the app starts it for an account that is signed in.
+        async fn restore(&self) -> LoomClient {
+            self.server.mock_versions().ok().mount().await;
+            let record = json!({
+                "homeserver": self.server.uri(), "user_id": "@example:localhost",
+                "device_id": "MYD3V1C31D", "access_token": "1234", "store": "store",
+            });
+            LoomClient::restore(&self.store, &record.to_string())
+                .await
+                .unwrap()
+        }
+
+        async fn close(&self, loom: LoomClient) {
             // A request still being retried would outlive the client.
             let queue = loom.room(ROOM).unwrap().send_queue();
             while queue.is_enabled() {
                 sleep(Duration::from_millis(50)).await;
             }
-            // Loom dates what waits once it hears that the queue stopped.
-            sleep(Duration::from_millis(300)).await;
             loom.stop().await;
             drop(loom);
-            self.open().await
         }
 
         async fn reconnect(&self, loom: &LoomClient) {
@@ -1087,6 +1117,37 @@ mod tests {
             assert!(entry.ts > written);
         }
         assert_eq!(entry(&loom, "after").await.written, None);
+        loom.stop().await;
+    }
+
+    /// Loom can close before it has noted when the messages were written.
+    #[tokio::test]
+    async fn messages_loom_closed_on_keep_when_they_were_written() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        // From here on nothing notes the times, however long it takes.
+        loom.stop().await;
+        loom.send_text(ROOM, "text").await.unwrap();
+        answer_with_photo(&loom, "photo", "$hello", false).await;
+        act(&loom, "text", ItemAction::Reply("reply".into())).await;
+        let waiting = ["text", "photo", "reply"];
+        let mut written = Vec::new();
+        for body in waiting {
+            written.push(entry(&loom, body).await.ts);
+        }
+        home.close(loom).await;
+        let loom = home.restore().await;
+
+        // The connection is back before Loom, so no queue stops again.
+        home.online.store(true, Ordering::SeqCst);
+        // Opening the chat starts its queue.
+        listed(&loom, waiting.len()).await;
+        let sent = home.accepted(waiting.len()).await;
+        assert_eq!(bodies(&sent), waiting);
+        let dates: Vec<_> = sent.iter().map(|c| c[WRITTEN].as_u64()).collect();
+        let written: Vec<_> = written.into_iter().map(Some).collect();
+        assert_eq!(dates, written);
+        assert_eq!(original(&sent[2]), Some("$sent1"));
         loom.stop().await;
     }
 

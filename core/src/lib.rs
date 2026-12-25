@@ -1483,6 +1483,7 @@ impl LoomClient {
             let dir = data_dir.clone();
             tokio::task::spawn_blocking(move || disk::sweep(&dir));
         }
+        outbox::Outbox::date_left(&client).await;
         let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
         loom.tokens = keeper;
         loom.store = Some(store);
