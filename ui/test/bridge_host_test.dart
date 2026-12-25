@@ -66,6 +66,9 @@ void main() {
     check(p.scopeName(p.account("!c:x")!, Network.whatsapp)).equals("WhatsApp");
     check(p.label("!d:x", Network.matrix.label)).equals("Matrix");
 
+    // A notification asks for a chosen name alone, and gets no stray host.
+    check(p.accountLabel("!b:x", "")).isEmpty();
+
     // A name chosen for the account still wins.
     await p.set("name", "Work phone", scope: p.account("!b:x"));
     check(p.label("!b:x", label)).equals("Work phone");

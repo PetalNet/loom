@@ -75,6 +75,11 @@ Future<void> purgeSettings(String userId) async {
 /// the chat's account, or the app-wide setting.
 enum SettingSource { here, account, app }
 
+/// What a room's bridge reaches: a [Network] by name and, for one Loom
+/// doesn't know, what its bridge calls it. Two such bridges with different
+/// names have nothing in common.
+typedef _Reach = (String service, String? name);
+
 /// Room assignments only select preferences. Send destinations always come from the timeline.
 class Control extends ChangeNotifier {
   new(this.user, this.store, {this.session}) {
@@ -156,12 +161,15 @@ class Control extends ChangeNotifier {
   /// when the room's account gives it.
   final _hosts = <String, ({String host, String? bridge})>{};
 
-  /// Networks more than one bridge reaches (#43), by [Network] name.
-  var _shared = const <String>{};
+  /// What more than one bridge reaches (#43).
+  var _shared = const <_Reach>{};
 
-  /// "network host" pairs where two bridges with one host reach a network
-  /// (two self-hosted bridges): only the bridge's own name tells them apart.
-  var _named = const <String>{};
+  /// Where two bridges with one host reach the same (two self-hosted
+  /// bridges): only the bridge's own name tells them apart.
+  var _named = const <(_Reach, String host)>{};
+
+  /// The rooms of the last room list.
+  var _present = const <String>{};
   final attempts = <String, ({DateTime at, String result})>{};
   DateTime? lastSync;
   bool _invalid = false;
@@ -333,26 +341,27 @@ class Control extends ChangeNotifier {
         ),
       );
     }
+    _present = present;
     // A bridge that was removed takes its rooms with it; they must stop
     // counting, or the bridge that is left keeps its "· Beeper" for good.
     _hosts.removeWhere((id, _) => !present.contains(id));
     _apps.removeWhere((id, _) => !present.contains(id));
     // Per network, per host: the bridge names seen there.
-    final hosts = <String, Map<String, Set<String>>>{};
+    final hosts = <_Reach, Map<String, Set<String>>>{};
     for (final MapEntry(:key, :value) in _hosts.entries) {
-      if (_services[key] case final service?) {
-        final Set<String> names = (hosts[service] ??= {})[value.host] ??= {};
+      if (_reach(key) case final reach?) {
+        final Set<String> names = (hosts[reach] ??= {})[value.host] ??= {};
         if (value.bridge case final name?) names.add(name);
       }
     }
-    final Set<String> named = {
-      for (final MapEntry(key: service, value: by) in hosts.entries)
+    final Set<(_Reach, String)> named = {
+      for (final MapEntry(key: reach, value: by) in hosts.entries)
         for (final MapEntry(key: host, value: names) in by.entries)
-          if (names.length > 1) "$service $host",
+          if (names.length > 1) (reach, host),
     };
-    final Set<String> shared = {
+    final Set<_Reach> shared = {
       for (final MapEntry(:key, :value) in hosts.entries)
-        if (value.length > 1 || named.any((n) => n.startsWith("$key "))) key,
+        if (value.length > 1 || named.any((n) => n.$1 == key)) key,
     };
     if (!setEquals(shared, _shared) || !setEquals(named, _named)) {
       _shared = shared;
@@ -367,40 +376,71 @@ class Control extends ChangeNotifier {
     }
   }
 
+  /// What a room's bridge reaches, or null when neither Loom nor the bridge
+  /// can say: such a bridge is not known to share a network with any other.
+  _Reach? _reach(String id) {
+    final String? service = _services[id];
+    if (service == null) return null;
+    if (service != Network.bridge.name) return (service, null);
+    final String? name = _bridges[id]?.name;
+    return name == null ? null : (service, name);
+  }
+
   /// [label] for a room, with who runs its bridge when another bridge
   /// reaches the same network: two "Google Messages" would look alike (#43).
+  /// Nothing to name stays nothing: a notification asks only for a name that
+  /// was chosen.
   String _hosted(String id, String label) => switch (_by(id)) {
-    final String by? => "$label · $by",
-    null => label,
+    final String by? when label.isNotEmpty => "$label · $by",
+    _ => label,
   };
 
   /// Who runs a room's bridge ("Self-hosted"), only when another bridge
   /// reaches the same network; with the bridge's own name, "Self-hosted
   /// (sh-gmessages2)", when that other bridge has the same host.
   String? _by(String id) {
-    final String? service = _services[id];
+    final _Reach? reach = _reach(id);
     final ({String? bridge, String host})? bridge = _hosts[id];
-    if (bridge == null || !_shared.contains(service)) return null;
+    if (reach == null || bridge == null || !_shared.contains(reach)) {
+      return null;
+    }
     final String? by = hostLabel(bridge.host);
     return by != null &&
             bridge.bridge != null &&
-            _named.contains("$service ${bridge.host}")
+            _named.contains((reach, bridge.host))
         ? "$by (${bridge.bridge})"
         : by;
   }
 
   /// An account's name: the one chosen for it, else its network, with who
   /// runs the bridge when two bridges reach that network.
-  String scopeName(String scope, Network network) =>
-      value("name", switch (scopeHost(scope, network)) {
-        final String by? => "${network.label} · $by",
-        null => network.label,
-      }, scope: scope);
+  String scopeName(String scope, Network network) {
+    final String label = scopeNetworkLabel(scope, network);
+    return value("name", switch (scopeHost(scope, network)) {
+      final String by? => "$label · $by",
+      null => label,
+    }, scope: scope);
+  }
+
+  /// The network of an account, whatever name was chosen for it: [network],
+  /// or its bridge's own name when that is one Loom doesn't know.
+  String scopeNetworkLabel(String scope, Network network) => bridgesLabel(
+    network,
+    _present.where((id) => _bridges[id]?.name != null && account(id) == scope),
+  );
+
+  /// What [rooms], all on [network], call it: its name, or for a bridge Loom
+  /// doesn't know the one name they all give it.
+  String bridgesLabel(Network network, Iterable<String> rooms) {
+    if (network != Network.bridge) return network.label;
+    final Set<String?> names = {for (final id in rooms) _bridges[id]?.name};
+    return (names.length == 1 ? names.single : null) ?? network.label;
+  }
 
   /// Who runs an account's bridge, as [_by] words it, only when two bridges
   /// reach [network].
   String? scopeHost(String scope, Network network) =>
-      _shared.contains(network.name)
+      _shared.any((reach) => reach.$1 == network.name)
       ? _hosts.keys
             .where((id) => account(id) == scope)
             .map(_by)
@@ -412,7 +452,7 @@ class Control extends ChangeNotifier {
   /// same network (#427): the room's mark then carries Beeper's own. Like
   /// [_by], it rests only on the core's `bridgeHost`, never on a name.
   bool beeperHosted(String id) =>
-      _hosts[id]?.host == "beeper" && _shared.contains(_services[id]);
+      _hosts[id]?.host == "beeper" && _shared.contains(_reach(id));
 
   /// [beeperHosted] for an account: whether its chats come through a bridge
   /// Beeper hosts.
@@ -507,24 +547,27 @@ class Control extends ChangeNotifier {
     return fallback;
   }
 
-  /// A bridge Loom doesn't know goes by its own name, not "Bridge".
   /// What a room's network chip says: the name chosen for its account, else
   /// the app its person is known to use (#434), else [accountLabel].
   String label(String id, String fallback) => value(
     "name",
-    _apps[id]?.label ?? _networkLabel(id, fallback),
+    _apps[id]?.label ?? networkLabel(id, fallback),
     scope: roomScope(id),
   );
 
   /// The name of the account a room belongs to. A Matrix chat with someone
   /// on Beeper is still in the Matrix account.
   String accountLabel(String id, String fallback) =>
-      value("name", _networkLabel(id, fallback), scope: roomScope(id));
+      value("name", networkLabel(id, fallback), scope: roomScope(id));
 
-  String _networkLabel(String id, String fallback) =>
-      fallback == Network.bridge.label
-      ? _bridges[id]?.name ?? fallback
-      : _hosted(id, fallback);
+  /// A room's network, whatever name was chosen for its account. A bridge
+  /// Loom doesn't know goes by its own name, not "Bridge".
+  String networkLabel(String id, String fallback) => _hosted(
+    id,
+    fallback == Network.bridge.label
+        ? _bridges[id]?.name ?? fallback
+        : fallback,
+  );
   String? icon(String id) => local("iconData", account(id)) as String?;
 
   /// What a room's network badge shows, for `customMark`: the icon chosen

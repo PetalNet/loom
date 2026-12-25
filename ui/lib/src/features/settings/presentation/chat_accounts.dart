@@ -42,16 +42,18 @@ import "../application/preferences.dart";
 import "chat_preferences.dart";
 import "inherited.dart";
 
-String originalAccount(String scope, Network n) {
+/// An account as its network and login, whatever name was chosen for it.
+String originalAccount(Control p, String scope, Network n) {
   if (scope == localApple) return "OpenBubbles · On this phone";
   if (n == Network.matrix) return "Matrix · Main login";
+  final String label = p.scopeNetworkLabel(scope, n);
   final String raw = scope.substring("account:${n.name}:".length);
-  if (raw.startsWith("manual-")) return "${n.label} · Manually assigned";
+  if (raw.startsWith("manual-")) return "$label · Manually assigned";
   try {
     final pair = jsonDecode(raw) as List;
-    return "${n.label} · ${pair.last}";
+    return "$label · ${pair.last}";
   } on Object {
-    return n.label;
+    return label;
   }
 }
 
@@ -137,7 +139,7 @@ class ChatAccounts extends ConsumerWidget {
     // One tile for every entry on this page: the shared settings row.
     Widget accountRow(String id, Network n) {
       final String original = [
-        originalAccount(id, n),
+        originalAccount(p, id, n),
         ?p.scopeHost(id, n),
       ].join(" · ");
       final custom = p.local("name", id) as String?;
@@ -169,7 +171,7 @@ class ChatAccounts extends ConsumerWidget {
               SettingsGroup(noAccountTitle, [
                 for (final group in unresolved.entries)
                   SettingsRow(
-                    group.key.label,
+                    p.bridgesLabel(group.key, group.value.map((r) => r.id)),
                     leading: Mark(group.key, size: 36),
                     detail: "${_count(group.value.length)} · Choose an account",
                     onTap: () => c.openPage<void>(AssignChats(group.key)),
@@ -242,7 +244,7 @@ class AssignChats extends HookConsumerWidget {
     final List<RoomSummary> moved = found(changed);
     // The account's own name, else the login it is.
     String name(String scope) =>
-        p.local("name", scope) as String? ?? originalAccount(scope, network);
+        p.local("name", scope) as String? ?? originalAccount(p, scope, network);
 
     Future<void> assign() async {
       final ({String? account, String? name})? picked =
@@ -292,9 +294,13 @@ class AssignChats extends HookConsumerWidget {
     }
 
     final ColorScheme colors = Theme.of(c).colorScheme;
-    final bool nothing = loose.isEmpty && assigned.isEmpty && changed.isEmpty;
+    final listed = [...loose, ...assigned, ...changed];
+    final String label = p.bridgesLabel(
+      network,
+      (listed.isEmpty ? all : listed).map((r) => r.id),
+    );
     return Scaffold(
-      appBar: AppBar(title: Text("${network.label} chats")),
+      appBar: AppBar(title: Text("$label chats")),
       bottomNavigationBar: loose.isEmpty && assigned.isEmpty
           ? null
           : _AssignBar(
@@ -303,13 +309,13 @@ class AssignChats extends HookConsumerWidget {
             ),
       body: !rooms.hasValue
           ? Center(child: ChatsPending(rooms))
-          : nothing
+          : listed.isEmpty
           ? Center(
               child: SingleChildScrollView(
                 child: EmptyState(
                   Symbols.forum_rounded,
                   "Nothing to assign",
-                  "Every ${network.label} chat already has an account.",
+                  "Every $label chat already has an account.",
                   mark: Mark(network, size: 40),
                 ),
               ),
@@ -780,7 +786,7 @@ class _AssignDialog extends HookConsumerWidget {
                     // A label made here has no login to name.
                     id.startsWith("account:${network.name}:manual-")
                         ? null
-                        : originalAccount(id, network),
+                        : originalAccount(p, id, network),
                   ),
                 option(_fresh, "New account", null),
                 if (choice.value == _fresh)
@@ -897,7 +903,7 @@ class _AccountPage extends HookConsumerWidget {
 
     final ColorScheme colors = Theme.of(c).colorScheme;
     final String title = p.scopeName(scope, network);
-    final String original = originalAccount(scope, network);
+    final String original = originalAccount(p, scope, network);
     final matrix = network == Network.matrix;
     final bool bridged = !apple && !matrix;
     final bool remote = rooms.any((r) => r.localBridge);
@@ -919,7 +925,7 @@ class _AccountPage extends HookConsumerWidget {
         ? "Direct text, replies, edits and unsend on eligible messages."
         : matrix
         ? "Text, files, voice, edits, typing and receipts."
-        : limitsNotice(network.label, rooms) ??
+        : limitsNotice(p.scopeNetworkLabel(scope, network), rooms) ??
               "Text, files, replies, edits and reactions.";
     return Scaffold(
       appBar: AppBar(title: const Text("Chat account")),

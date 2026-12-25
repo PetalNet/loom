@@ -24,6 +24,7 @@ import "../../../components/small_image.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "../application/address_book.dart";
 import "contact_backdrop.dart";
 
@@ -109,6 +110,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     AddressBook book,
     Contact p,
     Map<String, RoomSummary> rooms,
+    Control prefs,
   ) {
     final String id = _contactId(book);
     final options = <_LinkedAvatarOption>[];
@@ -141,7 +143,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       if (src != null && src.isNotEmpty && seenSources.add(src)) {
         options.add((
           key: "src:$src",
-          label: route.network.label,
+          label: prefs.label(route.roomId, route.network.label),
           bytes: null,
           source: src,
         ));
@@ -181,6 +183,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
       book,
       _liveContact(book),
       ref.read(roomMapProvider(session)).value ?? const {},
+      ref.read(controlProvider(session)),
     );
     final _LinkedAvatarOption? shown = options
         .where((o) => o.key == _shownKey)
@@ -281,6 +284,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     final AddressBook book = ref.watch(addressBookProvider(session));
     final Map<String, RoomSummary> rooms =
         ref.watch(roomMapProvider(session)).value ?? const {};
+    final Control prefs = ref.watch(controlProvider(session));
     final String id = _contactId(book);
     final Contact p = _liveContact(book);
     final isBanner = widget.kind == ContactMediaKind.banner;
@@ -327,6 +331,7 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
                         book,
                         p,
                         rooms,
+                        prefs,
                         dur,
                         constraints.maxWidth,
                       ),
@@ -370,11 +375,17 @@ class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
     AddressBook book,
     Contact p,
     Map<String, RoomSummary> rooms,
+    Control prefs,
     Duration dur,
     double width,
   ) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    final List<_LinkedAvatarOption> options = _avatarOptions(book, p, rooms);
+    final List<_LinkedAvatarOption> options = _avatarOptions(
+      book,
+      p,
+      rooms,
+      prefs,
+    );
     final List<String> keys = [for (final o in options) o.key];
     if (!keys.contains(_shownKey)) _shownKey = _savedKey(book, options);
     _openedOn ??= _shownKey;

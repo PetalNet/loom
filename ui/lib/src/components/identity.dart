@@ -286,6 +286,7 @@ Future<void> editIdentity(
   Network network,
 ) async {
   String name = prefs.value("name", "", scope: scope);
+  final String unnamed = prefs.scopeNetworkLabel(scope, network);
   final String original = prefs.value("iconData", "", scope: scope);
   _Kind kind =
       _Kind.values.asNameMap()[original.split(":").first] ?? _Kind.original;
@@ -449,7 +450,7 @@ Future<void> editIdentity(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  name.isEmpty ? network.label : name,
+                                  name.isEmpty ? unnamed : name,
                                   style: text.titleMedium,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
@@ -481,7 +482,7 @@ Future<void> editIdentity(
                     maxLength: 40,
                     textInputAction: TextInputAction.done,
                     decoration: InputDecoration(
-                      hintText: network.label,
+                      hintText: unnamed,
                       fillColor: scheme.surfaceContainerHighest,
                       counterText: "",
                     ),

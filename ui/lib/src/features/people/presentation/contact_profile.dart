@@ -383,7 +383,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         handleOrder.add(hKey);
         handleDisplay[hKey] = display;
         handleRaw[hKey] = route.handle;
-        handleSub[hKey] = route.network.label;
+        handleSub[hKey] = routeLabels[i];
         handleRoutes[hKey] = [];
       }
       handleRoutes[hKey]!.add(entry);
@@ -2254,7 +2254,7 @@ class _MediaMosaic extends StatelessWidget {
   }
 }
 
-class _CommonGroupCard extends StatelessWidget {
+class _CommonGroupCard extends ConsumerWidget {
   const new({
     required this.room,
     required this.isFirst,
@@ -2268,9 +2268,13 @@ class _CommonGroupCard extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Network net = networkOf(room.network);
+    final String label = ref.watch(
+      controlProvider(ref.watch(currentSessionProvider))
+          .select((p) => p.label(room.id, net.label)),
+    );
     final groupContact = Contact(
       id: room.id,
       name: room.name,
@@ -2304,7 +2308,7 @@ class _CommonGroupCard extends StatelessWidget {
                       style: type(14.5, FontWeight.w500, cs.onSurface),
                     ),
                     Text(
-                      net.label,
+                      label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: type(12, FontWeight.w400, cs.onSurfaceVariant),

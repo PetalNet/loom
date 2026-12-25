@@ -39,6 +39,7 @@ import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
@@ -607,7 +608,7 @@ class ComposerBar extends HookConsumerWidget {
         await composer.pickFiles();
       case "Location":
         await composer.shareLocation(
-          (point, network) => c.confirm(
+          (point, route) => c.confirm(
             title: "Send your location?",
             action: "Send",
             icon: Symbols.location_on_rounded,
@@ -622,9 +623,11 @@ class ComposerBar extends HookConsumerWidget {
                 Theme.of(c).colorScheme.onSurface,
               ),
             ),
-            network: network,
+            network: route.network,
             destructive: false,
-            note: "Sent once to ${person.name} via ${network.label}",
+            note:
+                "Sent once to ${person.name} via "
+                "${ref.read(controlProvider(session)).label(route.roomId, route.network.label)}",
           ),
         );
       case "Contact":

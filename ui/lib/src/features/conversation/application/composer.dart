@@ -618,19 +618,21 @@ class Composer extends _$Composer {
 
   /// Location from the attach panel: the browser or Android asks for
   /// permission on this tap, then [confirm] shows exactly what Loom will
-  /// send.
+  /// send and where: it goes to that chat even if another is picked
+  /// meanwhile.
   Future<void> shareLocation(
-    Future<bool> Function(GeoPoint point, Network network) confirm,
+    Future<bool> Function(GeoPoint point, Endpoint route) confirm,
   ) async {
-    if (_readOnly || !_carries(_route.roomId, (r) => r.locations)) return;
+    final Endpoint route = _route;
+    if (_readOnly || !_carries(route.roomId, (r) => r.locations)) return;
     if (_now.capturing) return;
     _set(_now.copyWith(capturing: true, error: null));
     try {
       final GeoPoint point = await currentLocation();
       if (!ref.mounted) return;
-      if (!await confirm(point, _route.network) || !ref.mounted) return;
-      final String? issue = await _chat(_route.roomId)
-          .location(_route.roomId, "Location: ${coords(point)}", geoUri(point));
+      if (!await confirm(point, route) || !ref.mounted) return;
+      final String? issue = await _chat(route.roomId)
+          .location(route.roomId, "Location: ${coords(point)}", geoUri(point));
       if (!ref.mounted) return;
       _set(_now.copyWith(error: issue ?? _now.error, attaching: false));
     } on LocationUnavailable catch (e) {

@@ -255,7 +255,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   ListTile(
                     title: Text(label(r)),
                     subtitle: Text(
-                      "${r.network.label} · ${shownHandle(r.handle)}",
+                      "${prefs.networkLabel(r.roomId, r.network.label)} · ${shownHandle(r.handle)}",
                     ),
                   ),
               ],
@@ -320,7 +320,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   },
                   title: Text(label(r)),
                   subtitle: Text(
-                    "${r.network.label} · ${shownHandle(r.handle)}",
+                    "${prefs.networkLabel(r.roomId, r.network.label)} · ${shownHandle(r.handle)}",
                   ),
                   trailing: r.roomId == id
                       ? const Icon(Symbols.check_rounded)
@@ -382,7 +382,16 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   detail: "Unavailable for this chat",
                 ),
               if (room != null && !adapter.readOnly)
-                if (limitsNotice(routes[id]?.network.label ?? room.name, [room])
+                if (limitsNotice(
+                      switch (routes[id]) {
+                        final Endpoint r => prefs.networkLabel(
+                          r.roomId,
+                          r.network.label,
+                        ),
+                        null => room.name,
+                      },
+                      [room],
+                    )
                     case final limits?)
                   SettingsRow("Message support", detail: limits),
               SettingsRow(
