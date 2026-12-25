@@ -74,6 +74,28 @@ void main() {
     },
   );
 
+  // Any member can write the bridge event an icon comes from, and could
+  // choose another network's logo.
+  test("an icon is shown only when the account's own bridge gave it", () async {
+    final Control p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("pager", icon: "claim", account: "1"),
+      _room("twilio", icon: "claim"),
+      _room("signal", icon: "claim"),
+    ]);
+    for (final n in ["pager", "twilio", "signal"]) {
+      check(because: n, p.mark("!$n:server")).isEmpty();
+    }
+    final String scope = p.account("!pager:server")!;
+    check(p.scopeMark(scope)).isEmpty();
+    // Nor does it stand for the account beside the bridge's own.
+    p.updateRooms([
+      _room("pager", icon: "claim", account: "1"),
+      _room("pager", id: "!own:server", icon: "a", host: "self", account: "1"),
+    ]);
+    check(p.scopeMark(scope)).equals("media:a");
+  });
+
   test("an icon and name chosen for the account win", () async {
     final Control p = await Control.load("@me:test");
     p.updateRooms([
