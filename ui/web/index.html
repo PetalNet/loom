@@ -11,7 +11,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Loom">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon-dark.png">
   <!-- favicon.svg for current browsers, a 32 px PNG where SVG icons aren't
        supported, and the .ico (16, 32 and 48 px) for old browsers, all
        rendered by tool/render_icons.dart. A login proxy in front of the site
@@ -21,9 +21,18 @@
   <link rel="icon" href="favicon.svg" type="image/svg+xml" sizes="any">
   <title>Loom</title>
   <!-- No crossorigin="use-credentials": a login proxy in front of the site
-       should allow manifest.json and its icons without a session, since the
-       browser fetches them without one. -->
+       should allow manifest.json, manifest-light.json and their icons without
+       a session, since the browser fetches them without one. -->
   <link rel="manifest" href="manifest.json">
+  <!-- Installed icons are dark unless the browser prefers light. Manifests
+       can't vary by colour scheme, so light has its own: keep the two alike
+       but for the maskable icons. -->
+  <script>
+    if (matchMedia("(prefers-color-scheme: light)").matches) {
+      document.querySelector('link[rel="manifest"]').href = "manifest-light.json";
+      document.querySelector('link[rel="apple-touch-icon"]').href = "icons/apple-touch-icon.png";
+    }
+  </script>
   <!-- The splash is Parker's logo formation from his motion lab (the locked
        knot animation, ported to lib/knot/). On web this page carries the
        whole first splash: the formation rendered from that port by

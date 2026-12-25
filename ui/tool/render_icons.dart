@@ -22,6 +22,9 @@ import "package:loom_ui_shell/src/components/knot/weave_painter.dart";
 
 const white = Color(0xffffffff);
 
+/// The splash's background, behind the dark icons.
+const dark = Color(0xff0a0a0a);
+
 /// The knot's centreline, in the units of its extent, closed: the last point
 /// is the first.
 final List<KnotPoint> centreline = List.generate(
@@ -300,8 +303,8 @@ void main() {
       void write(String path, List<int> bytes) => (File(
         "$out/$path",
       )..createSync(recursive: true)).writeAsBytesSync(bytes);
-      void tile(Canvas c, double size) =>
-          c.drawRect(Rect.fromLTWH(0, 0, size, size), Paint()..color = white);
+      void tile(Canvas c, double size, Color color) =>
+          c.drawRect(Rect.fromLTWH(0, 0, size, size), Paint()..color = color);
 
       // Android: the adaptive foreground, also the splash icon, and the
       // legacy icon (a rounded white tile), per density. The knot reaches
@@ -335,28 +338,33 @@ void main() {
         );
       }
 
-      // Web: the PWA icons, the maskable ones on white inside the safe zone
-      // (a circle 80% across), and the touch icon on white.
+      // Web: the PWA icons, the maskable ones inside the safe zone (a circle
+      // 80% across), and the touch icon. Those two have a dark tile, and a
+      // white one for browsers that prefer light (web/index.html).
       for (final size in [192, 512]) {
         write(
           "web/icons/Icon-$size.png",
           await png(size, (c, s) => paintKnot(c, s, .92)),
         );
+      }
+      for (final (suffix, color) in [("", white), ("-dark", dark)]) {
+        for (final size in [192, 512]) {
+          write(
+            "web/icons/Icon-maskable$suffix-$size.png",
+            await png(size, (c, s) {
+              tile(c, s, color);
+              paintKnot(c, s, .72);
+            }),
+          );
+        }
         write(
-          "web/icons/Icon-maskable-$size.png",
-          await png(size, (c, s) {
-            tile(c, s);
-            paintKnot(c, s, .72);
+          "web/icons/apple-touch-icon$suffix.png",
+          await png(180, (c, s) {
+            tile(c, s, color);
+            paintKnot(c, s, .8);
           }),
         );
       }
-      write(
-        "web/icons/apple-touch-icon.png",
-        await png(180, (c, s) {
-          tile(c, s);
-          paintKnot(c, s, .8);
-        }),
-      );
 
       // Favicons: the flat thread, full bleed.
       final List<(int, Uint8List)> frames = [
