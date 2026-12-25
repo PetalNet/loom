@@ -698,6 +698,39 @@ mod tests {
         content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str()
     }
 
+    #[tokio::test]
+    async fn a_photo_answers_a_sent_message_and_refuses_an_unsent_one() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        let photo = async |to: String| {
+            loom.send_media(
+                ROOM,
+                vec![1; 100],
+                "p.jpg",
+                "image/jpeg",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(to),
+            )
+            .await
+        };
+        loom.send_text(ROOM, "waiting").await.unwrap();
+        assert!(photo(entry(&loom, "waiting").await.id).await.is_err());
+        photo("$hello".into()).await.unwrap();
+        photo(entry(&loom, "hello").await.id).await.unwrap();
+        home.reconnect(&loom).await;
+        let sent = home.accepted(3).await;
+        assert_eq!(bodies(&sent), ["waiting", "p.jpg", "p.jpg"]);
+        for photo in &sent[1..] {
+            assert_eq!(photo["msgtype"], "m.image");
+            assert_eq!(original(photo), Some("$hello"));
+        }
+    }
+
     /// An edit of a photo changes its caption, sent or still waiting.
     #[tokio::test]
     async fn editing_a_photo_changes_its_caption_and_keeps_the_photo() {
@@ -710,6 +743,7 @@ mod tests {
                 name,
                 "image/jpeg",
                 caption.map(ToOwned::to_owned),
+                None,
                 None,
                 None,
                 None,
@@ -811,6 +845,7 @@ mod tests {
                         None,
                         None,
                         thumbnail,
+                        None,
                     )
                     .await
                     .unwrap();
@@ -866,6 +901,7 @@ mod tests {
             photo,
             "photo",
             "image/jpeg",
+            None,
             None,
             None,
             None,

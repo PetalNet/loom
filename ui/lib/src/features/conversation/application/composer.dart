@@ -999,7 +999,9 @@ class Composer extends _$Composer {
     final Endpoint target = _route;
     final VoiceDraft? audio = _now.voice;
     final ChatAdapter adapter = _chat(target.roomId);
-    final String? issue = adapter.mediaIssue(target.roomId, _now.reply);
+    // The first file to go out answers the message quoted.
+    Event? quoted = _now.reply;
+    final String? issue = adapter.mediaIssue(target.roomId, quoted);
     if (issue != null) return report(issue);
     final bool native = adapter.nativeVoice(target.network);
     if (audio != null && !native) {
@@ -1047,12 +1049,20 @@ class Composer extends _$Composer {
       try {
         final ChatAttachment file = await loads[i];
         reading = false;
-        final String? problem = await adapter.media(target.roomId, file);
+        final String? problem = await adapter.media(
+          target.roomId,
+          file,
+          quoted,
+        );
         if (problem != null) {
           report(problem);
           break;
         }
         remaining.remove(item);
+        if (quoted != null) {
+          quoted = null;
+          if (ref.mounted) _set(_now.copyWith(reply: null));
+        }
         if (_persistMedia) {
           try {
             await StagedDrafts.save(

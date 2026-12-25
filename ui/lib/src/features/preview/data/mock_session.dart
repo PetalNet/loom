@@ -1709,6 +1709,7 @@ echo "$sheets sheets written to $out"''';
     int? durationMs,
     List<double>? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) async =>
       throw UnsupportedError("Media sending is unavailable in preview.");
 

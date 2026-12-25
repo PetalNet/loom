@@ -1422,6 +1422,7 @@ impl LoomSession {
     /// for images and videos. `thumbnail` is the small preview other clients
     /// show first (a video's poster frame); see `MediaThumbnail`. `waveform`
     /// is a recorded voice note's loudness over time, each level from 0 to 1.
+    /// `reply_to` is the message it answers, by item ID or event ID.
     #[expect(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
@@ -1435,6 +1436,7 @@ impl LoomSession {
         duration_ms: Option<u64>,
         waveform: Option<Vec<f32>>,
         thumbnail: Option<MediaThumbnail>,
+        reply_to: Option<String>,
     ) -> Result<()> {
         let c = self.inner.clone();
         let thumbnail = thumbnail.map(|t| loom_core::MediaThumbnail {
@@ -1455,6 +1457,7 @@ impl LoomSession {
                 duration_ms,
                 waveform,
                 thumbnail,
+                reply_to,
             )
             .await
         })

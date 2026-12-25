@@ -3586,6 +3586,7 @@ fn wire__crate__api__loom__LoomSession_send_media_impl(
             let api_waveform = <Option<Vec<f32>>>::sse_decode(&mut deserializer);
             let api_thumbnail =
                 <Option<crate::api::loom::MediaThumbnail>>::sse_decode(&mut deserializer);
+            let api_reply_to = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -3619,6 +3620,7 @@ fn wire__crate__api__loom__LoomSession_send_media_impl(
                             api_duration_ms,
                             api_waveform,
                             api_thumbnail,
+                            api_reply_to,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)

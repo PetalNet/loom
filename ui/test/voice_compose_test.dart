@@ -38,6 +38,7 @@ class _Sends extends MockLoom {
     int? durationMs,
     List<double>? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) async {
     await gate.future;
     sent.add(filename);

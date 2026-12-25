@@ -405,6 +405,9 @@ abstract interface class LoomSession {
     /// A video's poster frame or a downscaled photo, sent beside the file
     /// so other clients show it without downloading everything.
     MediaThumbnail? thumbnail,
+
+    /// The message it answers: its item ID or, when it has one, its event ID.
+    String? replyTo,
   });
 
   /// The preview service's card for a web link (the device never fetches

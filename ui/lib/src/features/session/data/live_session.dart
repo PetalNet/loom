@@ -930,6 +930,7 @@ class LiveSession
     int? durationMs,
     List<double>? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) async {
     try {
       await (await ready).sendMedia(
@@ -943,6 +944,7 @@ class LiveSession
         durationMs: durationMs == null ? null : BigInt.from(durationMs),
         waveform: waveform == null ? null : Float32List.fromList(waveform),
         thumbnail: thumbnail,
+        replyTo: replyTo,
       );
     } on Object catch (e, stack) {
       // The composer shows only "Attachment not sent." (#322).

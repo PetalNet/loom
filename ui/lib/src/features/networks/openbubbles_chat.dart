@@ -194,7 +194,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   }
 
   @override
-  Future<String?> media(String room, ChatAttachment item) async {
+  Future<String?> media(String room, ChatAttachment item, Event? reply) async {
     final apple.Direct? direct = _direct(room);
     if (direct == null) return "Reconnect iMessage to send attachments.";
     if (await network.sendMedia(

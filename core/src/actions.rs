@@ -875,6 +875,7 @@ impl LoomClient {
     /// upload, encryption, retry). `width`/`height` describe an image or
     /// video; `thumbnail` is its small preview (a video's poster frame).
     /// `waveform` is a recording's loudness over time, each level from 0 to 1.
+    /// `reply_to` is the message it answers, by item ID or event ID.
     #[expect(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
@@ -888,6 +889,7 @@ impl LoomClient {
         duration_ms: Option<u64>,
         waveform: Option<Vec<f32>>,
         thumbnail: Option<MediaThumbnail>,
+        reply_to: Option<String>,
     ) -> Result<()> {
         use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
         let mime: mime::Mime = mimetype.parse().context("mimetype")?;
@@ -925,26 +927,40 @@ impl LoomClient {
             }
             None => (None, None),
         };
+        let tl = self.timeline(room_id).await?;
+        let in_reply_to = match reply_to.as_deref().map(|id| (id, EventId::parse(id))) {
+            None => None,
+            Some((_, Ok(id))) => Some(id),
+            // The SDK has to read the original from the server to answer it.
+            Some((item_id, Err(_))) => Some(
+                tl.items()
+                    .await
+                    .iter()
+                    .find(|i| i.unique_id().0 == item_id)
+                    .and_then(|i| i.as_event())
+                    .and_then(|e| e.event_id().map(ToOwned::to_owned))
+                    .context("the original message is not sent yet")?,
+            ),
+        };
         let config = AttachmentConfig {
             info: Some(info),
             caption,
             mentions,
+            in_reply_to,
             thumbnail: attachment_thumbnail(&mime, thumbnail),
             ..Default::default()
         };
-        self.timeline(room_id)
-            .await?
-            .send_attachment(
-                AttachmentSource::Data {
-                    bytes,
-                    filename: filename.to_owned(),
-                },
-                mime,
-                config,
-            )
-            .use_send_queue()
-            .await
-            .sdk()?;
+        tl.send_attachment(
+            AttachmentSource::Data {
+                bytes,
+                filename: filename.to_owned(),
+            },
+            mime,
+            config,
+        )
+        .use_send_queue()
+        .await
+        .sdk()?;
         Ok(())
     }
 
@@ -2406,6 +2422,7 @@ mod audio_metadata_tests {
                 None,
                 duration,
                 waveform,
+                None,
                 None,
             )
             .await
@@ -5689,6 +5706,7 @@ mod thumbnail_tests {
                 Some(4000),
                 None,
                 thumbnail,
+                None,
             )
             .await
             .unwrap();

@@ -375,6 +375,7 @@ abstract class RustLibApi extends BaseApi {
     BigInt? durationMs,
     Float32List? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   });
 
   Future<void> crateApiLoomLoomSessionSendText({
@@ -2901,6 +2902,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     BigInt? durationMs,
     Float32List? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2920,6 +2922,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_opt_box_autoadd_u_64(durationMs, serializer);
           sse_encode_opt_list_prim_f_32_strict(waveform, serializer);
           sse_encode_opt_box_autoadd_media_thumbnail(thumbnail, serializer);
+          sse_encode_opt_String(replyTo, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2944,6 +2947,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           durationMs,
           waveform,
           thumbnail,
+          replyTo,
         ],
         apiImpl: this,
       ),
@@ -2965,6 +2969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "durationMs",
           "waveform",
           "thumbnail",
+          "replyTo",
         ],
       );
 
@@ -9960,6 +9965,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
   /// for images and videos. `thumbnail` is the small preview other clients
   /// show first (a video's poster frame); see `MediaThumbnail`. `waveform`
   /// is a recorded voice note's loudness over time, each level from 0 to 1.
+  /// `reply_to` is the message it answers, by item ID or event ID.
   Future<void> sendMedia({
     required String roomId,
     required List<int> bytes,
@@ -9971,6 +9977,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     BigInt? durationMs,
     Float32List? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) => RustLib.instance.api.crateApiLoomLoomSessionSendMedia(
     that: this,
     roomId: roomId,
@@ -9983,6 +9990,7 @@ class LoomSessionImpl extends RustOpaque implements LoomSession {
     durationMs: durationMs,
     waveform: waveform,
     thumbnail: thumbnail,
+    replyTo: replyTo,
   );
 
   Future<void> sendText({required String roomId, required String body}) =>

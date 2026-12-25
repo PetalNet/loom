@@ -29,6 +29,7 @@ class _Sends extends MockLoom {
   final sent = <(String, String?)>[];
   final attempts = <(String, String?)>[];
   final failOnce = <String>{};
+  final replies = <(String, String?)>[];
 
   @override
   Future<void> sendMedia({
@@ -42,10 +43,12 @@ class _Sends extends MockLoom {
     int? durationMs,
     List<double>? waveform,
     MediaThumbnail? thumbnail,
+    String? replyTo,
   }) async {
     attempts.add((filename, caption));
     if (failOnce.remove(filename)) throw StateError("Upload failed");
     sent.add((filename, caption));
+    replies.add((filename, replyTo));
   }
 }
 
@@ -315,6 +318,40 @@ void main() {
     await t.tap(find.byTooltip("Remove b.pdf"));
     await t.pumpAndSettle();
     check(bar(t)).equals("trip");
+  });
+
+  testWidgets("the first file to go out answers the message quoted", (t) async {
+    final session = _Sends()..failOnce.add("a.pdf");
+    await open(t, session);
+    final Composer composer = chatContainer(t).read(composerProvider.notifier)
+      ..startReply(
+        Event(
+          id: "7",
+          eventId: r"$asked",
+          roomId: session.book.contacts
+              .firstWhere((p) => p.id == "ines")
+              .routes
+              .first
+              .roomId,
+          body: "Got the tickets?",
+          time: DateTime(2026),
+          delivery: Delivery.received,
+        ),
+      );
+    await t.pumpAndSettle();
+    composer.addPhotos([pdf("a.pdf")]);
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    // The failed file still answers it.
+    check(session.sent).isEmpty();
+    check(find.text("Got the tickets?")).findsOne();
+    composer.addPhotos([pdf("b.pdf")]);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Retry failed attachments"));
+    await t.pumpAndSettle();
+    check(session.replies).deepEquals([("a.pdf", r"$asked"), ("b.pdf", null)]);
+    check(find.text("Got the tickets?")).findsNothing();
   });
 
   testWidgets("a mention in a caption goes out as a link to the person", (

@@ -106,7 +106,10 @@ abstract class ChatAdapter {
   );
   Future<String?> location(String room, String body, String geo);
   String? mediaIssue(String room, Event? reply);
-  Future<String?> media(String room, ChatAttachment item);
+
+  /// Sends a file, as an answer to [reply] if there is one. Returns a
+  /// user-facing failure, or null on acceptance.
+  Future<String?> media(String room, ChatAttachment item, Event? reply);
   // Leave local-only filenames and paths off the console by default.
   void reportReadError(
     String name,
