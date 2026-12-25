@@ -179,7 +179,7 @@ void main() {
       initial: 0,
       sender: (_) => "Quill",
       avatar: (_) => const SizedBox(),
-      network: (_) => Network.matrix,
+      arrival: (_) => (through: "Matrix", how: "Sent directly"),
       reacts: (_) => true,
       replies: (_) => true,
       onReply: (_) {},
@@ -194,10 +194,9 @@ void main() {
           child: Builder(
             builder: (c) => MediaView(
               media: photo.media!,
-              onOpen: () => unawaited(
-                Navigator.of(c)
-                    .push(MaterialPageRoute<void>(builder: (_) => lightbox)),
-              ),
+              onOpen: () =>
+                  Navigator.of(c)
+                      .push(MaterialPageRoute<void>(builder: (_) => lightbox)),
             ),
           ),
         ),

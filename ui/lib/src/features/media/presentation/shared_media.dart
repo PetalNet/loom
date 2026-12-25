@@ -17,6 +17,7 @@ import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/photo.dart";
 import "../../../shared/clock.dart";
+import "../../conversation/application/chat.dart" show networkIn;
 import "../../conversation/application/timeline.dart";
 import "../../conversation/domain/sender_label.dart";
 import "../../conversation/presentation/message_parts.dart";
@@ -25,6 +26,7 @@ import "../../people/application/people.dart";
 import "../../people/presentation/contact_backdrop.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../application/arrival.dart";
 
 bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
 
@@ -90,12 +92,8 @@ class SharedMediaPage extends ConsumerWidget {
               ),
             )
           : Avatar(person, size: 32, badges: false),
-      network: (e) => person.routes
-          .firstWhere(
-            (r) => r.roomId == e.roomId,
-            orElse: () => person.routes.first,
-          )
-          .network,
+      arrival: (e) =>
+          arrivalOf(e, networkIn(person, person.routes.first, e.roomId), rooms),
       // Replying and reacting need the chat's composer, so they are left
       // out here: no onReply or onReact.
       reacts: (_) => false,

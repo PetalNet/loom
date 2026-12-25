@@ -111,7 +111,7 @@ Future<Size> _shown(
             initial: 0,
             sender: (_) => "A",
             avatar: (_) => const SizedBox(),
-            network: (_) => Network.matrix,
+            arrival: (_) => (through: "Matrix", how: "Sent directly"),
             reacts: (_) => true,
             replies: (_) => true,
             onReply: (_) {},

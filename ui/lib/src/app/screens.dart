@@ -7,6 +7,7 @@ import "dart:math" as math;
 import "package:material_ui/material_ui.dart";
 
 import "../components/deferred.dart";
+import "../features/media/application/arrival.dart";
 import "../features/media/presentation/lightbox.dart" deferred as lightbox;
 import "../features/session/domain/session.dart";
 import "../features/settings/presentation/settings_page.dart"
@@ -44,7 +45,7 @@ Future<void> openLightbox(
   required Event at,
   required String Function(Event) sender,
   required Widget Function(Event) avatar,
-  required Network Function(Event) network,
+  required Arrival Function(Event) arrival,
   required bool Function(Event) reacts,
   required bool Function(Event) replies,
   ValueChanged<Event>? onReply,
@@ -61,7 +62,7 @@ Future<void> openLightbox(
         initial: math.max(0, items.indexWhere((e) => e.id == at.id)),
         sender: sender,
         avatar: avatar,
-        network: network,
+        arrival: arrival,
         reacts: reacts,
         replies: replies,
         onReply: onReply,

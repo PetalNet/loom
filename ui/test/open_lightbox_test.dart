@@ -66,7 +66,7 @@ Widget _opener(Event item) => MaterialApp(
             at: item,
             sender: (_) => "Fixture",
             avatar: (_) => const SizedBox(),
-            network: (_) => Network.matrix,
+            arrival: (_) => (through: "Matrix", how: "Sent directly"),
             reacts: (_) => true,
             replies: (_) => true,
             onReply: (_) {},

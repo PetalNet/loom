@@ -28,6 +28,7 @@ import "../../../shared/native_image.dart";
 import "../../../shared/page_swipe.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../application/arrival.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
 import "../data/copy_image.dart";
@@ -51,7 +52,7 @@ class Lightbox extends HookConsumerWidget {
     required this.initial,
     required this.sender,
     required this.avatar,
-    required this.network,
+    required this.arrival,
     required this.reacts,
     required this.replies,
     this.onReply,
@@ -69,8 +70,8 @@ class Lightbox extends HookConsumerWidget {
   /// The sender's 32 dp avatar for the header (lightbox2).
   final Widget Function(Event) avatar;
 
-  /// The network an event came through.
-  final Network Function(Event) network;
+  /// The network an event came through, and how.
+  final Arrival Function(Event) arrival;
 
   /// Whether an event's network takes reactions (#35).
   final bool Function(Event) reacts;
@@ -489,7 +490,7 @@ class Lightbox extends HookConsumerWidget {
     builder: (s) {
       final MediaInfo m = e.media!;
       final ColorScheme cs = Theme.of(s).colorScheme;
-      final Network net = network(e);
+      final Arrival came = arrival(e);
       Widget row(IconData icon, String title, [String? detail]) => Padding(
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         child: Row(
@@ -606,10 +607,8 @@ class Lightbox extends HookConsumerWidget {
               head("Delivery"),
               row(
                 Symbols.sync_alt_rounded,
-                net == Network.matrix
-                    ? "Came through Matrix"
-                    : "Came through ${net.label}",
-                net == Network.matrix ? "Sent directly" : "via a Beeper bridge",
+                "Came through ${came.through}",
+                came.how,
               ),
             ],
           ),
@@ -630,7 +629,7 @@ class Lightbox extends HookConsumerWidget {
       ..add(IntProperty("initial", initial))
       ..add(ObjectFlagProperty<String Function(Event)>.has("sender", sender))
       ..add(ObjectFlagProperty<Widget Function(Event)>.has("avatar", avatar))
-      ..add(ObjectFlagProperty<Network Function(Event)>.has("network", network))
+      ..add(ObjectFlagProperty<Arrival Function(Event)>.has("arrival", arrival))
       ..add(ObjectFlagProperty<bool Function(Event)>.has("reacts", reacts))
       ..add(ObjectFlagProperty<bool Function(Event)>.has("replies", replies))
       ..add(ObjectFlagProperty<ValueChanged<Event>?>.has("onReply", onReply))

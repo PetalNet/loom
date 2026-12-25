@@ -14,6 +14,7 @@ import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/photo.dart";
 import "../../../shared/shown_id.dart";
+import "../../media/application/arrival.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
@@ -316,7 +317,7 @@ class MessageDialogs extends _$MessageDialogs {
                   )
                 : Avatar(p, size: 32, badges: false)
           : const AccountPhoto(size: 32),
-      network: (e) => networkIn(p, route, e.roomId),
+      arrival: (e) => arrivalOf(e, networkIn(p, route, e.roomId), rooms),
       reacts: _actions.reacts,
       replies: _actions.replies,
       onReply: (e) {

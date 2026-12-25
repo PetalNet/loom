@@ -718,6 +718,15 @@ String? hostLabel(String? host) => switch (host) {
   _ => null,
 };
 
+/// How a bridged message arrived, by who runs the bridge ([hostLabel]). An
+/// unknown host is not guessed at.
+String bridgeLine(String? host) => switch (host) {
+  "beeper" => "via a Beeper bridge",
+  "self" => "via a self-hosted bridge",
+  "local" => "via an on-device bridge",
+  _ => "via a bridge",
+};
+
 /// [label] with who runs the bridge, for a network this account reaches
 /// through more than one bridge (#43).
 String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
