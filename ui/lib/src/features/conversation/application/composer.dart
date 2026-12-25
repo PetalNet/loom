@@ -518,7 +518,11 @@ class Composer extends _$Composer {
   }
 
   bool get _canPick =>
-      !_readOnly && !_now.uploading && !_now.recording && _now.voice == null;
+      !_readOnly &&
+      !_now.uploading &&
+      !_now.recording &&
+      _now.voice == null &&
+      _now.editing == null;
 
   void togglePick(XFile x) {
     if (!_canPick) return;
@@ -539,7 +543,7 @@ class Composer extends _$Composer {
   }
 
   void addPhotos(List<XFile> files) {
-    if (!_canPick || _now.editing != null) return;
+    if (!_canPick) return;
     _set(
       _now.copyWith(
         library: _now.library.insertAll(0, files),

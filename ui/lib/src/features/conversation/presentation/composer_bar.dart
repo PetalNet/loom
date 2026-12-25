@@ -404,7 +404,8 @@ class ComposerBar extends HookConsumerWidget {
                                 color: state.attaching
                                     ? Theme.of(c).colorScheme.primary
                                     : Theme.of(c).colorScheme.onSurfaceVariant,
-                                onPressed: busy
+                                disabledColor: Theme.of(c).disabledColor,
+                                onPressed: busy || state.editing != null
                                     ? null
                                     : () => composer.attach(inline: inlineTray),
                                 icon: Badge.count(

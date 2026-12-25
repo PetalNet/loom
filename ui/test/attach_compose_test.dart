@@ -16,7 +16,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
-    show Contact, MediaThumbnail;
+    show Contact, Delivery, Event, MediaThumbnail;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -313,5 +313,38 @@ void main() {
     await t.tap(find.byTooltip("Remove b.pdf"));
     await t.pumpAndSettle();
     check(bar(t)).equals("trip");
+  });
+
+  testWidgets("nothing attaches to a message being edited", (t) async {
+    final session = _Sends();
+    await open(t, session);
+    final Composer composer = chatContainer(t).read(composerProvider.notifier);
+    final sent = Event(
+      id: "mine",
+      roomId: session.book.contacts
+          .firstWhere((p) => p.id == "ines")
+          .routes
+          .first
+          .roomId,
+      body: "On my way",
+      time: DateTime(2026),
+      delivery: Delivery.sent,
+    );
+    composer.edit(sent);
+    await t.pumpAndSettle();
+    check(
+      t
+          .widget<IconButton>(
+            find.ancestor(
+              of: find.byTooltip("Attachments"),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .onPressed,
+    ).isNull();
+    composer.togglePick(pdf("a.pdf"));
+    await t.pumpAndSettle();
+    check(find.byType(StagedPicks)).findsNothing();
+    check(bar(t)).equals(sent.body);
   });
 }
