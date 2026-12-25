@@ -20,5 +20,11 @@ void main() {
     // matrix-sdk ships no licence file; it gets Apache-2.0's full text.
     check(texts[sdk]).isNotNull().contains("Apache License");
     check(packages).contains("Schibsted Grotesk");
+    check(texts["mautrix logo"]).isNotNull()
+      ..contains("https://github.com/mautrix")
+      ..contains("No licence was found");
+    check(texts["Tox logo"])
+        .isNotNull()
+        .contains("https://creativecommons.org/licenses/by-sa/4.0/");
   });
 }

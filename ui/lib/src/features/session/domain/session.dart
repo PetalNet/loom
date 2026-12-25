@@ -454,10 +454,10 @@ enum Network {
   bluesky("Bluesky", "bluesky.svg", tile: 0xffffffff),
   // Messages icon from https://support.apple.com/messages (Apple).
   imessage("iMessage", "imessage.png", bleed: 1.1),
-  irc("IRC", "irc.png", tile: 0xff202124, inset: .2),
+  irc("IRC", "irc.svg"),
   teams("Microsoft Teams", "teams.svg", tile: 0xffffffff, inset: .12),
   groupme("GroupMe", "groupme.svg"),
-  tumblr("Tumblr", "tumblr-automattic.svg"),
+  tumblr("Tumblr", "tumblr.svg"),
   line("LINE", "line.svg"),
   wechat("WeChat", "wechat.svg"),
   viber("Viber", "viber.svg"),
@@ -474,13 +474,13 @@ enum Network {
   qq("QQ", "qq.svg"),
   rocketchat("Rocket.Chat", "rocketchat.svg"),
 
-  // Named, but with no art in assets/badges: these show the generic bridge
-  // mark. #99 stays open for them. Their marks were not found under a
-  // licence that is safe for F-Droid, and none is drawn from memory; each
-  // needs art from the owner or a licence to point at.
+  tox("Tox", "tox.svg"),
+
+  // Named, but with no art of their own: these show the generic bridge mark
+  // (#99). Twilio has refused others leave to publish its logo, and Skype is
+  // retired. assets/SOURCES.md has the source of every mark.
   twilio("Twilio", "generic-matrix-bridge.svg"),
   skype("Skype", "generic-matrix-bridge.svg"),
-  tox("Tox", "generic-matrix-bridge.svg"),
 
   /// A bridge Loom has no mark for yet.
   bridge("Bridge", "generic-matrix-bridge.svg"),

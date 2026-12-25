@@ -92,14 +92,14 @@ void main() {
       "imessagego": ("iMessage", "imessage.png"),
       "imessagecloud": ("iMessage", "imessage.png"),
       "imsgbus": ("iMessage", "imessage.png"),
-      "irc": ("IRC", "irc.png"),
-      "heisenbridge": ("IRC", "irc.png"),
+      "irc": ("IRC", "irc.svg"),
+      "heisenbridge": ("IRC", "irc.svg"),
       // Beeper's own bridge repos.
       "groupme": ("GroupMe", "groupme.svg"),
       "github.com/highesttt/matrix-line-messenger": ("LINE", "line.svg"),
       "line": ("LINE", "line.svg"),
-      "tumblrdms": ("Tumblr", "tumblr-automattic.svg"),
-      "tumblr": ("Tumblr", "tumblr-automattic.svg"),
+      "tumblrdms": ("Tumblr", "tumblr.svg"),
+      "tumblr": ("Tumblr", "tumblr.svg"),
       "reddit": ("Reddit", "reddit.svg"),
       // mautrix and community bridges.
       "zulip": ("Zulip", "zulip.svg"),
@@ -129,7 +129,7 @@ void main() {
       "github.com/duo/matrix-qq": ("QQ", "qq.svg"),
       "rocketchat-bridge": ("Rocket.Chat", "rocketchat.svg"),
       "skype": ("Skype", "generic-matrix-bridge.svg"),
-      "tox": ("Tox", "generic-matrix-bridge.svg"),
+      "tox": ("Tox", "tox.svg"),
       "matrix": ("Matrix", "matrix.svg"),
     };
     for (final MapEntry(key: id, value: (name, logo)) in rooms.entries) {

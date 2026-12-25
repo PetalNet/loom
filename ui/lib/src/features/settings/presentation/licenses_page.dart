@@ -33,6 +33,22 @@ Voice note transcripts can use the English streaming model by Kroko ASR (Banafo)
 
 Creative Commons Attribution-ShareAlike, https://creativecommons.org/licenses/by-sa/4.0/""",
     );
+    // Marks whose terms, or lack of them, are worth stating in the app. The
+    // rest are in assets/SOURCES.md.
+    yield const LicenseEntryWithLineBreaks(
+      ["mautrix logo"],
+      """
+The mautrix project's own avatar, https://avatars.githubusercontent.com/u/88519669?v=4, from https://github.com/mautrix. It belongs to the mautrix project.
+
+No licence was found for the image. Loom uses it unchanged, and only to identify the project's bridges.""",
+    );
+    yield const LicenseEntryWithLineBreaks(
+      ["Tox logo"],
+      """
+From the Tox Project's website, https://github.com/Tox/tox.chat. Cropped to the padlock and placed on a white square; the result is under the same licence. Loom uses it only to identify Tox, and the project does not endorse Loom.
+
+Creative Commons Attribution-ShareAlike 4.0 International, https://creativecommons.org/licenses/by-sa/4.0/""",
+    );
     final rust = jsonDecode(
       await rootBundle.loadString("assets/licenses/rust.json"),
     ) as Map<String, Object?>;

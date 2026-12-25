@@ -1,3 +1,4 @@
+import "dart:io";
 import "dart:ui" show PointerDeviceKind;
 
 import "package:checks/checks.dart";
@@ -41,6 +42,38 @@ void main() {
     check(await badge(t, night: true)).equals("assets/badges/matrix-dark.svg");
   });
 
+  // #396: the tile has to stand out from the page it is on, and the glyph
+  // from the tile.
+  testWidgets("the dark Matrix badge shows on a dark page", (t) async {
+    final ColorScheme dark = theme(night: true).colorScheme;
+    double contrast(Color a, Color b) {
+      final [double low, double high] = [
+        a.computeLuminance(),
+        b.computeLuminance(),
+      ]..sort();
+      return (high + .05) / (low + .05);
+    }
+
+    bool shows(Color tile) =>
+        contrast(tile, dark.surface) >= 2 &&
+        contrast(tile, dark.surfaceContainerHighest) >= 2 &&
+        contrast(tile, const Color(0xffffffff)) >= 4.5;
+
+    final String art = await rootBundle.loadString(
+      "assets/badges/${Network.matrix.darkBadge}",
+    );
+    check(art).contains('fill="#fff"');
+    final String tile = RegExp(
+      '<rect width="24" height="24" fill="#([0-9a-f]{6})"',
+    ).firstMatch(art)![1]!;
+    check(
+      because: tile,
+      shows(Color(0xff000000 | int.parse(tile, radix: 16))),
+    ).isTrue();
+    // The tile it had, 1.15:1 on the page.
+    check(shows(const Color(0xff202124))).isFalse();
+  });
+
   // #99: one rounded square for every network, whatever its art file is.
   testWidgets("every network's mark is the same rounded square", (t) async {
     await t.pumpWidget(
@@ -64,6 +97,34 @@ void main() {
         final ByteData art = await rootBundle.load("assets/badges/$file");
         check(because: "${n.label}: $file", art.lengthInBytes).isGreaterThan(0);
       }
+    }
+  });
+
+  // flutter_svg draws no picture inside a pattern, and art from elsewhere
+  // must bring nothing but shapes.
+  test("every mark is plain shapes and has its source recorded", () {
+    final String sources = File("assets/SOURCES.md").readAsStringSync();
+    final List<File> art = [
+      ...Directory("assets/badges").listSync().whereType<File>(),
+      ...Directory("assets/bridges").listSync().whereType<File>(),
+      File("assets/element.svg"),
+    ];
+    final Set<String> used = {
+      for (final Network n in Network.values) ...[n.badge, ?n.darkBadge],
+      for (final MatrixApp a in MatrixApp.values) a.asset.split("/").last,
+    };
+    for (final file in art) {
+      final String name = file.uri.pathSegments.last;
+      check(because: name, sources).contains("| `$name` |");
+      if (file.path.contains("badges/")) {
+        check(because: "$name is used", used).contains(name);
+      }
+      if (!name.endsWith(".svg")) continue;
+      check(because: name, file.readAsStringSync().toLowerCase()).not(
+        (svg) => svg.contains(
+          RegExp(r"<image|<script|<pattern|<foreignobject|href\s*=|\son\w+="),
+        ),
+      );
     }
   });
 
