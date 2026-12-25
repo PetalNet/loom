@@ -177,7 +177,9 @@ class Composer extends _$Composer {
       onInactive: _typing.stop,
       onHide: () {
         _typing.stop();
-        if (_draftTimer?.isActive ?? false) saveDraft();
+        if ((_draftTimer?.isActive ?? false) || _draftFailed || _mediaFailed) {
+          saveDraft();
+        }
         _syncDrafts();
       },
     );
@@ -274,10 +276,25 @@ class Composer extends _$Composer {
   Timer? _syncTimer;
   final _draftTickets = <String, Object>{};
 
-  /// The room's saved draft is still being read. Nothing is saved over it
+  /// The room's saved draft is still to be read. Nothing is saved over it
   /// until then: it can hold messages already sent off once, which are
   /// nowhere else (#447).
   bool _loadingDraft = false;
+
+  /// Reading it failed. It is read again once there is something to save.
+  bool _draftFailed = false;
+  static const _unreadDraft = "Could not restore this draft.";
+
+  /// Failed sends that came back while files were being sent. The bar is set
+  /// anew when those are done, and gets this then.
+  ChatDraft? _held;
+
+  /// What belongs in the room's saved draft, whatever has the bar just now.
+  ChatDraft get _words => _now.editing != null
+      ? (text: _beforeEdit?.$1.text ?? "", reply: _beforeEdit?.$2)
+      : _sending != null
+      ? _held ?? (text: "", reply: null)
+      : (text: _now.hasMedia ? "" : _draft.text, reply: _now.reply);
 
   // Probe existing route-scoped drafts only on first opening a combined
   // contact. A user interaction always wins over a delayed storage read.
@@ -345,8 +362,8 @@ class Composer extends _$Composer {
     if (_now.editing != null || _now.uploading) return;
     final String room = _route.roomId;
     if (_cannotSend(room)) return;
+    _saveWords();
     if (!_loadingDraft) {
-      unawaited(_saveText(room, _now.hasMedia ? "" : _draft.text, _now.reply));
       _unsynced.add(room);
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 2), _syncDrafts);
@@ -354,25 +371,52 @@ class Composer extends _$Composer {
     unawaited(_storeMedia());
   }
 
+  static bool _says(ChatDraft draft) =>
+      draft.text.trim().isNotEmpty || draft.reply != null;
+
+  /// Saves [_words], or first reads the draft they would replace.
+  void _saveWords() {
+    final String room = _route.roomId;
+    final ChatDraft words = _words;
+    if (!_loadingDraft) {
+      unawaited(_saveText(room, words.text, words.reply));
+    } else if (_draftFailed && _says(words)) {
+      _draftFailed = false;
+      final Object ticket = _draftTickets[room] = Object();
+      unawaited(
+        _finishRestore(
+          room,
+          Future.sync(() => _chat(room).load(_drafts, room)),
+          ticket,
+        ),
+      );
+    }
+  }
+
   /// Saves the bar as its room is left. What is in it joins a draft that is
-  /// still being read, as it would have in the bar.
+  /// still to be read, as it would have in the bar.
   void _leave() {
+    // Joining it below reads it again, so saving needn't.
+    _draftFailed = _mediaFailed = false;
     saveDraft();
     final String room = _route.roomId;
-    if (!_chat(room).readOnly && !_now.uploading) {
-      final (String text, Event? reply) = _now.editing == null
-          ? (_now.hasMedia ? "" : _draft.text, _now.reply)
-          : (_beforeEdit?.$1.text ?? "", _beforeEdit?.$2);
-      if (_loadingDraft && (text.trim().isNotEmpty || reply != null)) {
-        _restoring = _restoring.then((_) => _addText(room, text, reply));
+    if (!_cannotSend(room)) {
+      final ChatDraft words = _words;
+      if (_loadingDraft && _says(words)) {
+        _restoring = _restoring.then(
+          (_) => _addText(room, words.text, words.reply),
+        );
       }
       if (_loadingMedia) {
         final VoiceDraft? voice = _now.voice;
         _keep(room, [
-          for (final pick in staged())
-            (pick: pick, voice: voice, failed: false),
+          // Those being sent are still to be handed over, or handed back.
+          if (_sending == null)
+            for (final pick in staged())
+              (pick: pick, voice: voice, failed: false),
           ..._returned,
         ]);
+        _returned.clear();
       }
     }
     // They are saved with what is staged, and with every file still to go out
@@ -409,35 +453,29 @@ class Composer extends _$Composer {
     Future<ChatDraft> loading,
     Object ticket,
   ) async {
+    bool here() =>
+        ref.mounted && _route.roomId == room && _draftTickets[room] == ticket;
+    final ChatDraft saved;
     try {
-      final ChatDraft saved = await loading;
-      if (!ref.mounted ||
-          _route.roomId != room ||
-          _draftTickets[room] != ticket) {
-        return;
-      }
-      _loadingDraft = false;
-      if (_draft.text.isEmpty && _now.editing == null && !_now.hasMedia) {
-        _draft.text = saved.text;
-        _set(_now.copyWith(reply: _now.reply ?? saved.reply));
-      } else if (saved.text.trim().isNotEmpty) {
-        // Older than what was typed or picked meanwhile, so it goes above.
-        _putBack(_route, saved.text, saved.reply);
-      } else {
-        saveDraft();
-      }
+      saved = await loading;
     } on Object {
-      if (ref.mounted && _route.roomId == room) {
-        report("Could not restore this draft.");
-      }
-    } finally {
-      if (ref.mounted &&
-          _route.roomId == room &&
-          _draftTickets[room] == ticket &&
-          _loadingDraft) {
-        _loadingDraft = false;
-        if (_draft.text.isNotEmpty) queueDraft();
-      }
+      if (!here()) return;
+      _draftFailed = true;
+      return report(_unreadDraft);
+    }
+    if (!here()) return;
+    _loadingDraft = false;
+    if (_now.error == _unreadDraft) report(null);
+    if (_draft.text.isEmpty && _now.editing == null && !_now.hasMedia) {
+      _draft.text = saved.text;
+      _set(_now.copyWith(reply: _now.reply ?? saved.reply));
+    } else if (saved.text.trim().isNotEmpty) {
+      // Older than what was typed or picked meanwhile, so it goes above.
+      _putBack(_route, saved.text, saved.reply);
+    } else if (_now.editing != null || _sending != null) {
+      _saveWords();
+    } else {
+      saveDraft();
     }
   }
 
@@ -445,7 +483,7 @@ class Composer extends _$Composer {
   /// takes longer to read follows.
   Event? _loadDraft() {
     final String room = _route.roomId;
-    _loadingDraft = false;
+    _loadingDraft = _draftFailed = false;
     final Event? pending = ref.read(pendingRepliesProvider).remove(room);
     final ChatAdapter adapter = _chat(room);
     if (_cannotSend(room)) {
@@ -503,6 +541,8 @@ class Composer extends _$Composer {
 
   /// The same as [_loadingDraft], for the files.
   bool _loadingMedia = false;
+  bool _mediaFailed = false;
+  static const _unreadMedia = "Could not restore attachments.";
   int _generation = 0;
   String get _draftOwner => _chat(_route.roomId).draftOwner;
 
@@ -514,7 +554,7 @@ class Composer extends _$Composer {
   ];
 
   Future<void> _restoreMedia() async {
-    _loadingMedia = false;
+    _loadingMedia = _mediaFailed = false;
     if (!_persistMedia || _readOnly) return;
     final int version = ++_generation;
     final String room = _route.roomId;
@@ -524,6 +564,7 @@ class Composer extends _$Composer {
       final StagedMedia saved = await StagedDrafts.load(_draftOwner, room);
       if (!ref.mounted || version != _generation) return;
       _loadingMedia = false;
+      if (_now.error == _unreadMedia) report(null);
       final VoiceDraft? voice = switch (saved.voiceMs) {
         final int ms => VoiceDraft(
           file: saved.items.single.file,
@@ -558,8 +599,8 @@ class Composer extends _$Composer {
       }
     } on Object {
       if (ref.mounted && version == _generation) {
-        _loadingMedia = false;
-        report("Could not restore attachments.");
+        _mediaFailed = true;
+        report(_unreadMedia);
       }
     }
   }
@@ -570,7 +611,11 @@ class Composer extends _$Composer {
   /// Saves the bar's files, and those waiting for the bar with them.
   Future<void> _storeMedia() async {
     final bool holds = _now.hasMedia || _returned.isNotEmpty;
-    if (!_persistMedia || _loadingMedia || (!_storedMedia && !holds)) return;
+    if (!_persistMedia || (!_storedMedia && !holds)) return;
+    if (_loadingMedia) {
+      if (_mediaFailed && holds) await _restoreMedia();
+      return;
+    }
     final int version = ++_generation;
     _storedMedia = holds;
     try {
@@ -936,7 +981,7 @@ class Composer extends _$Composer {
 
   /// The words of [e] an edit changes: of a file, its caption. The body of a
   /// file with no caption is its name.
-  String _words(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
+  String _said(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
 
   void edit(Event e) {
     if (_now.hasMedia || _now.busy || _cannotSend(e.roomId)) return;
@@ -968,7 +1013,7 @@ class Composer extends _$Composer {
       ),
     );
     _setReply(null);
-    final String words = _words(e);
+    final String words = _said(e);
     _draft.value = TextEditingValue(
       text: words,
       selection: TextSelection.collapsed(offset: words.length),
@@ -1031,7 +1076,7 @@ class Composer extends _$Composer {
     final Event? quoted = _now.reply;
     final String text = _controls.text.draft.toMarkdown(raw);
     if (_now.editing case final e?) {
-      if (_now.savingEdit == null && raw == (_editedTo ?? _words(e))) {
+      if (_now.savingEdit == null && raw == (_editedTo ?? _said(e))) {
         return cancelEdit();
       }
       return await _saveEdit(e, raw, text);
@@ -1100,21 +1145,25 @@ class Composer extends _$Composer {
   /// way at once and fail one after another, or fail under a message being
   /// typed (#447): each comes back on a line of its own, never dropped.
   void _putBack(Endpoint target, String text, Event? reply) {
-    if (ref.mounted && _route == target && _now.editing != null) {
+    if (ref.mounted && _route == target && _sending != null) {
+      final String joined = _rejoin(target.roomId, text, _held?.text ?? "").$1;
+      _held = (text: joined, reply: _held?.reply ?? reply);
+      // The network lets go of its own copy after this.
+      _saveWords();
+    } else if (ref.mounted && _route == target && _now.editing != null) {
       // The bar holds the message being edited, so the text joins the draft
       // that comes back after the edit.
       final (TextEditingValue was, Event? quoted) =
           _beforeEdit ?? (TextEditingValue.empty, null);
       final String joined = _rejoin(target.roomId, text, was.text).$1;
-      final Event? answers = quoted ?? reply;
       _beforeEdit = (
         TextEditingValue(
           text: joined,
           selection: TextSelection.collapsed(offset: joined.length),
         ),
-        answers,
+        quoted ?? reply,
       );
-      unawaited(_saveText(target.roomId, joined, answers));
+      _saveWords();
     } else if (ref.mounted && _route == target) {
       final TextEditingValue was = _draft.value;
       final (String joined, int at) = _rejoin(target.roomId, text, was.text);
@@ -1187,7 +1236,8 @@ class Composer extends _$Composer {
       issue = "Attachment not sent.";
     }
     if (issue == null) return;
-    if (_route == target && (ref.mounted || _sending != null)) {
+    if (_route == target &&
+        (ref.mounted || (_sending != null && !_loadingMedia))) {
       _returned.add(file);
       report(issue);
       _takeBack();
@@ -1360,7 +1410,16 @@ class Composer extends _$Composer {
       }
     }
     _sending = null;
-    if (!ref.mounted) return;
+    if (!ref.mounted) {
+      // What was saved could not be read, so these are not with it yet.
+      if (_loadingMedia) {
+        _keep(target.roomId, [
+          for (final pick in remaining)
+            (pick: pick, voice: audio, failed: true),
+        ]);
+      }
+      return;
+    }
     final bool retry = remaining.isNotEmpty && _now.error == null;
     _set(
       _now.copyWith(
@@ -1374,6 +1433,11 @@ class Composer extends _$Composer {
       stage(remaining);
     }
     _storedMedia = remaining.isNotEmpty || _returned.isNotEmpty;
-    saveDraft();
+    if (_held case (:final text, :final reply)) {
+      _held = null;
+      _putBack(target, text, reply);
+    } else {
+      saveDraft();
+    }
   }
 }

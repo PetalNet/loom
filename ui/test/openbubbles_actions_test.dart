@@ -18,6 +18,7 @@ import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/unsent.dart";
@@ -47,6 +48,34 @@ class _Stores extends MockLoom {
 
   @override
   bool get storesOnDevice => true;
+}
+
+/// A file that is saved at once, but takes until [ready] to read for sending.
+class _SlowFile extends XFile {
+  new(this.ready, String name)
+    : super.fromData(
+        Uint8List(8),
+        path: name,
+        name: name,
+        mimeType: "application/pdf",
+      );
+
+  final Future<void> ready;
+  bool _saving = false;
+
+  // Only a draft looks at the length first.
+  @override
+  Future<int> length() {
+    _saving = true;
+    return super.length();
+  }
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    if (!_saving) await ready;
+    _saving = false;
+    return await super.readAsBytes();
+  }
 }
 
 class _Chat {
@@ -616,9 +645,13 @@ void main() {
 
     /// While set, nothing saved can be read.
     Completer<void>? reading;
+
+    /// Whose saved drafts the phone fails to read.
+    String? broken;
     setUp(() {
       kept = {};
       reading = null;
+      broken = null;
     });
 
     Future<_Chat> run(WidgetTester t) async {
@@ -635,7 +668,11 @@ void main() {
       ) async {
         if (call.method == "load") {
           await reading?.future;
-          return kept[call.arguments];
+          final key = call.arguments! as String;
+          if ((jsonDecode(key) as List<Object?>)[1] == broken) {
+            throw PlatformException(code: "draft_unavailable");
+          }
+          return kept[key];
         }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
         value == null
@@ -746,6 +783,134 @@ void main() {
       await run(t);
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals([("a.pdf", "The lease\nFirst thought"), ("b.pdf", "")]);
+    });
+
+    /// Sends a file that isn't read until the answer is completed.
+    @Dependencies([Composer])
+    Future<Completer<void>> upload(WidgetTester t) async {
+      final ready = Completer<void>();
+      composer(t).addPhotos([_SlowFile(ready.future, "a.pdf")]);
+      await t.enterText(find.byType(EditableText), "The lease");
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(find.byTooltip("Send message"));
+      await t.pump(const Duration(seconds: 1));
+      check(chatContainer(t).read(composerProvider).uploading).isTrue();
+      return ready;
+    }
+
+    testWidgets("holds a text that failed while files were being sent", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await write(t, "Second thought");
+      final Completer<void> ready = await upload(t);
+      chat.code = "offline";
+      gate.complete();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      check(chatContainer(t).read(composerProvider).uploading).isTrue();
+      // The network let go of them, so the draft has them already.
+      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      check(
+        kept.entries
+            .where((e) => e.key.contains(appleTextDrafts))
+            .map((e) => latin1.decode(e.value)),
+      ).single.contains("First thought\nSecond thought");
+      chat.code = null;
+      ready.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(sent(chat).last).equals("a.pdf");
+      check(composer(t).staged()).isEmpty();
+      check(bar(t)).equals("First thought\nSecond thought");
+      await run(t);
+      check(bar(t)).equals("First thought\nSecond thought");
+    });
+
+    testWidgets("is not lost when it is read while files are being sent", (
+      t,
+    ) async {
+      final _Chat chat = await closedOn(t);
+      final Completer<void> ready = await upload(t);
+      await read(t);
+      ready.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(sent(chat)).deepEquals(["a.pdf"]);
+      check(bar(t)).equals("Second thought\nThird thought");
+      await run(t);
+      check(bar(t)).equals("Second thought\nThird thought");
+    });
+
+    testWidgets("outlives a visit during which it can't be read", (t) async {
+      await closedOn(t);
+      await read(t);
+      broken = appleTextDrafts;
+      await run(t);
+      check(bar(t)).equals("");
+      check(find.text("Could not restore this draft.")).findsOne();
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+      broken = null;
+      await run(t);
+      check(bar(t)).equals("Second thought\nThird thought");
+    });
+
+    testWidgets("joins what was typed once it can be read again", (t) async {
+      await closedOn(t);
+      await read(t);
+      broken = appleTextDrafts;
+      await run(t);
+      await t.enterText(find.byType(EditableText), "Still");
+      await t.pump(const Duration(seconds: 1));
+      check(bar(t)).equals("Still");
+      broken = null;
+      await t.enterText(find.byType(EditableText), "Still typing");
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      const all = "Second thought\nThird thought\nStill typing";
+      check(bar(t)).equals(all);
+      check(find.text("Could not restore this draft.")).findsNothing();
+      await t.pump(const Duration(seconds: 1));
+      await run(t);
+      check(bar(t)).equals(all);
+    });
+
+    testWidgets("with files outlives a visit during which it can't be read", (
+      t,
+    ) async {
+      await closedOn(t, file: true);
+      await read(t);
+      broken = localApple;
+      await run(t);
+      check(composer(t).staged()).isEmpty();
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+      broken = null;
+      await run(t);
+      const lease = "Second thought\nThird thought\nThe lease";
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals([("a.pdf", lease)]);
+      // Picked while they can't be read, it joins them once they can.
+      broken = localApple;
+      await run(t);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pumpAndSettle();
+      broken = null;
+      await t.enterText(find.byType(EditableText), "The keys");
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      final both = [("b.pdf", "The keys"), ("a.pdf", lease)];
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals(both);
+      await run(t);
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals(both);
     });
   });
 
