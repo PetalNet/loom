@@ -731,14 +731,16 @@ impl LoomClient {
         } else {
             ReceiptType::Read
         };
-        // `mark_as_read` also covers a thread whose newest reply is ours,
-        // but always reads all of it.
-        let sent = if tl.latest_event_id().await.as_ref() == Some(&target) {
-            tl.mark_as_read(kind).await
+        // For a reply of ours the timeline would send the receipt on whatever
+        // someone else did last before it, which can be a deletion.
+        let event = tl.item_by_event_id(&target).await;
+        let sent = if event.is_none_or(|e| e.is_own()) {
+            let thread = ReceiptThread::Thread(root);
+            tl.room().send_single_receipt(kind, thread, target).await
         } else {
-            tl.send_single_receipt(kind, target).await
+            tl.send_single_receipt(kind, target).await.map(|_| ())
         };
-        crate::actions::read_mark(sent.map(|_| ()))
+        crate::actions::read_mark(sent)
     }
 
     /// The view's events that this device holds, oldest first.
@@ -784,8 +786,10 @@ impl LoomClient {
     }
 }
 
-/// The newest event in the thread of `root` that this device has, without the
-/// root.
+/// The newest reply in the thread of `root` that this device has. The thread's
+/// cache also has what was deleted there and the deletions themselves, and
+/// reactions to the root and edits of it. A server counts none of those as in
+/// the thread and refuses its receipt on them.
 async fn newest_in(room: &Room, root: &EventId) -> Result<Option<OwnedEventId>> {
     let client = room.client();
     let caches = client.event_cache().context("event cache")?;
@@ -794,13 +798,14 @@ async fn newest_in(room: &Room, root: &EventId) -> Result<Option<OwnedEventId>> 
     let (cache, _keep) = caches.room(room.room_id()).await.sdk()?;
     let events = cache.events().await.sdk()?;
     let has = |id: &EventId| own.iter().any(|e| e.event_id() == Some(id));
+    let newest = |events: &[TimelineEvent]| {
+        let mut events = events.iter().rev();
+        let reply = events.find(|e| root_in(e).as_deref() == Some(root))?;
+        reply.event_id().map(ToOwned::to_owned)
+    };
     // The room has no gap after a reply it has, so its newest is the newest.
-    let mut events = events.iter().rev();
-    let reply = events.find(|e| root_in(e).as_deref() == Some(root));
-    let reply = reply.and_then(|e| e.event_id()).filter(|id| !has(id));
-    let mut ids = own.iter().rev().filter_map(|e| e.event_id());
-    let newest = reply.or_else(|| ids.find(|id| *id != root));
-    Ok(newest.map(ToOwned::to_owned))
+    let reply = newest(&events).filter(|id| !has(id));
+    Ok(reply.or_else(|| newest(&own)))
 }
 
 /// How the room's chat is folded. Its replies stay where the network has no
@@ -1912,6 +1917,87 @@ mod tests {
         page(&home, "relations/", None, Vec::new(), None).await;
         assert_eq!(read().await.unwrap(), ReadMark::Nothing);
         home.sent(0).await;
+    }
+
+    /// A server refuses a thread's receipt on what it does not count as in
+    /// the thread, such as a deletion.
+    #[tokio::test]
+    async fn a_thread_whose_newest_event_is_a_deletion_can_be_read() {
+        let reply = |id, sender| message(id, sender, 500, "see you", in_thread());
+        let all = ["lunch?", "yes", "noon then", "see you"];
+        for (since, newest) in [
+            (
+                [
+                    (reply("$three", CARA), all.to_vec()),
+                    (redaction("$r", "$three"), all[..3].to_vec()),
+                ],
+                "two",
+            ),
+            (
+                [
+                    (reply("$three", CARA), all.to_vec()),
+                    (
+                        redaction("$r", "$one"),
+                        vec!["lunch?", "noon then", "see you"],
+                    ),
+                ],
+                "three",
+            ),
+            // The deletion comes right before a reply of ours.
+            (
+                [
+                    (redaction("$r", "$one"), vec!["lunch?", "noon then"]),
+                    (reply("$mine", ME), vec!["lunch?", "noon then", "see you"]),
+                ],
+                "mine",
+            ),
+        ] {
+            let home = Home::with_thread().await;
+            let mut thread = home.view(Some("$root")).await;
+            thread.bodies(&all[..3]).await;
+            for (event, left) in since {
+                home.receive(vec![event]).await;
+                thread.bodies(&left).await;
+            }
+            for up_to in [None, Some(format!("${newest}"))] {
+                home.sent.lock().unwrap().clear();
+                let up_to = up_to.as_deref();
+                let read = home.loom.mark_thread_read(ROOM, "$root", false, up_to);
+                assert_eq!(read.await.unwrap(), ReadMark::Sent);
+                assert_eq!(home.sent(1).await, [json!({"thread_id": "$root"})]);
+                let path = home.sent.lock().unwrap()[0].0.clone();
+                assert!(path.ends_with(newest), "{path}, not {newest}");
+            }
+        }
+    }
+
+    /// A reaction or an edit does not make a thread of a message.
+    #[tokio::test]
+    async fn a_message_with_only_a_reaction_or_an_edit_has_no_thread_to_read() {
+        let mut edit = message(
+            "$edit",
+            BOB,
+            300,
+            "* hello all",
+            json!({"rel_type": "m.replace", "event_id": "$hello"}),
+        );
+        edit["content"]["m.new_content"] = json!({"msgtype": "m.text", "body": "hello all"});
+        let reaction = json!({
+            "type": "m.reaction", "event_id": "$reaction", "sender": CARA,
+            "origin_server_ts": 300, "content": {"m.relates_to": {
+                "rel_type": "m.annotation", "event_id": "$hello", "key": "+1"
+            }}
+        });
+        for related in [edit, reaction] {
+            let home = Home::with_thread().await;
+            page(&home, "relations/", None, vec![related], None).await;
+            event(&home, message("$hello", BOB, 100, "hello", Value::Null)).await;
+            for _ in 0..2 {
+                let read = home.loom.mark_thread_read(ROOM, "$hello", false, None);
+                assert_eq!(read.await.unwrap(), ReadMark::Nothing);
+            }
+            home.sent(0).await;
+        }
     }
 
     /// The app reads a thread as it opens it, when this device may know its
