@@ -1,5 +1,10 @@
+import "dart:typed_data";
+import "dart:ui" as ui;
+
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart" show kLongPressTimeout;
+import "package:flutter/rendering.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
@@ -43,6 +48,7 @@ void main() {
     List<Endpoint> routes = const [_matrix, _signal, _discord],
     double width = 600,
     bool still = false,
+    List<Endpoint> typing = const [],
   }) async {
     picked = [];
     Endpoint current = routes.first;
@@ -67,7 +73,7 @@ void main() {
                     // A new list on every build, as the chat hands over.
                     routes: [...routes],
                     current: current,
-                    typing: const [],
+                    typing: typing,
                     unread: const {},
                     onPick: (r) {
                       picked.add(r);
@@ -93,6 +99,55 @@ void main() {
         find.descendant(of: chip(r), matching: find.byType(Material)).first,
       )
       .color!;
+
+  // The clip's smoothed edge, and an edge partway through a pixel, both let a
+  // chip under the peek show along the end of the row.
+  for (final Endpoint hidden in [_matrix, _telegram]) {
+    final left = hidden == _matrix;
+    testWidgets("no chip shows through the ${left ? "left" : "right"} typing "
+        "peek", (t) async {
+      const ratio = 2.625;
+      await pump(
+        t,
+        routes: const [_matrix, _signal, _discord, _slack, _telegram],
+        width: 360,
+        still: true,
+        typing: [hidden],
+      );
+      final ScrollPosition scroll = t
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      final RenderRepaintBoundary boundary = t.renderObject(
+        find
+            .ancestor(
+              of: find.byKey(row),
+              matching: find.byType(RepaintBoundary),
+            )
+            .first,
+      );
+      // The four pixels at the end of the row, over its whole height.
+      Future<List<int>> end() async => (await t.runAsync(() async {
+        final ui.Image image = await boundary.toImage(pixelRatio: ratio);
+        final ByteData data = (await image.toByteData())!;
+        final int width = image.width;
+        image.dispose();
+        final int from = left ? (12 * ratio).floor() : (348 * ratio).ceil() - 4;
+        return [
+          for (var y = 0; y < (56 * ratio).floor(); y++)
+            for (var x = from; x < from + 4; x++)
+              data.getUint32((y * width + x) * 4),
+        ];
+      }))!;
+      List<int>? first;
+      for (var step = 0; step < 15; step++) {
+        scroll.jumpTo(left ? scroll.maxScrollExtent - step * 8 : step * 8);
+        await t.pumpAndSettle();
+        check(find.text("•••")).findsOne();
+        final List<int> pixels = await end();
+        check(because: "step $step", pixels).deepEquals(first ??= pixels);
+      }
+    });
+  }
 
   testWidgets("press, hold and slide follows the finger and switches on "
       "release", (t) async {

@@ -163,7 +163,9 @@ class NetworkChips extends HookConsumerWidget {
       child: Material(
         color: tint,
         shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
+        // Clipped as one layer: clipped one by one, a chip under the typing
+        // peek shows through it along the rounded ends.
+        clipBehavior: Clip.antiAliasWithSaveLayer,
         child: LayoutBuilder(
           builder: (context, constraints) {
             WidgetsBinding.instance.addPostFrameCallback((_) => measure());
@@ -205,11 +207,17 @@ class NetworkChips extends HookConsumerWidget {
                   Positioned(
                     top: 0,
                     bottom: 0,
-                    left: left ? 0 : null,
-                    right: left ? null : 0,
+                    // Past the edge, which can fall partway through a pixel
+                    // that the row under it still fills.
+                    left: left ? -1 : null,
+                    right: left ? null : -1,
                     child: IgnorePointer(
                       child: Container(
-                        width: 52,
+                        width: 53,
+                        padding: EdgeInsets.only(
+                          left: left ? 1 : 0,
+                          right: left ? 0 : 1,
+                        ),
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: left
