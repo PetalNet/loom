@@ -337,12 +337,13 @@ class DirectMessages {
       if (buffer.isEmpty) return;
       if (!mine) _typing.remove((peer, sender));
       final reply = field0.replyGuid?.toLowerCase();
-      final target = _messages[reply];
+      // Apple names the exact words answered ("0:0:13"), and the message may
+      // have come before this worker started. Neither makes it less a reply;
+      // only one that belongs to another chat is not shown as such.
       final linked =
-          target != null &&
-          target.matches(sender, peer) &&
-          target.data["actionable"] == true &&
-          (field0.replyPart == null || field0.replyPart == "0");
+          reply != null &&
+          _id.hasMatch(reply) &&
+          (_messages[reply]?.matches(sender, peer) ?? true);
       final media = file == null
           ? null
           : _attach(

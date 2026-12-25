@@ -86,6 +86,27 @@ void main() {
   });
 
   test(
+    "a reply keeps its link to the words it answers and to older messages",
+    () {
+      native.MessageInst reply(int n, String to, String part) {
+        final sent = remote.prepare(command(n, "send", reverse: true));
+        (sent.message as native.Message_Message).field0
+          ..replyGuid = to
+          ..replyPart = part;
+        return sent;
+      }
+
+      local.receive(reply(2, first.id.toUpperCase(), "0:0:5"));
+      expect(local.rows.last["replyTo"], first.id);
+      // Sent before the worker started: the app may still have it.
+      local.receive(reply(3, uuid(999), "1:0:5"));
+      expect(local.rows.last["replyTo"], uuid(999));
+      local.receive(reply(4, "not a message", "0"));
+      expect(local.rows.last.containsKey("replyTo"), false);
+    },
+  );
+
+  test(
     "six native reactions replace by actor and remove only the matching value",
     () {
       int n = 2;
