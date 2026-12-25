@@ -84,17 +84,24 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
         var offset = 0;
         var applied = 0;
         var duplicates = 0;
+        var linked = 0;
         var unresolved = 0;
         while (mounted && _current && !_pause) {
           final Wire? result = await step("apply", offset);
           if (result == null) return;
           applied += result["applied"]! as int;
           duplicates += result["duplicates"]! as int;
+          linked += result["linked"] as int? ?? 0;
           unresolved += result["unresolved"]! as int;
           final Object? next = result["nextOffset"];
           if (next == null) {
-            _outcome =
-                "$applied added · $duplicates already saved · $unresolved unsupported";
+            _outcome = [
+              "$applied added",
+              "$duplicates already saved",
+              if (linked > 0)
+                "$linked ${linked == 1 ? 'reply' : 'replies'} repaired",
+              "$unresolved unsupported",
+            ].join(" · ");
             return;
           }
           if (next is! int || next <= offset) throw const FormatException();

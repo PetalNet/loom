@@ -162,6 +162,7 @@ Future<String> messagesQuery(String database) async {
     optional("subject"),
     if (has("message", "attributedBody")) "hex(m.attributedBody)" else "''",
     optional("cache_has_attachments"),
+    optional("thread_originator_guid"),
     media,
   ];
   return """
@@ -214,6 +215,7 @@ Future<(Uint8List, Stats)> project(
       rawSubject,
       attributed as String,
       hasAttachments,
+      answered,
       joined,
     ] = row;
     final int? date = milliseconds(rawDate);
@@ -256,6 +258,7 @@ Future<(Uint8List, Stats)> project(
         "text": body,
         if (media) "hasAttachments": true,
         "subject": ?subject,
+        "threadOriginatorGuid": ?clean(answered),
         if (handle != null) "handle": {"address": handle},
       }),
     );

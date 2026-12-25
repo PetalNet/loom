@@ -578,7 +578,8 @@ as List<BackupMessage>,
 /// @nodoc
 mixin _$BackupMessage implements DiagnosticableTreeMixin {
 
- String get id; String get sender; String get text; bool get mine; DateTime get time; bool get hasAttachments;
+ String get id; String get sender; String get text; bool get mine; DateTime get time; bool get hasAttachments;/// The ID of the message this one answers.
+ String? get replyTo;
 /// Create a copy of BackupMessage
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -591,26 +592,26 @@ void debugFillProperties(DiagnosticPropertiesBuilder properties) {
   final _this = this as BackupMessage;
   properties
     ..add(DiagnosticsProperty('type', 'BackupMessage'))
-    ..add(DiagnosticsProperty('id', _this.id))..add(DiagnosticsProperty('sender', _this.sender))..add(DiagnosticsProperty('text', _this.text))..add(DiagnosticsProperty('mine', _this.mine))..add(DiagnosticsProperty('time', _this.time))..add(DiagnosticsProperty('hasAttachments', _this.hasAttachments));
+    ..add(DiagnosticsProperty('id', _this.id))..add(DiagnosticsProperty('sender', _this.sender))..add(DiagnosticsProperty('text', _this.text))..add(DiagnosticsProperty('mine', _this.mine))..add(DiagnosticsProperty('time', _this.time))..add(DiagnosticsProperty('hasAttachments', _this.hasAttachments))..add(DiagnosticsProperty('replyTo', _this.replyTo));
 }
 
 @override
 bool operator ==(Object other) {
   final _this = this as BackupMessage;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is BackupMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.mine, _this.mine) || other.mine == _this.mine)&&(identical(other.time, _this.time) || other.time == _this.time)&&(identical(other.hasAttachments, _this.hasAttachments) || other.hasAttachments == _this.hasAttachments));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is BackupMessage&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.text, _this.text) || other.text == _this.text)&&(identical(other.mine, _this.mine) || other.mine == _this.mine)&&(identical(other.time, _this.time) || other.time == _this.time)&&(identical(other.hasAttachments, _this.hasAttachments) || other.hasAttachments == _this.hasAttachments)&&(identical(other.replyTo, _this.replyTo) || other.replyTo == _this.replyTo));
 }
 
 
 @override
 int get hashCode {
   final _this = this as BackupMessage;
-  return Object.hash(runtimeType,_this.id,_this.sender,_this.text,_this.mine,_this.time,_this.hasAttachments);
+  return Object.hash(runtimeType,_this.id,_this.sender,_this.text,_this.mine,_this.time,_this.hasAttachments,_this.replyTo);
 }
 
 @override
 String toString({ DiagnosticLevel minLevel = DiagnosticLevel.info }) {
   final _this = this as BackupMessage;
-  return 'BackupMessage(id: ${_this.id}, sender: ${_this.sender}, text: ${_this.text}, mine: ${_this.mine}, time: ${_this.time}, hasAttachments: ${_this.hasAttachments})';
+  return 'BackupMessage(id: ${_this.id}, sender: ${_this.sender}, text: ${_this.text}, mine: ${_this.mine}, time: ${_this.time}, hasAttachments: ${_this.hasAttachments}, replyTo: ${_this.replyTo})';
 }
 
 
@@ -621,7 +622,7 @@ abstract mixin class $BackupMessageCopyWith<$Res>  {
   factory $BackupMessageCopyWith(BackupMessage value, $Res Function(BackupMessage) _then) = _$BackupMessageCopyWithImpl;
 @useResult
 $Res call({
- String id, String sender, String text, bool mine, DateTime time, bool hasAttachments
+ String id, String sender, String text, bool mine, DateTime time, bool hasAttachments, String? replyTo
 });
 
 
@@ -638,7 +639,7 @@ class _$BackupMessageCopyWithImpl<$Res>
 
 /// Create a copy of BackupMessage
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? sender = null,Object? text = null,Object? mine = null,Object? time = null,Object? hasAttachments = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? sender = null,Object? text = null,Object? mine = null,Object? time = null,Object? hasAttachments = null,Object? replyTo = freezed,}) {
   return _then(BackupMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,sender: null == sender ? _self.sender : sender // ignore: cast_nullable_to_non_nullable
@@ -646,7 +647,8 @@ as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non
 as String,mine: null == mine ? _self.mine : mine // ignore: cast_nullable_to_non_nullable
 as bool,time: null == time ? _self.time : time // ignore: cast_nullable_to_non_nullable
 as DateTime,hasAttachments: null == hasAttachments ? _self.hasAttachments : hasAttachments // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,replyTo: freezed == replyTo ? _self.replyTo : replyTo // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 
@@ -731,10 +733,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments,  String? replyTo)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _BackupMessage() when $default != null:
-return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments);case _:
+return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments,_that.replyTo);case _:
   return orElse();
 
 }
@@ -752,10 +754,10 @@ return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.has
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments,  String? replyTo)  $default,) {final _that = this;
 switch (_that) {
 case _BackupMessage():
-return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments);case _:
+return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments,_that.replyTo);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -772,10 +774,10 @@ return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.has
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String sender,  String text,  bool mine,  DateTime time,  bool hasAttachments,  String? replyTo)?  $default,) {final _that = this;
 switch (_that) {
 case _BackupMessage() when $default != null:
-return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments);case _:
+return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.hasAttachments,_that.replyTo);case _:
   return null;
 
 }
@@ -787,7 +789,7 @@ return $default(_that.id,_that.sender,_that.text,_that.mine,_that.time,_that.has
 
 
 class _BackupMessage with DiagnosticableTreeMixin implements BackupMessage {
-  const _BackupMessage({required this.id, required this.sender, required this.text, required this.mine, required this.time, required this.hasAttachments});
+  const _BackupMessage({required this.id, required this.sender, required this.text, required this.mine, required this.time, required this.hasAttachments, this.replyTo});
   
 
 @override final  String id;
@@ -796,6 +798,8 @@ class _BackupMessage with DiagnosticableTreeMixin implements BackupMessage {
 @override final  bool mine;
 @override final  DateTime time;
 @override final  bool hasAttachments;
+/// The ID of the message this one answers.
+@override final  String? replyTo;
 
 /// Create a copy of BackupMessage
 /// with the given fields replaced by the non-null parameter values.
@@ -808,23 +812,23 @@ _$BackupMessageCopyWith<_BackupMessage> get copyWith => __$BackupMessageCopyWith
 void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     properties
     ..add(DiagnosticsProperty('type', 'BackupMessage'))
-    ..add(DiagnosticsProperty('id', id))..add(DiagnosticsProperty('sender', sender))..add(DiagnosticsProperty('text', text))..add(DiagnosticsProperty('mine', mine))..add(DiagnosticsProperty('time', time))..add(DiagnosticsProperty('hasAttachments', hasAttachments));
+    ..add(DiagnosticsProperty('id', id))..add(DiagnosticsProperty('sender', sender))..add(DiagnosticsProperty('text', text))..add(DiagnosticsProperty('mine', mine))..add(DiagnosticsProperty('time', time))..add(DiagnosticsProperty('hasAttachments', hasAttachments))..add(DiagnosticsProperty('replyTo', replyTo));
 }
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BackupMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.text, text) || other.text == text)&&(identical(other.mine, mine) || other.mine == mine)&&(identical(other.time, time) || other.time == time)&&(identical(other.hasAttachments, hasAttachments) || other.hasAttachments == hasAttachments));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _BackupMessage&&(identical(other.id, id) || other.id == id)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.text, text) || other.text == text)&&(identical(other.mine, mine) || other.mine == mine)&&(identical(other.time, time) || other.time == time)&&(identical(other.hasAttachments, hasAttachments) || other.hasAttachments == hasAttachments)&&(identical(other.replyTo, replyTo) || other.replyTo == replyTo));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,sender,text,mine,time,hasAttachments);
+    return Object.hash(runtimeType,id,sender,text,mine,time,hasAttachments,replyTo);
 }
 
 @override
 String toString({ DiagnosticLevel minLevel = DiagnosticLevel.info }) {
-    return 'BackupMessage(id: $id, sender: $sender, text: $text, mine: $mine, time: $time, hasAttachments: $hasAttachments)';
+    return 'BackupMessage(id: $id, sender: $sender, text: $text, mine: $mine, time: $time, hasAttachments: $hasAttachments, replyTo: $replyTo)';
 }
 
 
@@ -835,7 +839,7 @@ abstract mixin class _$BackupMessageCopyWith<$Res> implements $BackupMessageCopy
   factory _$BackupMessageCopyWith(_BackupMessage value, $Res Function(_BackupMessage) _then) = __$BackupMessageCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String sender, String text, bool mine, DateTime time, bool hasAttachments
+ String id, String sender, String text, bool mine, DateTime time, bool hasAttachments, String? replyTo
 });
 
 
@@ -852,7 +856,7 @@ class __$BackupMessageCopyWithImpl<$Res>
 
 /// Create a copy of BackupMessage
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? sender = null,Object? text = null,Object? mine = null,Object? time = null,Object? hasAttachments = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? sender = null,Object? text = null,Object? mine = null,Object? time = null,Object? hasAttachments = null,Object? replyTo = freezed,}) {
   return _then(_BackupMessage(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,sender: null == sender ? _self.sender : sender // ignore: cast_nullable_to_non_nullable
@@ -860,7 +864,8 @@ as String,text: null == text ? _self.text : text // ignore: cast_nullable_to_non
 as String,mine: null == mine ? _self.mine : mine // ignore: cast_nullable_to_non_nullable
 as bool,time: null == time ? _self.time : time // ignore: cast_nullable_to_non_nullable
 as DateTime,hasAttachments: null == hasAttachments ? _self.hasAttachments : hasAttachments // ignore: cast_nullable_to_non_nullable
-as bool,
+as bool,replyTo: freezed == replyTo ? _self.replyTo : replyTo // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

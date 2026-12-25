@@ -7,6 +7,7 @@ import "../../composer/data/location.dart" show GeoPoint, coords, parseGeo;
 import "../../conversation/domain/room_events.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart" show localApple;
+import "../data/backup.dart";
 import "network.dart";
 
 /// The URL, settings and selected chat only need a stable opaque ID. Include
@@ -98,12 +99,26 @@ String localBody(Wire row) {
   return text.isEmpty ? "Attachment" : text;
 }
 
+final _backupReplies = Expando<Map<String, String>>();
+
+/// The message each reply in [backup] answers. Loom once saved incoming
+/// replies without it, so a backup is where those can still find it.
+Map<String, String> backupReplies(Backup? backup) => backup == null
+    ? const {}
+    : _backupReplies[backup] ??= {
+        for (final chat in backup.chats)
+          for (final m in chat.messages)
+            if (m.replyTo case final reply?)
+              m.id.toLowerCase(): reply.toLowerCase(),
+      };
+
 List<Event> localEvents(
   String me,
   String roomId,
   Direct d,
   Map<String, Wire> messages, {
   bool Function(String)? hidden,
+  Map<String, String> replies = const {},
 }) {
   Event project(String guid, Wire row) {
     final mine = row["mine"] == true;
@@ -120,7 +135,9 @@ List<Event> localEvents(
         (reactions[emoji] ??= []).add(self ? me : entry.key);
       }
     }
-    final String? reply = removed ? null : row["replyTo"] as String?;
+    final String? reply = removed
+        ? null
+        : row["replyTo"] as String? ?? replies[guid];
     final Wire? parent = reply != null && hidden?.call(reply) == true
         ? null
         : messages[reply];

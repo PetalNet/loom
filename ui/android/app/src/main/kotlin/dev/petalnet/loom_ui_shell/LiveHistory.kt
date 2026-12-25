@@ -216,6 +216,12 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
                         continue
                     }
                     if (!row.optBoolean("unsent")) {
+                        // Found in recovered history: the worker never knew.
+                        val answered = previous.optString("replyTo")
+                        if (answered.isNotEmpty() && !row.has("replyTo")) {
+                            row.put("replyTo", answered)
+                            original.put("replyTo", answered)
+                        }
                         if (previous.optBoolean("edited") && !row.optBoolean("edited")) {
                             incoming[id] = previous
                             continue
@@ -280,12 +286,15 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
 
     // Commit one bounded batch, then publish it in memory. Replaying an
     // interrupted request is safe. Existing rows, especially edits and
-    // unsends, always win. An ambiguous GUID remains in encrypted staging.
+    // unsends, always win. Only the message a saved reply answers is added to
+    // it, as Loom once dropped that. An ambiguous GUID remains in encrypted
+    // staging.
     private fun applyBatch(scope: String, own: Set<String>, cloud: JSONObject, rows: JSONArray): Boolean {
         require(scope == active && cloud.getString("scope") == scope && rows.length() <= 512)
         val next = LinkedHashMap(saved)
         var unresolved = cloud.optInt("unresolved")
         var duplicates = 0
+        var linked = 0
         for (i in 0 until rows.length()) {
             val original = rows.getJSONObject(i)
             require(original.getBoolean("restored") && !original.getBoolean("actionable"))
@@ -298,12 +307,17 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             } else if (previous.getString("sender") == row.getString("sender") &&
                 previous.getString("recipient") == row.getString("recipient")) {
                 duplicates++
+                val answered = row.optString("replyTo")
+                if (answered.isNotEmpty() && !previous.has("replyTo") && !previous.optBoolean("unsent")) {
+                    next[id] = JSONObject(previous.toString()).put("replyTo", answered)
+                    linked++
+                }
             } else {
                 unresolved++
             }
         }
         val added = next.size - saved.size
-        if (added > 0) {
+        if (added > 0 || linked > 0) {
             val snapshot = JSONArray(next.values)
             // Do not let an import exhaust the storage needed by new live
             // traffic. Reserve 1,000 rows and at least 1 MiB for that traffic.
@@ -311,7 +325,8 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             disk.write(scope, snapshot)
             saved = next
         }
-        cloud.put("applied", added).put("duplicates", duplicates).put("unresolved", unresolved)
+        cloud.put("applied", added).put("duplicates", duplicates)
+            .put("linked", linked).put("unresolved", unresolved)
         return true
     }
 

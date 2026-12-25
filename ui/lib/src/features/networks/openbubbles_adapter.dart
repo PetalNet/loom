@@ -106,6 +106,7 @@ class OpenBubblesAdapter implements NetworkAdapter, DirectChatProvider {
               id,
               d,
               network.chats[d]!,
+              replies: backupReplies(network.backup),
               hidden: (guid) =>
                   prefs.local("hidden.$guid", roomScope(id)) == true,
             ).lockUnsafe,

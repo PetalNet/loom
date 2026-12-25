@@ -11,6 +11,8 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_par
 import "package:loom_ui_shell/src/features/conversation/presentation/pinned_banner.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
+import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -297,6 +299,53 @@ void main() {
       check(phoneEvents[2].reply!.senderName).equals("+15551234567");
       check(phoneEvents[3].reply!.sender).equals(me);
       check(phoneEvents[3].reply!.senderName).isNull();
+
+      // One saved without its link finds it in the backup.
+      final backup = Backup(
+        skipped: 0,
+        chats: [
+          BackupChat(
+            id: "iMessage;-;+15551234567",
+            title: "+15551234567",
+            messages: [
+              for (final (id, answers) in [
+                ("OWN-MSG", null),
+                ("LOST", "OWN-MSG"),
+              ])
+                BackupMessage(
+                  id: id,
+                  sender: "+15551234567",
+                  text: id,
+                  mine: false,
+                  time: DateTime.utc(2026),
+                  hasAttachments: false,
+                  replyTo: answers,
+                ),
+            ],
+          ),
+        ],
+      );
+      final Event found = localEvents(
+        me,
+        localRoomId(phoneRoute, null),
+        phoneRoute,
+        {
+          ...rows,
+          "lost": {"mine": false, "time": 5, "text": "Any time"},
+        },
+        replies: backupReplies(backup),
+      ).last;
+      check(found.reply!.eventId).equals("own-msg");
+      check(found.reply!.body).equals("Nice!");
+      final network = OpenBubblesNetwork()..backup = backup;
+      addTearDown(network.dispose);
+      final Event archived = archiveEvents(
+        network,
+        me,
+        archiveRoomId(backup.chats.single),
+      ).last;
+      check(archived.reply!.eventId).equals("OWN-MSG");
+      check(archived.reply!.body).equals("OWN-MSG");
 
       final List<Event> emailEvents = localEvents(
         me,

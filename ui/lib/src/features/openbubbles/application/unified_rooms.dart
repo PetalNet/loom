@@ -32,9 +32,7 @@ RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
     isDirect: false,
     dmIdentifiers: const [],
     lastSender: last.mine ? me : last.sender,
-    lastMessage: last.text.isEmpty && last.hasAttachments
-        ? "Attachment unavailable"
-        : last.text,
+    lastMessage: _archiveBody(last),
     lastTs: BigInt.from(last.time.millisecondsSinceEpoch),
     previewSettled: true,
     lastRead: false,
@@ -54,20 +52,40 @@ RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
   );
 }
 
+String _archiveBody(BackupMessage m) =>
+    m.text.isEmpty && m.hasAttachments ? "Attachment unavailable" : m.text;
+
 List<Event> archiveEvents(OpenBubblesNetwork network, String me, String id) {
   final BackupChat? chat = network.backup?.chats
       .where((c) => archiveRoomId(c) == id)
       .firstOrNull;
   if (chat == null) return const [];
+  final Map<String, BackupMessage> byId = {
+    for (final m in chat.messages) m.id.toLowerCase(): m,
+  };
+  ReplyQuote? quote(String? answered) {
+    if (answered == null) return null;
+    final BackupMessage? m = byId[answered.toLowerCase()];
+    return ReplyQuote(
+      eventId: m?.id ?? answered,
+      sender: m == null
+          ? null
+          : m.mine
+          ? me
+          : m.sender,
+      senderName: m == null || m.mine ? null : m.sender,
+      body: m == null ? null : _archiveBody(m),
+    );
+  }
+
   return [
     for (final m in chat.messages)
       Event(
         id: m.id,
         roomId: id,
         time: m.time,
-        body: m.text.isEmpty && m.hasAttachments
-            ? "Attachment unavailable"
-            : m.text,
+        body: _archiveBody(m),
+        reply: quote(m.replyTo),
         delivery: m.mine ? Delivery.sent : Delivery.received,
         sender: m.mine ? me : m.sender,
         senderName: m.mine ? null : m.sender,

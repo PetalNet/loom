@@ -31,7 +31,8 @@ void main() {
       source.path,
       """
       CREATE TABLE message(guid, service, date, text, handle_id, is_from_me,
-              attributedBody, associated_message_type DEFAULT 0, date_retracted DEFAULT 0);
+              attributedBody, associated_message_type DEFAULT 0, date_retracted DEFAULT 0,
+              thread_originator_guid);
       CREATE TABLE chat(guid, display_name);
       CREATE TABLE chat_message_join(chat_id, message_id);
       CREATE TABLE handle(id);
@@ -46,6 +47,7 @@ void main() {
           ('e','iMessage',700000000,'private',1,0),
           ('f','iMessage',700000000,NULL,1,0),
           ('g','iMessage',700000000,NULL,1,0);
+      UPDATE message SET thread_originator_guid='a' WHERE guid='b';
       UPDATE message SET date_retracted=1 WHERE guid='d';
       UPDATE message SET associated_message_type=2001 WHERE guid='e';
       INSERT INTO chat_message_join SELECT 1, rowid FROM message;
@@ -88,6 +90,7 @@ void main() {
           "dateCreated": 1678307201000,
           "isFromMe": true,
           "text": "OK",
+          "threadOriginatorGuid": "a",
         },
         {
           "chat": "iMessage;+;group",

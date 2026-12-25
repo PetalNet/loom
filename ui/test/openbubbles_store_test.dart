@@ -26,6 +26,15 @@ void main() {
             time: time,
             hasAttachments: true,
           ),
+          BackupMessage(
+            id: "answer",
+            sender: "a",
+            text: "yes",
+            mine: false,
+            time: time,
+            hasAttachments: false,
+            replyTo: "id",
+          ),
         ],
       ),
     ],
@@ -57,13 +66,15 @@ void main() {
       final BackupChat chat = saved.chats.single;
       check(chat.id).equals("iMessage;-;a");
       check(chat.title).equals("A");
-      final BackupMessage message = chat.messages.single;
+      final BackupMessage message = chat.messages.first;
       check(message.id).equals("id");
       check(message.sender).equals("a");
       check(message.text).equals("hello 👋");
       check(message.time.isAtSameMomentAs(time)).isTrue();
       check(message.mine).isFalse();
       check(message.hasAttachments).isTrue();
+      check(message.replyTo).isNull();
+      check(chat.messages.last.replyTo).equals("id");
       await Future.wait([store.save(backup), const HistoryStore().save(null)]);
       check(await store.load()).isNull();
     },

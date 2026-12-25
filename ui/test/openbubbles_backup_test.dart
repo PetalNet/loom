@@ -79,6 +79,7 @@ void main() {
           {
             ..._message,
             "guid": "b",
+            "threadOriginatorGuid": "a",
             "dateCreated": 2000,
             "isFromMe": true,
             "text": null,
@@ -124,6 +125,8 @@ void main() {
     check(dm.messages.first.sender).equals(dm.title);
     check(dm.messages.first.text).equals("Hi 👋");
     check(dm.messages.last.mine).isTrue();
+    check(dm.messages.last.replyTo).equals("a");
+    check(dm.messages.first.replyTo).isNull();
     check(dm.messages.last.text).equals("News\nPart two");
     check(dm.messages.last.time.millisecondsSinceEpoch).equals(2000);
   });

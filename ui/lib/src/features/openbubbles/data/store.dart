@@ -60,6 +60,7 @@ Uint8List _encode(Backup backup) {
                 m.mine,
                 m.time.millisecondsSinceEpoch,
                 m.hasAttachments,
+                ?m.replyTo,
               ],
           ],
         ],
@@ -97,14 +98,18 @@ BackupChat _chat(Object? row) {
 }
 
 BackupMessage _message(Object? row) {
-  if (row case [
-    final String id,
-    final String sender,
-    final String text,
-    final bool mine,
-    final int time,
-    final bool media,
-  ]) {
+  if (row
+      case [
+        final String id,
+        final String sender,
+        final String text,
+        final bool mine,
+        final int time,
+        final bool media,
+        // Saved before Loom kept replies, or not one.
+        ...final List<Object?> reply,
+      ]
+      when reply.length < 2) {
     return BackupMessage(
       id: id,
       sender: sender,
@@ -112,6 +117,7 @@ BackupMessage _message(Object? row) {
       mine: mine,
       time: DateTime.fromMillisecondsSinceEpoch(time),
       hasAttachments: media,
+      replyTo: reply.firstOrNull as String?,
     );
   }
   throw const FormatException();

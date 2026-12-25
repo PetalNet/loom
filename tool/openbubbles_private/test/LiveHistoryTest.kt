@@ -131,10 +131,28 @@ fun main() {
     check(resumed.getJSONObject(1).getBoolean("restored"))
     check(resumed.getJSONObject(1).getString("status") == "historical")
     check(!resumed.getJSONObject(1).getBoolean("actionable"))
+    // A reply saved without the message it answers gets it from history, and
+    // keeps it when the worker, which never knew, sends the row again.
+    val answered = guid.replaceFirst("6", "4")
+    val plain = JSONObject(row.toString()).put("id", guid.replaceFirst("6", "3")).put("text", "newer text")
+    reply(rows = listOf(plain))
+    val past = JSONObject(plain.toString()).put("restored", true).put("actionable", false)
+        .put("text", "older text").put("replyTo", answered)
+    val repaired = apply(past, JSONObject(prior.toString()).put("replyTo", answered))
+    check(repaired.getJSONObject("cloudResult").getInt("linked") == 1)
+    check(repaired.getJSONObject("cloudResult").getInt("applied") == 0)
+    reply(rows = listOf(plain))
+    history.disconnect()
+    val linked = reply().getJSONArray("messages").let { all -> (0 until all.length()).map { all.getJSONObject(it) } }
+    val kept = linked.single { it.getString("id") == plain.getString("id") }
+    check(kept.getString("replyTo") == answered && kept.getString("text") == "newer text")
+    check(linked.none { it.optBoolean("unsent") && it.has("replyTo") })
+    check(apply(past).getJSONObject("cloudResult").getInt("linked") == 0)
+    val before = JSONArray(disk.saved.getValue(a)).length()
     val oversized = Array(512) { i -> JSONObject(fresh.toString())
         .put("id", i.toString(16).padStart(8, '0') + guid.substring(8)).put("text", "a".repeat(16384)) }
     check(apply(*oversized).getString("errorCode") == "cloud_capacity")
-    check(JSONArray(disk.saved.getValue(a)).length() == 2)
+    check(JSONArray(disk.saved.getValue(a)).length() == before)
     disk.fail = true
     check(reply(type = "clearHistory").getString("errorCode") == "history_unavailable")
     disk.fail = false

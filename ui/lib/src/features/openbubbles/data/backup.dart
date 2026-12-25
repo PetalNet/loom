@@ -30,6 +30,9 @@ abstract class BackupMessage with _$BackupMessage {
     required bool mine,
     required DateTime time,
     required bool hasAttachments,
+
+    /// The ID of the message this one answers.
+    String? replyTo,
   }) = _BackupMessage;
 }
 
@@ -236,5 +239,6 @@ BackupMessage? _message(_Row row) {
     mine: mine,
     time: DateTime.fromMillisecondsSinceEpoch(ms),
     hasAttachments: media,
+    replyTo: _string(row["threadOriginatorGuid"]),
   );
 }
