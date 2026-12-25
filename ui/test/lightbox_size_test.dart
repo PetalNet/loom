@@ -4,6 +4,8 @@ import "dart:ui" as ui;
 
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
+import "package:flutter/gestures.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
@@ -338,5 +340,327 @@ void main() {
     expect(find.text("2.5×"), findsNothing);
     check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.high);
     expect(find.byTooltip("Close").hitTestable(), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
+
+  // #62: a wide strip and a long screenshot opened without any zoom.
+  group("an odd shape", () {
+    final Finder photo = find.byType(Image).first;
+    Rect at(WidgetTester t) => t.getRect(photo);
+
+    Future<void> open(
+      WidgetTester t,
+      int w,
+      int h, {
+      Size page = const Size(1200, 900),
+      double dpr = 1,
+    }) async {
+      final Uint8List? png = await t.runAsync(() => _png(w, h));
+      await _shown(t, png!, w, h, viewport: page, dpr: dpr, multiple: true);
+    }
+
+    Future<void> doubleTap(WidgetTester t, Offset where) async {
+      await t.tapAt(where);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(where);
+      await t.pumpAndSettle();
+    }
+
+    /// Two fingers around [center], one of them still, spread by [by].
+    Future<void> pinch(
+      WidgetTester t,
+      Offset center,
+      Offset across,
+      double by, {
+      double apart = 60,
+    }) async {
+      final TestGesture still = await t.startGesture(center, pointer: 7);
+      final TestGesture moving = await t.startGesture(
+        center + across * apart,
+        pointer: 8,
+      );
+      for (var i = 0; i < 20; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+        await moving.moveBy(across * (by / 20));
+      }
+      await t.pump(const Duration(milliseconds: 200));
+      await still.up();
+      await moving.up();
+      await t.pumpAndSettle();
+    }
+
+    Future<void> wheel(WidgetTester t, Offset where, double dy) async {
+      final mouse = TestPointer(9, PointerDeviceKind.mouse)..hover(where);
+      await t.sendEventToBinding(mouse.scroll(Offset(0, dy)));
+      await t.pumpAndSettle();
+    }
+
+    void rests(WidgetTester t, Rect rect) {
+      final Rect now = at(t);
+      check(now.left).isCloseTo(rect.left, .01);
+      check(now.top).isCloseTo(rect.top, .01);
+      check(now.width).isCloseTo(rect.width, .01);
+      check(now.height).isCloseTo(rect.height, .01);
+      expect(find.textContaining(RegExp(r"^\d+\.\d×$")), findsNothing);
+    }
+
+    final Finder zoom = find.textContaining(RegExp(r"^\d+\.\d×$"));
+
+    testWidgets("that is wide opens whole on a narrow page", (t) async {
+      await open(t, 780, 232, page: const Size(600, 900));
+      final Rect rect = at(t);
+      check(rect.left).isGreaterOrEqual(0);
+      check(rect.right).isLessOrEqual(600);
+      check(rect.top).isGreaterOrEqual(64);
+      check(rect.bottom).isLessOrEqual(900 - 164);
+      check(rect.width / rect.height).isCloseTo(780 / 232, .001);
+    });
+
+    for (final (int w, int h) in [(780, 232), (300, 2000)]) {
+      testWidgets("of $w×$h zooms at a double-tap, and back at another", (
+        t,
+      ) async {
+        await open(t, w, h);
+        final Rect rect = at(t);
+        check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.high);
+        final where = Offset(rect.left + 50, rect.top + 80);
+        await doubleTap(t, where);
+        expect(find.text("2.5×"), findsOneWidget);
+        check(at(t).width).isCloseTo(w * 2.5, .01);
+        // What was tapped stays under the finger.
+        check(at(t).left).isCloseTo(where.dx - 50 * 2.5, .01);
+        check(at(t).top).isCloseTo(where.dy - 80 * 2.5, .01);
+        check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.none);
+        await doubleTap(t, where);
+        rests(t, rect);
+        check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.high);
+      });
+
+      testWidgets("of $w×$h zooms at a pinch with one finger still", (t) async {
+        await open(t, w, h);
+        for (final across in [const Offset(1, 0), const Offset(0, 1)]) {
+          final Rect rect = at(t);
+          await pinch(t, const Offset(600, 400), across, 120);
+          expect(zoom, findsOneWidget);
+          check(at(t).width).isGreaterThan(rect.width * 1.5);
+          await pinch(t, const Offset(600, 200), across, -300, apart: 360);
+          expect(zoom, findsNothing);
+          check(at(t).width).isCloseTo(rect.width, .01);
+          expect(find.textContaining("1 of 2"), findsOneWidget);
+        }
+      });
+
+      testWidgets("of $w×$h zooms at Ctrl and the wheel", (t) async {
+        await open(t, w, h);
+        final Rect rect = at(t);
+        const where = Offset(600, 400);
+        final mouse = TestPointer(9, PointerDeviceKind.mouse)..hover(where);
+        // As browsers send it, and as a Mac's Ctrl key does.
+        await t.sendEventToBinding(mouse.scale(1.5));
+        await t.pumpAndSettle();
+        expect(find.text("1.5×"), findsOneWidget);
+        await t.sendEventToBinding(mouse.scale(1 / 1.5));
+        await t.pumpAndSettle();
+        rests(t, rect);
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await wheel(t, where, -100);
+        expect(find.text("1.6×"), findsOneWidget);
+        check(at(t).height).isCloseTo(rect.height * 1.6487, .1);
+        await wheel(t, where, 100);
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        rests(t, rect);
+      });
+    }
+
+    testWidgets("that is wide turns at rest and pans when zoomed", (t) async {
+      await open(t, 780, 232);
+      final Offset middle = at(t).center;
+      await doubleTap(t, middle);
+      final Rect zoomed = at(t);
+      await t.dragFrom(middle, const Offset(-200, 0));
+      await t.pumpAndSettle();
+      check(at(t).left).isLessThan(zoomed.left - 100);
+      check(at(t).width).equals(zoomed.width);
+      await doubleTap(t, middle);
+      expect(find.textContaining("1 of 2"), findsOneWidget);
+      await t.flingFrom(middle, const Offset(-400, 0), 1500);
+      await t.pumpAndSettle();
+      expect(find.textContaining("2 of 2"), findsOneWidget);
+    });
+
+    testWidgets("that is wide keeps to the photo when the black is tapped", (
+      t,
+    ) async {
+      await open(t, 780, 232);
+      await doubleTap(t, const Offset(600, 120));
+      expect(find.text("2.5×"), findsOneWidget);
+      check(at(t).overlaps(const Rect.fromLTWH(0, 0, 1200, 900))).isTrue();
+      check(at(t).top).isGreaterThan(100);
+      check(at(t).top).isLessThan(450);
+    });
+
+    for (final double dpr in [1, 3]) {
+      testWidgets("such as a panorama zooms to all its pixels at $dpr", (
+        t,
+      ) async {
+        await open(t, 8000, 500, page: const Size(540, 800), dpr: dpr);
+        check(at(t).width).isCloseTo(540, .01);
+        final Offset middle = at(t).center;
+        double pixels() => at(t).width * dpr / 8000;
+        for (var i = 0; i < 6 && pixels() < 1; i++) {
+          check(t.widget<Image>(photo).filterQuality)
+              .equals(FilterQuality.high);
+          await pinch(t, middle, const Offset(1, 0), 180);
+        }
+        check(pixels()).isGreaterOrEqual(1);
+        await pinch(t, middle, const Offset(1, 0), 180);
+        check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.none);
+      });
+    }
+
+    testWidgets("that is long scrolls at a plain wheel, zoomed or not", (
+      t,
+    ) async {
+      await open(t, 300, 2000);
+      const where = Offset(600, 400);
+      final Rect rect = at(t);
+      // Nothing above the top, and no zoom in its place.
+      await wheel(t, where, -120);
+      rests(t, rect);
+      await wheel(t, where, 120);
+      rests(t, rect.translate(0, -120));
+      await wheel(t, where, 9000);
+      rests(t, rect.translate(0, 900 - 164 - rect.bottom));
+      await wheel(t, where, 120);
+      rests(t, rect.translate(0, 900 - 164 - rect.bottom));
+
+      await doubleTap(t, where);
+      final Rect zoomed = at(t);
+      await wheel(t, where, -500);
+      expect(find.text("2.5×"), findsOneWidget);
+      check(at(t).top).isCloseTo(zoomed.top + 500, .01);
+      check(at(t).size).equals(zoomed.size);
+    });
+
+    testWidgets("that is long shows all of itself in a zoom", (t) async {
+      await open(t, 300, 2000);
+      const where = Offset(600, 400);
+      await doubleTap(t, where);
+      for (final double by in [-600, 600]) {
+        for (var i = 0; i < 12; i++) {
+          await t.dragFrom(where, Offset(0, by));
+          await t.pumpAndSettle();
+        }
+        final Rect end = at(t);
+        expect(find.text("2.5×"), findsOneWidget);
+        if (by < 0) {
+          check(end.bottom).isCloseTo(900 - 164 * 2.5, .5);
+        } else {
+          check(end.top).isCloseTo(64 * 2.5, .5);
+        }
+      }
+      // Zoomed back out half way down, it stays there, at its own width, and
+      // scrolls on to both ends.
+      for (var i = 0; i < 3; i++) {
+        await t.dragFrom(where, const Offset(0, -600));
+        await t.pumpAndSettle();
+      }
+      final double shown = (400 - at(t).top) / 2.5;
+      await doubleTap(t, where);
+      expect(zoom, findsNothing);
+      check(at(t).width).isCloseTo(300, .01);
+      check(400 - at(t).top).isCloseTo(shown, .5);
+      await t.dragFrom(where, const Offset(0, 5000));
+      await t.pumpAndSettle();
+      check(at(t).top).isCloseTo(64, .01);
+      await t.dragFrom(where, const Offset(0, -5000));
+      await t.pumpAndSettle();
+      check(at(t).bottom).isCloseTo(900 - 164, .01);
+    });
+
+    testWidgets("that is long pinches back to where it was read", (t) async {
+      await open(t, 300, 2000);
+      await wheel(t, const Offset(600, 400), 500);
+      await doubleTap(t, const Offset(600, 400));
+      for (var i = 0; i < 2; i++) {
+        await t.dragFrom(const Offset(600, 700), const Offset(0, -600));
+        await t.pumpAndSettle();
+      }
+      await pinch(
+        t,
+        const Offset(600, 200),
+        const Offset(0, 1),
+        -400,
+        apart: 500,
+      );
+      expect(zoom, findsNothing);
+      check(at(t).width).isCloseTo(300, .01);
+      check(at(t).top).isLessThan(64 - 500);
+      final Rect rest = at(t);
+      await wheel(t, const Offset(600, 400), -100);
+      check(at(t).top).isCloseTo(rest.top + 100, .01);
+      expect(find.textContaining("1 of 2"), findsOneWidget);
+    });
+
+    testWidgets("that is long scrolls at a slanted drag", (t) async {
+      await open(t, 300, 2000);
+      final TestGesture finger = await t.startGesture(const Offset(600, 500));
+      for (var i = 0; i < 20; i++) {
+        await finger.moveBy(const Offset(-6, -10));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up();
+      await t.pumpAndSettle();
+      check(at(t).top).isLessThan(-60);
+      expect(find.textContaining("1 of 2"), findsOneWidget);
+    });
+
+    for (final (int w, int h) in [(780, 232), (300, 2000), (400, 300)]) {
+      testWidgets("or any other ($w×$h) has a map of what is on screen", (
+        t,
+      ) async {
+        await open(t, w, h);
+        // Part of the way down a long one.
+        if (h > 900) await wheel(t, const Offset(600, 400), 700);
+        await doubleTap(t, const Offset(600, 400));
+        await t.dragFrom(const Offset(600, 450), const Offset(150, 120));
+        await t.pumpAndSettle();
+        const page = Rect.fromLTWH(0, 0, 1200, 900);
+        final Rect big = at(t);
+        final Rect seen = page.intersect(big);
+        final Rect part = t.getRect(find.byKey(const ValueKey("minimap view")));
+        final Rect map = t.getRect(
+          find
+              .ancestor(
+                of: find.byKey(const ValueKey("minimap view")),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        check((part.left - map.left) / map.width)
+            .isCloseTo((seen.left - big.left) / big.width, .001);
+        check((part.top - map.top) / map.height)
+            .isCloseTo((seen.top - big.top) / big.height, .001);
+        check(part.width / map.width).isCloseTo(seen.width / big.width, .001);
+        check(part.height / map.height)
+            .isCloseTo(seen.height / big.height, .001);
+      });
+    }
+  });
+
+  testWidgets("Android's tap hides the controls over odd shapes too", (
+    t,
+  ) async {
+    for (final (int w, int h) in [(780, 232), (300, 2000)]) {
+      final Uint8List? png = await t.runAsync(() => _png(w, h));
+      await _shown(t, png!, w, h, viewport: androidViewport, multiple: true);
+      final Offset middle = t.getCenter(find.byType(PageView));
+      expect(find.byTooltip("Close").hitTestable(), findsOneWidget);
+      await t.tapAt(middle);
+      await t.pumpAndSettle(const Duration(milliseconds: 350));
+      expect(find.byTooltip("Close").hitTestable(), findsNothing);
+      await t.tapAt(middle);
+      await t.pumpAndSettle(const Duration(milliseconds: 350));
+      expect(find.byTooltip("Close").hitTestable(), findsOneWidget);
+    }
   }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 }

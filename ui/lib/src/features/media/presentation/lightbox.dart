@@ -9,8 +9,10 @@ import "package:flutter/foundation.dart"
         IntProperty,
         IterableProperty,
         ObjectFlagProperty,
+        clampDouble,
         defaultTargetPlatform,
         kIsWeb;
+import "package:flutter/gestures.dart";
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -43,8 +45,8 @@ import "photo_problem.dart";
 /// strip, and Reply and React (where the network carries them), Share (where
 /// the device can share files) and Save
 /// in the reaction-bar pill.
-/// Pinch or double-tap zooms; the chrome hides and a minimap and the zoom
-/// level show. On Android, tap a photo to toggle the controls. Swipe up
+/// Pinch, Ctrl and the wheel, or double-tap zooms; the chrome hides and a
+/// minimap and the zoom level show. On Android, tap a photo to toggle the controls. Swipe up
 /// (or Info in the menu) opens the Info dialog (lbinfo).
 class Lightbox extends HookConsumerWidget {
   const new({
@@ -90,7 +92,7 @@ class Lightbox extends HookConsumerWidget {
     final ValueNotifier<int> page = useState(initial);
     final PageController pager = usePageController(initialPage: initial);
     final ValueNotifier<double> scale = useState<double>(1);
-    final ValueNotifier<Rect?> view = useState<Rect?>(null);
+    final ValueNotifier<_View?> view = useState<_View?>(null);
     final ValueNotifier<bool> hidePhotoControls = useState(false);
     // What Save, Share or Copy did, in place of the subtitle for a few
     // seconds (no snackbars, Eli).
@@ -115,8 +117,7 @@ class Lightbox extends HookConsumerWidget {
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final bool odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
-    // Videos don't zoom, and an odd shape scrolls instead (#159).
-    final bool zooms = !_isVideo(media) && !odd;
+    final bool zooms = !_isVideo(media);
     useEffect(() {
       if (!zooms) return null;
       holdPagePinch(held: true);
@@ -204,10 +205,14 @@ class Lightbox extends HookConsumerWidget {
                                 key: ValueKey(items[i].id),
                                 media: items[i].media!,
                                 clear: clear,
+                                still: still,
                                 onTap: android && !zoomed
                                     ? toggleControls
                                     : null,
                                 onZoom: (s, r) {
+                                  // One that is no longer the open photo may
+                                  // still be coming to rest.
+                                  if (i != page.value) return;
                                   scale.value = s;
                                   view.value = r;
                                 },
@@ -298,7 +303,7 @@ class Lightbox extends HookConsumerWidget {
                     Positioned(
                       top: 16,
                       left: 16,
-                      child: _Minimap(media: media, view: r),
+                      child: _Minimap(media: media, at: r),
                     ),
                   Positioned(
                     bottom: 24,
@@ -683,10 +688,15 @@ double imageScale(
   return devicePixelRatio;
 }
 
+/// Where a zoomed photo is looked at: the size it opened at, and the part of
+/// it on screen, as fractions of it.
+typedef _View = ({Size photo, Rect part});
+
 class _Photo extends HookConsumerWidget {
   const new({
     required this.media,
     required this.clear,
+    required this.still,
     required this.onTap,
     required this.onZoom,
     super.key,
@@ -696,10 +706,13 @@ class _Photo extends HookConsumerWidget {
   /// What the lightbox's controls cover at the page's edges. The photo opens
   /// fitted inside the rest; a zoom can go past it, as the controls hide.
   final EdgeInsets clear;
+
+  /// Two fingers are down or the photo is zoomed, so a drag is the zoom's.
+  final bool still;
   final VoidCallback? onTap;
 
-  /// Zoom level and the visible part of the page, as fractions of it.
-  final void Function(double scale, Rect view) onZoom;
+  /// Zoom level and, once zoomed, what is on screen.
+  final void Function(double scale, _View? view) onZoom;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -715,33 +728,163 @@ class _Photo extends HookConsumerWidget {
     useEffect(() => anim.dispose, const []);
     final ObjectRef<Offset> tap = useRef<Offset>(Offset.zero);
     final ObjectRef<VoidCallback?> last = useRef<VoidCallback?>(null);
+    final GlobalKey page = useMemoized(GlobalKey.new);
+    final GlobalKey picture = useMemoized(GlobalKey.new);
+    // A screenshot longer than the page scrolls in it (#159). A zoom moves
+    // the page about instead, past its edges to the rest of the screenshot,
+    // and hands that back to the scrolling when it is over.
+    final ScrollController scroll = useScrollController();
+    final ValueNotifier<bool> moved = useState(false);
+    final ObjectRef<bool> held = useRef(false);
+    final ObjectRef<Matrix4> before = useRef(Matrix4.identity());
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final double dpr = MediaQuery.devicePixelRatioOf(c);
+
+    /// How much of a long screenshot is above and below the page.
+    EdgeInsets beyond() {
+      if (!scroll.hasClients) return EdgeInsets.zero;
+      final ScrollPosition at = scroll.position;
+      if (!at.hasPixels || !at.hasContentDimensions) return EdgeInsets.zero;
+      return EdgeInsets.only(
+        top: math.max(0, at.pixels),
+        bottom: math.max(0, at.maxScrollExtent - at.pixels),
+      );
+    }
+
+    /// Where the photo is on the page before any zoom.
+    Rect? shown() {
+      final RenderObject? of = page.currentContext?.findRenderObject();
+      final RenderObject? box = picture.currentContext?.findRenderObject();
+      if (of == null || box is! RenderBox || !box.hasSize) return null;
+      if (box.size.isEmpty) return null;
+      return MatrixUtils.transformRect(
+        box.getTransformTo(of),
+        Offset.zero & box.size,
+      );
+    }
+
+    /// The page moved down by [y] at [scale], and across by [x], as far as
+    /// there is photo to show.
+    Matrix4 place(double scale, double x, double y) {
+      final Size size = page.currentContext!.size!;
+      final EdgeInsets more = beyond();
+      return Matrix4.translationValues(
+        clampDouble(x, size.width * (1 - scale), 0),
+        clampDouble(
+          y,
+          size.height - scale * (size.height + more.bottom),
+          scale * more.top,
+        ),
+        0,
+      )..scaleByDouble(scale, scale, 1, 1);
+    }
+
+    /// Hands what a zoom that is over moved back to the scrolling.
+    void settle() {
+      if (!c.mounted || held.value || ctrl.value.isIdentity()) return;
+      if (_zoomed(ctrl.value)) return;
+      final double y = ctrl.value.getTranslation().y;
+      if (scroll.hasClients && y.abs() > .01) {
+        final ScrollPosition at = scroll.position;
+        scroll.jumpTo(
+          clampDouble(at.pixels - y, at.minScrollExtent, at.maxScrollExtent),
+        );
+      }
+      ctrl.value = Matrix4.identity();
+    }
+
+    // After the frame, when nothing is in the middle of moving the photo.
+    void settleSoon() {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => settle())
+        ..ensureVisualUpdate();
+    }
+
+    useEffect(() {
+      void report() {
+        final Matrix4 m = ctrl.value;
+        final double scale = m.getMaxScaleOnAxis();
+        moved.value = _zoomed(m) || m.getTranslation().y.abs() > .01;
+        final Rect? photo = _zoomed(m) ? shown() : null;
+        if (photo == null) {
+          onZoom(scale, null);
+        } else {
+          final Rect seen = MatrixUtils.transformRect(
+            Matrix4.inverted(m),
+            Offset.zero & page.currentContext!.size!,
+          );
+          double x(double at) =>
+              clampDouble((at - photo.left) / photo.width, 0, 1);
+          double y(double at) =>
+              clampDouble((at - photo.top) / photo.height, 0, 1);
+          onZoom(scale, (
+            photo: photo.size,
+            part: Rect.fromLTRB(
+              x(seen.left),
+              y(seen.top),
+              x(seen.right),
+              y(seen.bottom),
+            ),
+          ));
+        }
+        if (!m.isIdentity() && !_zoomed(m)) settleSoon();
+      }
+
+      ctrl.addListener(report);
+      return () => ctrl.removeListener(report);
+      // They only read what the hooks above hold.
+      // ignore_keys: shown, settleSoon
+    }, [onZoom]);
+
+    void doubleTap() {
+      final double s = _zoomed(ctrl.value) ? 1 : 2.5;
+      // About the photo's nearest point: a tap beside a thin one must not
+      // zoom into the black.
+      Offset at = ctrl.toScene(tap.value);
+      if (shown() case final photo?) {
+        at = Offset(
+          clampDouble(at.dx, photo.left, photo.right),
+          clampDouble(at.dy, photo.top, photo.bottom),
+        );
+      }
+      final Offset from = MatrixUtils.transformPoint(ctrl.value, at);
+      final tween = Matrix4Tween(
+        begin: ctrl.value,
+        end: place(s, from.dx - at.dx * s, from.dy - at.dy * s),
+      );
+      void step() => ctrl.value = tween.evaluate(
+        CurveTween(curve: Curves.easeOut).animate(anim),
+      );
+
+      // Only the newest double-tap drives the animation.
+      if (last.value case final old?) anim.removeListener(old);
+      last.value = step;
+      anim
+        ..addListener(step)
+        ..forward(from: 0);
+    }
+
+    // The viewer zooms at any turn of the wheel. Over a long screenshot a
+    // plain one scrolls instead, so that is put back as it was, or, in a
+    // zoom, moved along.
+    void wheel(PointerSignalEvent e) {
+      if (!_plainWheel(e) || beyond() == EdgeInsets.zero) return;
+      final Matrix4 m = before.value;
+      final Offset at = MatrixUtils.transformPoint(m, Offset.zero);
+      ctrl.value = _zoomed(m)
+          ? place(
+              m.getMaxScaleOnAxis(),
+              at.dx,
+              at.dy - (e as PointerScrollEvent).scrollDelta.dy,
+            )
+          : m;
+    }
+
     return LayoutBuilder(
       builder: (c, box) {
         final Size size = box.biggest;
         final Size free = clear.deflateSize(size);
-        void report() {
-          final Matrix4 m = ctrl.value;
-          final double s = m.getMaxScaleOnAxis();
-          final inv = Matrix4.inverted(m);
-          final Offset tl = MatrixUtils.transformPoint(inv, Offset.zero);
-          final Offset br = MatrixUtils.transformPoint(
-            inv,
-            Offset(size.width, size.height),
-          );
-          onZoom(
-            s,
-            Rect.fromLTRB(
-              tl.dx / size.width,
-              tl.dy / size.height,
-              br.dx / size.width,
-              br.dy / size.height,
-            ),
-          );
-        }
-
         if (bytes.value case (bytes: final data, :final eighths)?) {
           final double px = imageScale(
             data,
@@ -749,14 +892,26 @@ class _Photo extends HookConsumerWidget {
             filename: media.filename,
             source: media.source,
           );
-          final num openingScale = math.min(
+          // One this tall keeps its width and scrolls rather than shrink to
+          // the page's height (#159).
+          final bool tall = w > 0 && h > 0 && h / w > 2.2;
+          final double openingScale = math.min(
             1,
             math.min(
               w > 0 ? free.width * px / w : 1.0,
-              h > 0 ? free.height * px / h : 1.0,
+              h > 0 && !tall ? free.height * px / h : 1.0,
             ),
           );
+          // To twice the zoom where a pixel of the photo fills one of the
+          // screen: a panorama opens as a thin strip. The size is the
+          // sender's word, so there is an end to it.
+          final double most = clampDouble(
+            2 * px / (openingScale * dpr),
+            6,
+            400,
+          );
           final image = FittedBox(
+            key: picture,
             fit: BoxFit.scaleDown,
             child: ValueListenableBuilder(
               valueListenable: ctrl,
@@ -780,85 +935,59 @@ class _Photo extends HookConsumerWidget {
               },
             ),
           );
-          // Keep #159's scrolling for extreme aspect ratios. Only constrain
-          // the cross axis in that layout, and never stretch the image.
-          final bool tall = w > 0 && h > 0 && h / w > 2.2;
-          final bool wide = w > 0 && h > 0 && w / h > 2.5;
-          if (tall || wide) {
-            return GestureDetector(
-              onTap: onTap,
-              // A long one scrolls under the controls and comes to rest
-              // clear of them at either end; a short one sits centred.
-              child: tall
-                  ? SingleChildScrollView(
-                      padding: clear,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minWidth: free.width,
-                          maxWidth: free.width,
-                          minHeight: free.height,
-                        ),
-                        child: Center(child: image),
-                      ),
-                    )
-                  : Padding(
-                      padding: clear,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minWidth: free.width,
-                            minHeight: free.height,
-                            maxHeight: free.height,
-                          ),
-                          child: Center(child: image),
-                        ),
-                      ),
-                    ),
-            );
-          }
+          final bool zooming = still || moved.value;
           return GestureDetector(
             onTap: onTap,
             onDoubleTapDown: (d) => tap.value = d.localPosition,
-            onDoubleTap: () {
-              final bool zoomed = ctrl.value.getMaxScaleOnAxis() > 1.02;
-              final Offset p = tap.value;
-              const s = 2.5;
-              final end = zoomed
-                  ? Matrix4.identity()
-                  : (Matrix4.identity()
-                      ..translateByDouble(
-                        -p.dx * (s - 1),
-                        -p.dy * (s - 1),
-                        0,
-                        1,
-                      )
-                      ..scaleByDouble(s, s, 1, 1));
-              final tween = Matrix4Tween(begin: ctrl.value, end: end);
-              void step() {
-                ctrl.value = tween.evaluate(
-                  CurveTween(curve: Curves.easeOut).animate(anim),
-                );
-                report();
-              }
-
-              // Only the newest double-tap drives the animation.
-              if (last.value case final old?) anim.removeListener(old);
-              last.value = step;
-              anim
-                ..addListener(step)
-                ..forward(from: 0);
-            },
-            child: InteractiveViewer(
-              transformationController: ctrl,
-              maxScale: 6,
-              onInteractionUpdate: (_) => report(),
-              onInteractionEnd: (_) => report(),
-              child: SizedBox.fromSize(
-                size: size,
-                child: Padding(
-                  padding: clear,
-                  child: Center(child: image),
+            onDoubleTap: doubleTap,
+            child: Listener(
+              onPointerSignal: wheel,
+              child: InteractiveViewer(
+                transformationController: ctrl,
+                maxScale: most,
+                boundaryMargin: zooming ? beyond() : EdgeInsets.zero,
+                onInteractionStart: (_) {
+                  held.value = true;
+                  before.value = ctrl.value.clone();
+                },
+                onInteractionEnd: (_) {
+                  held.value = false;
+                  if (!ctrl.value.isIdentity()) settleSoon();
+                },
+                child: SizedBox.fromSize(
+                  key: page,
+                  size: size,
+                  child: tall
+                      // It scrolls under the controls and comes to rest
+                      // clear of them at either end; one that fits sits
+                      // centred.
+                      ? SingleChildScrollView(
+                          controller: scroll,
+                          physics: zooming
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
+                          // A zoomed page shows what is past its edges.
+                          clipBehavior: Clip.none,
+                          child: Listener(
+                            behavior: HitTestBehavior.opaque,
+                            onPointerSignal: _claimZoom,
+                            child: Padding(
+                              padding: clear,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: free.width,
+                                  maxWidth: free.width,
+                                  minHeight: free.height,
+                                ),
+                                child: Center(child: image),
+                              ),
+                            ),
+                          ),
+                        )
+                      : Padding(
+                          padding: clear,
+                          child: Center(child: image),
+                        ),
                 ),
               ),
             ),
@@ -876,25 +1005,44 @@ class _Photo extends HookConsumerWidget {
     );
   }
 
+  static bool _zoomed(Matrix4 m) => m.getMaxScaleOnAxis() > 1.0001;
+
+  /// A turn of a mouse's wheel without Ctrl. Browsers send Ctrl and the wheel
+  /// as a scale instead, but not for a Mac's own Ctrl key.
+  static bool _plainWheel(PointerSignalEvent e) =>
+      e is PointerScrollEvent &&
+      e.kind != PointerDeviceKind.trackpad &&
+      e.scrollDelta.dy != 0 &&
+      !HardwareKeyboard.instance.isControlPressed;
+
+  /// Keeps Ctrl and the wheel, which zooms, from scrolling as well: the first
+  /// to answer for the event has it.
+  static void _claimZoom(PointerSignalEvent e) {
+    if (e is PointerScrollEvent && HardwareKeyboard.instance.isControlPressed) {
+      GestureBinding.instance.pointerSignalResolver.register(e, (_) {});
+    }
+  }
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(DiagnosticsProperty<EdgeInsets>("clear", clear))
+      ..add(DiagnosticsProperty<bool>("still", still))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(
-        ObjectFlagProperty<void Function(double, Rect)>.has("onZoom", onZoom),
+        ObjectFlagProperty<void Function(double, _View?)>.has("onZoom", onZoom),
       );
   }
 }
 
-/// Where you are in a zoomed photo: the page in miniature, the visible part
+/// Where you are in a zoomed photo: the photo in miniature, the visible part
 /// outlined.
 class _Minimap extends HookConsumerWidget {
-  const new({required this.media, required this.view});
+  const new({required this.media, required this.at});
   final MediaInfo media;
-  final Rect view;
+  final _View at;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -902,16 +1050,25 @@ class _Minimap extends HookConsumerWidget {
     final AsyncValue<Uint8List> bytes = ref.watch(
       mediaBytesProvider(session, media.source),
     );
-    final Size page = MediaQuery.sizeOf(c);
-    const width = 72.0;
-    final double height = width * page.height / page.width;
+    final (:Size photo, :Rect part) = at;
+    // The photo's own shape, but never so thin that the outline is lost.
+    final Size fitted = applyBoxFit(
+      BoxFit.contain,
+      photo,
+      const Size(96, 160),
+    ).destination;
+    final double width = math.max(16, fitted.width);
+    final double height = math.max(16, fitted.height);
     return Container(
       width: width,
       height: height,
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: Colors.white54),
+      ),
       decoration: BoxDecoration(
         color: Colors.black,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white54),
+        borderRadius: BorderRadius.circular(4),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -921,19 +1078,21 @@ class _Minimap extends HookConsumerWidget {
               child: Image(
                 image: SmallImage(
                   d,
-                  side: (width * MediaQuery.devicePixelRatioOf(c)).ceil(),
+                  side: (96 * MediaQuery.devicePixelRatioOf(c)).ceil(),
                   most: photoPixels,
                 ),
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                fit: BoxFit.fill,
                 gaplessPlayback: true,
               ),
             ),
           Positioned(
-            left: view.left.clamp(0, 1) * width,
-            top: view.top.clamp(0, 1) * height,
-            width: (view.width.clamp(0, 1) as double) * width,
-            height: (view.height.clamp(0, 1) as double) * height,
+            left: part.left * width,
+            top: part.top * height,
+            width: part.width * width,
+            height: part.height * height,
             child: DecoratedBox(
+              key: const ValueKey("minimap view"),
               decoration: BoxDecoration(
                 border: Border.all(color: Colors.white, width: 1.5),
                 borderRadius: BorderRadius.circular(3),
@@ -950,7 +1109,7 @@ class _Minimap extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
-      ..add(DiagnosticsProperty<Rect>("view", view));
+      ..add(DiagnosticsProperty<_View>("at", at));
   }
 }
 
