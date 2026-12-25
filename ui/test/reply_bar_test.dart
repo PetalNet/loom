@@ -21,8 +21,12 @@ import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
-  Future<MockLoom> open(WidgetTester t, String id) async {
-    await t.binding.setSurfaceSize(const Size(1280, 800));
+  Future<MockLoom> open(
+    WidgetTester t,
+    String id, {
+    Size size = const Size(1280, 800),
+  }) async {
+    await t.binding.setSurfaceSize(size);
     addTearDown(() => t.binding.setSurfaceSize(null));
     // Desktop: hover actions show only where a pointer can hover.
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
@@ -161,6 +165,22 @@ void main() {
       ).isTrue();
     },
   );
+
+  testWidgets("a phone-sized desktop window keeps the mouse's actions", (
+    t,
+  ) async {
+    await open(t, "weekenders", size: const Size(400, 700));
+    await replyTo(t, "It should be dry by Saturday.");
+    check(find.byTooltip("Cancel reply")).findsOne();
+
+    // The picker is a popover here too: it leaves the composer in place.
+    final Finder composer = find.widgetWithText(TextField, "Message");
+    final Rect field = t.getRect(composer);
+    await t.tap(find.byTooltip("Emoji"));
+    await t.pumpAndSettle();
+    check(find.byType(EmojiPanel).hitTestable()).findsOne();
+    check(t.getRect(composer)).equals(field);
+  });
 
   testWidgets("replying to a photo shows a real thumbnail in the reply bar", (
     t,

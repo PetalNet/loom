@@ -27,8 +27,8 @@ const springy = Cubic(.34, 1.56, .64, 1);
 const swift = Cubic(.22, 1, .36, 1);
 
 /// M3's expanded width class: from here on the inbox and the conversation sit
-/// side by side. Narrower windows (phones, or a desktop browser resized narrow
-/// for testing) get the phone UI.
+/// side by side. It decides layout only: what a mouse and keyboard can do goes
+/// by [LoomContext.canHover], at every width.
 const wide = 840.0;
 
 /// M3's vertical menu: 16 dp corners, and 48 dp rows whose highlight sits
@@ -70,13 +70,12 @@ extension LoomContext on BuildContext {
   Color get muted => Theme.of(this).colorScheme.onSurfaceVariant;
   Color get plate => Theme.of(this).colorScheme.surfaceContainer;
 
-  /// A desktop-like screen with a pointer that hovers: not a phone or tablet
-  /// (on the web, defaultTargetPlatform is the browser's OS), and not a
-  /// phone-width window.
+  /// A computer, with a pointer that hovers and a keyboard, at any window
+  /// size: not a phone or tablet (on the web, defaultTargetPlatform is the
+  /// browser's OS).
   bool get canHover =>
       defaultTargetPlatform != TargetPlatform.android &&
-      defaultTargetPlatform != TargetPlatform.iOS &&
-      MediaQuery.sizeOf(this).width >= 600;
+      defaultTargetPlatform != TargetPlatform.iOS;
 
   Duration get motion => MediaQuery.disableAnimationsOf(this)
       ? Duration.zero

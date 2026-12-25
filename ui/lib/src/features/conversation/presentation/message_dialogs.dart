@@ -110,7 +110,7 @@ class MessageDialogs extends _$MessageDialogs {
   }
 
   /// Opens the emoji picker to react to [e]: its network's own choices where
-  /// it has them, else every emoji, beside [at] on wide layouts.
+  /// it has them, else every emoji, beside [at] on a computer.
   void openEmoji(Event e, {Rect? at}) {
     final BuildContext? context = _page;
     if (context == null) return;
@@ -122,7 +122,7 @@ class MessageDialogs extends _$MessageDialogs {
       if (_actions.reacts(e)) unawaited(_reactionPicker(e, choices));
       return;
     }
-    _composer.openEmoji(e, popover: context.isWide, at: at);
+    _composer.openEmoji(e, popover: context.canHover, at: at);
   }
 
   Future<void> _reactionPicker(Event e, List<String> choices) async {

@@ -93,7 +93,7 @@ class ComposerBar extends HookConsumerWidget {
     final ComposerText text = controls.text;
     final ComposerState state = ref.watch(composerProvider);
     final Composer composer = ref.watch(composerProvider.notifier);
-    final bool widePicker = c.isWide;
+    final bool popovers = c.canHover;
     // Whether "@room" can be sent is asked as the chat opens and kept while
     // it is open, so the @ picker never opens without the row and then
     // grows it (#239). So are the people its messages' pills name, which
@@ -104,12 +104,11 @@ class ComposerBar extends HookConsumerWidget {
         ..listen(roomMentionProvider((session, route.roomId)), (_, _) {})
         ..listen(mentionNamesProvider((session, route.roomId)), (_, _) {});
     }
-    // The attach popover follows the state on wide layouts, and closes for
-    // the inline panel when the window narrows. A menu can't open or close
-    // during build.
+    // The attach popover follows the state. A menu can't open or close during
+    // build.
     useEffect(() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final bool open = widePicker && state.attaching;
+        final bool open = popovers && state.attaching;
         if (!c.mounted || open == controls.attachMenu.isOpen) return;
         if (open) {
           controls.attachMenu.open();
@@ -118,7 +117,7 @@ class ComposerBar extends HookConsumerWidget {
         }
       });
       return null;
-    }, [controls, state.attaching, widePicker]);
+    }, [controls, state.attaching, popovers]);
     if (adapter.readOnly) {
       return const ListTile(
         leading: Icon(Symbols.lock_rounded),
@@ -146,9 +145,7 @@ class ComposerBar extends HookConsumerWidget {
     // and nothing staged that a switch would drop.
     final bool wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
     final bool inlineTray =
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        !widePicker;
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !popovers;
 
     /// The picker's people for the "@name" being typed, if it shows.
     List<Typer> mentioned() => !adapter.members || text.mention.value == null
@@ -162,7 +159,7 @@ class ComposerBar extends HookConsumerWidget {
               ref.read(roomMentionProvider((session, route.roomId))),
             ),
           );
-    void emoji() => composer.toggleEmoji(popover: widePicker);
+    void emoji() => composer.toggleEmoji(popover: popovers);
     void pickEmoji(String e) {
       if (composer.pickEmoji(e) case final target?) onReact(target, e);
     }
@@ -428,7 +425,7 @@ class ComposerBar extends HookConsumerWidget {
                               padding: WidgetStatePropertyAll(EdgeInsets.zero),
                             ),
                             menuChildren: [
-                              if (widePicker)
+                              if (popovers)
                                 SizedBox(width: 384, child: attachPanel),
                             ],
                             // A 48 dp target with the mocks' plain outlined
@@ -439,7 +436,7 @@ class ComposerBar extends HookConsumerWidget {
                                 style: IconButton.styleFrom(
                                   fixedSize: const Size.square(48),
                                 ),
-                                tooltip: state.attaching && !widePicker
+                                tooltip: state.attaching && !popovers
                                     ? "Keyboard"
                                     : "Attachments",
                                 color: state.attaching
@@ -453,7 +450,7 @@ class ComposerBar extends HookConsumerWidget {
                                   count: state.picks.length,
                                   isLabelVisible: state.picks.isNotEmpty,
                                   child: Icon(
-                                    state.attaching && !widePicker
+                                    state.attaching && !popovers
                                         ? Symbols.keyboard_rounded
                                         : Symbols.add_circle_rounded,
                                     size: 24,
@@ -463,7 +460,7 @@ class ComposerBar extends HookConsumerWidget {
                             ),
                           ),
                         ),
-                        actions: c.canHover
+                        actions: popovers
                             ? MenuAnchor(
                                 controller: controls.emojiMenu,
                                 alignmentOffset: Offset(
@@ -508,15 +505,11 @@ class ComposerBar extends HookConsumerWidget {
                                 ],
                                 child: IconButton(
                                   key: controls.emojiButton,
-                                  tooltip: state.panel && !widePicker
-                                      ? "Keyboard"
-                                      : "Emoji",
+                                  tooltip: "Emoji",
                                   color: c.muted,
                                   onPressed: sending ? null : emoji,
-                                  icon: Icon(
-                                    state.panel && !widePicker
-                                        ? Symbols.keyboard_rounded
-                                        : Symbols.mood_rounded,
+                                  icon: const Icon(
+                                    Symbols.mood_rounded,
                                     size: 22,
                                   ),
                                 ),
@@ -547,7 +540,7 @@ class ComposerBar extends HookConsumerWidget {
           ),
         ),
         const _TrackersRemoved(),
-        if (state.panel && !widePicker)
+        if (state.panel && !popovers)
           CallbackShortcuts(
             bindings: {const SingleActivator(LogicalKeyboardKey.escape): emoji},
             child: Focus(
@@ -555,9 +548,9 @@ class ComposerBar extends HookConsumerWidget {
               child: EmojiPanel(onPick: pickEmoji),
             ),
           ),
-        if (state.attaching && !widePicker)
+        if (state.attaching && !popovers)
           attachPanel
-        else if (!widePicker && !state.panel && state.handoff)
+        else if (!popovers && !state.panel && state.handoff)
           SizedBox(height: math.max(0, panelHeight - keyboard)),
       ],
     );

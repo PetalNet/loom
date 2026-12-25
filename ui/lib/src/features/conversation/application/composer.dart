@@ -662,7 +662,7 @@ class Composer extends _$Composer {
   Timer? _handoff;
 
   /// The add button opens the attach panel; with the panel open it is the
-  /// keyboard button that closes it (stock2b, 5). Wide layouts show the
+  /// keyboard button that closes it (stock2b, 5). A computer shows the
   /// panel as a popover over the add button. [inline] keeps the panel's
   /// space until Android's keyboard takes it.
   void attach({required bool inline}) {
@@ -714,7 +714,7 @@ class Composer extends _$Composer {
   }
 
   /// Opens the emoji picker: typing when [e] is null, else reacting to [e].
-  /// On wide layouts the picker is a [popover], beside [at] when given.
+  /// On a computer the picker is a [popover], beside [at] when given.
   void openEmoji(Event? e, {required bool popover, Rect? at}) {
     _field.unfocus();
     _set(_now.copyWith(panel: !popover, attaching: false, reactTo: e));

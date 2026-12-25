@@ -35,7 +35,7 @@ class ChatControls {
   /// The emoji popover's focus while open, so Esc reaches it first.
   final emojiFocus = FocusNode(debugLabel: "emoji popover");
 
-  /// Wide layouts: the attach panel as a popover.
+  /// On a computer: the attach panel as a popover.
   final attachMenu = MenuController();
 
   /// The whole chat, and its message bar.

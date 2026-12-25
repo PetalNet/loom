@@ -68,7 +68,7 @@ Widget pickThumb(XFile x, {double? size}) {
   );
 }
 
-/// The staged row's height; the wide attach popover clears it.
+/// The staged row's height; the attach popover clears it.
 const stagedHeight = 76.0;
 
 /// Picked photos and videos waiting in the composer for a caption (stock2b,
@@ -166,7 +166,7 @@ class StagedPicks extends StatelessWidget {
 }
 
 /// The locked attach panel (stock2b, 5): it takes the keyboard's place like
-/// the emoji panel, and on wide layouts it opens as a popover from the add
+/// the emoji panel, and on a computer it opens as a popover from the add
 /// button instead (Eli 12-03). A pill row of Camera, File, Location and Contact, then a
 /// three-column grid where picks are numbered in order; picked photos and
 /// videos wait in the composer for a caption. Phones show recent ones; the web

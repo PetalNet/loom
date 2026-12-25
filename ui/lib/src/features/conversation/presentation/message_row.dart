@@ -286,6 +286,7 @@ class _MessageRow extends ConsumerWidget {
                   child: Builder(
                     builder: (bubble) => HoverActions(
                       own: own,
+                      narrow: TimelinePane.widthOf(c) < 600,
                       time: status == null
                           ? writtenClock(e)
                           : "${writtenClock(e)} · $status",
