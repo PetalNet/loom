@@ -1,0 +1,492 @@
+import "dart:async";
+import "dart:math" as math;
+
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        EnumProperty,
+        FlagProperty,
+        IntProperty,
+        ObjectFlagProperty,
+        StringProperty;
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../app/theme.dart";
+import "../../../app/wallpaper.dart";
+import "../../../components/setup_page.dart";
+import "../../session/application/account.dart";
+import "../../session/domain/session.dart";
+import "../../settings/application/control.dart";
+import "../../settings/application/preferences.dart";
+import "../../settings/presentation/chat_preferences.dart";
+import "../application/first_run.dart";
+import "sample_chat.dart";
+import "sample_inbox.dart";
+
+/// Shows [OnboardingPage] over [child] after an account's first sign-in here.
+class OnboardingGate extends ConsumerWidget {
+  const new({required this.child, super.key});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final String user = ref.watch(currentSessionProvider).userId();
+    return AnimatedSwitcher(
+      duration: c.motion,
+      child: ref.watch(firstRunProvider(user))
+          ? OnboardingPage(
+              onDone: ref.read(firstRunProvider(user).notifier).end,
+            )
+          : child,
+    );
+  }
+}
+
+enum _Step { networks, swipes, look }
+
+/// The choices worth making before the inbox opens (#446), each beside a
+/// sample chat that changes as it is made. They are the ones in Settings,
+/// saved as they are picked, so there is nothing to confirm and Skip loses
+/// nothing. No step offers to hide anything about security.
+class OnboardingPage extends HookConsumerWidget {
+  const new({required this.onDone, super.key});
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final Control control = ref.watch(controlProvider(session));
+    final ({bool haptics, bool night, bool system, bool wallpaper}) prefs = ref
+        .watch(preferencesProvider);
+    final Preferences look = ref.read(preferencesProvider.notifier);
+    final bool hasWallpaper = ref.watch(
+      wallpaperProvider.select((palette) => palette != null),
+    );
+    // A computer has buttons in place of swipes, already set.
+    final List<_Step> steps = [
+      _Step.networks,
+      if (!c.canHover) _Step.swipes,
+      _Step.look,
+    ];
+    final ValueNotifier<int> at = useState(0);
+    final _Step step = steps[at.value];
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final ThemeMode mode = prefs.system
+        ? ThemeMode.system
+        : prefs.night
+        ? ThemeMode.dark
+        : ThemeMode.light;
+    final bool combined = control.value("combined", true);
+    SwipeChoice swipe(String side) =>
+        swipeChoice(c, side, control.value<String>("swipe.$side", ""));
+
+    final sample = Material(
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(28),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedSwitcher(
+        duration: c.motion,
+        child: step == _Step.swipes
+            ? SampleInbox(left: swipe("left"), right: swipe("right"))
+            : SampleChat(combined: combined),
+      ),
+    );
+
+    final Widget choices = switch (step) {
+      _Step.networks => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SetupHeading(
+            title: "Combined or split?",
+            line:
+                "Wren is on three networks. Pick how you see a chat "
+                "like this.",
+          ),
+          const SizedBox(height: 20),
+          _Choice(
+            title: "Combined",
+            detail: "One timeline. The chips choose where you reply.",
+            chosen: combined,
+            onTap: () => control.set("combined", true),
+          ),
+          const SizedBox(height: 8),
+          _Choice(
+            title: "Split",
+            detail:
+                "A timeline for each network. The chips switch between "
+                "them.",
+            chosen: !combined,
+            onTap: () => control.set("combined", false),
+          ),
+        ],
+      ),
+      _Step.swipes => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SetupHeading(
+            title: "Swipe your inbox",
+            line: "Give each direction a job, then try it on the chat above.",
+          ),
+          const SizedBox(height: 20),
+          for (final (side, icon) in const [
+            ("right", Symbols.arrow_forward_rounded),
+            ("left", Symbols.arrow_back_rounded),
+          ])
+            _SwipeSide(
+              side: side,
+              icon: icon,
+              choice: swipe(side),
+              onPick: (choice) => control.set("swipe.$side", choice.name),
+            ),
+        ],
+      ),
+      _Step.look => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SetupHeading(
+            title: "Pick a look",
+            line:
+                "All of these choices are in Settings too, whenever you "
+                "change your mind.",
+          ),
+          const SizedBox(height: 20),
+          SegmentedButton<ThemeMode>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: ThemeMode.light,
+                icon: Icon(Symbols.light_mode_rounded),
+                label: Text("Light"),
+              ),
+              ButtonSegment(
+                value: ThemeMode.dark,
+                icon: Icon(Symbols.dark_mode_rounded),
+                label: Text("Dark"),
+              ),
+              ButtonSegment(
+                value: ThemeMode.system,
+                icon: Icon(Symbols.brightness_auto_rounded),
+                label: Text("Device"),
+              ),
+            ],
+            selected: {mode},
+            onSelectionChanged: (picked) async {
+              final ThemeMode mode = picked.single;
+              await look.followSystem(system: mode == ThemeMode.system);
+              if (mode != ThemeMode.system) {
+                await look.themeMode(night: mode == ThemeMode.dark);
+              }
+            },
+          ),
+          // Only where the phone has a palette to give, as in Settings.
+          if (hasWallpaper) ...[
+            const SizedBox(height: 12),
+            SwitchListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+              title: const Text("Use wallpaper colors"),
+              subtitle: const Text(
+                "Match the colors your phone takes from its wallpaper",
+              ),
+              value: prefs.wallpaper,
+              onChanged: (on) => unawaited(look.wallpaperColors(on: on)),
+            ),
+          ],
+        ],
+      ),
+    };
+
+    return PopScope(
+      canPop: at.value == 0,
+      onPopInvokedWithResult: (left, _) {
+        if (!left) at.value--;
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                children: [
+                  SizedBox(
+                    height: kToolbarHeight,
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 72,
+                          child: at.value == 0
+                              ? null
+                              : Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: BackButton(
+                                    onPressed: () => at.value--,
+                                  ),
+                                ),
+                        ),
+                        Expanded(
+                          child: _Progress(at: at.value, of: steps.length),
+                        ),
+                        SizedBox(
+                          width: 72,
+                          child: step == steps.last
+                              ? null
+                              : TextButton(
+                                  onPressed: onDone,
+                                  child: const Text("Skip"),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (c, box) => Column(
+                        children: [
+                          // The sample stays put, and the choices scroll under
+                          // it where they need more room than is left.
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                            child: SizedBox(
+                              height: math.min(
+                                (box.maxHeight - 344).clamp(260, 440),
+                                box.maxHeight * .5,
+                              ),
+                              child: sample,
+                            ),
+                          ),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+                              child: AnimatedSwitcher(
+                                duration: c.motion,
+                                layoutBuilder: (now, before) => Stack(
+                                  alignment: Alignment.topCenter,
+                                  children: [...before, ?now],
+                                ),
+                                child: KeyedSubtree(
+                                  key: ValueKey(step),
+                                  child: choices,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        style: setupButton,
+                        onPressed: step == steps.last
+                            ? onDone
+                            : () => at.value++,
+                        child: Text(step == steps.last ? "Open inbox" : "Next"),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(ObjectFlagProperty<VoidCallback>.has("onDone", onDone));
+  }
+}
+
+/// One of a few answers, with what it means under it.
+class _Choice extends StatelessWidget {
+  const new({
+    required this.title,
+    required this.detail,
+    required this.chosen,
+    required this.onTap,
+  });
+  final String title;
+  final String detail;
+  final bool chosen;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext c) {
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final Color ink = chosen ? colors.onSecondaryContainer : colors.onSurface;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: chosen,
+      child: AnimatedContainer(
+        duration: c.withTheme(c.motion),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: chosen ? colors.secondaryContainer : colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 12, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: type(16, FontWeight.w600, ink)),
+                        const SizedBox(height: 2),
+                        Text(
+                          detail,
+                          style: type(
+                            14,
+                            FontWeight.w400,
+                            chosen ? ink : colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Icon(
+                    chosen
+                        ? Symbols.radio_button_checked_rounded
+                        : Symbols.radio_button_unchecked_rounded,
+                    color: chosen ? ink : colors.onSurfaceVariant,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("title", title))
+      ..add(StringProperty("detail", detail))
+      ..add(FlagProperty("chosen", value: chosen, ifTrue: "chosen"))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}
+
+/// What a swipe to one side does, picked from a row of its actions.
+class _SwipeSide extends StatelessWidget {
+  const new({
+    required this.side,
+    required this.icon,
+    required this.choice,
+    required this.onPick,
+  });
+  final String side;
+  final IconData icon;
+  final SwipeChoice choice;
+  final ValueChanged<SwipeChoice> onPick;
+
+  @override
+  Widget build(BuildContext c) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 20, color: c.muted),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text("Swipe $side", style: type(14, FontWeight.w600)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          clipBehavior: Clip.none,
+          child: Row(
+            spacing: 8,
+            children: [
+              for (final action in SwipeChoice.values.skip(1))
+                ChoiceChip(
+                  avatar: Icon(action.icon, size: 18),
+                  label: Text(action.label),
+                  showCheckmark: false,
+                  selected: choice == action,
+                  onSelected: (_) => onPick(action),
+                ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("side", side))
+      ..add(DiagnosticsProperty<IconData>("icon", icon))
+      ..add(EnumProperty<SwipeChoice>("choice", choice))
+      ..add(
+        ObjectFlagProperty<ValueChanged<SwipeChoice>>.has("onPick", onPick),
+      );
+  }
+}
+
+/// How many steps there are and which one this is.
+class _Progress extends StatelessWidget {
+  const new({required this.at, required this.of});
+  final int at;
+  final int of;
+
+  @override
+  Widget build(BuildContext c) {
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    return Semantics(
+      label: "Step ${at + 1} of $of",
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        spacing: 6,
+        children: [
+          for (var i = 0; i < of; i++)
+            AnimatedContainer(
+              duration: c.withTheme(c.springMotion),
+              curve: swift,
+              width: i == at ? 28 : 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: i == at ? colors.primary : colors.outlineVariant,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty("at", at))
+      ..add(IntProperty("of", of));
+  }
+}

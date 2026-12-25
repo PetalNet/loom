@@ -20,9 +20,14 @@ final preview = ValueNotifier<MockLoom?>(null);
 
 /// What the offline preview and tests swap in: the fixture session, its
 /// sign-in, address book and photos, and no device cache or local iMessage.
-List<Override> previewOverrides(MockLoom session) => [
-  accountProvider.overrideWithBuild((_, _) => session),
-  signInProvider.overrideWithValue(MockSignIn()),
+/// With [signedIn] off it starts at the sign-in screen, on [signIn].
+List<Override> previewOverrides(
+  MockLoom session, {
+  bool signedIn = true,
+  SignIn? signIn,
+}) => [
+  accountProvider.overrideWithBuild((_, _) => signedIn ? session : null),
+  signInProvider.overrideWithValue(signIn ?? MockSignIn()),
   cacheStorageProvider.overrideWithValue(null),
   avatarArtProvider.overrideWithValue(const (
     photos: {

@@ -291,7 +291,7 @@ void main() {
 
       // The key field it pointed to is on screen, and making a second key
       // is no longer offered.
-      check(find.widgetWithText(TextField, "Recovery key")).findsOne();
+      check(find.byType(TextField)).findsOne();
       check(find.widgetWithText(FilledButton, unlock)).findsOne();
       check(find.text("Set up recovery")).findsNothing();
       check(find.text("Verify with another device")).findsNothing();

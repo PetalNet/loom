@@ -7,13 +7,14 @@ import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/splash.dart";
 import "../../../app/theme.dart";
-import "../../../components/knot/knot.dart";
-import "../../../components/settings_rows.dart";
+import "../../../components/setup_page.dart";
+import "../../../components/unfold.dart";
 import "../../../shared/storage.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -127,7 +128,7 @@ class _VerifyStep extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final ColorScheme cs = Theme.of(c).colorScheme;
+    final bool typing = MediaQuery.viewInsetsOf(c).bottom > 0;
     final ValueNotifier<bool> useKey = useState(false);
     // Another app made this account's recovery key: setup found its backup
     // and made nothing, so the key is entered instead.
@@ -154,104 +155,108 @@ class _VerifyStep extends HookConsumerWidget {
       if (c.mounted) await onDone();
     }
 
-    Widget pad(List<Widget> children) => Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: children,
-      ),
-    );
-    final ButtonStyle stadium = FilledButton.styleFrom(
-      shape: const StadiumBorder(),
-      minimumSize: const Size(0, 48),
-    );
-
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 24),
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Column(
               children: [
-                const SizedBox(height: 32),
-                const Center(child: Knot(size: 72)),
-                const SizedBox(height: 20),
-                Text(
-                  setup ? "Protect your messages" : "Unlock your messages",
-                  textAlign: TextAlign.center,
-                  style: type(24, FontWeight.w500, cs.onSurface),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(32, 6, 32, 0),
-                  child: Text(
-                    setup
-                        ? "Set up recovery so your encrypted chats come with "
-                              "you to a new device."
-                        : "Confirm it's you so Loom can read your encrypted "
-                              "chats.",
-                    textAlign: TextAlign.center,
-                    style: type(14, FontWeight.w400, cs.onSurfaceVariant),
-                  ),
-                ),
-                if (setup)
-                  SettingsGroup("Recovery", [
-                    pad([
-                      FilledButton(
-                        style: stadium,
-                        onPressed: () async {
-                          final RecoverySetupResult made = await c
-                              .showRecoverySetup();
-                          if (!c.mounted) return;
-                          if (made == RecoverySetupResult.done) await onDone();
-                          if (made == RecoverySetupResult.hasKey) {
-                            hasKey.value = useKey.value = true;
-                          }
-                        },
-                        child: const Text("Set up recovery"),
+                Expanded(
+                  child: ListView(
+                    // Level with the sign-in forms, which have an app bar.
+                    padding: const EdgeInsets.fromLTRB(
+                      24,
+                      kToolbarHeight + 8,
+                      24,
+                      16,
+                    ),
+                    children: [
+                      SetupHeading(
+                        typing: typing,
+                        mark: Icon(
+                          setup ? Symbols.key_rounded : Symbols.lock_rounded,
+                        ),
+                        title: setup
+                            ? "Protect your messages"
+                            : "Unlock your messages",
+                        line: setup
+                            ? "Set up recovery so your encrypted chats come "
+                                  "with you to a new device."
+                            : "Confirm it's you so Loom can read your "
+                                  "encrypted chats.",
                       ),
-                      Text(
-                        "Loom makes a recovery key for this account and "
-                        "shows it once, for you to save.",
-                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-                      ),
-                    ]),
-                  ]),
-                if (!fresh)
-                  SettingsGroup("Verify with another device", [
-                    pad([
-                      FilledButton(
-                        style: stadium,
-                        onPressed: busy.value
-                            ? null
-                            : () async {
-                                if (await c.showVerification(verification) &&
-                                    c.mounted) {
-                                  await onDone();
-                                }
-                              },
-                        child: const Text("Verify with another device"),
-                      ),
-                      Text(
-                        "Open Beeper or Loom on a device where you're signed in "
-                        "and accept the request there. No device IDs needed.",
-                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-                      ),
-                    ]),
-                  ]),
-                if (!setup)
-                  SettingsGroup(
-                    "${fresh ? "Use" : "Or use"} your recovery key",
-                    [
-                      if (!useKey.value)
-                        SettingsRow(
-                          "Use recovery key",
-                          detail: "The key you saved when you set up Beeper",
-                          onTap: () => useKey.value = true,
-                        )
-                      else
-                        pad([
+                      const SizedBox(height: 32),
+                      if (setup) ...[
+                        FilledButton(
+                          style: setupButton,
+                          onPressed: () async {
+                            final RecoverySetupResult made = await c
+                                .showRecoverySetup();
+                            if (!c.mounted) return;
+                            if (made == RecoverySetupResult.done) {
+                              await onDone();
+                            }
+                            if (made == RecoverySetupResult.hasKey) {
+                              hasKey.value = useKey.value = true;
+                            }
+                          },
+                          child: const Text("Set up recovery"),
+                        ),
+                        const SizedBox(height: 16),
+                        const SetupNote(
+                          Symbols.info_rounded,
+                          "Loom makes a recovery key for this account and "
+                          "shows it once, for you to save.",
+                        ),
+                      ],
+                      if (!fresh) ...[
+                        FilledButton(
+                          style: setupButton,
+                          onPressed: busy.value
+                              ? null
+                              : () async {
+                                  if (await c.showVerification(verification) &&
+                                      c.mounted) {
+                                    await onDone();
+                                  }
+                                },
+                          child: const Text("Verify with another device"),
+                        ),
+                        const SizedBox(height: 16),
+                        const SetupNote(
+                          Symbols.devices_rounded,
+                          "Open Beeper or Loom on a device where you're "
+                          "signed in and accept the request there.",
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                      if (!setup) ...[
+                        Unfold(
+                          open: !useKey.value,
+                          child: FilledButton.tonal(
+                            style: setupButton,
+                            onPressed: () => useKey.value = true,
+                            child: const SizedBox(
+                              width: double.infinity,
+                              child: Text(
+                                "Use recovery key",
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (useKey.value) ...[
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 18,
+                              bottom: 8,
+                            ),
+                            child: Text(
+                              "Recovery key",
+                              style: type(14, FontWeight.w600),
+                            ),
+                          ),
                           TextField(
                             controller: keyField,
                             style: figures,
@@ -262,32 +267,37 @@ class _VerifyStep extends HookConsumerWidget {
                             enableSuggestions: false,
                             onSubmitted: (_) => recover(),
                             decoration: InputDecoration(
-                              hintText: "Recovery key",
+                              hintText: "The key you saved when you set up",
                               errorText: error.value,
-                              fillColor: cs.surfaceContainerHighest,
+                              errorMaxLines: 3,
                             ),
                           ),
+                          const SizedBox(height: 16),
                           FilledButton(
-                            style: stadium,
+                            style: setupButton,
                             onPressed: busy.value ? null : recover,
                             child: Text(busy.value ? "Unlocking…" : "Unlock"),
                           ),
-                        ]),
+                        ],
+                      ],
                     ],
-                  ),
-                const SizedBox(height: 16),
-                Center(
-                  child: TextButton(
-                    onPressed: busy.value ? null : onDone,
-                    child: const Text("Skip for now"),
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                  child: Text(
-                    "You can do this later in Settings › Device verification.",
-                    textAlign: TextAlign.center,
-                    style: type(12, FontWeight.w400, cs.onSurfaceVariant),
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+                  child: Column(
+                    children: [
+                      TextButton(
+                        onPressed: busy.value ? null : onDone,
+                        child: const Text("Skip for now"),
+                      ),
+                      Text(
+                        "You can do this later in Settings › Device "
+                        "verification.",
+                        textAlign: TextAlign.center,
+                        style: type(13, FontWeight.w400, c.muted),
+                      ),
+                    ],
                   ),
                 ),
               ],

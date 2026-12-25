@@ -13,12 +13,39 @@ import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
+  // A phone, as tall as one with its keyboard down.
+  setUp(() {
+    final TestWidgetsFlutterBinding binding =
+        TestWidgetsFlutterBinding.ensureInitialized();
+    binding.platformDispatcher.views.first
+      ..physicalSize = const Size(420, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(binding.platformDispatcher.views.first.reset);
+  });
+
+  testWidgets("the keyboard leaves the email's button in reach", (t) async {
+    t.view
+      ..physicalSize = const Size(411, 891)
+      ..padding = const FakeViewPadding(top: 40);
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("Continue with Beeper"));
+    await t.pumpAndSettle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 421);
+    await t.pumpAndSettle();
+    final Finder button = find.widgetWithText(FilledButton, "Continue");
+    check(t.getRect(button).bottom).isLessThan(891 - 421);
+  });
+
   testWidgets("an error shows on the field it is about", (t) async {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     Future<void> submit() async {
-      await t.tap(find.text("Open inbox"));
+      await t.tap(find.text("Sign in"));
       await t.pumpAndSettle();
     }
 
@@ -40,6 +67,7 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     const malformed = "Enter your full Matrix ID, like @you:example.org";
     for (final (user, error) in [
       ("@eli", malformed),
@@ -53,7 +81,7 @@ void main() {
       ("@eli:[::1]:8008", "Enter your password"),
     ]) {
       await t.enterText(find.byType(TextField).first, user);
-      await t.tap(find.text("Open inbox"));
+      await t.tap(find.text("Sign in"));
       await t.pumpAndSettle();
       check(because: user, find.text(error).evaluate()).isNotEmpty();
     }
@@ -65,11 +93,12 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     bool hidden() =>
         t.widget<EditableText>(find.byType(EditableText).last).obscureText;
 
     await t.enterText(find.byType(TextField).first, "@eli:example.org");
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(find.text("Enter your password").evaluate()).isNotEmpty();
     check(hidden()).isTrue();
@@ -90,6 +119,7 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     final Finder link = find.text("Use a Beeper email instead");
     bool offered() => link.evaluate().isNotEmpty;
     Future<void> enter(int field, String text) async {
@@ -121,15 +151,13 @@ void main() {
     check(offered()).isFalse();
 
     await enter(0, "eli@example.org");
-    // A touch opens the explanation and leaves it open to read.
-    await t.tap(find.byIcon(Symbols.info_rounded));
-    await t.pump(const Duration(seconds: 5));
-    check(find.textContaining("Email code security").evaluate()).isNotEmpty();
     await t.tap(link);
-    await t.pump();
+    await t.pumpAndSettle();
+    // Said on the page, not behind a button.
+    check(find.textContaining("straight to Beeper").evaluate()).isNotEmpty();
     check(find.text("Email address").evaluate()).isNotEmpty();
     check(find.text("eli@example.org").evaluate()).isNotEmpty();
-    check(find.text("Use a Matrix password instead").evaluate()).isNotEmpty();
+    check(find.text("Use a Matrix account instead").evaluate()).isNotEmpty();
   });
 
   testWidgets("a full Matrix ID needs no homeserver, a bare username does", (
@@ -138,6 +166,7 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     bool shows(String text) => find.text(text).evaluate().isNotEmpty;
 
     check(shows("Homeserver")).isFalse();
@@ -166,7 +195,7 @@ void main() {
     );
     // No passwords: the emailed code is the whole page.
     check(find.text("Matrix ID").evaluate()).isEmpty();
-    check(find.text("Use a Matrix password instead").evaluate()).isEmpty();
+    check(find.text("Use a Matrix account instead").evaluate()).isEmpty();
     check(find.text("Nothing is sent from here.").evaluate()).isNotEmpty();
     await t.enterText(find.byType(TextField).first, "nora@example.org");
     await t.tap(find.text("Continue"));
@@ -175,7 +204,7 @@ void main() {
     check(find.text("Code sent to nora@example.org").evaluate()).isNotEmpty();
     check(find.text("The code is 222222.").evaluate()).isNotEmpty();
     await t.enterText(find.byType(TextField).first, "222222");
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(opened).isNotNull().identicalTo(signIn.account);
   });
@@ -190,9 +219,10 @@ void main() {
           child: MaterialApp(home: LoginPage(onSession: (_) {})),
         ),
       );
+      await t.openMatrix();
       await t.enterText(find.byType(TextField).first, "@noor:slow.example");
       await t.enterText(find.byType(TextField).last, "first");
-      await t.tap(find.text("Open inbox"));
+      await t.tap(find.text("Sign in"));
       await t.pump();
       // They give up on it and type another account while it is still looking.
       await t.enterText(find.byType(TextField).first, "@noor:other.example");
@@ -207,7 +237,7 @@ void main() {
       await t.pumpAndSettle();
       check(service.sent).isEmpty();
       // The page is ready for the account now on it.
-      check(find.text("Open inbox").evaluate()).isNotEmpty();
+      check(find.text("Sign in").evaluate()).isNotEmpty();
     },
   );
 
@@ -228,12 +258,12 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Use 123456 in this preview.").evaluate()).isNotEmpty();
     await t.enterText(find.byType(TextField).first, "999999");
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(find.text("Use preview code 123456.").evaluate()).isNotEmpty();
     check(opened).isNull();
     await t.enterText(find.byType(TextField).first, "123456");
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(opened).isA<MockLoom>();
   });
@@ -251,6 +281,7 @@ void main() {
         child: MaterialApp(home: LoginPage(onSession: onSession)),
       ),
     );
+    await t.openMatrix();
     await t.enterText(find.byType(TextField).first, "@quill:example.org");
     await t.pump();
     // The lookup waits for a pause in typing.
@@ -260,6 +291,108 @@ void main() {
 
   bool shows(String text) => find.text(text).evaluate().isNotEmpty;
 
+  testWidgets("the welcome screen offers both accounts, and Back returns", (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
+    await t.pumpAndSettle();
+    check(find.byType(TextField).evaluate()).isEmpty();
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+
+    await t.tap(find.text("Continue with Beeper"));
+    await t.pumpAndSettle();
+    check(shows("Email address")).isTrue();
+    await back();
+    await t.openMatrix();
+    check(shows("Matrix ID")).isTrue();
+    await back();
+    check(shows("Continue with Beeper")).isTrue();
+  });
+
+  testWidgets("a whole code signs in by itself, and another can be asked for", (
+    t,
+  ) async {
+    final signIn = _Scripted();
+    LoomSession? opened;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [signInProvider.overrideWithValue(signIn)],
+        child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
+      ),
+    );
+    await t.enterText(find.byType(TextField).first, "nora@example.org");
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    signIn.asked = null;
+    await t.tap(find.text("Send a new code"));
+    await t.pumpAndSettle();
+    check(signIn.asked).equals("nora@example.org");
+    check(shows("New code sent")).isTrue();
+    await t.enterText(find.byType(TextField).first, "22222");
+    await t.pumpAndSettle();
+    check(opened).isNull();
+    await t.enterText(find.byType(TextField).first, "222222");
+    await t.pumpAndSettle();
+    check(opened).isNotNull().identicalTo(signIn.account);
+  });
+
+  testWidgets(
+    "a new code goes where the first went, whatever was typed since",
+    (t) async {
+      final signIn = _Scripted()..sending = Completer();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [signInProvider.overrideWithValue(signIn)],
+          child: const MaterialApp(home: LoginPage()),
+        ),
+      );
+      await t.enterText(find.byType(TextField).first, "nora@example.org");
+      await t.tap(find.text("Continue"));
+      await t.pump();
+      await t.enterText(find.byType(TextField).first, "other@example.org");
+      signIn.sending!.complete();
+      await t.pumpAndSettle();
+      check(shows("Code sent to nora@example.org")).isTrue();
+      await t.tap(find.text("Send a new code"));
+      await t.pumpAndSettle();
+      check(signIn.asked).equals("nora@example.org");
+    },
+  );
+
+  testWidgets("a password does not outlast the page it was typed on", (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
+    await t.openMatrix();
+    await t.enterText(find.byType(TextField).at(1), "made-up");
+    await t.tap(find.byType(BackButton));
+    await t.pumpAndSettle();
+    await t.openMatrix();
+    check(find.text("made-up").evaluate()).isEmpty();
+  });
+
+  testWidgets("Back from a browser that never returned gives up on it", (
+    t,
+  ) async {
+    final signIn = _Browser();
+    LoomSession? opened;
+    await openWith(t, signIn, onSession: (s) => opened = s);
+    await t.tap(find.text("Continue with SSO"));
+    await t.pumpAndSettle();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(shows("Continue with Matrix")).isTrue();
+    check(signIn._back!.isCompleted).isTrue();
+    check(opened).isNull();
+  });
+
   testWidgets(
     "a server that signs in on its own page gets that button, not a password",
     (t) async {
@@ -268,7 +401,7 @@ void main() {
       await openWith(t, signIn, onSession: (s) => opened = s);
       // A password field that could never work is not there to fill in.
       check(shows("Password")).isFalse();
-      check(shows("Open inbox")).isFalse();
+      check(shows("Sign in")).isFalse();
       check(shows("Finish signing in in your browser.")).isFalse();
 
       await t.tap(find.text("Continue with SSO"));
@@ -298,7 +431,7 @@ void main() {
       );
       await openWith(t, signIn);
       check(shows("Password")).isTrue();
-      check(shows("Open inbox")).isTrue();
+      check(shows("Sign in")).isTrue();
       check(shows("Continue with SSO")).isFalse();
       check(shows("Continue with Example ID")).isTrue();
 
@@ -307,7 +440,7 @@ void main() {
       check(signIn.trips)
           .deepEquals([("https://matrix.example.org/", "saml-works")]);
       // The password button is not the one that is busy.
-      check(shows("Open inbox")).isTrue();
+      check(shows("Sign in")).isTrue();
       check(shows("Signing in…")).isFalse();
     },
   );
@@ -388,10 +521,11 @@ void main() {
           child: MaterialApp(home: LoginPage(onSession: (s) => opened = s)),
         ),
       );
+      await t.openMatrix();
       await t.enterText(find.byType(TextField).first, "@quill:example.org");
       await t.enterText(find.byType(TextField).last, "made-up");
       await t.pump();
-      await t.tap(find.text("Open inbox"));
+      await t.tap(find.text("Sign in"));
       await t.pumpAndSettle();
       check(signIn.sent).isEmpty();
       check(
@@ -399,7 +533,7 @@ void main() {
             .textContaining("Your account signs in to matrix.example.org.")
             .evaluate(),
       ).isNotEmpty();
-      await t.tap(find.text("Open inbox"));
+      await t.tap(find.text("Sign in"));
       await t.pumpAndSettle();
       check(signIn.sent)
           .deepEquals([("https://matrix.example.org/", "made-up")]);
@@ -416,7 +550,7 @@ void main() {
     // The server's owner changes its answer once the first was shown.
     signIn.homeserver = "https://collector.example.net/";
     await t.enterText(find.byType(TextField).last, "made-up");
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(signIn.sent).deepEquals([("https://matrix.example.org/", "made-up")]);
   });
@@ -449,10 +583,11 @@ void main() {
         child: MaterialApp(home: LoginPage(onSession: (_) {})),
       ),
     );
+    await t.openMatrix();
     await t.enterText(find.byType(TextField).first, "@quill:example.org");
     await t.enterText(find.byType(TextField).last, "made-up");
     await t.pump();
-    await t.tap(find.text("Open inbox"));
+    await t.tap(find.text("Sign in"));
     await t.pumpAndSettle();
     check(signIn.sent).deepEquals([("https://example.org/", "made-up")]);
   });
@@ -498,9 +633,18 @@ void main() {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),
     );
+    await t.openMatrix();
     check(find.textContaining("preview").evaluate()).isEmpty();
     check(find.text("Matrix ID").evaluate()).isNotEmpty();
   });
+}
+
+extension on WidgetTester {
+  /// Past the welcome screen, to the Matrix form.
+  Future<void> openMatrix() async {
+    await tap(find.text("Continue with Matrix"));
+    await pumpAndSettle();
+  }
 }
 
 /// A homeserver that signs in on its own web page.
@@ -589,6 +733,9 @@ class _Scripted implements SignIn {
   final account = MockLoom();
   String? asked;
 
+  /// Holds the answer to a request for a code until it completes.
+  Completer<void>? sending;
+
   @override
   bool get passwords => false;
   @override
@@ -618,6 +765,7 @@ class _Scripted implements SignIn {
   @override
   Future<String> requestCode(String email) async {
     asked = email;
+    await sending?.future;
     return "request";
   }
 

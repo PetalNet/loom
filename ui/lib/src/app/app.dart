@@ -30,6 +30,7 @@ import "../features/networks/registry.dart"
         networkRegistryProvider,
         roomMapProvider,
         unifiedRoomsProvider;
+import "../features/onboarding/presentation/onboarding_page.dart";
 import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
@@ -377,21 +378,23 @@ class _Started extends HookConsumerWidget {
         failed) {
       shown.value = true;
     }
-    // The unlock step goes first: recovery doesn't need the initial sync,
-    // which keeps running behind it.
+    // The unlock step goes first, then the choices: neither needs the initial
+    // sync, which keeps running behind them.
     return SignInAgainPrompt(
       child: VerifyGate(
-        child: AnimatedSwitcher(
-          duration: c.motion,
-          child: shown.value
-              ? Shell(room: room)
-              : Splash(
-                  status: switch (status.value) {
-                    null => "Connecting…",
-                    "offline" => "Waiting for the network…",
-                    _ => "Syncing conversations…",
-                  },
-                ),
+        child: OnboardingGate(
+          child: AnimatedSwitcher(
+            duration: c.motion,
+            child: shown.value
+                ? Shell(room: room)
+                : Splash(
+                    status: switch (status.value) {
+                      null => "Connecting…",
+                      "offline" => "Waiting for the network…",
+                      _ => "Syncing conversations…",
+                    },
+                  ),
+          ),
         ),
       ),
     );
