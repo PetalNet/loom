@@ -32,8 +32,8 @@ use matrix_sdk::{
 };
 
 use crate::{
-    LoomClient, SdkResult, avatar_source, bridge_accounts, bridge_bot, bridge_people,
-    from_own_bridge, made_by_own_local,
+    LoomClient, SdkResult, avatar_source, bridge_accounts, bridge_bot, from_own_bridge,
+    made_by_own_local,
     pins::{clean_line, clean_name, name_beside_id, shown_id},
     raw_state, sourced_state,
 };
@@ -262,9 +262,14 @@ async fn bridged(
 /// change that can never be undone. [`bridged`] settles doubt toward Matrix,
 /// since the server refuses what a wrong guess offers; no server refuses an
 /// admin who encrypts a room its bridge then can't read. So here any claim
-/// of a bridge counts, whoever made it, and so does a chat with one of this
-/// account's own bridges' bots. What can't be read is an error, not a no.
+/// of a bridge counts, whoever made it: in the room's state, or by anyone in
+/// the room or invited to it ([`of_a_bridge`]). What can't be read, and a
+/// room whose people are not all known, is an error, not a no.
 pub(crate) async fn never_bridged(room: &matrix_sdk::Room) -> Result<bool> {
+    ensure!(
+        room.are_members_synced(),
+        "not everyone in this room is known"
+    );
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         let claims = sourced_state(room, kind).await?;
         if claims
@@ -274,16 +279,84 @@ pub(crate) async fn never_bridged(room: &matrix_sdk::Room) -> Result<bool> {
             return Ok(false);
         }
     }
-    let joined = room
-        .client()
-        .state_store()
-        .get_user_ids(room.room_id(), RoomMemberships::JOIN)
-        .await
-        .sdk()?;
-    let bridge = bridge_people(room, &joined).await?;
-    Ok(!joined
+    let members = sourced_state(room, "m.room.member").await?;
+    Ok(!members.iter().any(|(member, _)| {
+        matches!(
+            member["content"]["membership"].as_str(),
+            Some("join" | "invite")
+        ) && member["state_key"] != room.own_user_id().as_str()
+            && of_a_bridge(member)
+    }))
+}
+
+/// The networks bridges are run for, as their bots' IDs name them.
+#[rustfmt::skip]
+const NETWORKS: &[&str] = &[
+    "androidsms", "bluebubbles", "bluesky", "bsky", "discord", "discordgo", "facebook",
+    "facebookgo", "gchat", "gmessages", "googlechat", "googlemessages", "googlevoice",
+    "groupme", "gvoice", "hangouts", "imessage", "imessagego", "instagram", "instagramgo",
+    "irc", "jabber", "kakaotalk", "line", "linkedin", "mattermost", "messenger", "meta",
+    "msteams", "openbubbles", "qq", "rcs", "reddit", "rocketchat", "signal", "signalgo",
+    "simplex", "skype", "slack", "slackgo", "sms", "snapchat", "steam", "teams",
+    "telegram", "telegramgo", "tiktok", "tox", "tumblr", "twilio", "twitter", "viber",
+    "wechat", "whatsapp", "xmpp", "zalo", "zulip",
+];
+
+/// Whether anything about someone's member event says they are a bridge's:
+/// they claim it themselves, they live where only bridges do, or they are
+/// named as a bridge's bot is. The last is a guess, as such a bot says
+/// nothing else about itself: a wrong one costs an offer to encrypt, and
+/// missing one costs the bridge.
+fn of_a_bridge(member: &serde_json::Value) -> bool {
+    let claims = member["content"].as_object().is_some_and(|content| {
+        content.iter().any(|(key, value)| {
+            key.starts_with("com.beeper.bridge.")
+                && !(value.is_null() || *value == false || *value == "")
+        })
+    });
+    let Some((name, server)) = member["state_key"]
+        .as_str()
+        .and_then(|id| id.strip_prefix('@')?.split_once(':'))
+    else {
+        return claims;
+    };
+    claims
+        || server == "beeper.local"
+        // An on-device bridge's own server.
+        || (server.ends_with(".localhost") && server.contains(".local-"))
+        || bridge_bot_name(name)
+}
+
+/// Whether the localpart `name` is one a bridge's bot goes by:
+/// `whatsappbot`, `sh-whatsappbot`, `_discord_bot`, `telegram-bridge`. The
+/// bot of anything else, such as `weatherbot`, is not.
+fn bridge_bot_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| !c.is_ascii_alphanumeric())
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+    if words(&name)
         .iter()
-        .any(|user| user != room.own_user_id() && bridge.has(user)))
+        .any(|w| w == "heisenbridge" || w == "appservice")
+    {
+        return true;
+    }
+    // One of several has a number after it.
+    let name = name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+    let Some(stem) = name
+        .strip_suffix("bot")
+        .or_else(|| name.strip_suffix("bridge"))
+    else {
+        return false;
+    };
+    words(stem).iter().any(|word| {
+        NETWORKS
+            .iter()
+            // A short name is part of too many words: `online`, `circle`.
+            .any(|n| word == n || (n.len() >= 6 && word.contains(n)))
+    })
 }
 
 impl LoomClient {
@@ -1546,36 +1619,6 @@ mod tests {
         assert_eq!(powers.native, powers.can_set_history);
         assert_eq!(powers.native, powers.can_unban);
         powers
-    }
-
-    /// A chat with a bridge's bot has no bridge event, and the bot could not
-    /// read it once it were encrypted.
-    #[tokio::test]
-    async fn a_chat_with_this_accounts_own_bridge_bot_counts_as_bridged_for_good() {
-        for (other, plain) in [("@examplechatbot:beeper.local", false), (CLEO, true)] {
-            let server = MatrixMockServer::new().await;
-            let client = server.client_builder().build().await;
-            let me = client.user_id().unwrap().to_string();
-            let events = [member(&me, "Me", "join"), member(other, "Other", "join")];
-            server
-                .mock_sync()
-                .respond_with_code_and_json(
-                    200,
-                    json!({
-                        "next_batch": "s1",
-                        "account_data": {"events": [{
-                            "type": "com.beeper.bridge_state",
-                            "content": {"bridges": {"examplechat": {"bridgeState": {}}}},
-                        }]},
-                        "rooms": {"join": {ROOM: {"state": {"events": events}}}},
-                    }),
-                )
-                .mount()
-                .await;
-            client.sync_once(Default::default()).await.unwrap();
-            let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
-            assert_eq!(never_bridged(&room).await.unwrap(), plain, "{other}");
-        }
     }
 
     #[tokio::test]

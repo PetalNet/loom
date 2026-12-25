@@ -184,17 +184,25 @@ impl LoomClient {
             return Ok(details);
         }
         let encryption = room.encryption_state();
-        if encryption.is_unknown() {
-            // Sync says nothing of encryption in a room without it, so the
-            // server is asked. Nothing here waits for that: the answer is a
-            // change to the room, which `subscribe_room_changes_until`
+        if encryption.is_encrypted() {
+            return Ok(details);
+        }
+        if encryption.is_unknown() || !room.are_members_synced() {
+            // Sync says nothing of encryption in a room without it, and not
+            // of everyone in it, any of whom may be a bridge's bot, so the
+            // server is asked. Nothing here waits for that: the answers are
+            // changes to the room, which `subscribe_room_changes_until`
             // tells of.
             self.spawn(async move {
                 if let Err(e) = room.request_encryption_state().await {
                     tracing::debug!("not known whether a room is encrypted: {e}");
+                } else if !room.encryption_state().is_encrypted()
+                    && let Err(e) = room.sync_members().await
+                {
+                    tracing::debug!("not known who is in a room: {e}");
                 }
             });
-        } else if !encryption.is_encrypted() {
+        } else {
             details.can_encrypt = never_bridged(&room).await.unwrap_or(false);
         }
         Ok(details)
@@ -292,7 +300,8 @@ impl LoomClient {
             levels.user_can_send_state(room.own_user_id(), StateEventType::RoomEncryption),
             "You can't turn on encryption in this chat"
         );
-        // Everyone here, to know that no one is a bridge's bot.
+        // Everyone here, to know that no one is a bridge's bot. It can end
+        // well without them all, which `never_bridged` then refuses.
         room.sync_members().await.sdk()?;
         ensure!(
             never_bridged(&room).await?,
@@ -626,6 +635,19 @@ pub(crate) mod tests {
         sent
     }
 
+    /// [`known_plain`], from a server that says so.
+    async fn known_plain_from(server: &MatrixMockServer, client: &matrix_sdk::Client) {
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/state/m\.room\.encryption.*"))
+            .respond_with(
+                ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"})),
+            )
+            .mount(server.server())
+            .await;
+        known_plain(client).await;
+    }
+
     /// Has the device know that the room is not encrypted.
     async fn known_plain(client: &matrix_sdk::Client) {
         let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
@@ -901,6 +923,136 @@ pub(crate) mod tests {
         loom.set_room_name(ROOM, "  Weekend\u{0}\u{202e} walks\n")
             .await
             .unwrap();
+    }
+
+    /// Someone in the room, as their own member event has them.
+    fn with(user: &str, membership: &str, extra: Value) -> Value {
+        let mut event = json!({"type": "m.room.member", "state_key": user, "sender": user,
+            "content": {"membership": membership, "displayname": "Helper"}});
+        for (key, value) in extra.as_object().unwrap() {
+            event["content"][key] = value.clone();
+        }
+        event
+    }
+
+    /// Whether encryption is offered in a room with `people` once everything
+    /// that could be asked was, and that turning it on goes by the same.
+    async fn can_be_encrypted(people: Vec<Value>) -> bool {
+        let mut state = vec![levels(ME, 50, 50, 50)];
+        state.extend(people);
+        let (server, client, loom) = joined(state).await;
+        asked_before_encrypting(&server, false).await;
+        known_plain(&client).await;
+        let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+        room.sync_members().await.unwrap();
+        let sent = state_sent(&server, r"m\.room\.encryption").await;
+        let offered = loom.room_details(ROOM).await.unwrap().can_encrypt;
+        if !offered {
+            assert!(loom.enable_encryption(ROOM).await.is_err());
+        } else {
+            // Nothing syncs back here, so how it ends is not the point.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                loom.enable_encryption(ROOM),
+            )
+            .await;
+        }
+        assert_eq!(sent.lock().unwrap().len(), usize::from(offered));
+        offered
+    }
+
+    /// None of these has a bridge event, and encrypting any would cut its
+    /// bridge off for good.
+    #[tokio::test]
+    async fn a_chat_with_a_bridges_bot_is_never_offered_encryption() {
+        let fern = || with("@fern:far.test", "join", json!({}));
+        let plain = |user: &str| with(user, "join", json!({}));
+        for people in [
+            // The bot of a bridge someone runs themselves.
+            vec![plain("@whatsappbot:example.org")],
+            vec![plain("@sh-whatsappbot:example.org"), fern()],
+            vec![plain("@_discord_bot:example.org")],
+            vec![plain("@Telegram-Bot2:example.org")],
+            vec![plain("@mautrixsignalbot:example.org")],
+            vec![plain("@whatsapp-bridge:example.org")],
+            vec![plain("@appservice-irc:example.org")],
+            vec![plain("@heisenbridge:example.org")],
+            // One of Beeper's, or of an on-device bridge, with someone else.
+            vec![plain("@examplechatbot:beeper.local"), fern()],
+            vec![plain("@examplechat_1:beeper.local"), fern()],
+            vec![
+                plain("@examplechatbot:ba_ab12.local-examplechat.localhost"),
+                fern(),
+            ],
+            // Only invited so far.
+            vec![with("@slackbot:example.org", "invite", json!({}))],
+            // Whoever says they are a bridge's, under any name.
+            vec![
+                with(
+                    "@helper:example.org",
+                    "join",
+                    json!({"com.beeper.bridge.is_bridge_bot": true}),
+                ),
+                fern(),
+            ],
+            vec![with(
+                "@helper:example.org",
+                "invite",
+                json!({"com.beeper.bridge.service": "examplechat"}),
+            )],
+        ] {
+            let who = format!("{people:?}");
+            assert!(!can_be_encrypted(people).await, "{who}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ordinary_bot_or_name_does_not_keep_a_chat_from_encryption() {
+        assert!(
+            can_be_encrypted(vec![
+                with("@weatherbot:example.org", "join", json!({})),
+                with("@onlinebot:example.org", "join", json!({})),
+                with("@abbot:example.org", "join", json!({})),
+                with("@signal.fern:example.org", "join", json!({})),
+                with("@cambridge:example.org", "join", json!({})),
+                with(
+                    "@fern:far.test",
+                    "join",
+                    json!({"com.beeper.bridge.is_bridge_bot": false}),
+                ),
+                // Gone, so there is nothing left to cut off.
+                with("@whatsappbot:example.org", "leave", json!({})),
+            ])
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn encryption_waits_for_everyone_in_the_chat_to_be_known() {
+        for bot in [true, false] {
+            let (server, client, loom) = joined(vec![levels(ME, 50, 50, 50)]).await;
+            known_plain_from(&server, &client).await;
+            let sent = state_sent(&server, r"m\.room\.encryption").await;
+            // The bot is only in the server's own list, or the list is refused.
+            let mut hidden = with("@whatsappbot:example.org", "join", json!({}));
+            hidden["event_id"] = json!("$bot");
+            hidden["origin_server_ts"] = json!(5);
+            hidden["room_id"] = json!(ROOM);
+            Mock::given(method("GET"))
+                .and(path_regex(r".*/members$"))
+                .respond_with(if bot {
+                    ResponseTemplate::new(200).set_body_json(json!({"chunk": [hidden]}))
+                } else {
+                    ResponseTemplate::new(403)
+                        .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"}))
+                })
+                .mount(server.server())
+                .await;
+            assert!(!loom.room_details(ROOM).await.unwrap().can_encrypt);
+            assert!(loom.enable_encryption(ROOM).await.is_err());
+            assert!(!loom.room_details(ROOM).await.unwrap().can_encrypt);
+            assert!(sent.lock().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]

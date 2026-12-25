@@ -574,6 +574,9 @@ void main() {
     await tester.pumpAndSettle();
     check(_count("Turn on encryption?")).equals(1);
     check(find.textContaining("can't be undone").evaluate()).length.equals(1);
+    check(find.textContaining("bridge to another network").evaluate())
+        .length
+        .equals(1);
     await tester.tap(find.text("Cancel"));
     await tester.pumpAndSettle();
     check(session.encrypting).isEmpty();

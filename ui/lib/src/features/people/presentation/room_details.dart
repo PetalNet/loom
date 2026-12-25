@@ -240,8 +240,9 @@ class _TurnOnEncryption extends HookWidget {
         network: Network.matrix,
         note:
             "This can't be undone. Messages sent from now on are end-to-end "
-            "encrypted. Earlier ones stay as they are, and bots in this "
-            "chat may stop working.",
+            "encrypted, and earlier ones stay as they are. A bot, or a "
+            "bridge to another network, that can't read encrypted messages "
+            "stops working in this chat for good.",
         destructive: false,
       );
       if (!sure || !context.mounted || sending.value) return;
