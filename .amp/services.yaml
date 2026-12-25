@@ -6,7 +6,7 @@
 # `amp orb service logs web` ends with "Reloaded application" when it worked.
 # After a broken reload, or a pubspec, asset or web/ edit, run
 # `amp orb service restart web`: it takes about 40 s. After a Rust edit it takes
-# about 100 s, so Amp first reports NOT RESPONDING (it waits 60 s).
+# about 80 s, so Amp first reports NOT RESPONDING (it waits 60 s).
 services:
   web:
     cwd: ui

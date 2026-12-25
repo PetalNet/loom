@@ -33,7 +33,7 @@ port() {
 
 wait_for_service() {
   port >/dev/null 2>&1 && return
-  echo "Waiting for the web service to build: 40 s, or 2 min after a Rust change"
+  echo "Waiting for the web service to build: 40 s, or 80 s after a Rust change"
   for _ in {1..180}; do
     sleep 1
     port >/dev/null 2>&1 && return

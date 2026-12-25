@@ -31,14 +31,17 @@ Future<void> main() async {
   // Edits made during the build must count as newer than it.
   final started = DateTime.now();
 
-  // Tuned for rebuild time over download size: parallel codegen units and no
-  // wasm-opt, which takes longer than the compile.
+  // Tuned for rebuild time over the core's speed and download size: little
+  // optimization, parallel codegen units, reuse of the last build's unchanged
+  // ones, and no wasm-opt, which takes longer than the compile.
   final Process wasmPack = await Process.start(
     "wasm-pack",
     wasmPackArgs("${Directory.current.path}/ui/web/pkg", optimize: false),
     workingDirectory: "core/rust",
     environment: {
       "RUSTFLAGS": wasmFeatures,
+      "CARGO_PROFILE_RELEASE_OPT_LEVEL": "1",
+      "CARGO_PROFILE_RELEASE_INCREMENTAL": "true",
       "CARGO_PROFILE_RELEASE_LTO": "false",
       "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
     },
