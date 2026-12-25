@@ -355,6 +355,34 @@ void main() {
     check(asked).deepEquals(["One"]);
   });
 
+  test("a first message that is refused stays listed with its draft", () async {
+    final String elsewhere = localRoomId(other, scope);
+    OpenBubblesNetwork network = await start();
+    // The second time, the chat is one an earlier run left.
+    for (var run = 0; run < 2; run++) {
+      code = "offline";
+      check(await network.send(other, "Hello")).isFalse();
+      // The chat hands it back to its draft, on that answer.
+      await saveAppleDraft(elsewhere, "Hello", null);
+      await Future<void>.delayed(Duration.zero);
+      await saved();
+      network.releaseDirect(other, scope);
+      check(network.chats[other]).isNotNull().isEmpty();
+      check(copies().where((key) => key.contains(elsewhere))).isEmpty();
+
+      code = null;
+      network = await start();
+      await saved();
+      check(network.chats[other]).isNotNull().isEmpty();
+      check(await text(other)).equals(("Hello", null));
+    }
+    // Once it is sent the worker has the chat, so nothing is left behind.
+    await saveAppleDraft(elsewhere, "", null);
+    check(await network.send(other, "Hello")).isTrue();
+    await saved();
+    check(storage).isEmpty();
+  });
+
   test("a first message the worker had is listed as unconfirmed", () async {
     OpenBubblesNetwork network = await start();
     silent = true;

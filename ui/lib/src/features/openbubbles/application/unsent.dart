@@ -135,7 +135,14 @@ class UnsentItems {
   }
 
   /// Forgets an item that was [sent], or that went back to its message bar.
-  void remove(String id, String itemId, {required bool sent}) {
+  /// There it may be all there is of a chat that is [bare]: one the worker
+  /// has no message of.
+  void remove(
+    String id,
+    String itemId, {
+    required bool sent,
+    bool bare = false,
+  }) {
     final _Room room = _room(id);
     // The worker has a message of the chat now, so it needs no help.
     if (sent) room.drafted = false;
@@ -147,6 +154,11 @@ class UnsentItems {
     room.before.removeWhere(gone.contains);
     room.version++;
     MediaDrafts.together((drafts) async {
+      // It was saved with the draft before this was called.
+      if (bare) {
+        room.drafted = await _hasDraft(drafts, id);
+        room.version++;
+      }
       if (gone.any((item) => item._stored)) {
         await drafts.save(_user, "$id:$itemId", []);
       }
@@ -205,11 +217,9 @@ class UnsentItems {
           var draft = true;
           try {
             await _write(drafts, id, room);
-            draft =
-                (await drafts.load(appleTextDrafts, id)).isNotEmpty ||
-                (await drafts.load(localApple, id)).isNotEmpty;
+            draft = await _hasDraft(drafts, id);
           } on Object {
-            // What can't be read is still there.
+            // What can't be written is still there.
           }
           if (draft ||
               room.unreadable ||
@@ -228,6 +238,16 @@ class UnsentItems {
         }
         return found;
       });
+
+  /// Whether the chat's draft holds anything. What can't be read is there.
+  static Future<bool> _hasDraft(DraftAccess drafts, String id) async {
+    try {
+      return (await drafts.load(appleTextDrafts, id)).isNotEmpty ||
+          (await drafts.load(localApple, id)).isNotEmpty;
+    } on Object {
+      return true;
+    }
+  }
 
   Future<Map<String, (UnsentChat, int)>> _open(DraftAccess drafts) async {
     if (_index case final index?) return index;
@@ -307,7 +327,7 @@ class UnsentItems {
     final List<UnsentItem> items = [...room.before, ...room.now];
     final Map<String, (UnsentChat, int)> index = await _open(drafts);
     if (room.chat case final chat?
-        when items.isNotEmpty && !index.containsKey(id)) {
+        when (items.isNotEmpty || room.drafted) && !index.containsKey(id)) {
       await _saveIndex(drafts, {...index, id: chat});
     }
     await drafts.save(_user, id, [

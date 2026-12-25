@@ -119,8 +119,9 @@ class OpenBubblesNetwork extends ChangeNotifier {
   final _unconfirmed =
       <String, ({Direct route, String? scope, Map<String, Wire> rows})>{};
 
-  /// The chats whose draft holds what an earlier run never sent, and since
-  /// when. They stay listed even while the worker has no message there.
+  /// The chats whose draft holds what was never sent, by an earlier run or
+  /// because it failed, and since when. They stay listed even while the worker
+  /// has no message there.
   final _waiting = <Direct, int>{};
 
   /// When the unsent draft of a chat with no messages was written.
@@ -706,6 +707,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
     limit.cancel();
   }
 
+  /// Whether the worker has no message in the chat, only this app.
+  bool _bare(Direct route) =>
+      chats[route]?.values.every(
+        (row) => const {"sending", "uncertain"}.contains(row["status"]),
+      ) ??
+      true;
+
   /// Puts [message] in the chat as still sending, and keeps a [saved] copy
   /// with its [file] in case the app is closed, while [send] waits its turn
   /// and runs, and takes it out again if the worker never took it.
@@ -745,8 +753,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
     if (_sent.length > 512) _forget(_sent.keys.first);
     notifyListeners();
     final bool sent = await _inTurn(() => send(room));
+    if (sent) _waiting.remove(route);
     if (!sent && identical(chats[route]?[id], echo)) {
       chats[route]!.remove(id);
+      if (_unsent != null && _bare(route)) _waiting[route] ??= time;
       _forget(id);
       if (!_closed) notifyListeners();
     }
@@ -755,7 +765,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
     } else if (_unsent case final unsent?) {
       // The caller saves it with the chat's draft first, on this answer. The
       // drafts are written in order, so the copy goes only after that.
-      Timer.run(() => unsent.remove(room, id, sent: false));
+      final bool bare = _bare(route);
+      Timer.run(() => unsent.remove(room, id, sent: false, bare: bare));
     }
     return sent;
   }
