@@ -2492,7 +2492,19 @@ impl LoomClient {
         let tl = self.timeline_at(view.room, root.clone()).await?;
         let room = self.room(view.room)?;
         let (mut items, stream) = tl.subscribe().await;
+        // A thread also shows what only its room's timeline has of it.
+        let chat = match &root {
+            Some(root) => Some((self.timeline(view.room).await?, root.clone())),
+            None => None,
+        };
+        let chat_stream = match &chat {
+            Some((chat, _)) => chat.subscribe().await.1.left_stream(),
+            None => futures_util::stream::pending().right_stream(),
+        };
+        let mut all = threads::shown_items(&items, chat.as_ref()).await;
+        let sync_state = self.sync_state.clone();
         let mut fetched = std::collections::HashSet::new();
+        let mut chat_fetched = std::collections::HashSet::new();
         let me = self.client.user_id().map(ToOwned::to_owned);
         let mut replies = futures_util::stream::FuturesUnordered::new();
         self.load_hidden().await;
@@ -2519,30 +2531,29 @@ impl LoomClient {
             threads::with_thread(&self.client, room.room_id(), root.as_deref(), events).await;
         let me_str = me.as_ref().map(|m| m.to_string()).unwrap_or_default();
         let bridged = Bridged::new(&me_str, &bots, &events)
-            .with_receipts(author_receipts(&room, &items, me.as_deref(), root.as_ref()).await);
+            .with_receipts(author_receipts(&room, &all, me.as_deref(), root.as_ref()).await);
         // Answers and hangups are not timeline items either.
         let calls = Calls::new(&events);
         let polls = polls_of(&room, &events).await;
         let snapshot = shown(
-            items
-                .iter()
-                .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls, &polls)),
+            all.iter()
+                .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
             &hidden.borrow(),
             &ignored.borrow(),
             &me_str,
         );
-        let hide = match root {
+        let folding = match root {
             Some(_) => None,
-            None => Some(threads::hides(&room, &hiding).await),
+            None => Some(threads::folding(&room, &hiding, &all).await),
         };
         let snapshot = threads::fold(
             snapshot,
-            &items,
+            &all,
             &events,
             &polls,
             (&hidden.borrow(), &ignored.borrow()),
             &threads_seen,
-            hide,
+            folding.as_ref(),
         );
         if !on_items(snapshot) {
             return Ok(());
@@ -2562,12 +2573,22 @@ impl LoomClient {
         self.spawn_subscription(stop, async move {
             let _keep = cache.1;
             replies.extend(fetch_replies(&tl, &items, &mut fetched));
-            let first_page = threads::first_page(tl.clone(), root.clone());
-            futures_util::pin_mut!(stream, first_page);
-            let mut opening = true;
+            futures_util::pin_mut!(stream, chat_stream);
+            // The thread's first page, once it turns out to be needed.
+            let mut opening = futures_util::stream::FuturesUnordered::new();
+            let mut opened = false;
             let mut cache_open = true;
             let mut ended = false;
             while !ended {
+                if let Some((chat, root)) = &chat {
+                    let lacking = threads::from_chat(&all);
+                    replies.extend(fetch_replies(chat, &lacking, &mut chat_fetched));
+                    if !opened && !threads::has_root(&all, root) {
+                        opened = true;
+                        let sync = sync_state.subscribe();
+                        opening.push(threads::first_page(tl.clone(), root.clone(), sync));
+                    }
+                }
                 // A page or a sync wakes this several times in a row, the
                 // event cache before the timeline's diffs. Every snapshot
                 // rebuilds the whole conversation, so one goes out per burst
@@ -2596,7 +2617,8 @@ impl LoomClient {
                         result = hidden_changes.changed() => if result.is_err() { return; },
                         result = ignored_changes.changed() => if result.is_err() { return; },
                         result = hiding_changes.changed() => if result.is_err() { return; },
-                        () = &mut first_page, if opening => { opening = false; continue },
+                        Some(_) = chat_stream.next() => {}
+                        _ = opening.next(), if !opening.is_empty() => continue,
                         _ = replies.next(), if !replies.is_empty() => continue,
                         () = quiet => break,
                     }
@@ -2608,33 +2630,33 @@ impl LoomClient {
                     break;
                 }
                 replies.extend(fetch_replies(&tl, &items, &mut fetched));
+                all = threads::shown_items(&items, chat.as_ref()).await;
                 let events = cache.0.events().await.unwrap_or_default();
                 let events = threads::with_thread(&client, &room_id, root.as_deref(), events).await;
                 let bridged = Bridged::new(&me_str, &bots, &events).with_receipts(
-                    author_receipts(&room, &items, me.as_deref(), root.as_ref()).await,
+                    author_receipts(&room, &all, me.as_deref(), root.as_ref()).await,
                 );
                 let calls = Calls::new(&events);
                 let polls = polls_of(&room, &events).await;
                 let snapshot = shown(
-                    items
-                        .iter()
-                        .filter_map(|i| entry(i, &items, me.as_deref(), &bridged, &calls, &polls)),
+                    all.iter()
+                        .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
                     &hidden.borrow(),
                     &ignored.borrow(),
                     &me_str,
                 );
-                let hide = match root {
+                let folding = match root {
                     Some(_) => None,
-                    None => Some(threads::hides(&room, &hiding).await),
+                    None => Some(threads::folding(&room, &hiding, &all).await),
                 };
                 let snapshot = threads::fold(
                     snapshot,
-                    &items,
+                    &all,
                     &events,
                     &polls,
                     (&hidden.borrow(), &ignored.borrow()),
                     &threads_seen,
-                    hide,
+                    folding.as_ref(),
                 );
                 if !on_items(snapshot) {
                     break;
@@ -2716,8 +2738,8 @@ impl LoomClient {
         let Some(root) = self.thread_root(view).await? else {
             return Ok(None);
         };
-        let tl = self.timeline_at(view.room, Some(root.clone())).await?;
-        Ok(Some(Relation::Thread(threads::new_reply(&tl, root).await)))
+        let items = self.items_in(view.room, Some(&root)).await?;
+        Ok(Some(Relation::Thread(threads::new_reply(&items, root))))
     }
 
     pub async fn send_text(&self, view: impl Into<ChatView<'_>>, body: &str) -> Result<()> {
@@ -3886,7 +3908,7 @@ async fn author_receipts(
     me: Option<&matrix_sdk::ruma::UserId>,
     root: Option<&matrix_sdk::ruma::OwnedEventId>,
 ) -> HashMap<String, (String, Option<u64>)> {
-    use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
+    use matrix_sdk::ruma::events::receipt::ReceiptThread;
     let own = root.map_or(ReceiptThread::Main, |r| ReceiptThread::Thread(r.clone()));
     let mut authors = std::collections::BTreeSet::new();
     for i in items {
@@ -3899,21 +3921,35 @@ async fn author_receipts(
     }
     let mut out = HashMap::new();
     for a in authors {
-        let mut best: Option<(String, Option<u64>)> = None;
-        for thread in [ReceiptThread::Unthreaded, own.clone()] {
-            if let Ok(Some((id, r))) = room.load_user_receipt(ReceiptType::Read, &thread, &a).await
-            {
-                let ts = r.ts.map(|t| t.0.into());
-                if best.as_ref().is_none_or(|(_, b)| ts > *b) {
-                    best = Some((id.to_string(), ts));
-                }
-            }
-        }
-        if let Some(b) = best {
-            out.insert(a.to_string(), b);
+        let threads = [ReceiptThread::Unthreaded, own.clone()];
+        if let Some(latest) = latest_receipt(room, &a, threads).await {
+            out.insert(a.to_string(), latest);
         }
     }
     out
+}
+
+/// The latest of the user's read receipts for these threads: the event ID it
+/// names, and when.
+async fn latest_receipt(
+    room: &matrix_sdk::Room,
+    user: &matrix_sdk::ruma::UserId,
+    threads: [matrix_sdk::ruma::events::receipt::ReceiptThread; 2],
+) -> Option<(String, Option<u64>)> {
+    use matrix_sdk::ruma::events::receipt::ReceiptType;
+    let mut best: Option<(String, Option<u64>)> = None;
+    for thread in threads {
+        if let Ok(Some((id, r))) = room
+            .load_user_receipt(ReceiptType::Read, &thread, user)
+            .await
+        {
+            let ts = r.ts.map(|t| t.0.into());
+            if best.as_ref().is_none_or(|(_, b)| ts > *b) {
+                best = Some((id.to_string(), ts));
+            }
+        }
+    }
+    best
 }
 
 fn send_label(s: &matrix_sdk_ui::timeline::EventSendState) -> String {
@@ -5786,10 +5822,35 @@ fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSumma
 }
 
 /// What the room's network can carry, from its bridge's
-/// `com.beeper.room_features`.
+/// `com.beeper.room_features`. A bridge that says nothing is taken to carry
+/// what Matrix does, but for threads (#236): few networks have them, and
+/// their replies can be left out of the chat.
 async fn features(room: &matrix_sdk::Room) -> RoomFeatures {
     let state = raw_state(room, "com.beeper.room_features").await;
-    RoomFeatures::of(state.iter().map(|e| &e["content"]))
+    let mut features = RoomFeatures::of(state.iter().map(|e| &e["content"]));
+    if features.threads && !state.iter().any(says_something) {
+        features.threads = !has_bridge(room).await;
+    }
+    features
+}
+
+/// Whether a state event has any content: clearing it is how one is removed.
+fn says_something(event: &serde_json::Value) -> bool {
+    event["content"].as_object().is_some_and(|c| !c.is_empty())
+}
+
+/// Whether the room is a bridge's by the evidence [`bridge_info`] goes by.
+/// One whose state cannot be read is not known to be plain Matrix.
+async fn has_bridge(room: &matrix_sdk::Room) -> bool {
+    for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
+        let events = sourced_state(room, kind).await;
+        if events.is_ok_and(|e| !e.iter().any(|(e, _)| says_something(e))) {
+            continue;
+        }
+        return true;
+    }
+    let accounts = bridge_accounts(&room.client()).await;
+    made_by_own_local(room, &accounts).await.unwrap_or(true)
 }
 
 /// Whether this account's own on-device bridge made `room`: the room's ID

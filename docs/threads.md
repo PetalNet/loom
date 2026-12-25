@@ -41,10 +41,12 @@ Not confirmed:
 - **A reply in a thread shows only in the thread**, as in Beeper. The core has
   this as an option, off until the app has a thread view, because without one
   those messages could not be reached (`set_thread_replies_hidden`). Even when
-  it is on, a reply stays in the chat where hiding it would lose it: on a
-  network without threads, when it could not be decrypted, and when its
-  original is not shown because you deleted it for yourself or ignore its
-  sender.
+  it is on, a reply stays in the chat until its original is there too, as
+  nothing else would lead to it. So a new reply to an old message shows in the
+  chat, and moves under the original once you scroll back that far. It stays
+  for good on a network without threads, when you deleted the original for
+  yourself or ignore its sender, and when what it names is no message of the
+  chat, such as a reaction or a reply in another thread.
 - **An ordinary reply is not a thread.** It keeps its quote and its place in
   the chat.
 - **The summary is a button, not a line.** Loom already draws `ThreadLine`, a
@@ -56,15 +58,24 @@ Not confirmed:
 - **Threads follow the network.** A plain Matrix room has them. A bridged room
   has them when its bridge declares `thread` as partial (1) or full (2) in
   `com.beeper.room_features`; [mautrix's levels][levels] run from -2
-  (rejected) to 2. Local iMessage chats never do.
+  (rejected) to 2. One whose bridge declares nothing has none. Local iMessage
+  chats never do.
 - **Reading is simpler than Beeper's.** Loom has no list of unread threads, so
   a thread reply counts as unread in its chat, or it would show nowhere.
   Marking the chat read covers its threads too. Opening a thread sends a
   receipt for that thread alone, private when read receipts are private.
+- **Answering in a thread reads nothing in the chat.** Someone who replies
+  there may not have seen the chat, so they stay where they had read to.
 
-Two limits, both after Loom restarts: what is left of a deleted reply shows in
-the chat again, as deleting it took away the thread it was in; and a thread
-this device only has in part counts the replies it has.
+Three limits:
+
+- After Loom restarts, what is left of a deleted reply shows in the chat
+  again, as deleting it took away the thread it was in.
+- After Loom restarts, a thread this device only has in part counts the
+  replies it has.
+- After a long time offline, a thread opened some other way than from its
+  original can lack replies from that time, until the chat is scrolled back
+  over them. Opened from its original it has them all.
 
 Left out for now: following threads, the Unread Threads list, Also send to
 chat, and starting a poll in a thread.
@@ -77,17 +88,23 @@ What the core gives the app, all in `core/src/threads.rs`:
   who replied, and the latest reply's sender, text and time. It leaves out
   people you ignore and messages you deleted for yourself. The latest reply is
   null while this device does not have it. Inside a thread it is always null.
+  Draw it wherever it is set, under a removed message too: with replies
+  hidden, it is all that leads to them.
 - Every call that shows, sends or acts on messages takes the thread's root:
   `timeline`, `paginate_back`, `send_text`, `send_location`, `send_media`,
   `timeline_action` and `hide_for_me`. An item ID belongs to the view it came
   from; in any other it is refused, never taken for another message.
-- `timeline` with a thread loads the first page of replies by itself. The
-  original comes with the oldest page, so a long thread, or one opened
-  offline, can start without it. The chat has it.
-- `mark_thread_read` marks a thread read. Opening a thread does not call it,
-  so Ghost Mode stays in charge. The chat's own unread count includes thread
-  replies: call `mark_read` as well when a reply arrives in an open thread and
-  the chat was read before it.
+- `timeline` with a thread shows every reply the chat has loaded, offline
+  too. When that does not go back to the original, it loads the first page of
+  replies by itself, and tries again after a sync if it cannot. A long thread
+  can start without its original until the oldest page is there.
+- **The thread view must call `mark_thread_read` when it opens**, and again
+  for a reply that arrives while it is open. `timeline` does not do it, so
+  that Ghost Mode stays in charge; this is left to threads-ui. It loads the
+  replies when there are none yet. `Nothing` means nobody answered the
+  message; `Unreachable` is to be tried again.
+- The chat's own unread count includes thread replies: call `mark_read` as
+  well when a reply arrives in an open thread and the chat was read before it.
 
 [help]: https://help.beeper.com/en_US/quick-references/what-are-threads-in-beeper-and-how-do-i-use-them
 [blog]: https://blog.beeper.com/2026/12/11/new-reply-in-threads/

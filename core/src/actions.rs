@@ -185,12 +185,9 @@ impl LoomClient {
             tl.send_reply(text(body).await, original).await.sdk()?;
             return Ok(true);
         }
-        let items = tl.items().await;
-        let event = items
-            .iter()
-            .find(|i| i.unique_id().0 == item_id)
-            .and_then(|i| i.as_event())
-            .context("item no longer in this timeline")?;
+        let view_tl = tl;
+        let (tl, event) = self.item_in(room_id, root.as_ref(), item_id).await?;
+        let event = &event;
         let id = event.identifier();
         let remote = || match &id {
             TimelineEventItemId::EventId(id) => Ok(id.clone()),
@@ -292,7 +289,7 @@ impl LoomClient {
                     .sdk()?;
                 Ok(true)
             }
-            ItemAction::Read { private } => Ok(tl
+            ItemAction::Read { private } => Ok(view_tl
                 .send_single_receipt(
                     if private {
                         ReceiptType::ReadPrivate
@@ -928,7 +925,8 @@ impl LoomClient {
         let (in_reply_to, extra_content) = match reply_to.as_deref() {
             None => match root {
                 Some(root) => {
-                    let thread = crate::threads::new_reply(&tl, root).await;
+                    let items = self.items_in(room_id, Some(&root)).await?;
+                    let thread = crate::threads::new_reply(&items, root);
                     (None, Some(crate::outbox::file_relation(thread)?))
                 }
                 None => (None, None),
@@ -941,12 +939,7 @@ impl LoomClient {
                     (Some(id), None)
                 }
                 Err(_) => {
-                    let items = tl.items().await;
-                    let original = items
-                        .iter()
-                        .find(|i| i.unique_id().0 == id)
-                        .and_then(|i| i.as_event())
-                        .context("item no longer in this timeline")?;
+                    let (_, original) = self.item_in(room_id, root.as_ref(), id).await?;
                     match (original.identifier(), original.event_id()) {
                         (_, Some(id)) => (Some(id.to_owned()), None),
                         (TimelineEventItemId::TransactionId(id), None) => {
@@ -1024,15 +1017,11 @@ impl LoomClient {
 
     /// Hides another person's message on this account only (no redaction).
     pub async fn hide_for_me(&self, view: impl Into<ChatView<'_>>, item_id: &str) -> Result<()> {
-        let tl = self.timeline_of(view.into()).await?;
-        let items = tl.items().await;
-        let id = items
-            .iter()
-            .find(|i| i.unique_id().0 == item_id)
-            .and_then(|i| i.as_event())
-            .and_then(|e| e.event_id().map(ToString::to_string))
-            .context("item has no remote event ID")?;
-        self.hide_event(id).await
+        let view = view.into();
+        let root = self.thread_root(view).await?;
+        let (_, item) = self.item_in(view.room, root.as_ref(), item_id).await?;
+        let id = item.event_id().context("item has no remote event ID")?;
+        self.hide_event(id.to_string()).await
     }
 
     /// Adds an event ID to the account's "Delete for me" list.
@@ -2581,15 +2570,18 @@ pub enum ReadMark {
 pub(crate) fn read_mark(sent: Result<(), matrix_sdk::Error>) -> Result<ReadMark> {
     match sent {
         Ok(()) => Ok(ReadMark::Sent),
-        Err(matrix_sdk::Error::Http(e))
-            if e.as_client_api_error().is_none_or(|e| {
-                e.status_code.is_server_error() || e.status_code.as_u16() == 429
-            }) =>
-        {
-            Ok(ReadMark::Unreachable)
-        }
+        Err(e) if is_unreachable(&e) => Ok(ReadMark::Unreachable),
         Err(e) => Err(e).sdk(),
     }
+}
+
+/// Whether the server could not be reached, or could not answer.
+pub(crate) fn is_unreachable(error: &matrix_sdk::Error) -> bool {
+    let matrix_sdk::Error::Http(e) = error else {
+        return false;
+    };
+    e.as_client_api_error()
+        .is_none_or(|e| e.status_code.is_server_error() || e.status_code.as_u16() == 429)
 }
 
 async fn send_read(

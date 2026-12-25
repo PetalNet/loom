@@ -7,6 +7,11 @@
 //! build a timeline without them, but then the newest event it knows is not
 //! the room's, its receipts are for the main chat alone, and a room whose
 //! newest event is a reply in a thread could never be marked read.
+//!
+//! A thread's own timeline can miss replies: the SDK gives it what a sync
+//! brings, and not what the room loads to close the gap after one that left
+//! some out. So a thread is shown with the replies its room's timeline has
+//! ([`complete`]), and nothing the chat leaves out is missing there.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,9 +26,11 @@ use eyeball_im::Vector;
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::TimelineEvent,
+    event_cache::EventCacheError,
     ruma::{
-        EventId, OwnedEventId, RoomId, api::client::receipt::create_receipt::v3::ReceiptType,
-        events::relation::Thread,
+        EventId, OwnedEventId, RoomId,
+        api::client::receipt::create_receipt::v3::ReceiptType,
+        events::{receipt::ReceiptThread, relation::Thread},
     },
 };
 use matrix_sdk_ui::timeline::{
@@ -34,8 +41,8 @@ use serde_json::Value;
 use tracing::warn;
 
 use crate::{
-    Hidden, LoomClient, Muted, ReadMark, SdkResult, TimelineEntry, Typer, polls::Polls, quote_text,
-    sender_name, shown_localpart,
+    Hidden, LoomClient, Muted, ReadMark, ReadReceipt, SdkResult, TimelineEntry, Typer,
+    polls::Polls, quote_text, sender_name, shown_localpart,
 };
 
 /// Where messages are shown, sent and acted on: a room's chat, or one thread
@@ -89,10 +96,22 @@ pub struct ThreadReply {
 pub(crate) struct Seen {
     /// The root of each reply. Deleting one also takes the thread out of it.
     roots: HashMap<String, String>,
-    /// By root, the most replies the server counted, and when the latest of
-    /// them was sent. The SDK replaces its number with that of the replies
-    /// it has as soon as it gets a new one.
-    counts: HashMap<String, (u32, u64)>,
+    /// By root, the most replies the server counted, and the latest of them.
+    /// The SDK replaces its number with that of the replies it has as soon
+    /// as it gets a new one.
+    counts: HashMap<String, (u32, Option<Latest>)>,
+}
+
+/// The event ID of a reply, if it is sent, and when it was.
+type Latest = (Option<String>, u64);
+
+/// How a chat's entries are folded.
+pub(crate) struct Folding {
+    /// Whether the replies are left out.
+    hide: bool,
+    /// How far those who replied in threads have read, by their receipts for
+    /// the chat, and when.
+    read_to: HashMap<String, (String, Option<u64>)>,
 }
 
 /// How many of the people who replied a summary names.
@@ -101,21 +120,25 @@ const FACES: usize = 3;
 /// The replies a thread loads as it is opened.
 const FIRST_PAGE: u16 = 30;
 
-/// The most pages one request for older messages loads while all they bring
-/// are replies the chat does not show.
-const HIDDEN_PAGES: usize = 5;
+/// The most pages one request for older replies loads. The SDK keeps a gap
+/// before each reply that came by itself, and the page that closes one can
+/// bring nothing new.
+const PAGES: usize = 10;
 
 /// Numbers the thread timelines of this run. Items are numbered from zero in
 /// every timeline, so without this an ID from one could name another message
 /// in the next.
 static BUILT: AtomicU64 = AtomicU64::new(0);
 
+/// What the item IDs of thread timelines start with; a room's are numbers.
+const OWN: &str = "thread";
+
 /// `builder`, for the thread of `root`.
 pub(crate) fn focused(builder: TimelineBuilder, root: OwnedEventId) -> TimelineBuilder {
     let built = BUILT.fetch_add(1, Ordering::Relaxed);
     builder
         .with_focus(TimelineFocus::Thread { thread_id: root })
-        .with_internal_id_prefix(format!("thread{built}-"))
+        .with_internal_id_prefix(format!("{OWN}{built}-"))
 }
 
 fn relation(event: &TimelineEvent) -> Value {
@@ -169,14 +192,130 @@ pub(crate) async fn with_thread(
     older
 }
 
-/// Loads the newest replies of a thread that is being opened. Only a thread
-/// loaded back to its start has its root.
-pub(crate) async fn first_page(tl: Arc<Timeline>, root: Option<OwnedEventId>) {
-    let Some(root) = root else { return };
-    if tl.item_by_event_id(&root).await.is_none()
-        && let Err(e) = tl.paginate_backwards(FIRST_PAGE).await
-    {
+/// Whether `event` is `root` or a reply in its thread.
+fn belongs(event: &EventTimelineItem, root: &EventId) -> bool {
+    event.event_id() == Some(root) || event.content().thread_root().as_deref() == Some(root)
+}
+
+/// Whether `items`, those of a thread, go back to its root, so that there is
+/// nothing older to load. With a root from the room's timeline no reply is
+/// missing either: that one has no gaps, and replies are newer than the root.
+pub(crate) fn has_root(items: &Vector<Arc<TimelineItem>>, root: &EventId) -> bool {
+    let mut events = items.iter().filter_map(|i| i.as_event());
+    events.any(|e| e.event_id() == Some(root))
+}
+
+/// The items of the thread of `root`: `own`, which its timeline has, with
+/// those only the timeline of the room (`chat`) has where they belong.
+pub(crate) fn complete(
+    own: Vector<Arc<TimelineItem>>,
+    chat: &Vector<Arc<TimelineItem>>,
+    root: &EventId,
+) -> Vector<Arc<TimelineItem>> {
+    // The same message can be sent in one timeline and still on its way in
+    // the other.
+    let ids = |e: &EventTimelineItem| {
+        let sent = e.event_id().map(ToString::to_string);
+        let local = e.transaction_id().map(ToString::to_string);
+        sent.into_iter().chain(local)
+    };
+    let mut known = HashMap::new();
+    // What is not sent yet stays last.
+    let mut next = 0;
+    for (at, e) in own.iter().enumerate() {
+        let Some(e) = e.as_event() else { continue };
+        known.extend(ids(e).map(|id| (id, at)));
+        if e.event_id().is_some() {
+            next = at + 1;
+        }
+    }
+    let mut all = own;
+    for item in chat.iter().rev() {
+        let Some(e) = item.as_event() else { continue };
+        if e.event_id().is_none() || !belongs(e, root) {
+            continue;
+        }
+        // Each goes before the next newer one, so what is still to come
+        // stands where it stood.
+        match ids(e).find_map(|id| known.get(&id)) {
+            Some(at) => next = next.min(*at),
+            None => all.insert(next, item.clone()),
+        }
+    }
+    all
+}
+
+/// What a view shows of `own`, its timeline's items. A thread has the room's
+/// timeline and its root in `chat`.
+pub(crate) async fn shown_items(
+    own: &Vector<Arc<TimelineItem>>,
+    chat: Option<&(Arc<Timeline>, OwnedEventId)>,
+) -> Vector<Arc<TimelineItem>> {
+    match chat {
+        Some((chat, root)) => complete(own.clone(), &chat.items().await, root),
+        None => own.clone(),
+    }
+}
+
+/// Those of a thread's items that only the room's timeline has.
+pub(crate) fn from_chat(items: &Vector<Arc<TimelineItem>>) -> Vector<Arc<TimelineItem>> {
+    let own = |i: &&Arc<TimelineItem>| i.unique_id().0.starts_with(OWN);
+    items.iter().filter(|i| !own(i)).cloned().collect()
+}
+
+/// Loads `count` older replies of a thread into its timeline, or as many as
+/// [`PAGES`] bring; returns true once it goes back to its root.
+async fn more(room: &Room, root: &EventId, count: u16) -> Result<bool, EventCacheError> {
+    let client = room.client();
+    let Some(caches) = client.event_cache() else {
+        return Ok(false);
+    };
+    let (cache, _keep) = caches.thread(room.room_id(), root).await?;
+    let mut got = 0;
+    for _ in 0..PAGES {
+        let page = match cache.pagination().run_backwards_once(count).await {
+            Ok(page) => page,
+            // What did come is shown.
+            Err(e) if got > 0 => {
+                warn!("more replies in {root}: {e}");
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        // The SDK also says so of the oldest page it has stored.
+        if page.reached_start {
+            let (events, _updates) = cache.subscribe().await?;
+            if events.first().and_then(|e| e.event_id()) == Some(root) {
+                return Ok(true);
+            }
+        }
+        let replies = page.events.iter().filter_map(root_in);
+        got += replies.filter(|of| of == root).count();
+        if got >= count.into() {
+            break;
+        }
+    }
+    Ok(false)
+}
+
+/// Loads the newest replies of a thread that is being opened. Without a
+/// connection it tries again after each sync that ends well, which `sync`
+/// tells.
+pub(crate) async fn first_page(
+    tl: Arc<Timeline>,
+    root: OwnedEventId,
+    mut sync: tokio::sync::watch::Receiver<String>,
+) {
+    while let Err(e) = more(tl.room(), &root, FIRST_PAGE).await {
         warn!("replies in {root}: {e}");
+        loop {
+            if sync.changed().await.is_err() {
+                return;
+            }
+            if *sync.borrow_and_update() == "synced" {
+                break;
+            }
+        }
     }
 }
 
@@ -184,8 +323,7 @@ pub(crate) async fn first_page(tl: Arc<Timeline>, root: Option<OwnedEventId>) {
 /// there for apps without threads, which show it as a reply to that one. The
 /// SDK can work this out too, but it asks the server for that message, so
 /// nothing could be written offline.
-pub(crate) async fn new_reply(tl: &Timeline, root: OwnedEventId) -> Thread {
-    let items = tl.items().await;
+pub(crate) fn new_reply(items: &Vector<Arc<TimelineItem>>, root: OwnedEventId) -> Thread {
     let newest = items
         .iter()
         .rev()
@@ -243,17 +381,25 @@ fn deleted_since(root: &str, events: &[TimelineEvent]) -> HashSet<String> {
     since.filter_map(deleted).collect()
 }
 
-/// A chat's entries with each thread's summary on its root and, if `hide`,
-/// without the replies. `entries` are those of `items` the chat may show.
-/// `hide` is None inside a thread, which is all replies and has no summary.
+/// Whether a thread can be opened from this entry of the chat. A reply is in
+/// a thread itself, and they do not nest; room changes are not always shown.
+fn leads(e: &TimelineEntry) -> bool {
+    e.thread_root.is_none() && !e.kind.starts_with("state")
+}
+
+/// A chat's entries with each thread's summary on its root and, if they are
+/// to be hidden, without the replies. `entries` are those of `items` the chat
+/// may show. `folding` is None inside a thread, which is all replies and has
+/// no summary.
 ///
 /// A reply is newer than its root and history loads from the newest back, so
 /// a chat that holds a root mostly holds its replies, and those it shows are
 /// what is counted. The server's number (`declared`) adds the ones that are
 /// not here. It can be from before a message was deleted.
 ///
-/// A reply stays in the chat when its root is there but may not be shown:
-/// nothing else would lead to it.
+/// A reply stays in the chat until its root is shown there: nothing else
+/// would lead to it. The sender alone says what the root is, so it can be an
+/// event that is never shown, or none at all.
 pub(crate) fn fold(
     mut entries: Vec<TimelineEntry>,
     items: &Vector<Arc<TimelineItem>>,
@@ -261,11 +407,21 @@ pub(crate) fn fold(
     polls: &Polls,
     (hidden, muted): (&Hidden, &Muted),
     seen: &Mutex<Seen>,
-    hide: Option<bool>,
+    folding: Option<&Folding>,
 ) -> Vec<TimelineEntry> {
-    let Some(hide) = hide else {
+    let Some(folding) = folding else {
+        let falls_back = |id: &Option<String>| {
+            let mut events = events.iter().rev();
+            let event = events.find(|e| e.event_id().map(|id| id.as_str()) == id.as_deref());
+            event.is_some_and(|e| relation(e)["is_falling_back"] == true)
+        };
         for e in &mut entries {
             e.thread = None;
+            // The room's timeline takes what a reply names for apps without
+            // threads for a quote.
+            if e.reply.is_some() && falls_back(&e.event_id) {
+                (e.reply, e.reply_to) = (None, None);
+            }
         }
         return entries;
     };
@@ -282,17 +438,18 @@ pub(crate) fn fold(
             _ => {}
         }
     }
-    // By root: when each reply the server has was sent, and those shown,
-    // oldest first.
-    let mut threads = HashMap::<String, (Vec<u64>, Vec<usize>)>::new();
-    let mut sent_at = HashMap::new();
-    for ev in items.iter().filter_map(|i| i.as_event()) {
+    // By root: where each reply the server has stands and when it was sent,
+    // and those shown, oldest first.
+    let mut threads = HashMap::<String, (Vec<(usize, u64)>, Vec<usize>)>::new();
+    let mut sent_at = HashMap::<&str, (usize, u64)>::new();
+    for (at, item) in items.iter().enumerate() {
+        let Some(ev) = item.as_event() else { continue };
         let Some(id) = ev.event_id() else { continue };
-        let ts = ev.timestamp().0.into();
-        sent_at.insert(id.as_str(), ts);
+        let sent = (at, ev.timestamp().0.into());
+        sent_at.insert(id.as_str(), sent);
         let root = ev.content().thread_root().map(|r| r.to_string());
         if let Some(root) = root.or_else(|| roots.get(id.as_str()).cloned()) {
-            threads.entry(root).or_default().0.push(ts);
+            threads.entry(root).or_default().0.push(sent);
         }
     }
     for (at, e) in entries.iter().enumerate() {
@@ -304,28 +461,42 @@ pub(crate) fn fold(
     }
     for at in 0..entries.len() {
         let mut declared = entries[at].thread.take();
-        let Some(id) = &entries[at].event_id else {
+        let Some(id) = entries[at]
+            .event_id
+            .as_ref()
+            .filter(|_| leads(&entries[at]))
+        else {
             continue;
         };
         if let Some(d) = &declared {
-            // Without its latest reply there is no telling what it covers.
-            let through = d.latest.as_ref().map_or(u64::MAX, |l| l.ts);
             let most = counts.entry(id.clone()).or_default();
             if d.count >= most.0 {
-                *most = (d.count, through);
+                let latest = d.latest.as_ref().map(|l| (l.event_id.clone(), l.ts));
+                *most = (d.count, latest);
             }
         }
         let (held, shown) = threads.remove(id).unwrap_or_default();
-        let (all, through) = counts.get(id).copied().unwrap_or_default();
-        let held = held.into_iter().filter(|ts| *ts <= through).count() as u32;
+        let (all, latest) = counts.get(id).cloned().unwrap_or_default();
+        // The server counts up to its latest reply, in the room's order:
+        // servers' clocks differ. Without that reply there is only its time,
+        // and without either no telling.
+        let last = latest
+            .as_ref()
+            .and_then(|(id, _)| sent_at.get(id.as_deref()?));
+        let covered = |(at, ts): &(usize, u64)| match (last, &latest) {
+            (Some((last, _)), _) => at <= last,
+            (None, Some((_, last))) => ts <= last,
+            (None, None) => true,
+        };
+        let held = held.iter().filter(|sent| covered(sent)).count() as u32;
         let mut more = all.saturating_sub(held);
         if more > 0 {
-            let start = sent_at.get(id.as_str()).copied().unwrap_or_default();
+            let start = sent_at.get(id.as_str()).map_or(0, |(at, _)| *at);
             let deleted = deleted_since(id, events);
             // Any of these may be one of those that are not here.
             let unknown = deleted.iter().filter(|of| {
                 let sent = sent_at.get(of.as_str());
-                !roots.contains_key(*of) && sent.is_none_or(|ts| (start..=through).contains(ts))
+                !roots.contains_key(*of) && sent.is_none_or(|sent| sent.0 >= start && covered(sent))
             });
             more = more.saturating_sub(unknown.count() as u32);
             let latest = declared.as_mut().map(|d| &mut d.latest);
@@ -333,7 +504,8 @@ pub(crate) fn fold(
                 latest.take_if(|l| l.event_id.as_ref().is_some_and(|id| deleted.contains(id)));
             }
         }
-        let count = shown.len() as u32 + more;
+        // The server can say any number.
+        let count = more.saturating_add(shown.len() as u32);
         if count == 0 {
             continue;
         }
@@ -373,26 +545,62 @@ pub(crate) fn fold(
             latest,
         });
     }
-    if !hide {
-        return entries;
+    if folding.hide {
+        without_replies(entries, events, &folding.read_to)
+    } else {
+        entries
     }
-    let shown: HashSet<_> = entries.iter().filter_map(|e| e.event_id.clone()).collect();
-    let withheld: HashSet<_> = items
+}
+
+/// `entries` without the replies whose root is one of them. Who read a reply
+/// has read what is above it too, and shows there. Its sender may have
+/// opened the thread alone: they stay where they were before they replied.
+fn without_replies(
+    entries: Vec<TimelineEntry>,
+    events: &[TimelineEvent],
+    read_to: &HashMap<String, (String, Option<u64>)>,
+) -> Vec<TimelineEntry> {
+    let roots: HashSet<_> = entries
         .iter()
-        .filter_map(|i| Some(i.as_event()?.event_id()?.to_string()))
-        .filter(|id| !shown.contains(id))
+        .filter(|e| leads(e))
+        .filter_map(|e| e.event_id.clone())
+        .collect();
+    let order: HashMap<_, _> = events
+        .iter()
+        .enumerate()
+        .filter_map(|(at, e)| Some((e.event_id()?.as_str(), at)))
         .collect();
     let mut chat = Vec::<TimelineEntry>::with_capacity(entries.len());
-    for e in entries {
-        if e.thread_root
-            .as_ref()
-            .is_none_or(|root| withheld.contains(root))
-        {
+    for mut e in entries {
+        if e.thread_root.as_ref().is_none_or(|r| !roots.contains(r)) {
             chat.push(e);
-        } else if let Some(above) = chat.last_mut() {
-            // Whoever read this far has read what is above it too.
+            continue;
+        }
+        let replied = e.read_by.contains(&e.sender);
+        e.read_by.retain(|who| *who != e.sender);
+        e.read_receipts.retain(|r| r.user_id != e.sender);
+        if let Some(above) = chat.last_mut() {
             above.read_by.extend(e.read_by);
             above.read_receipts.extend(e.read_receipts);
+        }
+        if !replied {
+            continue;
+        }
+        let receipt = read_to.get(&e.sender);
+        let read = receipt.and_then(|(id, ts)| Some((*order.get(id.as_str())?, *ts)));
+        for row in chat.iter_mut().rev() {
+            let at = row.event_id.as_ref().and_then(|id| order.get(id.as_str()));
+            let ts = match (at, read) {
+                (Some(at), Some((read, ts))) if *at <= read => ts,
+                _ if row.sender == e.sender => Some(row.ts),
+                _ => continue,
+            };
+            row.read_by.push(e.sender.clone());
+            row.read_receipts.push(ReadReceipt {
+                user_id: e.sender,
+                ts,
+            });
+            break;
         }
     }
     chat
@@ -421,36 +629,69 @@ impl LoomClient {
         Ok(Some(root_of(&room, &id).await.unwrap_or(id)))
     }
 
-    /// The view's timeline: item IDs from its snapshots are looked up here.
-    pub(crate) async fn timeline_of(&self, view: ChatView<'_>) -> Result<Arc<Timeline>> {
-        let root = self.thread_root(view).await?;
-        self.timeline_at(view.room, root).await
+    /// What the view shows, oldest first: of the chat, or of the thread of
+    /// `root`.
+    pub(crate) async fn items_in(
+        &self,
+        room_id: &str,
+        root: Option<&OwnedEventId>,
+    ) -> Result<Vector<Arc<TimelineItem>>> {
+        let tl = self.timeline_at(room_id, root.cloned()).await?;
+        let own = tl.items().await;
+        let Some(root) = root else { return Ok(own) };
+        let chat = self.timeline(room_id).await?.items().await;
+        Ok(complete(own, &chat, root))
+    }
+
+    /// The item of this ID in a snapshot of the view, and the timeline that
+    /// has it: for a reply its thread lacks, the room's.
+    pub(crate) async fn item_in(
+        &self,
+        room_id: &str,
+        root: Option<&OwnedEventId>,
+        item_id: &str,
+    ) -> Result<(Arc<Timeline>, EventTimelineItem)> {
+        let find = |items: Vector<Arc<TimelineItem>>| {
+            let item = items.iter().find(|i| i.unique_id().0 == item_id);
+            item.and_then(|i| i.as_event()).cloned()
+        };
+        let tl = self.timeline_at(room_id, root.cloned()).await?;
+        if let Some(item) = find(tl.items().await) {
+            return Ok((tl, item));
+        }
+        if let Some(root) = root {
+            let chat = self.timeline(room_id).await?;
+            if let Some(item) = find(chat.items().await).filter(|e| belongs(e, root)) {
+                return Ok((chat, item));
+            }
+        }
+        anyhow::bail!("item no longer in this timeline")
     }
 
     /// Back-paginates; returns true when the start of the room, or of the
     /// thread, is reached.
     pub async fn paginate_back(&self, view: impl Into<ChatView<'_>>, count: u16) -> Result<bool> {
         let view = view.into();
-        let tl = self.timeline_of(view).await?;
-        let room = tl.room();
-        // A page with nothing the chat shows would look like its start.
-        let (mut pages, mut before) = (1, 0);
-        if view.thread.is_none() && hides(room, &self.thread_replies_hidden).await {
-            (pages, before) = (HIDDEN_PAGES, chat_rows(room).await?);
+        let root = self.thread_root(view).await?;
+        // Holding it keeps what is loaded from being let go at once.
+        let tl = self.timeline_at(view.room, root.clone()).await?;
+        let Some(root) = root else {
+            return tl.paginate_backwards(count).await.sdk();
+        };
+        if has_root(&self.items_in(view.room, Some(&root)).await?, &root) {
+            return Ok(true);
         }
-        loop {
-            let start = tl.paginate_backwards(count).await.sdk()?;
-            pages -= 1;
-            if start || pages == 0 || chat_rows(room).await? > before {
-                return Ok(start);
-            }
-        }
+        more(tl.room(), &root, count).await.sdk()
     }
 
     /// Marks a thread read up to `up_to`, or to its newest message, with a
     /// receipt for this thread alone: the chat's own receipt and its marker
     /// stay where they are. The chat counts a thread's replies as unread
     /// until [`mark_read`](Self::mark_read) covers them.
+    ///
+    /// The app calls this as it opens a thread, before any reply may be here,
+    /// so it loads them if there are none. `Nothing` is a message nobody
+    /// answered; without a connection it is `Unreachable`.
     pub async fn mark_thread_read(
         &self,
         room_id: &str,
@@ -462,15 +703,27 @@ impl LoomClient {
             room: room_id,
             thread: Some(thread),
         };
-        let root = self.thread_root(view).await?;
-        let tl = self.timeline_at(room_id, root.clone()).await?;
-        let newest = tl.latest_event_id().await;
+        let root = self.thread_root(view).await?.context("no thread")?;
+        let tl = self.timeline_at(room_id, Some(root.clone())).await?;
         let target = match up_to {
             Some(id) => Some(OwnedEventId::try_from(id)?),
-            None => newest.clone(),
+            None => match newest_in(tl.room(), &root).await? {
+                None => {
+                    match more(tl.room(), &root, FIRST_PAGE).await {
+                        Err(EventCacheError::PaginationError(e))
+                            if crate::actions::is_unreachable(&e) =>
+                        {
+                            return Ok(ReadMark::Unreachable);
+                        }
+                        loaded => loaded.sdk()?,
+                    };
+                    newest_in(tl.room(), &root).await?
+                }
+                newest => newest,
+            },
         };
         // The root is a message of the chat, read there.
-        let Some(target) = target.filter(|id| Some(id) != root.as_ref()) else {
+        let Some(target) = target.filter(|id| *id != root) else {
             return Ok(ReadMark::Nothing);
         };
         let kind = if private {
@@ -480,7 +733,7 @@ impl LoomClient {
         };
         // `mark_as_read` also covers a thread whose newest reply is ours,
         // but always reads all of it.
-        let sent = if newest.as_ref() == Some(&target) {
+        let sent = if tl.latest_event_id().await.as_ref() == Some(&target) {
             tl.mark_as_read(kind).await
         } else {
             tl.send_single_receipt(kind, target).await
@@ -531,25 +784,45 @@ impl LoomClient {
     }
 }
 
-/// Whether the room's chat leaves its threads' replies out: not where the
-/// network has no threads (#402).
-pub(crate) async fn hides(room: &Room, hidden: &tokio::sync::watch::Sender<bool>) -> bool {
-    let hidden = *hidden.borrow();
-    hidden && crate::features(room).await.threads
-}
-
-/// How many loaded events stand in the chat itself: not in a thread, and not
-/// a reaction, an edit or a removal.
-async fn chat_rows(room: &Room) -> Result<usize> {
+/// The newest event in the thread of `root` that this device has, without the
+/// root.
+async fn newest_in(room: &Room, root: &EventId) -> Result<Option<OwnedEventId>> {
     let client = room.client();
     let caches = client.event_cache().context("event cache")?;
+    let (cache, _keep) = caches.thread(room.room_id(), root).await.sdk()?;
+    let (own, _updates) = cache.subscribe().await.sdk()?;
     let (cache, _keep) = caches.room(room.room_id()).await.sdk()?;
     let events = cache.events().await.sdk()?;
-    let stands = |e: &&TimelineEvent| {
-        let kind = e.raw().get_field::<&str>("type").ok().flatten();
-        kind != Some("m.room.redaction") && relation(e)["rel_type"].is_null()
-    };
-    Ok(events.iter().filter(stands).count())
+    let has = |id: &EventId| own.iter().any(|e| e.event_id() == Some(id));
+    // The room has no gap after a reply it has, so its newest is the newest.
+    let mut events = events.iter().rev();
+    let reply = events.find(|e| root_in(e).as_deref() == Some(root));
+    let reply = reply.and_then(|e| e.event_id()).filter(|id| !has(id));
+    let mut ids = own.iter().rev().filter_map(|e| e.event_id());
+    let newest = reply.or_else(|| ids.find(|id| *id != root));
+    Ok(newest.map(ToOwned::to_owned))
+}
+
+/// How the room's chat is folded. Its replies stay where the network has no
+/// threads (#402).
+pub(crate) async fn folding(
+    room: &Room,
+    hidden: &tokio::sync::watch::Sender<bool>,
+    items: &Vector<Arc<TimelineItem>>,
+) -> Folding {
+    let hidden = *hidden.borrow();
+    let hide = hidden && crate::features(room).await.threads;
+    let mut read_to = HashMap::new();
+    let replies = items.iter().filter_map(|i| i.as_event());
+    let replies = replies.filter(|e| hide && e.content().thread_root().is_some());
+    let senders: HashSet<_> = replies.map(|e| e.sender()).collect();
+    for who in senders {
+        let threads = [ReceiptThread::Unthreaded, ReceiptThread::Main];
+        if let Some(read) = crate::latest_receipt(room, who, threads).await {
+            read_to.insert(who.to_string(), read);
+        }
+    }
+    Folding { hide, read_to }
 }
 
 #[cfg(test)]
@@ -570,6 +843,10 @@ mod tests {
     const ME: &str = "@example:localhost";
     const BOB: &str = "@bob:loom.test";
     const CARA: &str = "@cara:loom.test";
+    const THREAD: ChatView<'static> = ChatView {
+        room: ROOM,
+        thread: Some("$root"),
+    };
 
     /// A message as the server sends it.
     fn message(id: &str, sender: &str, ts: u64, body: &str, relation: Value) -> Value {
@@ -876,8 +1153,14 @@ mod tests {
         let hello = message("$hello", BOB, 100, "hello", Value::Null);
         home.receive(vec![hello, root]).await;
         let mut chat = home.view(None).await;
-        let all = chat.until(|all| count(all) == 4).await;
-        assert!(summary(&all).unwrap().people.is_empty());
+        let known = |all: &[TimelineEntry]| summary(all).is_some_and(|t| t.latest.is_some());
+        let all = chat.until(|all| count(all) == 4 && known(all)).await;
+        let thread = summary(&all).unwrap();
+        assert!(thread.people.is_empty());
+        let latest = thread.latest.as_ref().unwrap();
+        assert_eq!(latest.event_id.as_deref(), Some("$four"));
+        assert_eq!((latest.sender.as_str(), latest.ts), (CARA, 700));
+        assert_eq!(latest.body, "running late");
         // A newer one adds to them, and is the latest.
         home.receive(vec![message("$five", BOB, 800, "fine", in_thread())])
             .await;
@@ -894,6 +1177,92 @@ mod tests {
         home.receive(vec![redaction("$r4", "$four")]).await;
         let all = chat.until(|all| count(all) == 3).await;
         assert_eq!(summary(&all).unwrap().latest, None);
+    }
+
+    /// The server names no latest reply this device can use, then it comes.
+    #[tokio::test]
+    async fn the_latest_reply_fills_in_when_it_comes() {
+        let home = Home::new().await;
+        let mut root = message("$root", BOB, 200, "lunch?", Value::Null);
+        root["unsigned"] = json!({"m.relations": {"m.thread": {
+            "latest_event": {"type": "m.room.message", "content": {}},
+            "count": 4, "current_user_participated": false
+        }}});
+        home.receive(vec![root]).await;
+        let mut chat = home.view(None).await;
+        let all = chat.until(|all| count(all) == 4).await;
+        assert_eq!(summary(&all).unwrap().latest, None);
+        home.receive(vec![message("$four", CARA, 700, "late", in_thread())])
+            .await;
+        let known = |all: &[TimelineEntry]| summary(all).is_some_and(|t| t.latest.is_some());
+        let all = chat.until(known).await;
+        let thread = summary(&all).unwrap();
+        assert_eq!(thread.count, 4);
+        let latest = thread.latest.as_ref().unwrap();
+        assert_eq!(latest.event_id.as_deref(), Some("$four"));
+        assert_eq!(latest.body, "late");
+    }
+
+    /// Folds the chat with this from the server on `$root`.
+    async fn folded(home: &Home, count: u32, latest: Option<(&str, u64)>) -> Vec<TimelineEntry> {
+        let mut entries = home.view(None).await.rx.recv().await.unwrap();
+        let root = entries.iter_mut().find(|e| e.body == "lunch?").unwrap();
+        root.thread = Some(ThreadSummary {
+            count,
+            people: Vec::new(),
+            latest: latest.map(|(id, ts)| ThreadReply {
+                event_id: Some(id.into()),
+                sender: BOB.into(),
+                sender_name: None,
+                body: "from the server".into(),
+                ts,
+            }),
+        });
+        let items = home.loom.items_in(ROOM, None).await.unwrap();
+        let folding = Folding {
+            hide: true,
+            read_to: HashMap::new(),
+        };
+        fold(
+            entries,
+            &items,
+            &home.loom.held_events(ROOM.into()).await.unwrap(),
+            &Polls::default(),
+            (&Hidden::default(), &Muted::default()),
+            &Mutex::default(),
+            Some(&folding),
+        )
+    }
+
+    /// Servers' clocks differ: the reply that came last was not always sent
+    /// last.
+    #[tokio::test]
+    async fn a_reply_with_an_earlier_time_is_counted_once() {
+        let home = Home::new().await;
+        home.receive(vec![
+            message("$root", BOB, 200, "lunch?", Value::Null),
+            message("$one", CARA, 401, "yes", in_thread()),
+            message("$two", BOB, 400, "noon then", in_thread()),
+        ])
+        .await;
+        for (all, latest, expected) in [
+            (2, Some(("$two", 400)), 2),
+            // One that is not here, and what came after the server counted.
+            (3, Some(("$two", 400)), 3),
+            (2, Some(("$one", 401)), 3),
+            // Without the latest there is only its time to go by.
+            (2, Some(("$gone", 400)), 3),
+        ] {
+            assert_eq!(count(&folded(&home, all, latest).await), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn no_count_is_too_large_for_a_summary() {
+        let home = Home::with_thread().await;
+        let chat = folded(&home, u32::MAX, Some(("$gone", 250))).await;
+        assert_eq!(bodies(&chat), ["hello", "lunch?"]);
+        assert_eq!(count(&chat), u32::MAX);
     }
 
     #[tokio::test]
@@ -916,7 +1285,10 @@ mod tests {
                 &polls,
                 (hidden, muted),
                 &Mutex::default(),
-                Some(true),
+                Some(&Folding {
+                    hide: true,
+                    read_to: HashMap::new(),
+                }),
             )
         };
         let (no_one, nothing) = (Muted::default(), Hidden::default());
@@ -944,15 +1316,38 @@ mod tests {
     /// Nothing is hidden where the network has no threads to open (#402).
     #[tokio::test]
     async fn a_network_without_threads_keeps_replies_in_the_chat() {
-        for (level, hidden) in [(0, false), (2, true)] {
+        let state = |kind: &str, content: Value| {
+            json!({
+                "type": kind, "state_key": "", "sender": BOB, "event_id": format!("${kind}"),
+                "origin_server_ts": 1, "content": content
+            })
+        };
+        let bridge = || state("m.bridge", json!({"protocol": {"id": "signal"}}));
+        let features = |thread| {
+            let content = json!({"reply": 2, "thread": thread});
+            state("com.beeper.room_features", content)
+        };
+        for (events, hidden) in [
+            (vec![features(0)], false),
+            (vec![features(2)], true),
+            (vec![bridge(), features(2)], true),
+            // A bridge that does not say.
+            (vec![bridge()], false),
+            (
+                vec![bridge(), state("com.beeper.room_features", json!({}))],
+                false,
+            ),
+            // One that is gone.
+            (vec![state("m.bridge", json!({}))], true),
+        ] {
             let home = Home::with_thread().await;
-            home.sync(json!({"state": {"events": [{
-                "type": "com.beeper.room_features", "state_key": "", "sender": BOB,
-                "event_id": "$features", "origin_server_ts": 1,
-                "content": {"reply": 2, "thread": level}
-            }]}}))
-            .await;
+            home.sync(json!({"state": {"events": events}})).await;
             home.loom.set_thread_replies_hidden(true);
+            let room = home.loom.room(ROOM).unwrap();
+            let row = crate::summarize(&room, &Value::Null).await;
+            assert_eq!(row.threads, hidden, "{events:?}");
+            // Only threads depend on being told.
+            assert!(row.replies);
             let mut chat = home.view(None).await;
             let expected: &[_] = if hidden {
                 &["hello", "lunch?"]
@@ -995,29 +1390,19 @@ mod tests {
             .bodies(&["lunch?", "yes", "noon then", "see you"])
             .await;
         // The chat is a timeline of its own.
-        let chat = home.loom.timeline_of(ROOM.into()).await.unwrap();
-        let view = ChatView {
-            room: ROOM,
-            thread: Some("$root"),
-        };
-        let own = home.loom.timeline_of(view).await.unwrap();
+        let root = || Some("$root".try_into().unwrap());
+        let chat = home.loom.timeline_at(ROOM, None).await.unwrap();
+        let own = home.loom.timeline_at(ROOM, root()).await.unwrap();
         assert!(!Arc::ptr_eq(&chat, &own));
-        assert!(Arc::ptr_eq(
-            &own,
-            &home.loom.timeline_of(view).await.unwrap()
-        ));
-        assert!(home.loom.paginate_back(view, 10).await.unwrap());
+        let again = home.loom.timeline_at(ROOM, root()).await.unwrap();
+        assert!(Arc::ptr_eq(&own, &again));
+        assert!(home.loom.paginate_back(THREAD, 10).await.unwrap());
 
-        // Closed, it says nothing more.
+        // Closed, it ends: the channel does once its sender is dropped.
         thread.stop.cancel();
-        while tokio::time::timeout(Duration::from_millis(300), thread.rx.recv())
-            .await
-            .is_ok_and(|e| e.is_some())
-        {}
-        home.receive(vec![message("$four", BOB, 700, "bye", in_thread())])
-            .await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(thread.rx.try_recv().is_err());
+        let ended = async { while thread.rx.recv().await.is_some() {} };
+        let ended = tokio::time::timeout(Duration::from_secs(10), ended).await;
+        assert!(ended.is_ok(), "still subscribed");
     }
 
     /// Serves `chunk`, oldest first, as the page of history that starts at
@@ -1049,53 +1434,401 @@ mod tests {
             .await;
     }
 
+    /// The next request for a thread's replies gets no answer.
+    async fn unanswered(home: &Home) {
+        Mock::given(method("GET"))
+            .and(path_regex("/relations/"))
+            .respond_with(ResponseTemplate::new(502))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(home.server.server())
+            .await;
+    }
+
+    /// Serves an event by its ID.
+    async fn event(home: &Home, event: Value) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/.*/event/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(event))
+            .mount(home.server.server())
+            .await;
+    }
+
     #[tokio::test]
     async fn a_long_thread_loads_page_by_page() {
         let home = Home::new().await;
-        home.receive(vec![message("$three", BOB, 500, "three", in_thread())])
+        home.receive(vec![message("$last", BOB, 500, "last", in_thread())])
             .await;
-        let two = message("$two", CARA, 400, "two", in_thread());
-        let three = message("$three", BOB, 500, "three", in_thread());
-        page(&home, "relations/", None, vec![two, three], Some("older")).await;
-        let one = message("$one", CARA, 300, "one", in_thread());
-        page(&home, "relations/", Some("older"), vec![one], None).await;
-        let root = message("$root", BOB, 200, "lunch?", Value::Null);
-        Mock::given(method("GET"))
-            .and(path_regex(r"/rooms/.*/event/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(root))
-            .mount(home.server.server())
-            .await;
+        let replies: Vec<_> = (0..40)
+            .map(|n| {
+                let (id, body) = (format!("$r{n}"), format!("r{n}"));
+                message(&id, CARA, 300 + n, &body, in_thread())
+            })
+            .collect();
+        let mut newest = replies[10..].to_vec();
+        newest.push(message("$last", BOB, 500, "last", in_thread()));
+        page(&home, "relations/", None, newest, Some("older")).await;
+        let oldest = replies[..10].to_vec();
+        page(&home, "relations/", Some("older"), oldest, None).await;
+        event(&home, message("$root", BOB, 200, "lunch?", Value::Null)).await;
         let mut thread = home.view(Some("$root")).await;
-        thread.bodies(&["two", "three"]).await;
-        let view = ChatView {
-            room: ROOM,
-            thread: Some("$root"),
-        };
-        while !home.loom.paginate_back(view, 10).await.unwrap() {}
-        thread.bodies(&["lunch?", "one", "two", "three"]).await;
+        let all = thread.until(|all| all.len() == 31).await;
+        assert_eq!(bodies(&all)[0], "r10");
+        while !home.loom.paginate_back(THREAD, 10).await.unwrap() {}
+        let all = thread.until(|all| all.len() == 42).await;
+        assert_eq!(bodies(&all)[..2], ["lunch?", "r0"]);
+        assert_eq!(bodies(&all)[41], "last");
     }
 
-    /// Asking a chat for more goes past a page of nothing but thread replies.
+    /// What is said about a reply that only its thread's history has: the
+    /// votes in a poll, and who saw a reaction.
     #[tokio::test]
-    async fn older_messages_come_past_hidden_replies() {
+    async fn an_older_reply_has_its_votes_and_its_readers() {
+        let home = Home::new().await;
+        home.receive(vec![message("$last", BOB, 500, "last", in_thread())])
+            .await;
+        let text = "org.matrix.msc1767.text";
+        let answer = |id: &str| json!({"id": id, text: id});
+        let poll = json!({
+            "type": "org.matrix.msc3381.poll.start", "event_id": "$poll", "sender": BOB,
+            "origin_server_ts": 300, "content": {
+                "m.relates_to": in_thread(), text: "Where?",
+                "org.matrix.msc3381.poll.start": {
+                    "question": {text: "Where?"}, "kind": "org.matrix.msc3381.poll.disclosed",
+                    "max_selections": 1, "answers": [answer("noodles"), answer("tacos")]
+                }
+            }
+        });
+        let vote = json!({
+            "type": "org.matrix.msc3381.poll.response", "event_id": "$vote", "sender": CARA,
+            "origin_server_ts": 310, "content": {
+                "m.relates_to": {"rel_type": "m.reference", "event_id": "$poll"},
+                "org.matrix.msc3381.poll.response": {"answers": ["tacos"]}
+            }
+        });
+        let reaction = json!({
+            "type": "m.reaction", "event_id": "$like", "sender": ME, "origin_server_ts": 330,
+            "content": {
+                "m.relates_to": {"rel_type": "m.annotation", "event_id": "$one", "key": "+1"}
+            }
+        });
+        home.serves(
+            vec![
+                poll,
+                vote,
+                message("$one", CARA, 320, "yes", in_thread()),
+                reaction,
+                message("$last", BOB, 500, "last", in_thread()),
+            ],
+            message("$root", BOB, 200, "lunch?", Value::Null),
+        )
+        .await;
+        let mut thread = home.view(Some("$root")).await;
+        let voters = |all: &[TimelineEntry]| -> Option<Vec<String>> {
+            let poll = all.iter().find(|e| e.kind == "poll")?.poll.as_ref()?;
+            Some(
+                poll.answers
+                    .iter()
+                    .find(|a| a.id == "tacos")?
+                    .voters
+                    .clone(),
+            )
+        };
+        let step = |all: &[TimelineEntry]| -> Option<String> {
+            let yes = all.iter().find(|e| e.body == "yes")?;
+            Some(yes.tapbacks.get("+1")?.step.clone())
+        };
+        let all = thread
+            .until(|all| voters(all).is_some_and(|v| v == [CARA]) && step(all).is_some())
+            .await;
+        assert_ne!(step(&all).as_deref(), Some("seen"));
+        home.sync(json!({
+            "timeline": {"events": [message("$new", CARA, 600, "new", in_thread())]},
+            "ephemeral": {"events": [{"type": "m.receipt", "content": {
+                "$last": {"m.read": {CARA: {"ts": 590, "thread_id": "$root"}}}
+            }}]}
+        }))
+        .await;
+        thread
+            .until(|all| step(all).as_deref() == Some("seen"))
+            .await;
+        let poll = all.iter().find(|e| e.kind == "poll").unwrap();
+        let vote = ItemAction::Vote(vec!["noodles".into()]);
+        home.loom.item_action(THREAD, &poll.id, vote).await.unwrap();
+        let sent = home.sent(1).await;
+        assert_eq!(sent[0]["m.relates_to"]["event_id"], "$poll");
+    }
+
+    /// The room loads the replies a sync left out, and the SDK does not tell
+    /// their thread.
+    #[tokio::test]
+    async fn a_reply_a_sync_left_out_is_in_its_thread() {
+        let home = Home::with_thread().await;
+        let one = message("$one", CARA, 300, "yes", in_thread());
+        let two = message("$two", BOB, 400, "noon then", in_thread());
+        let root = message("$root", BOB, 200, "lunch?", Value::Null);
+        home.serves(vec![one.clone(), two.clone()], root.clone())
+            .await;
+        let mut chat = home.view(None).await;
+        let mut thread = home.view(Some("$root")).await;
+        thread.bodies(&["lunch?", "yes", "noon then"]).await;
+        // The thread's own timeline goes back to its root as well.
+        let room = home.loom.room(ROOM).unwrap();
+        let id: OwnedEventId = "$root".try_into().unwrap();
+        assert!(more(&room, &id, FIRST_PAGE).await.unwrap());
+
+        home.sync(json!({"timeline": {
+            "limited": true, "prev_batch": "gap",
+            "events": [message("$later", BOB, 900, "later", Value::Null)]
+        }}))
+        .await;
+        chat.bodies(&["later"]).await;
+        let mut three = message("$three", CARA, 500, "see you", in_thread());
+        three["content"]["m.relates_to"]["m.in_reply_to"]["event_id"] = "$two".into();
+        let hello = message("$hello", BOB, 100, "hello", Value::Null);
+        let missed = vec![hello, root, one, two, three];
+        page(&home, "messages", Some("gap"), missed, None).await;
+        home.receive(vec![message("$four", BOB, 950, "bye", in_thread())])
+            .await;
+        thread.until(|all| bodies(all).ends_with(&["bye"])).await;
+        home.loom.set_thread_replies_hidden(true);
+        home.loom.paginate_back(ROOM, 10).await.unwrap();
+        let all = chat.bodies(&["hello", "lunch?", "later"]).await;
+        assert_eq!(count(&all), 4);
+        let all = thread
+            .bodies(&["lunch?", "yes", "noon then", "see you", "bye"])
+            .await;
+        // Like the others there: no made-up quote, and it can be acted on.
+        let missed = by(&all, "see you");
+        assert!(missed.reply.is_none() && missed.reply_to.is_none());
+        let react = ItemAction::React("+1".into());
+        home.loom
+            .item_action(THREAD, &missed.id, react)
+            .await
+            .unwrap();
+        assert_eq!(home.sent(1).await[0]["m.relates_to"]["event_id"], "$three");
+        // Not an item of the chat that is outside of the thread.
+        let all = home.view(None).await.rx.recv().await.unwrap();
+        let later = &by(&all, "later").id;
+        let react = ItemAction::React("+1".into());
+        assert!(home.loom.item_action(THREAD, later, react).await.is_err());
+    }
+
+    /// Reading a thread reads what only the room has of it.
+    #[tokio::test]
+    async fn a_reply_a_sync_left_out_can_be_read() {
+        let home = Home::new().await;
+        home.sync(json!({"timeline": {
+            "limited": true, "prev_batch": "gap",
+            "events": [message("$later", BOB, 900, "later", Value::Null)]
+        }}))
+        .await;
+        let missed = vec![
+            message("$root", BOB, 200, "lunch?", Value::Null),
+            message("$one", CARA, 300, "yes", in_thread()),
+        ];
+        page(&home, "messages", Some("gap"), missed, None).await;
+        home.loom.paginate_back(ROOM, 10).await.unwrap();
+        let read = home.loom.mark_thread_read(ROOM, "$root", false, None);
+        assert_eq!(read.await.unwrap(), ReadMark::Sent);
+        home.sent(1).await;
+        assert!(home.sent.lock().unwrap()[0].0.ends_with("one"));
+    }
+
+    /// A server gives a token for what came before with every sync, so the
+    /// SDK keeps a gap before each new reply, and a page that brings nothing.
+    #[tokio::test]
+    async fn a_thread_opened_again_is_whole() {
+        let home = Home::new().await;
+        let replies: Vec<_> = (0..4)
+            .map(|n| {
+                let (id, body) = (format!("$r{n}"), format!("r{n}"));
+                message(&id, CARA, 300 + n, &body, in_thread())
+            })
+            .collect();
+        home.receive(vec![replies[0].clone()]).await;
+        event(&home, message("$root", BOB, 200, "lunch?", Value::Null)).await;
+        let first = replies[..1].to_vec();
+        page(&home, "relations/", None, first, None).await;
+        let room = home.loom.room(ROOM).unwrap();
+        let id: OwnedEventId = "$root".try_into().unwrap();
+        assert!(more(&room, &id, FIRST_PAGE).await.unwrap());
+        for (n, reply) in replies.iter().enumerate().skip(1) {
+            let token = format!("before{n}");
+            let older = replies[..n].to_vec();
+            page(&home, "relations/", Some(&token), older, None).await;
+            home.sync(json!({"timeline": {"prev_batch": token, "events": [reply]}}))
+                .await;
+        }
+        // The room lets go of them, and a new client has only the last.
+        home.sync(json!({"timeline": {
+            "limited": true, "prev_batch": "gap",
+            "events": [message("$later", BOB, 900, "later", Value::Null)]
+        }}))
+        .await;
+        let caches = home.client.event_cache().unwrap();
+        let (cache, _keep) = caches.thread(room.room_id(), &id).await.unwrap();
+        drop(cache.subscribe().await.unwrap());
+        for _ in 0..200 {
+            if cache.subscribe().await.unwrap().0.len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let (left, _updates) = cache.subscribe().await.unwrap();
+        assert_eq!(left.len(), 1, "the SDK still has the whole thread");
+        home.view(Some("$root"))
+            .await
+            .bodies(&["lunch?", "r0", "r1", "r2", "r3"])
+            .await;
+    }
+
+    /// Opened without a connection, a thread has what the chat has, and the
+    /// rest once there is one.
+    #[tokio::test]
+    async fn a_thread_opened_offline_fills_in_later() {
+        let home = Home::new().await;
+        let two = message("$two", BOB, 400, "noon then", in_thread());
+        home.receive(vec![two.clone()]).await;
+        unanswered(&home).await;
+        let one = message("$one", CARA, 300, "yes", in_thread());
+        let root = message("$root", BOB, 200, "lunch?", Value::Null);
+        home.serves(vec![one, two], root).await;
+        let mut thread = home.view(Some("$root")).await;
+        thread.bodies(&["noon then"]).await;
+        let synced = async {
+            loop {
+                home.loom.note_synced();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let whole = ["lunch?", "yes", "noon then"];
+        tokio::select! {
+            _ = thread.bodies(&whole) => {}
+            () = synced => {}
+        }
+    }
+
+    /// A reply is in the chat until its root is, so there is always something
+    /// that leads to it.
+    #[tokio::test]
+    async fn a_reply_waits_in_the_chat_for_its_root() {
         let home = Home::new().await;
         home.loom.set_thread_replies_hidden(true);
         home.sync(json!({"timeline": {
             "limited": true, "prev_batch": "one",
-            "events": [message("$new", BOB, 900, "new", Value::Null)]
+            "events": [message("$b", CARA, 800, "b", in_thread())]
         }}))
         .await;
-        let replies = vec![
-            message("$a", CARA, 700, "a", in_thread()),
-            message("$b", CARA, 800, "b", in_thread()),
-        ];
-        page(&home, "messages", Some("one"), replies, Some("two")).await;
-        let old = vec![message("$old", BOB, 100, "old", Value::Null)];
-        page(&home, "messages", Some("two"), old, Some("three")).await;
+        let a = vec![message("$a", CARA, 700, "a", in_thread())];
+        page(&home, "messages", Some("one"), a, Some("two")).await;
+        let root = vec![message("$root", BOB, 200, "lunch?", Value::Null)];
+        page(&home, "messages", Some("two"), root, Some("three")).await;
         let mut chat = home.view(None).await;
-        chat.bodies(&["new"]).await;
+        chat.bodies(&["b"]).await;
+        home.receive(vec![message("$new", BOB, 900, "new", in_thread())])
+            .await;
+        chat.bodies(&["b", "new"]).await;
         assert!(!home.loom.paginate_back(ROOM, 10).await.unwrap());
-        chat.bodies(&["old", "new"]).await;
+        chat.bodies(&["a", "b", "new"]).await;
+        assert!(!home.loom.paginate_back(ROOM, 10).await.unwrap());
+        let all = chat.bodies(&["lunch?"]).await;
+        assert_eq!(count(&all), 3);
+    }
+
+    /// The sender alone says what the root is.
+    #[tokio::test]
+    async fn a_reply_with_no_root_to_open_stays_in_the_chat() {
+        let home = Home::with_thread().await;
+        home.loom.set_thread_replies_hidden(true);
+        let of = |root: &str| json!({"rel_type": "m.thread", "event_id": root});
+        let like = json!({
+            "type": "m.reaction", "event_id": "$like", "sender": BOB, "origin_server_ts": 500,
+            "content": {
+                "m.relates_to": {"rel_type": "m.annotation", "event_id": "$hello", "key": "+1"}
+            }
+        });
+        let topic = json!({
+            "type": "m.room.topic", "event_id": "$topic", "sender": BOB, "state_key": "",
+            "origin_server_ts": 510, "content": {"topic": "Food"}
+        });
+        home.receive(vec![
+            like,
+            topic,
+            message("$a", BOB, 600, "no such event", of("$nowhere")),
+            message("$b", BOB, 610, "on a reaction", of("$like")),
+            message("$c", BOB, 620, "on a room change", of("$topic")),
+            message("$d", BOB, 630, "on a reply", of("$one")),
+        ])
+        .await;
+        let mut chat = home.view(None).await;
+        let left = ["no such event", "on a reaction", "on a room change"];
+        let all = chat
+            .until(|all| bodies(all).ends_with(&["on a reply"]))
+            .await;
+        for body in left {
+            assert!(bodies(&all).contains(&body), "{body}");
+        }
+        assert!(!bodies(&all).contains(&"yes"));
+        // The one root there is counts its own replies alone.
+        let threads: Vec<_> = all.iter().filter(|e| e.thread.is_some()).collect();
+        assert_eq!(threads.len(), 1);
+        assert_eq!(count(&all), 2);
+        home.loom.set_thread_replies_hidden(false);
+        let all = chat.until(|all| bodies(all).contains(&"yes")).await;
+        assert!(by(&all, "yes").thread.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_message_not_shown_here_stays_in_the_chat() {
+        let home = Home::with_thread().await;
+        home.loom.set_thread_replies_hidden(true);
+        let mut chat = home.view(None).await;
+        chat.bodies(&["hello", "lunch?"]).await;
+        home.loom.hidden.send_modify(|h| {
+            h.insert("$root".to_owned());
+        });
+        chat.bodies(&["hello", "yes", "noon then"]).await;
+        home.loom.hidden.send_modify(|h| h.clear());
+        chat.bodies(&["hello", "lunch?"]).await;
+        home.loom.ignored.send_modify(|m| {
+            m.insert(BOB.to_owned());
+        });
+        chat.bodies(&["yes"]).await;
+    }
+
+    /// Someone who answers in a thread may have read nothing but the thread.
+    #[tokio::test]
+    async fn a_reply_does_not_read_the_chat_for_its_sender() {
+        let home = Home::with_thread().await;
+        home.loom.set_thread_replies_hidden(true);
+        home.receive(vec![
+            message("$old", ME, 500, "my old news", Value::Null),
+            message("$mine", ME, 600, "my news", Value::Null),
+        ])
+        .await;
+        home.sync(json!({"ephemeral": {"events": [{
+            "type": "m.receipt", "content": {"$old": {"m.read": {CARA: {"ts": 550}}}}
+        }]}}))
+        .await;
+        let mut chat = home.view(None).await;
+        let readers = |all: &[TimelineEntry], body: &str| -> Vec<String> {
+            let all = all.iter().filter(|e| e.body == body);
+            all.flat_map(|e| e.read_by.clone())
+                .filter(|who| who != ME)
+                .collect()
+        };
+        chat.until(|all| readers(all, "my old news") == [CARA])
+            .await;
+        home.receive(vec![message("$late", CARA, 700, "me too", in_thread())])
+            .await;
+        let all = chat.until(|all| count(all) == 3).await;
+        assert!(readers(&all, "my news").is_empty());
+        // What she had read before, she still has.
+        assert_eq!(readers(&all, "my old news"), [CARA]);
+        let row = by(&all, "my old news");
+        let receipt = row.read_receipts.iter().find(|r| r.user_id == CARA);
+        assert_eq!(receipt.unwrap().ts, Some(550));
     }
 
     /// Hiding a reply does not hide who read that far.
@@ -1170,11 +1903,41 @@ mod tests {
                 assert_eq!(*body, json!({"thread_id": "$root"}));
             }
         }
-        // A message nobody answered has no thread to read.
+        // A message nobody answered has no thread to read, once the server
+        // says so.
         let home = Home::with_thread().await;
-        let mark = home.loom.mark_thread_read(ROOM, "$hello", false, None);
-        assert_eq!(mark.await.unwrap(), ReadMark::Nothing);
+        let read = || home.loom.mark_thread_read(ROOM, "$hello", false, None);
+        unanswered(&home).await;
+        assert_eq!(read().await.unwrap(), ReadMark::Unreachable);
+        page(&home, "relations/", None, Vec::new(), None).await;
+        assert_eq!(read().await.unwrap(), ReadMark::Nothing);
         home.sent(0).await;
+    }
+
+    /// The app reads a thread as it opens it, when this device may know its
+    /// replies only from the server's count.
+    #[tokio::test]
+    async fn opening_a_thread_reads_replies_that_were_not_here() {
+        for (private, kind) in [(false, "m.read"), (true, "m.read.private")] {
+            let home = Home::new().await;
+            let two = message("$two", BOB, 400, "noon then", in_thread());
+            let mut root = message("$root", BOB, 200, "lunch?", Value::Null);
+            root["unsigned"] = json!({"m.relations": {"m.thread": {
+                "latest_event": two, "count": 2, "current_user_participated": false
+            }}});
+            home.receive(vec![root.clone()]).await;
+            let one = message("$one", CARA, 300, "yes", in_thread());
+            home.serves(vec![one, two], root).await;
+            let mut thread = home.view(Some("$root")).await;
+            let read = home.loom.mark_thread_read(ROOM, "$root", private, None);
+            assert_eq!(read.await.unwrap(), ReadMark::Sent);
+            thread.bodies(&["lunch?", "yes", "noon then"]).await;
+            let sent = home.sent(1).await;
+            assert_eq!(sent, [json!({"thread_id": "$root"})]);
+            let path = home.sent.lock().unwrap()[0].0.clone();
+            assert!(path.contains(&format!("/receipt/{kind}/")), "{path}");
+            assert!(path.ends_with("two"), "{path}");
+        }
     }
 
     #[tokio::test]
@@ -1202,6 +1965,17 @@ mod tests {
         assert!(crate::summarize(&room, &Value::Null).await.last_read);
     }
 
+    /// Sends a file from the view, as an answer to a message.
+    async fn file(home: &Home, view: impl Into<ChatView<'_>>, to: Option<&str>) -> Result<()> {
+        let (name, mime) = ("menu.pdf", "application/pdf");
+        let to = to.map(Into::into);
+        let bytes = vec![1; 100];
+        let sent = home.loom.send_media(
+            view, bytes, name, mime, None, None, None, None, None, None, to,
+        );
+        sent.await
+    }
+
     #[tokio::test]
     async fn what_is_written_in_a_thread_stays_in_it() {
         let home = Home::with_thread().await;
@@ -1226,26 +2000,11 @@ mod tests {
             .await
             .unwrap();
         home.sent(3).await;
-        let file = async |to: Option<&str>| {
-            loom.send_media(
-                on("$root"),
-                vec![1; 100],
-                "menu.pdf",
-                "application/pdf",
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                to.map(Into::into),
-            )
-            .await
-            .unwrap();
-        };
-        file(None).await;
+        file(&home, on("$root"), None).await.unwrap();
         home.sent(4).await;
-        file(Some("$two")).await;
+        file(&home, on("$root"), Some("$two")).await.unwrap();
+        // An answer to something outside would leave the thread.
+        assert!(file(&home, on("$root"), Some("$hello")).await.is_err());
         let sent = home.sent(5).await;
         let relation = |root: &str, to: &str, falling_back: bool| {
             json!({
@@ -1285,11 +2044,22 @@ mod tests {
         let reply = ItemAction::Reply("same".into());
         let id = &by(&all, "yes").id;
         home.loom.item_action(ROOM, id, reply).await.unwrap();
-        let relation = &home.sent(1).await[0]["m.relates_to"];
-        assert_eq!(relation["rel_type"], "m.thread");
-        assert_eq!(relation["event_id"], "$root");
-        assert_eq!(relation["m.in_reply_to"]["event_id"], "$one");
-        assert_ne!(relation["is_falling_back"], true);
+        home.sent(1).await;
+        // The app names a message that was sent by its event ID.
+        let reply = ItemAction::Reply("same".into());
+        home.loom.item_action(ROOM, "$one", reply).await.unwrap();
+        home.sent(2).await;
+        for (at, id) in [(3, id.as_str()), (4, "$one")] {
+            file(&home, ROOM, Some(id)).await.unwrap();
+            home.sent(at).await;
+        }
+        for (at, content) in home.sent(4).await.iter().enumerate() {
+            let relation = &content["m.relates_to"];
+            assert_eq!(relation["rel_type"], "m.thread", "{at}");
+            assert_eq!(relation["event_id"], "$root", "{at}");
+            assert_eq!(relation["m.in_reply_to"]["event_id"], "$one", "{at}");
+            assert_ne!(relation["is_falling_back"], true, "{at}");
+        }
     }
 
     #[tokio::test]
