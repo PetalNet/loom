@@ -1,6 +1,5 @@
 //! UI actions delegate to the SDK objects that own their state.
-use crate::LoomClient;
-use crate::SdkResult;
+use crate::{ChatView, LoomClient, SdkResult};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
     encryption::verification::{
@@ -156,16 +155,19 @@ pub enum PushResult {
 }
 
 impl LoomClient {
-    /// `item_id` comes from a timeline snapshot, not from the homeserver. A
+    /// `item_id` comes from a snapshot of this view, not from the homeserver. A
     /// reply also takes the original's event ID, which outlives the snapshot
     /// (a reply draft restored after a reload) and needs no loaded item.
     pub async fn item_action(
         &self,
-        room_id: &str,
+        view: impl Into<ChatView<'_>>,
         item_id: &str,
         action: ItemAction,
     ) -> Result<bool> {
-        let tl = self.timeline(room_id).await?;
+        let view = view.into();
+        let room_id = view.room;
+        let root = self.thread_root(view).await?;
+        let tl = self.timeline_at(room_id, root.clone()).await?;
         // Formatting only where the network carries it (#402).
         // "@room" only where this account may call on everyone (#239).
         let text = async |body: &str| {
@@ -176,6 +178,10 @@ impl LoomClient {
             )
         };
         if let (ItemAction::Reply(body), Ok(original)) = (&action, EventId::parse(item_id)) {
+            if let Some(root) = &root {
+                self.ensure_in_thread(room_id, root, &original).await?;
+            }
+            let tl = self.replies_to(room_id, &original, tl).await?;
             tl.send_reply(text(body).await, original).await.sdk()?;
             return Ok(true);
         }
@@ -231,7 +237,9 @@ impl LoomClient {
                 // A sent local echo keeps its transaction ID until it syncs.
                 match (&id, event.event_id()) {
                     (_, Some(original)) => {
-                        tl.send_reply(content, original.to_owned()).await.sdk()?;
+                        let original = original.to_owned();
+                        let tl = self.replies_to(room_id, &original, tl.clone()).await?;
+                        tl.send_reply(content, original).await.sdk()?;
                     }
                     (TimelineEventItemId::TransactionId(original), None) => {
                         let reply = crate::outbox::reply_to_unsent(
@@ -251,14 +259,7 @@ impl LoomClient {
                 use matrix_sdk::ruma::events::poll::unstable_response::UnstablePollResponseEventContent as Response;
                 // An end nobody had the right to send closes no poll.
                 let room = self.room(room_id)?;
-                let cache = self
-                    .client
-                    .event_cache()
-                    .context("event cache")?
-                    .room(room.room_id())
-                    .await
-                    .sdk()?;
-                let polls = crate::polls_of(&room, &cache.0.events().await.sdk()?).await;
+                let polls = crate::polls_of(&room, &self.held_events(view).await?).await;
                 let me = self.client.user_id();
                 let (poll, tally) = crate::poll_tally(event, me, &polls).context("not a poll")?;
                 ensure!(!tally.ended, "this poll has ended");
@@ -323,7 +324,7 @@ impl LoomClient {
                     raw.get_field("content")?.context("no content")?;
                 content[crate::bridged::RETRY] =
                     serde_json::json!({"original_event_id": target.as_str(), "retry_count": 1});
-                let b = self.bridged(room_id).await?;
+                let b = self.bridged(view).await?;
                 self.bridge_retry(&b, target.as_str(), b.event(target.as_str()))?;
                 self.room(room_id)?
                     .send_queue()
@@ -348,7 +349,7 @@ impl LoomClient {
                     return Ok(true);
                 }
                 let target = remote()?;
-                let b = self.bridged(room_id).await?;
+                let b = self.bridged(view).await?;
                 let reaction = b
                     .reaction_event(target.as_str(), &key)
                     .context("no reaction of ours")?
@@ -364,7 +365,7 @@ impl LoomClient {
                     return Ok(true);
                 }
                 let target = remote()?;
-                let b = self.bridged(room_id).await?;
+                let b = self.bridged(view).await?;
                 let edit = b
                     .edit_event(target.as_str())
                     .context("no edit of ours")?
@@ -401,17 +402,9 @@ impl LoomClient {
     }
 
     /// What the room's bridge said about this account's events.
-    pub(crate) async fn bridged(&self, room_id: &str) -> Result<crate::bridged::Bridged> {
-        let room = self.room(room_id)?;
-        let bots = crate::bridge_bots(&room).await;
-        let (cache, _drop) = self
-            .client()
-            .event_cache()
-            .context("event cache")?
-            .room(room.room_id())
-            .await
-            .sdk()?;
-        let events = cache.events().await.sdk()?;
+    pub(crate) async fn bridged(&self, view: ChatView<'_>) -> Result<crate::bridged::Bridged> {
+        let bots = crate::bridge_bots(&self.room(view.room)?).await;
+        let events = self.held_events(view).await?;
         Ok(crate::bridged::Bridged::new(
             &self.user_id(),
             &bots,
@@ -879,7 +872,7 @@ impl LoomClient {
     #[expect(clippy::too_many_arguments)]
     pub async fn send_media(
         &self,
-        room_id: &str,
+        view: impl Into<ChatView<'_>>,
         bytes: Vec<u8>,
         filename: &str,
         mimetype: &str,
@@ -892,6 +885,8 @@ impl LoomClient {
         reply_to: Option<String>,
     ) -> Result<()> {
         use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
+        let view = view.into();
+        let room_id = view.room;
         let mime: mime::Mime = mimetype.parse().context("mimetype")?;
         let size = Some(matrix_sdk::ruma::UInt::try_from(bytes.len() as u64)?);
         let info = if mime.type_() == "image" {
@@ -927,11 +922,24 @@ impl LoomClient {
             }
             None => (None, None),
         };
-        let tl = self.timeline(room_id).await?;
+        let root = self.thread_root(view).await?;
+        let tl = self.timeline_at(room_id, root.clone()).await?;
+        let mut waits = false;
         let (in_reply_to, extra_content) = match reply_to.as_deref() {
-            None => (None, None),
+            None => match root {
+                Some(root) => {
+                    let thread = crate::threads::new_reply(&tl, root).await;
+                    (None, Some(crate::outbox::file_relation(thread)?))
+                }
+                None => (None, None),
+            },
             Some(id) => match EventId::parse(id) {
-                Ok(id) => (Some(id), None),
+                Ok(id) => {
+                    if let Some(root) = &root {
+                        self.ensure_in_thread(room_id, root, &id).await?;
+                    }
+                    (Some(id), None)
+                }
                 Err(_) => {
                     let items = tl.items().await;
                     let original = items
@@ -944,6 +952,7 @@ impl LoomClient {
                         (TimelineEventItemId::TransactionId(id), None) => {
                             let root = original.content().thread_root();
                             let reply = crate::outbox::file_reply_to_unsent(&id, root)?;
+                            waits = true;
                             (None, Some(reply))
                         }
                         (_, None) => anyhow::bail!("no message to reply to"),
@@ -951,7 +960,12 @@ impl LoomClient {
                 }
             },
         };
-        let waits = extra_content.is_some();
+        let tl = match (&extra_content, &in_reply_to) {
+            // A thread's timeline would write its own relation over this one.
+            (Some(_), _) => self.timeline(room_id).await?,
+            (None, Some(original)) => self.replies_to(room_id, original, tl).await?,
+            (None, None) => tl,
+        };
         let config = AttachmentConfig {
             info: Some(info),
             caption,
@@ -1009,8 +1023,8 @@ impl LoomClient {
     }
 
     /// Hides another person's message on this account only (no redaction).
-    pub async fn hide_for_me(&self, room_id: &str, item_id: &str) -> Result<()> {
-        let tl = self.timeline(room_id).await?;
+    pub async fn hide_for_me(&self, view: impl Into<ChatView<'_>>, item_id: &str) -> Result<()> {
+        let tl = self.timeline_of(view.into()).await?;
         let items = tl.items().await;
         let id = items
             .iter()
@@ -2564,7 +2578,7 @@ pub enum ReadMark {
     Unreachable,
 }
 
-fn read_mark(sent: Result<(), matrix_sdk::Error>) -> Result<ReadMark> {
+pub(crate) fn read_mark(sent: Result<(), matrix_sdk::Error>) -> Result<ReadMark> {
     match sent {
         Ok(()) => Ok(ReadMark::Sent),
         Err(matrix_sdk::Error::Http(e))

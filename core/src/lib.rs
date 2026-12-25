@@ -31,6 +31,7 @@ pub mod search;
 pub mod signin;
 pub mod stale_keys;
 pub mod state;
+mod threads;
 pub mod upgrade;
 
 pub use actions::{MediaThumbnail, ReadMark};
@@ -39,6 +40,7 @@ use bridged::{Bridged, delivery};
 use calls::Calls;
 use pins::{clean_name, shown_id, shown_localpart};
 use polls::Polls;
+pub use threads::{ChatView, ThreadReply, ThreadSummary};
 
 use std::{
     collections::HashMap,
@@ -57,7 +59,9 @@ use matrix_sdk::{
     ruma::events::{StateEventType, room::message::MessageType},
     ruma::{
         OwnedRoomId,
-        events::room::message::{RoomMessageEventContent, RoomMessageEventContentWithoutRelation},
+        events::room::message::{
+            Relation, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+        },
     },
 };
 use matrix_sdk_common::{SendOutsideWasm, SyncOutsideWasm, executor::JoinHandle, sleep::sleep};
@@ -293,6 +297,8 @@ pub struct RoomSummary {
     pub edits: bool,
     pub deletes: bool,
     pub locations: bool,
+    /// A message can have a thread under it (#236).
+    pub threads: bool,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -309,6 +315,7 @@ pub struct RoomFeatures {
     /// Removal for everyone in the chat.
     pub deletes: bool,
     pub locations: bool,
+    pub threads: bool,
 }
 
 impl RoomFeatures {
@@ -319,6 +326,7 @@ impl RoomFeatures {
         edits: true,
         deletes: true,
         locations: true,
+        threads: true,
     };
 
     /// From the content of each `com.beeper.room_features` state event.
@@ -339,6 +347,7 @@ impl RoomFeatures {
             edits: has(&c["edit"]),
             deletes: has(&c["delete"]),
             locations: has(&c["location_message"]),
+            threads: has(&c["thread"]),
         }
     }
 }
@@ -470,7 +479,11 @@ pub struct TimelineEntry {
     pub read_receipts: Vec<ReadReceipt>,
     pub media: Option<MediaInfo>,
     pub reply: Option<ReplyQuote>,
+    /// The root of the thread this message is in.
     pub thread_root: Option<String>,
+    /// In a chat, what the thread under this message holds; None without
+    /// one, and for everything inside a thread.
+    pub thread: Option<ThreadSummary>,
     /// m.location only: the RFC 5870 `geo:` URI.
     pub geo_uri: Option<String>,
     /// Text, notice and emote messages sent with an HTML `formatted_body`:
@@ -758,7 +771,13 @@ pub struct LoomClient {
     /// The token the /sync in flight started from, until its response is
     /// applied; None in between. See [`response_applied`].
     sync_from: Arc<tokio::sync::watch::Sender<Option<Option<String>>>>,
-    timelines: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::OnceCell<Arc<Timeline>>>>>,
+    /// A room's own timeline, and one for each of its threads that was
+    /// opened, by its root.
+    timelines: Mutex<HashMap<TimelineKey, Arc<tokio::sync::OnceCell<Arc<Timeline>>>>>,
+    /// Whether chats leave out the replies in their threads.
+    /// See [`Self::set_thread_replies_hidden`].
+    pub(crate) thread_replies_hidden: tokio::sync::watch::Sender<bool>,
+    threads_seen: Arc<Mutex<threads::Seen>>,
     /// The account's push rules (#253). See [`Self::push_settings`].
     pub(crate) push_settings:
         tokio::sync::OnceCell<matrix_sdk::notification_settings::NotificationSettings>,
@@ -1132,6 +1151,13 @@ async fn build_client(
             backup_download_strategy: BackupDownloadStrategy::AfterDecryptionFailure,
             auto_enable_backups: false,
         })
+        // On purpose, not only by default (#236). Threads load, count their
+        // replies and take receipts either way. What `Enabled` changes is
+        // that replies in threads no longer count as unread in their room:
+        // Loom has no list of unread threads, so a new one would show
+        // nowhere in the inbox. Its other half, following threads (MSC4306),
+        // Loom does not use.
+        .with_threading_support(matrix_sdk::ThreadingSupport::Disabled)
         .build()
         .await
         .sdk()?;
@@ -1391,6 +1417,8 @@ impl LoomClient {
             sync_lock: Default::default(),
             sync_from: Arc::new(tokio::sync::watch::channel(None).0),
             timelines: Mutex::new(HashMap::new()),
+            thread_replies_hidden: tokio::sync::watch::channel(false).0,
+            threads_seen: Default::default(),
             push_settings: Default::default(),
             marked: Default::default(),
             rescued: Default::default(),
@@ -2387,38 +2415,53 @@ impl LoomClient {
     }
 
     async fn timeline(&self, room_id: &str) -> Result<Arc<Timeline>> {
+        self.timeline_at(room_id, None).await
+    }
+
+    /// The timeline of a room, or of the thread of `root` in it.
+    pub(crate) async fn timeline_at(
+        &self,
+        room_id: &str,
+        root: Option<matrix_sdk::ruma::OwnedEventId>,
+    ) -> Result<Arc<Timeline>> {
         let room = self.room(room_id)?;
+        let key = (room.room_id().to_owned(), root.clone());
         // Serialize creation per room without locking other rooms during I/O.
         // Keep a small warm cache, never evicting active subscriptions.
         let cell = {
             let mut cache = self.timelines.lock().unwrap();
-            if cache.len() >= 16 && !cache.contains_key(room.room_id()) {
+            if cache.len() >= 16 && !cache.contains_key(&key) {
                 cache.retain(|_, cell| {
                     Arc::strong_count(cell) > 1
                         || cell.get().is_some_and(|tl| Arc::strong_count(tl) > 1)
                 });
             }
-            cache.entry(room.room_id().to_owned()).or_default().clone()
+            cache.entry(key).or_default().clone()
         };
         cell.get_or_try_init(|| async {
-            room.timeline_builder()
-                .event_filter(timeline_event_filter)
-                .build()
-                .await
-                .sdk()
-                .map(Arc::new)
+            let builder = room.timeline_builder().event_filter(timeline_event_filter);
+            match root {
+                Some(root) => threads::focused(builder, root),
+                None => builder,
+            }
+            .build()
+            .await
+            .sdk()
+            .map(Arc::new)
         })
         .await
         .cloned()
     }
 
     /// Calls `on_items` with the full timeline (oldest first) on every change.
+    /// A thread loads its newest replies by itself; its root comes with the
+    /// oldest of them.
     pub async fn subscribe_timeline(
         &self,
-        room_id: &str,
+        view: impl Into<ChatView<'_>>,
         on_items: impl Fn(Vec<TimelineEntry>) + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
-        self.subscribe_timeline_until(room_id, Default::default(), move |items| {
+        self.subscribe_timeline_until(view, Default::default(), move |items| {
             on_items(items);
             true
         })
@@ -2428,25 +2471,26 @@ impl LoomClient {
     /// Like subscribe_timeline, but the consumer can close the subscription.
     pub async fn subscribe_timeline_until(
         &self,
-        room_id: &str,
+        view: impl Into<ChatView<'_>>,
         stop: SubscriptionStop,
         on_items: impl Fn(Vec<TimelineEntry>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
         tokio::select! {
             biased;
             () = stop.cancelled() => Ok(()),
-            result = self.open_timeline(room_id, stop.clone(), on_items) => result,
+            result = self.open_timeline(view.into(), stop.clone(), on_items) => result,
         }
     }
 
     async fn open_timeline(
         &self,
-        room_id: &str,
+        view: ChatView<'_>,
         stop: SubscriptionStop,
         on_items: impl Fn(Vec<TimelineEntry>) -> bool + SendOutsideWasm + SyncOutsideWasm + 'static,
     ) -> Result<()> {
-        let tl = self.timeline(room_id).await?;
-        let room = self.room(room_id)?;
+        let root = self.thread_root(view).await?;
+        let tl = self.timeline_at(view.room, root.clone()).await?;
+        let room = self.room(view.room)?;
         let (mut items, stream) = tl.subscribe().await;
         let mut fetched = std::collections::HashSet::new();
         let me = self.client.user_id().map(ToOwned::to_owned);
@@ -2457,6 +2501,9 @@ impl LoomClient {
         self.show_ignored().await;
         let mut ignored_changes = self.ignored.subscribe();
         let ignored = self.ignored.clone();
+        let mut hiding_changes = self.thread_replies_hidden.subscribe();
+        let hiding = self.thread_replies_hidden.clone();
+        let threads_seen = self.threads_seen.clone();
         // MSS events are not timeline items; the room's event cache has them
         // and wakes this task when one arrives.
         let bots = bridge_bots(&room).await;
@@ -2468,9 +2515,11 @@ impl LoomClient {
             .await
             .sdk()?;
         let (events, mut updates) = cache.0.subscribe().await.sdk()?;
+        let events =
+            threads::with_thread(&self.client, room.room_id(), root.as_deref(), events).await;
         let me_str = me.as_ref().map(|m| m.to_string()).unwrap_or_default();
         let bridged = Bridged::new(&me_str, &bots, &events)
-            .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
+            .with_receipts(author_receipts(&room, &items, me.as_deref(), root.as_ref()).await);
         // Answers and hangups are not timeline items either.
         let calls = Calls::new(&events);
         let polls = polls_of(&room, &events).await;
@@ -2481,6 +2530,19 @@ impl LoomClient {
             &hidden.borrow(),
             &ignored.borrow(),
             &me_str,
+        );
+        let hide = match root {
+            Some(_) => None,
+            None => Some(threads::hides(&room, &hiding).await),
+        };
+        let snapshot = threads::fold(
+            snapshot,
+            &items,
+            &events,
+            &polls,
+            (&hidden.borrow(), &ignored.borrow()),
+            &threads_seen,
+            hide,
         );
         if !on_items(snapshot) {
             return Ok(());
@@ -2500,7 +2562,9 @@ impl LoomClient {
         self.spawn_subscription(stop, async move {
             let _keep = cache.1;
             replies.extend(fetch_replies(&tl, &items, &mut fetched));
-            futures_util::pin_mut!(stream);
+            let first_page = threads::first_page(tl.clone(), root.clone());
+            futures_util::pin_mut!(stream, first_page);
+            let mut opening = true;
             let mut cache_open = true;
             let mut ended = false;
             while !ended {
@@ -2531,6 +2595,8 @@ impl LoomClient {
                         }
                         result = hidden_changes.changed() => if result.is_err() { return; },
                         result = ignored_changes.changed() => if result.is_err() { return; },
+                        result = hiding_changes.changed() => if result.is_err() { return; },
+                        () = &mut first_page, if opening => { opening = false; continue },
                         _ = replies.next(), if !replies.is_empty() => continue,
                         () = quiet => break,
                     }
@@ -2543,8 +2609,10 @@ impl LoomClient {
                 }
                 replies.extend(fetch_replies(&tl, &items, &mut fetched));
                 let events = cache.0.events().await.unwrap_or_default();
-                let bridged = Bridged::new(&me_str, &bots, &events)
-                    .with_receipts(author_receipts(&room, &items, me.as_deref()).await);
+                let events = threads::with_thread(&client, &room_id, root.as_deref(), events).await;
+                let bridged = Bridged::new(&me_str, &bots, &events).with_receipts(
+                    author_receipts(&room, &items, me.as_deref(), root.as_ref()).await,
+                );
                 let calls = Calls::new(&events);
                 let polls = polls_of(&room, &events).await;
                 let snapshot = shown(
@@ -2554,6 +2622,19 @@ impl LoomClient {
                     &hidden.borrow(),
                     &ignored.borrow(),
                     &me_str,
+                );
+                let hide = match root {
+                    Some(_) => None,
+                    None => Some(threads::hides(&room, &hiding).await),
+                };
+                let snapshot = threads::fold(
+                    snapshot,
+                    &items,
+                    &events,
+                    &polls,
+                    (&hidden.borrow(), &ignored.borrow()),
+                    &threads_seen,
+                    hide,
                 );
                 if !on_items(snapshot) {
                     break;
@@ -2610,15 +2691,6 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Back-paginates; returns true when the start of the room is reached.
-    pub async fn paginate_back(&self, room_id: &str, count: u16) -> Result<bool> {
-        self.timeline(room_id)
-            .await?
-            .paginate_backwards(count)
-            .await
-            .sdk()
-    }
-
     /// Whether text sent to this room may carry formatting (#402). On a
     /// network without any, such as SMS, the text goes out exactly as typed.
     pub(crate) async fn formatting(&self, room_id: &str) -> bool {
@@ -2636,14 +2708,28 @@ impl LoomClient {
             && self.can_mention_room(room_id).await.unwrap_or(false)
     }
 
-    pub async fn send_text(&self, room_id: &str, body: &str) -> Result<()> {
-        let formatting = self.formatting(room_id).await;
-        let call_room = self.may_call_room(room_id, body).await;
-        self.timeline(room_id)
+    /// The relation of a new message in the view: none in a chat.
+    async fn relation_in(
+        &self,
+        view: ChatView<'_>,
+    ) -> Result<Option<Relation<RoomMessageEventContentWithoutRelation>>> {
+        let Some(root) = self.thread_root(view).await? else {
+            return Ok(None);
+        };
+        let tl = self.timeline_at(view.room, Some(root.clone())).await?;
+        Ok(Some(Relation::Thread(threads::new_reply(&tl, root).await)))
+    }
+
+    pub async fn send_text(&self, view: impl Into<ChatView<'_>>, body: &str) -> Result<()> {
+        let view = view.into();
+        let formatting = self.formatting(view.room).await;
+        let call_room = self.may_call_room(view.room, body).await;
+        let relation = self.relation_in(view).await?;
+        self.timeline(view.room)
             .await?
             .send(
                 text_message(body, formatting, call_room)
-                    .with_relation(None)
+                    .with_relation(relation)
                     .into(),
             )
             .await
@@ -2708,12 +2794,20 @@ impl LoomClient {
     }
 
     /// Sends an m.location message; `geo_uri` is an RFC 5870 `geo:` URI.
-    pub async fn send_location(&self, room_id: &str, body: &str, geo_uri: &str) -> Result<()> {
+    pub async fn send_location(
+        &self,
+        view: impl Into<ChatView<'_>>,
+        body: &str,
+        geo_uri: &str,
+    ) -> Result<()> {
         use matrix_sdk::ruma::events::room::message::{LocationMessageEventContent, MessageType};
         let content = LocationMessageEventContent::new(body.to_owned(), geo_uri.to_owned());
-        self.timeline(room_id)
+        let view = view.into();
+        let mut content = RoomMessageEventContent::new(MessageType::Location(content));
+        content.relates_to = self.relation_in(view).await?;
+        self.timeline(view.room)
             .await?
-            .send(RoomMessageEventContent::new(MessageType::Location(content)).into())
+            .send(content.into())
             .await
             .sdk()?;
         Ok(())
@@ -3784,13 +3878,16 @@ fn fetch_replies(
 }
 
 /// Latest read receipt of each author whose message carries one of our
-/// reactions, for the tapback "seen" step.
+/// reactions, for the tapback "seen" step: in the room's chat, or in the
+/// thread of `root`.
 async fn author_receipts(
     room: &matrix_sdk::Room,
     items: &eyeball_im::Vector<Arc<TimelineItem>>,
     me: Option<&matrix_sdk::ruma::UserId>,
+    root: Option<&matrix_sdk::ruma::OwnedEventId>,
 ) -> HashMap<String, (String, Option<u64>)> {
     use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
+    let own = root.map_or(ReceiptThread::Main, |r| ReceiptThread::Thread(r.clone()));
     let mut authors = std::collections::BTreeSet::new();
     for i in items {
         if let Some(ev) = i.as_event()
@@ -3803,7 +3900,7 @@ async fn author_receipts(
     let mut out = HashMap::new();
     for a in authors {
         let mut best: Option<(String, Option<u64>)> = None;
-        for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+        for thread in [ReceiptThread::Unthreaded, own.clone()] {
             if let Ok(Some((id, r))) = room.load_user_receipt(ReceiptType::Read, &thread, &a).await
             {
                 let ts = r.ts.map(|t| t.0.into());
@@ -3866,6 +3963,19 @@ fn calls_on_me(
     me: Option<&matrix_sdk::ruma::UserId>,
 ) -> bool {
     highlighted || mentions.is_some_and(|m| me.is_some_and(|me| m.user_ids.contains(me)))
+}
+
+/// A message in the few words of a quote or a thread's summary.
+fn quote_text(
+    content: &TimelineItemContent,
+    id: Option<&matrix_sdk::ruma::EventId>,
+    polls: &Polls,
+) -> String {
+    content
+        .as_poll()
+        .and_then(|_| polls.question(id?.as_str()))
+        .map(poll_preview)
+        .unwrap_or_else(|| strip_reply_fallback(&preview_text(content)).to_owned())
 }
 
 fn entry(
@@ -3958,15 +4068,7 @@ fn entry(
                 sender_name(&e.sender_profile, &e.sender),
                 // The SDK leaves `in_reply_to` empty on embedded events, so a
                 // quoted reply's own fallback survives `content_text`.
-                Some(
-                    e.content
-                        .as_poll()
-                        .and_then(|_| polls.question(r.event_id.as_str()))
-                        .map(poll_preview)
-                        .unwrap_or_else(|| {
-                            strip_reply_fallback(&preview_text(&e.content)).to_owned()
-                        }),
-                ),
+                Some(quote_text(&e.content, Some(&r.event_id), polls)),
                 media_info(&e.content),
             ),
             _ => (None, None, None, None),
@@ -4052,6 +4154,7 @@ fn entry(
         media: media_info(ev.content()),
         reply,
         thread_root: ev.content().thread_root().map(|e| e.to_string()),
+        thread: threads::declared(ev, polls),
         geo_uri: ev.content().as_message().and_then(|m| match m.msgtype() {
             MessageType::Location(l) => Some(l.geo_uri.clone()),
             _ => None,
@@ -4897,6 +5000,9 @@ pub struct FillProgress {
     pub timed_out: Vec<String>,
 }
 
+/// A room, and in it a thread's root for the thread's own timeline.
+type TimelineKey = (OwnedRoomId, Option<matrix_sdk::ruma::OwnedEventId>);
+
 /// The account's ignore list: user IDs whose messages are left out.
 type Muted = std::collections::BTreeSet<String>;
 
@@ -5417,7 +5523,7 @@ async fn summarize_in(
         LatestEventValue::None => (None, None, None),
     };
     let mut poll_id = latest_id.clone().filter(|_| names_poll);
-    let mut order = match raw_latest {
+    let mut order = match &raw_latest {
         matrix_sdk::latest_events::LatestEventValue::Remote(e)
             if last_ts.is_some()
                 && latest_id.is_some()
@@ -5531,7 +5637,11 @@ async fn summarize_in(
     };
     let last_read = match (latest_id, room.client().user_id()) {
         (Some(id), Some(me)) if last_sender.as_deref() == Some(me.as_str()) => {
-            read_by_others(room, &id, me, &bridge.excluded, muted).await
+            let thread = match &raw_latest {
+                matrix_sdk::latest_events::LatestEventValue::Remote(e) => threads::root_in(e),
+                _ => None,
+            };
+            read_by_others(room, &id, me, &bridge.excluded, muted, thread).await
         }
         _ => false,
     };
@@ -5610,6 +5720,7 @@ async fn summarize_in(
         edits: features.edits,
         deletes: features.deletes,
         locations: features.locations,
+        threads: features.threads,
     };
     if !row.invite {
         return row;
@@ -5998,17 +6109,23 @@ fn is_alone(room: &matrix_sdk::Room) -> bool {
 
 /// Whether anyone but `me`, the bridge's bots and the people this account
 /// ignores (`muted`, whom the conversation does not show reading either)
-/// has read up to `event_id`. Networks without read receipts never send
-/// one, so their rows stay sent.
+/// has read up to `event_id`. A reply in a `thread` is mostly read there
+/// (#236). Networks without read receipts never send one, so their rows stay
+/// sent.
 async fn read_by_others(
     room: &matrix_sdk::Room,
     event_id: &matrix_sdk::ruma::EventId,
     me: &matrix_sdk::ruma::UserId,
     excluded: &std::collections::HashSet<String>,
     muted: &Muted,
+    thread: Option<matrix_sdk::ruma::OwnedEventId>,
 ) -> bool {
     use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
-    for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main] {
+    let own = thread.map(ReceiptThread::Thread);
+    for thread in [ReceiptThread::Unthreaded, ReceiptThread::Main]
+        .into_iter()
+        .chain(own)
+    {
         if let Ok(readers) = room
             .load_event_receipts(ReceiptType::Read, &thread, event_id)
             .await
@@ -11364,11 +11481,17 @@ mod tests {
                 edits: false,
                 deletes: false,
                 locations: false,
+                threads: false,
             }
         );
         let rich = json!({"formatting": {"bold": 2, "italic": 1, "header": -1},
-            "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1});
+            "reply": 2, "edit": 1, "delete": 2, "reaction": 2, "location_message": 1, "thread": 2});
         assert_eq!(RoomFeatures::of([&rich]), RoomFeatures::MATRIX);
+        // Threads (#236), at each of mautrix's levels.
+        for (level, threads) in [(-2, false), (-1, false), (0, false), (1, true), (2, true)] {
+            let features = RoomFeatures::of([&json!({"reply": 2, "thread": level})]);
+            assert_eq!(features.threads, threads, "level {level}");
+        }
         // Dropped or rejected is not support, for a format or an action.
         let dropped = json!({"formatting": {"bold": -1, "italic": 0},
             "reply": -2, "edit": 0, "delete": -1, "reaction": 2});
@@ -11381,6 +11504,7 @@ mod tests {
                 edits: false,
                 deletes: false,
                 locations: false,
+                threads: false,
             }
         );
     }

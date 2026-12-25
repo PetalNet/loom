@@ -125,8 +125,19 @@ pub(crate) fn file_reply_to_unsent(
     thread_root: Option<OwnedEventId>,
 ) -> Result<serde_json::Map<String, Value>> {
     let reply = RoomMessageEventContent::text_plain("").into();
-    let mut reply = serde_json::to_value(reply_to_unsent(reply, original, thread_root)?)?;
-    let relation = reply["m.relates_to"].take();
+    relation_of(reply_to_unsent(reply, original, thread_root)?)
+}
+
+/// What puts a new file in a thread: extra content for its event.
+pub(crate) fn file_relation(thread: Thread) -> Result<serde_json::Map<String, Value>> {
+    let mut file = RoomMessageEventContent::text_plain("");
+    file.relates_to = Some(Relation::Thread(thread));
+    relation_of(file)
+}
+
+/// The content's relation alone.
+fn relation_of(content: RoomMessageEventContent) -> Result<serde_json::Map<String, Value>> {
+    let relation = serde_json::to_value(content)?["m.relates_to"].take();
     Ok([("m.relates_to".to_owned(), relation)]
         .into_iter()
         .collect())
@@ -588,7 +599,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{LoomClient, TimelineEntry, actions::ItemAction};
+    use crate::{ChatView, LoomClient, TimelineEntry, actions::ItemAction};
 
     const ROOM: &str = "!outbox:loom.test";
 
@@ -1220,6 +1231,90 @@ mod tests {
         assert_eq!(bodies(&sent), ["one", "two", "three"]);
         assert_eq!(original(&sent[1]), Some("$sent1"));
         assert_eq!(original(&sent[2]), Some("$sent1"));
+        loom.stop().await;
+    }
+
+    /// Everything written offline in the thread of `$hello` is sent there
+    /// (#236), after a restart too.
+    #[tokio::test]
+    async fn what_waits_in_a_thread_is_sent_in_it() {
+        let thread = ChatView {
+            room: ROOM,
+            thread: Some("$hello"),
+        };
+        /// The ID of a message in the thread, once it is there.
+        async fn item(loom: &LoomClient, thread: ChatView<'_>, body: &str) -> String {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            loom.subscribe_timeline_until(thread, Default::default(), move |entries| {
+                tx.send(entries).is_ok()
+            })
+            .await
+            .unwrap();
+            let find = async {
+                loop {
+                    let entries = rx.recv().await.unwrap();
+                    if let Some(e) = entries.iter().find(|e| e.body == body) {
+                        assert_eq!(e.thread_root.as_deref(), Some("$hello"));
+                        return e.id.clone();
+                    }
+                }
+            };
+            let found = tokio::time::timeout(Duration::from_secs(10), find).await;
+            found.unwrap_or_else(|_| panic!("no {body} in the thread"))
+        }
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        let act = async |loom: &LoomClient, body: &str, action| {
+            let id = item(loom, thread, body).await;
+            loom.item_action(thread, &id, action).await.unwrap();
+        };
+        // The first is already on its way out, too late to change.
+        loom.send_text(thread, "zero").await.unwrap();
+        loom.send_text(thread, "typo").await.unwrap();
+        act(&loom, "typo", ItemAction::Edit("one".into())).await;
+        act(&loom, "one", ItemAction::Reply("two".into())).await;
+        let to = item(&loom, thread, "one").await;
+        loom.send_media(
+            thread,
+            vec![1; 100],
+            "p.jpg",
+            "image/jpeg",
+            Some("three".into()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(to),
+        )
+        .await
+        .unwrap();
+        loom.send_text(thread, "never mind").await.unwrap();
+        act(&loom, "never mind", ItemAction::Cancel).await;
+        loom.send_text(thread, "refused").await.unwrap();
+
+        let loom = home.reopen(loom).await;
+        act(&loom, "two", ItemAction::Edit("two!".into())).await;
+        home.reconnect(&loom).await;
+        let sent = home.accepted(4).await;
+        assert_eq!(bodies(&sent), ["zero", "one", "two!", "three"]);
+        let answered = [None, None, Some("$sent2"), Some("$sent2")];
+        for (content, original_id) in sent.iter().zip(answered) {
+            let relation = &content["m.relates_to"];
+            assert_eq!(relation["rel_type"], "m.thread", "{content}");
+            assert_eq!(relation["event_id"], "$hello", "{content}");
+            let answers = original_id.is_some();
+            assert_ne!(relation["is_falling_back"], answers, "{content}");
+            if answers {
+                assert_eq!(original(content), original_id);
+            }
+        }
+        // One that failed is tried again, still in the thread.
+        home.refuse.store(false, Ordering::SeqCst);
+        act(&loom, "refused", ItemAction::Retry).await;
+        let sent = home.accepted(5).await;
+        assert_eq!(bodies(&sent)[4], "refused");
+        assert_eq!(sent[4]["m.relates_to"]["event_id"], "$hello");
         loom.stop().await;
     }
 

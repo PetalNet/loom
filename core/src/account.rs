@@ -1148,6 +1148,7 @@ mod tests {
                 media: None,
             }),
             thread_root: None,
+            thread: None,
             geo_uri: None,
             html: None,
             poll: Some(crate::Poll {

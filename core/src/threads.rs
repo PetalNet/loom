@@ -1,0 +1,1332 @@
+//! Threads (#236): a chat's roots with what their threads hold, one thread
+//! as a view of its own, and what is sent and read there. How it is meant to
+//! look and behave is in `docs/threads.md`.
+//!
+//! A room keeps one timeline, with every reply of its threads in it, and
+//! [`fold`] leaves the replies out of what the chat is given. The SDK can
+//! build a timeline without them, but then the newest event it knows is not
+//! the room's, its receipts are for the main chat alone, and a room whose
+//! newest event is a reply in a thread could never be marked read.
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+use anyhow::{Context, Result, ensure};
+use eyeball_im::Vector;
+use matrix_sdk::{
+    Client, Room,
+    deserialized_responses::TimelineEvent,
+    ruma::{
+        EventId, OwnedEventId, RoomId, api::client::receipt::create_receipt::v3::ReceiptType,
+        events::relation::Thread,
+    },
+};
+use matrix_sdk_ui::timeline::{
+    EventTimelineItem, Timeline, TimelineBuilder, TimelineDetails, TimelineEventItemId,
+    TimelineFocus, TimelineItem,
+};
+use serde_json::Value;
+use tracing::warn;
+
+use crate::{
+    Hidden, LoomClient, Muted, ReadMark, SdkResult, TimelineEntry, Typer, polls::Polls, quote_text,
+    sender_name, shown_localpart,
+};
+
+/// Where messages are shown, sent and acted on: a room's chat, or one thread
+/// in it. A room ID alone is its chat.
+#[derive(Clone, Copy, Debug)]
+pub struct ChatView<'a> {
+    pub room: &'a str,
+    /// The event ID of the thread's root. A reply in a thread stands for the
+    /// thread it is in: threads do not nest.
+    pub thread: Option<&'a str>,
+}
+
+impl<'a> From<&'a str> for ChatView<'a> {
+    fn from(room: &'a str) -> Self {
+        Self { room, thread: None }
+    }
+}
+
+impl<'a> From<&'a String> for ChatView<'a> {
+    fn from(room: &'a String) -> Self {
+        room.as_str().into()
+    }
+}
+
+/// What a message's thread holds, for the summary under it in the chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadSummary {
+    /// The replies, with those still being sent.
+    pub count: u32,
+    /// The first people who replied, at most [`FACES`] of them.
+    pub people: Vec<Typer>,
+    /// None while this device has not got it.
+    pub latest: Option<ThreadReply>,
+}
+
+/// The newest reply in a thread.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadReply {
+    /// None while it is being sent.
+    pub event_id: Option<String>,
+    pub sender: String,
+    pub sender_name: Option<String>,
+    /// As the inbox would put it: "Photo" for a photo.
+    pub body: String,
+    pub ts: u64,
+}
+
+/// What chats have shown of threads since Loom started, which the SDK does
+/// not keep.
+#[derive(Default)]
+pub(crate) struct Seen {
+    /// The root of each reply. Deleting one also takes the thread out of it.
+    roots: HashMap<String, String>,
+    /// By root, the most replies the server counted, and when the latest of
+    /// them was sent. The SDK replaces its number with that of the replies
+    /// it has as soon as it gets a new one.
+    counts: HashMap<String, (u32, u64)>,
+}
+
+/// How many of the people who replied a summary names.
+const FACES: usize = 3;
+
+/// The replies a thread loads as it is opened.
+const FIRST_PAGE: u16 = 30;
+
+/// The most pages one request for older messages loads while all they bring
+/// are replies the chat does not show.
+const HIDDEN_PAGES: usize = 5;
+
+/// Numbers the thread timelines of this run. Items are numbered from zero in
+/// every timeline, so without this an ID from one could name another message
+/// in the next.
+static BUILT: AtomicU64 = AtomicU64::new(0);
+
+/// `builder`, for the thread of `root`.
+pub(crate) fn focused(builder: TimelineBuilder, root: OwnedEventId) -> TimelineBuilder {
+    let built = BUILT.fetch_add(1, Ordering::Relaxed);
+    builder
+        .with_focus(TimelineFocus::Thread { thread_id: root })
+        .with_internal_id_prefix(format!("thread{built}-"))
+}
+
+fn relation(event: &TimelineEvent) -> Value {
+    let content = event.raw().get_field::<Value>("content").ok().flatten();
+    content.map_or(Value::Null, |mut c| c["m.relates_to"].take())
+}
+
+/// The root of the thread `event` is in.
+pub(crate) fn root_in(event: &TimelineEvent) -> Option<OwnedEventId> {
+    let relation = relation(event);
+    (relation["rel_type"] == "m.thread")
+        .then(|| relation["event_id"].as_str()?.try_into().ok())
+        .flatten()
+}
+
+/// The root of the thread the event is in, or the event itself when it is in
+/// none. None when this device does not have the event.
+pub(crate) async fn root_of(room: &Room, id: &EventId) -> Option<OwnedEventId> {
+    let client = room.client();
+    let (cache, _keep) = client.event_cache()?.room(room.room_id()).await.ok()?;
+    let event = cache.find_event(id).await.ok()??;
+    Some(root_in(&event).unwrap_or_else(|| id.to_owned()))
+}
+
+/// `events`, which are the room's as its event cache holds them, after the
+/// older ones that only the cache of the thread has. What a bridge said, how
+/// a poll went and who reacted is read from these.
+pub(crate) async fn with_thread(
+    client: &Client,
+    room: &RoomId,
+    thread: Option<&EventId>,
+    mut events: Vec<TimelineEvent>,
+) -> Vec<TimelineEvent> {
+    let Some((caches, root)) = client.event_cache().zip(thread) else {
+        return events;
+    };
+    let replies = async {
+        let (cache, _keep) = caches.thread(room, root).await?;
+        cache.subscribe().await
+    };
+    let (mut older, _updates) = match replies.await {
+        Ok(replies) => replies,
+        Err(e) => {
+            warn!("events of a thread: {e}");
+            return events;
+        }
+    };
+    let known: HashSet<_> = events.iter().filter_map(|e| e.event_id()).collect();
+    older.retain(|e| e.event_id().is_some_and(|id| !known.contains(id)));
+    older.append(&mut events);
+    older
+}
+
+/// Loads the newest replies of a thread that is being opened. Only a thread
+/// loaded back to its start has its root.
+pub(crate) async fn first_page(tl: Arc<Timeline>, root: Option<OwnedEventId>) {
+    let Some(root) = root else { return };
+    if tl.item_by_event_id(&root).await.is_none()
+        && let Err(e) = tl.paginate_backwards(FIRST_PAGE).await
+    {
+        warn!("replies in {root}: {e}");
+    }
+}
+
+/// The relation of a new message in the thread. It names the newest message
+/// there for apps without threads, which show it as a reply to that one. The
+/// SDK can work this out too, but it asks the server for that message, so
+/// nothing could be written offline.
+pub(crate) async fn new_reply(tl: &Timeline, root: OwnedEventId) -> Thread {
+    let items = tl.items().await;
+    let newest = items
+        .iter()
+        .rev()
+        .filter_map(|i| i.as_event())
+        .find_map(|e| e.event_id().map(ToOwned::to_owned));
+    let newest = newest.unwrap_or_else(|| root.clone());
+    Thread::plain(root, newest)
+}
+
+/// The thread under `ev` as the server counts it.
+pub(crate) fn declared(ev: &EventTimelineItem, polls: &Polls) -> Option<ThreadSummary> {
+    let summary = ev.content().thread_summary()?;
+    let id = match &summary.latest_event {
+        TimelineDetails::Ready(e) => match &e.identifier {
+            TimelineEventItemId::EventId(id) => Some(id.as_ref()),
+            TimelineEventItemId::TransactionId(_) => None,
+        },
+        _ => None,
+    };
+    let latest = match &summary.latest_event {
+        TimelineDetails::Ready(e) => Some(ThreadReply {
+            event_id: id.map(ToString::to_string),
+            sender: e.sender.to_string(),
+            sender_name: sender_name(&e.sender_profile, &e.sender),
+            body: quote_text(&e.content, id, polls),
+            ts: e.timestamp.0.into(),
+        }),
+        _ => None,
+    };
+    Some(ThreadSummary {
+        count: summary.num_replies,
+        people: Vec::new(),
+        latest,
+    })
+}
+
+/// What was deleted since `root` was sent.
+fn deleted_since(root: &str, events: &[TimelineEvent]) -> HashSet<String> {
+    let deleted = |e: &TimelineEvent| {
+        let kind = e.raw().get_field::<&str>("type").ok().flatten();
+        if kind != Some("m.room.redaction") {
+            return None;
+        }
+        // Where the target is depends on the room's version.
+        let target = e.raw().get_field::<String>("redacts").ok().flatten();
+        target.or_else(|| {
+            let content = e.raw().get_field::<Value>("content").ok().flatten()?;
+            Some(content["redacts"].as_str()?.to_owned())
+        })
+    };
+    let since = events
+        .iter()
+        .rev()
+        .take_while(|e| e.event_id().is_none_or(|id| id != root));
+    since.filter_map(deleted).collect()
+}
+
+/// A chat's entries with each thread's summary on its root and, if `hide`,
+/// without the replies. `entries` are those of `items` the chat may show.
+/// `hide` is None inside a thread, which is all replies and has no summary.
+///
+/// A reply is newer than its root and history loads from the newest back, so
+/// a chat that holds a root mostly holds its replies, and those it shows are
+/// what is counted. The server's number (`declared`) adds the ones that are
+/// not here. It can be from before a message was deleted.
+///
+/// A reply stays in the chat when its root is there but may not be shown:
+/// nothing else would lead to it.
+pub(crate) fn fold(
+    mut entries: Vec<TimelineEntry>,
+    items: &Vector<Arc<TimelineItem>>,
+    events: &[TimelineEvent],
+    polls: &Polls,
+    (hidden, muted): (&Hidden, &Muted),
+    seen: &Mutex<Seen>,
+    hide: Option<bool>,
+) -> Vec<TimelineEntry> {
+    let Some(hide) = hide else {
+        for e in &mut entries {
+            e.thread = None;
+        }
+        return entries;
+    };
+    let mut seen = seen.lock().unwrap();
+    let Seen { roots, counts } = &mut *seen;
+    for e in &mut entries {
+        match (&e.event_id, &e.thread_root) {
+            (Some(id), Some(root)) => {
+                roots.insert(id.clone(), root.clone());
+            }
+            (Some(id), None) if e.kind == "redacted" => {
+                e.thread_root = roots.get(id).cloned();
+            }
+            _ => {}
+        }
+    }
+    // By root: when each reply the server has was sent, and those shown,
+    // oldest first.
+    let mut threads = HashMap::<String, (Vec<u64>, Vec<usize>)>::new();
+    let mut sent_at = HashMap::new();
+    for ev in items.iter().filter_map(|i| i.as_event()) {
+        let Some(id) = ev.event_id() else { continue };
+        let ts = ev.timestamp().0.into();
+        sent_at.insert(id.as_str(), ts);
+        let root = ev.content().thread_root().map(|r| r.to_string());
+        if let Some(root) = root.or_else(|| roots.get(id.as_str()).cloned()) {
+            threads.entry(root).or_default().0.push(ts);
+        }
+    }
+    for (at, e) in entries.iter().enumerate() {
+        if let Some(root) = &e.thread_root
+            && e.kind != "redacted"
+        {
+            threads.entry(root.clone()).or_default().1.push(at);
+        }
+    }
+    for at in 0..entries.len() {
+        let mut declared = entries[at].thread.take();
+        let Some(id) = &entries[at].event_id else {
+            continue;
+        };
+        if let Some(d) = &declared {
+            // Without its latest reply there is no telling what it covers.
+            let through = d.latest.as_ref().map_or(u64::MAX, |l| l.ts);
+            let most = counts.entry(id.clone()).or_default();
+            if d.count >= most.0 {
+                *most = (d.count, through);
+            }
+        }
+        let (held, shown) = threads.remove(id).unwrap_or_default();
+        let (all, through) = counts.get(id).copied().unwrap_or_default();
+        let held = held.into_iter().filter(|ts| *ts <= through).count() as u32;
+        let mut more = all.saturating_sub(held);
+        if more > 0 {
+            let start = sent_at.get(id.as_str()).copied().unwrap_or_default();
+            let deleted = deleted_since(id, events);
+            // Any of these may be one of those that are not here.
+            let unknown = deleted.iter().filter(|of| {
+                let sent = sent_at.get(of.as_str());
+                !roots.contains_key(*of) && sent.is_none_or(|ts| (start..=through).contains(ts))
+            });
+            more = more.saturating_sub(unknown.count() as u32);
+            let latest = declared.as_mut().map(|d| &mut d.latest);
+            if let Some(latest) = latest {
+                latest.take_if(|l| l.event_id.as_ref().is_some_and(|id| deleted.contains(id)));
+            }
+        }
+        let count = shown.len() as u32 + more;
+        if count == 0 {
+            continue;
+        }
+        let mut people = Vec::<Typer>::new();
+        for e in shown.iter().map(|&at| &entries[at]) {
+            if people.len() < FACES && people.iter().all(|p| p.user_id != e.sender) {
+                people.push(Typer {
+                    user_id: e.sender.clone(),
+                    name: (e.sender_name.clone()).unwrap_or_else(|| shown_localpart(&e.sender)),
+                    avatar: e.sender_avatar.clone(),
+                });
+            }
+        }
+        let latest = match shown.last().map(|&at| &entries[at]) {
+            Some(e) => {
+                let item = items.iter().rev().find(|i| i.unique_id().0 == e.id);
+                let item = item.and_then(|i| i.as_event());
+                Some(ThreadReply {
+                    event_id: e.event_id.clone(),
+                    sender: e.sender.clone(),
+                    sender_name: e.sender_name.clone(),
+                    body: item.map_or_else(
+                        || e.body.clone(),
+                        |i| quote_text(i.content(), i.event_id(), polls),
+                    ),
+                    ts: e.ts,
+                })
+            }
+            None => declared.and_then(|d| d.latest).filter(|l| {
+                !muted.contains(&l.sender)
+                    && l.event_id.as_ref().is_none_or(|id| !hidden.contains(id))
+            }),
+        };
+        entries[at].thread = Some(ThreadSummary {
+            count,
+            people,
+            latest,
+        });
+    }
+    if !hide {
+        return entries;
+    }
+    let shown: HashSet<_> = entries.iter().filter_map(|e| e.event_id.clone()).collect();
+    let withheld: HashSet<_> = items
+        .iter()
+        .filter_map(|i| Some(i.as_event()?.event_id()?.to_string()))
+        .filter(|id| !shown.contains(id))
+        .collect();
+    let mut chat = Vec::<TimelineEntry>::with_capacity(entries.len());
+    for e in entries {
+        if e.thread_root
+            .as_ref()
+            .is_none_or(|root| withheld.contains(root))
+        {
+            chat.push(e);
+        } else if let Some(above) = chat.last_mut() {
+            // Whoever read this far has read what is above it too.
+            above.read_by.extend(e.read_by);
+            above.read_receipts.extend(e.read_receipts);
+        }
+    }
+    chat
+}
+
+impl LoomClient {
+    /// Leaves the replies in threads out of the chats they are in, or puts
+    /// them back; open chats follow at once. Off until this is called, as an
+    /// app that cannot open a thread could not show them at all. A chat whose
+    /// network does not carry threads keeps them either way.
+    pub fn set_thread_replies_hidden(&self, hidden: bool) {
+        self.thread_replies_hidden.send_if_modified(|was| {
+            let changed = *was != hidden;
+            *was = hidden;
+            changed
+        });
+    }
+
+    /// The root of the view's thread, if it is one.
+    pub(crate) async fn thread_root(&self, view: ChatView<'_>) -> Result<Option<OwnedEventId>> {
+        let Some(thread) = view.thread else {
+            return Ok(None);
+        };
+        let id = EventId::parse(thread).context("a thread starts at a sent message")?;
+        let room = self.room(view.room)?;
+        Ok(Some(root_of(&room, &id).await.unwrap_or(id)))
+    }
+
+    /// The view's timeline: item IDs from its snapshots are looked up here.
+    pub(crate) async fn timeline_of(&self, view: ChatView<'_>) -> Result<Arc<Timeline>> {
+        let root = self.thread_root(view).await?;
+        self.timeline_at(view.room, root).await
+    }
+
+    /// Back-paginates; returns true when the start of the room, or of the
+    /// thread, is reached.
+    pub async fn paginate_back(&self, view: impl Into<ChatView<'_>>, count: u16) -> Result<bool> {
+        let view = view.into();
+        let tl = self.timeline_of(view).await?;
+        let room = tl.room();
+        // A page with nothing the chat shows would look like its start.
+        let (mut pages, mut before) = (1, 0);
+        if view.thread.is_none() && hides(room, &self.thread_replies_hidden).await {
+            (pages, before) = (HIDDEN_PAGES, chat_rows(room).await?);
+        }
+        loop {
+            let start = tl.paginate_backwards(count).await.sdk()?;
+            pages -= 1;
+            if start || pages == 0 || chat_rows(room).await? > before {
+                return Ok(start);
+            }
+        }
+    }
+
+    /// Marks a thread read up to `up_to`, or to its newest message, with a
+    /// receipt for this thread alone: the chat's own receipt and its marker
+    /// stay where they are. The chat counts a thread's replies as unread
+    /// until [`mark_read`](Self::mark_read) covers them.
+    pub async fn mark_thread_read(
+        &self,
+        room_id: &str,
+        thread: &str,
+        private: bool,
+        up_to: Option<&str>,
+    ) -> Result<ReadMark> {
+        let view = ChatView {
+            room: room_id,
+            thread: Some(thread),
+        };
+        let root = self.thread_root(view).await?;
+        let tl = self.timeline_at(room_id, root.clone()).await?;
+        let newest = tl.latest_event_id().await;
+        let target = match up_to {
+            Some(id) => Some(OwnedEventId::try_from(id)?),
+            None => newest.clone(),
+        };
+        // The root is a message of the chat, read there.
+        let Some(target) = target.filter(|id| Some(id) != root.as_ref()) else {
+            return Ok(ReadMark::Nothing);
+        };
+        let kind = if private {
+            ReceiptType::ReadPrivate
+        } else {
+            ReceiptType::Read
+        };
+        // `mark_as_read` also covers a thread whose newest reply is ours,
+        // but always reads all of it.
+        let sent = if newest.as_ref() == Some(&target) {
+            tl.mark_as_read(kind).await
+        } else {
+            tl.send_single_receipt(kind, target).await
+        };
+        crate::actions::read_mark(sent.map(|_| ()))
+    }
+
+    /// The view's events that this device holds, oldest first.
+    pub(crate) async fn held_events(&self, view: ChatView<'_>) -> Result<Vec<TimelineEvent>> {
+        let root = self.thread_root(view).await?;
+        let room = self.room(view.room)?;
+        let caches = self.client.event_cache().context("event cache")?;
+        let (cache, _keep) = caches.room(room.room_id()).await.sdk()?;
+        let events = cache.events().await.sdk()?;
+        Ok(with_thread(&self.client, room.room_id(), root.as_deref(), events).await)
+    }
+
+    /// The timeline a reply to a sent message goes out from: `tl`, or for a
+    /// message in a thread its thread's, whichever view it is answered in.
+    /// From the chat the SDK would send it as only the next message there,
+    /// and not say what it answers.
+    pub(crate) async fn replies_to(
+        &self,
+        room_id: &str,
+        original: &EventId,
+        tl: Arc<Timeline>,
+    ) -> Result<Arc<Timeline>> {
+        match root_of(&self.room(room_id)?, original).await {
+            Some(root) if root != original => self.timeline_at(room_id, Some(root)).await,
+            _ => Ok(tl),
+        }
+    }
+
+    /// Fails for a message known to be in another thread, or in none: an
+    /// answer to it would leave this one.
+    pub(crate) async fn ensure_in_thread(
+        &self,
+        room_id: &str,
+        root: &EventId,
+        id: &EventId,
+    ) -> Result<()> {
+        let of = root_of(&self.room(room_id)?, id).await;
+        ensure!(
+            of.is_none_or(|of| of == root),
+            "the message is not in this thread"
+        );
+        Ok(())
+    }
+}
+
+/// Whether the room's chat leaves its threads' replies out: not where the
+/// network has no threads (#402).
+pub(crate) async fn hides(room: &Room, hidden: &tokio::sync::watch::Sender<bool>) -> bool {
+    let hidden = *hidden.borrow();
+    hidden && crate::features(room).await.threads
+}
+
+/// How many loaded events stand in the chat itself: not in a thread, and not
+/// a reaction, an edit or a removal.
+async fn chat_rows(room: &Room) -> Result<usize> {
+    let client = room.client();
+    let caches = client.event_cache().context("event cache")?;
+    let (cache, _keep) = caches.room(room.room_id()).await.sdk()?;
+    let events = cache.events().await.sdk()?;
+    let stands = |e: &&TimelineEvent| {
+        let kind = e.raw().get_field::<&str>("type").ok().flatten();
+        kind != Some("m.room.redaction") && relation(e)["rel_type"].is_null()
+    };
+    Ok(events.iter().filter(stands).count())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use matrix_sdk::test_utils::mocks::{MatrixMockServer, RoomRelationsResponseTemplate};
+    use serde_json::json;
+    use wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    use super::*;
+    use crate::{SubscriptionStop, actions::ItemAction};
+
+    const ROOM: &str = "!threads:loom.test";
+    const ME: &str = "@example:localhost";
+    const BOB: &str = "@bob:loom.test";
+    const CARA: &str = "@cara:loom.test";
+
+    /// A message as the server sends it.
+    fn message(id: &str, sender: &str, ts: u64, body: &str, relation: Value) -> Value {
+        let mut content = json!({"msgtype": "m.text", "body": body});
+        if !relation.is_null() {
+            content["m.relates_to"] = relation;
+        }
+        json!({
+            "type": "m.room.message", "event_id": id, "sender": sender,
+            "origin_server_ts": ts, "content": content
+        })
+    }
+
+    /// The relation of a plain reply in the thread of `$root`.
+    fn in_thread() -> Value {
+        json!({
+            "rel_type": "m.thread", "event_id": "$root", "is_falling_back": true,
+            "m.in_reply_to": {"event_id": "$root"}
+        })
+    }
+
+    fn redaction(id: &str, of: &str) -> Value {
+        json!({
+            "type": "m.room.redaction", "event_id": id, "sender": BOB, "redacts": of,
+            "origin_server_ts": 900, "content": {"redacts": of}
+        })
+    }
+
+    struct Home {
+        server: MatrixMockServer,
+        client: Client,
+        loom: LoomClient,
+        /// The path and body of everything sent.
+        sent: Arc<Mutex<Vec<(String, Value)>>>,
+    }
+
+    impl Home {
+        async fn new() -> Self {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
+            let log = sent.clone();
+            Mock::given(method("PUT"))
+                .and(path_regex(r"/rooms/.*/(send|redact)/"))
+                .respond_with(move |request: &Request| {
+                    let mut log = log.lock().unwrap();
+                    log.push((
+                        request.url.path().to_owned(),
+                        request.body_json().unwrap_or_default(),
+                    ));
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
+                })
+                .mount(server.server())
+                .await;
+            let log = sent.clone();
+            Mock::given(method("POST"))
+                .and(path_regex(r"/(receipt/|read_markers$)"))
+                .respond_with(move |request: &Request| {
+                    log.lock().unwrap().push((
+                        request.url.path().to_owned(),
+                        request.body_json().unwrap_or_default(),
+                    ));
+                    ResponseTemplate::new(200).set_body_json(json!({}))
+                })
+                .mount(server.server())
+                .await;
+            Mock::given(method("GET"))
+                .and(path_regex(r"/media/config$"))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_json(json!({"m.upload.size": 1_000_000})),
+                )
+                .mount(server.server())
+                .await;
+            Mock::given(method("POST"))
+                .and(path_regex(r"/media/v3/upload"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"content_uri": "mxc://loom.test/file"})),
+                )
+                .mount(server.server())
+                .await;
+            let client = server.client_builder().build().await;
+            let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+            Self {
+                server,
+                client,
+                loom,
+                sent,
+            }
+        }
+
+        /// A chat with an ordinary message, `$root` and two replies in its
+        /// thread.
+        async fn with_thread() -> Self {
+            let home = Self::new().await;
+            home.receive(vec![
+                message("$hello", BOB, 100, "hello", Value::Null),
+                message("$root", BOB, 200, "lunch?", Value::Null),
+                message("$one", CARA, 300, "yes", in_thread()),
+                message("$two", BOB, 400, "noon then", in_thread()),
+            ])
+            .await;
+            home
+        }
+
+        async fn sync(&self, room: Value) {
+            let next = format!("s{}", BUILT.fetch_add(1, Ordering::Relaxed));
+            let _sync = self
+                .server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({"next_batch": next, "rooms": {"join": {ROOM: room}}}),
+                )
+                .mount_as_scoped()
+                .await;
+            self.client.sync_once(Default::default()).await.unwrap();
+        }
+
+        async fn receive(&self, events: Vec<Value>) {
+            self.sync(json!({"timeline": {"events": events}})).await;
+        }
+
+        /// What the server has of the thread, oldest first, in one page.
+        async fn serves(&self, replies: Vec<Value>, root: Value) {
+            let mut chunk: Vec<_> = replies.into_iter().map(raw).collect();
+            chunk.reverse();
+            self.server
+                .mock_room_relations()
+                .match_target_event("$root".try_into().unwrap())
+                .ok(RoomRelationsResponseTemplate::default().events(chunk))
+                .mount()
+                .await;
+            Mock::given(method("GET"))
+                .and(path_regex(r"/rooms/.*/event/"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(root))
+                .mount(self.server.server())
+                .await;
+        }
+
+        async fn view(&self, thread: Option<&str>) -> View {
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let stop = SubscriptionStop::default();
+            let view = ChatView { room: ROOM, thread };
+            self.loom
+                .subscribe_timeline_until(view, stop.clone(), move |e| tx.send(e).is_ok())
+                .await
+                .unwrap();
+            View { rx, stop }
+        }
+
+        /// The contents sent, once there are `count`.
+        async fn sent(&self, count: usize) -> Vec<Value> {
+            for _ in 0..200 {
+                if self.sent.lock().unwrap().len() >= count {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let sent = self.sent.lock().unwrap();
+            assert_eq!(sent.len(), count, "{sent:#?}");
+            sent.iter().map(|(_, body)| body.clone()).collect()
+        }
+    }
+
+    fn raw<T>(event: Value) -> matrix_sdk::ruma::serde::Raw<T> {
+        serde_json::from_value(event).unwrap()
+    }
+
+    struct View {
+        rx: tokio::sync::mpsc::UnboundedReceiver<Vec<TimelineEntry>>,
+        stop: SubscriptionStop,
+    }
+
+    impl View {
+        /// The first snapshot that is `ready`.
+        async fn until(&mut self, ready: impl Fn(&[TimelineEntry]) -> bool) -> Vec<TimelineEntry> {
+            let mut last = Vec::new();
+            let found = tokio::time::timeout(Duration::from_secs(10), async {
+                while let Some(entries) = self.rx.recv().await {
+                    last = entries;
+                    if ready(&last) {
+                        return true;
+                    }
+                }
+                false
+            });
+            let found = found.await.unwrap_or(false);
+            assert!(found, "never came: {last:#?}");
+            last
+        }
+
+        async fn bodies(&mut self, expected: &[&str]) -> Vec<TimelineEntry> {
+            self.until(|all| bodies(all) == expected).await
+        }
+    }
+
+    /// The messages, without date lines and such.
+    fn bodies(entries: &[TimelineEntry]) -> Vec<&str> {
+        let messages = entries.iter().filter(|e| !e.sender.is_empty());
+        messages.map(|e| e.body.as_str()).collect()
+    }
+
+    fn by<'a>(entries: &'a [TimelineEntry], body: &str) -> &'a TimelineEntry {
+        entries.iter().find(|e| e.body == body).unwrap()
+    }
+
+    fn summary(entries: &[TimelineEntry]) -> Option<&ThreadSummary> {
+        by(entries, "lunch?").thread.as_ref()
+    }
+
+    fn count(entries: &[TimelineEntry]) -> u32 {
+        summary(entries).map_or(0, |t| t.count)
+    }
+
+    #[tokio::test]
+    async fn a_root_sums_up_its_thread() {
+        let home = Home::with_thread().await;
+        home.receive(vec![message(
+            "$quote",
+            CARA,
+            500,
+            "hello to you",
+            json!({"m.in_reply_to": {"event_id": "$hello"}}),
+        )])
+        .await;
+        let mut chat = home.view(None).await;
+        // Off in the released app: every reply is still in the chat.
+        let all = chat
+            .bodies(&["hello", "lunch?", "yes", "noon then", "hello to you"])
+            .await;
+        let check = |all: &[TimelineEntry]| {
+            let thread = summary(all).unwrap();
+            assert_eq!(thread.count, 2);
+            let people: Vec<_> = thread.people.iter().map(|p| p.user_id.as_str()).collect();
+            assert_eq!(people, [CARA, BOB]);
+            let latest = thread.latest.as_ref().unwrap();
+            assert_eq!(latest.event_id.as_deref(), Some("$two"));
+            assert_eq!(latest.sender, BOB);
+            assert_eq!(latest.body, "noon then");
+            assert_eq!(latest.ts, 400);
+            assert_eq!(all.iter().filter(|e| e.thread.is_some()).count(), 1);
+        };
+        check(&all);
+        assert_eq!(by(&all, "yes").thread_root.as_deref(), Some("$root"));
+
+        // The open chat follows the option, both ways. An ordinary reply is
+        // no thread and stays.
+        home.loom.set_thread_replies_hidden(true);
+        let folded = chat.bodies(&["hello", "lunch?", "hello to you"]).await;
+        check(&folded);
+        let quote = by(&folded, "hello to you").reply.as_ref().unwrap();
+        assert_eq!(quote.event_id, "$hello");
+        // One opened later starts that way.
+        home.view(None)
+            .await
+            .bodies(&["hello", "lunch?", "hello to you"])
+            .await;
+        home.loom.set_thread_replies_hidden(false);
+        chat.bodies(&["hello", "lunch?", "yes", "noon then", "hello to you"])
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_summary_follows_replies_and_deletions() {
+        for hide in [false, true] {
+            let home = Home::with_thread().await;
+            home.loom.set_thread_replies_hidden(hide);
+            let mut chat = home.view(None).await;
+            chat.until(|all| count(all) == 2).await;
+            home.receive(vec![message("$three", CARA, 500, "see you", in_thread())])
+                .await;
+            let latest = |all: &[TimelineEntry]| {
+                let latest = summary(all)?.latest.as_ref()?;
+                Some(latest.body.clone())
+            };
+            chat.until(|all| count(all) == 3 && latest(all).as_deref() == Some("see you"))
+                .await;
+            home.receive(vec![redaction("$r3", "$three")]).await;
+            chat.until(|all| count(all) == 2 && latest(all).as_deref() == Some("noon then"))
+                .await;
+            home.receive(vec![redaction("$r1", "$one")]).await;
+            chat.until(|all| count(all) == 1).await;
+            home.receive(vec![redaction("$r2", "$two")]).await;
+            let all = chat.until(|all| summary(all).is_none()).await;
+            // What is left of a deleted reply stays in its thread too.
+            let left: Vec<_> = all.iter().filter(|e| e.kind == "redacted").collect();
+            assert_eq!(left.len(), if hide { 0 } else { 3 });
+            let in_thread = |e: &&TimelineEntry| e.thread_root.as_deref() == Some("$root");
+            assert!(left.iter().all(in_thread));
+        }
+    }
+
+    /// The server counts replies this device has not got.
+    #[tokio::test]
+    async fn a_thread_whose_replies_are_not_here_is_still_counted() {
+        let home = Home::new().await;
+        let latest = message("$four", CARA, 700, "running late", in_thread());
+        let mut root = message("$root", BOB, 200, "lunch?", Value::Null);
+        root["unsigned"] = json!({"m.relations": {"m.thread": {
+            "latest_event": latest, "count": 4, "current_user_participated": false
+        }}});
+        let hello = message("$hello", BOB, 100, "hello", Value::Null);
+        home.receive(vec![hello, root]).await;
+        let mut chat = home.view(None).await;
+        let all = chat.until(|all| count(all) == 4).await;
+        assert!(summary(&all).unwrap().people.is_empty());
+        // A newer one adds to them, and is the latest.
+        home.receive(vec![message("$five", BOB, 800, "fine", in_thread())])
+            .await;
+        let filled = |all: &[TimelineEntry]| {
+            let latest = summary(all).and_then(|t| t.latest.as_ref());
+            latest.is_some_and(|l| l.body == "fine")
+        };
+        let all = chat.until(filled).await;
+        assert_eq!(count(&all), 5);
+        // So it stays, whatever else is deleted, but for one of them.
+        let gone = [redaction("$r0", "$hello"), redaction("$r5", "$five")];
+        home.receive(gone.into()).await;
+        chat.until(|all| count(all) == 4).await;
+        home.receive(vec![redaction("$r4", "$four")]).await;
+        let all = chat.until(|all| count(all) == 3).await;
+        assert_eq!(summary(&all).unwrap().latest, None);
+    }
+
+    #[tokio::test]
+    async fn the_servers_count_waits_for_its_latest_reply() {
+        let polls = Polls::default();
+        let home = Home::with_thread().await;
+        let mut entries = home.view(None).await.until(|all| count(all) == 2).await;
+        entries.retain(|e| e.body == "lunch?");
+        entries[0].thread = Some(ThreadSummary {
+            count: 4,
+            people: Vec::new(),
+            latest: None,
+        });
+        let fold = |entries: &[TimelineEntry], hidden: &Hidden, muted: &Muted| {
+            let items = Vector::new();
+            fold(
+                entries.to_vec(),
+                &items,
+                &[],
+                &polls,
+                (hidden, muted),
+                &Mutex::default(),
+                Some(true),
+            )
+        };
+        let (no_one, nothing) = (Muted::default(), Hidden::default());
+        let thread = fold(&entries, &nothing, &no_one).remove(0).thread.unwrap();
+        assert_eq!((thread.count, thread.latest), (4, None));
+        let latest = ThreadReply {
+            event_id: Some("$four".into()),
+            sender: CARA.into(),
+            sender_name: None,
+            body: "running late".into(),
+            ts: 700,
+        };
+        entries[0].thread.as_mut().unwrap().latest = Some(latest.clone());
+        let thread = fold(&entries, &nothing, &no_one).remove(0).thread.unwrap();
+        assert_eq!((thread.count, thread.latest), (4, Some(latest)));
+        // Not by someone ignored, or deleted here.
+        let muted = Muted::from_iter([CARA.to_owned()]);
+        let hidden = Hidden::from_iter(["$four".to_owned()]);
+        for (hidden, muted) in [(&nothing, &muted), (&hidden, &no_one)] {
+            let thread = fold(&entries, hidden, muted).remove(0).thread.unwrap();
+            assert_eq!(thread.latest, None);
+        }
+    }
+
+    /// Nothing is hidden where the network has no threads to open (#402).
+    #[tokio::test]
+    async fn a_network_without_threads_keeps_replies_in_the_chat() {
+        for (level, hidden) in [(0, false), (2, true)] {
+            let home = Home::with_thread().await;
+            home.sync(json!({"state": {"events": [{
+                "type": "com.beeper.room_features", "state_key": "", "sender": BOB,
+                "event_id": "$features", "origin_server_ts": 1,
+                "content": {"reply": 2, "thread": level}
+            }]}}))
+            .await;
+            home.loom.set_thread_replies_hidden(true);
+            let mut chat = home.view(None).await;
+            let expected: &[_] = if hidden {
+                &["hello", "lunch?"]
+            } else {
+                &["hello", "lunch?", "yes", "noon then"]
+            };
+            chat.bodies(expected).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_shows_its_root_and_replies_as_they_come() {
+        let home = Home::new().await;
+        // This device got the newest reply alone.
+        home.receive(vec![message("$two", BOB, 400, "noon then", in_thread())])
+            .await;
+        home.serves(
+            vec![
+                message("$one", CARA, 300, "yes", in_thread()),
+                message("$two", BOB, 400, "noon then", in_thread()),
+            ],
+            message("$root", BOB, 200, "lunch?", Value::Null),
+        )
+        .await;
+        let mut thread = home.view(Some("$root")).await;
+        let all = thread.bodies(&["lunch?", "yes", "noon then"]).await;
+        // It has no summary of itself, and its replies no made-up quotes.
+        assert!(all.iter().all(|e| e.thread.is_none() && e.reply.is_none()));
+        // A reply names the thread it is in.
+        home.view(Some("$one"))
+            .await
+            .bodies(&["lunch?", "yes", "noon then"])
+            .await;
+        home.receive(vec![
+            message("$chat", CARA, 500, "elsewhere", Value::Null),
+            message("$three", CARA, 600, "see you", in_thread()),
+        ])
+        .await;
+        thread
+            .bodies(&["lunch?", "yes", "noon then", "see you"])
+            .await;
+        // The chat is a timeline of its own.
+        let chat = home.loom.timeline_of(ROOM.into()).await.unwrap();
+        let view = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        let own = home.loom.timeline_of(view).await.unwrap();
+        assert!(!Arc::ptr_eq(&chat, &own));
+        assert!(Arc::ptr_eq(
+            &own,
+            &home.loom.timeline_of(view).await.unwrap()
+        ));
+        assert!(home.loom.paginate_back(view, 10).await.unwrap());
+
+        // Closed, it says nothing more.
+        thread.stop.cancel();
+        while tokio::time::timeout(Duration::from_millis(300), thread.rx.recv())
+            .await
+            .is_ok_and(|e| e.is_some())
+        {}
+        home.receive(vec![message("$four", BOB, 700, "bye", in_thread())])
+            .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(thread.rx.try_recv().is_err());
+    }
+
+    /// Serves `chunk`, oldest first, as the page of history that starts at
+    /// `from`: of the thread, or of the room.
+    async fn page(home: &Home, of: &str, from: Option<&str>, chunk: Vec<Value>, to: Option<&str>) {
+        let mut chunk = chunk;
+        chunk.reverse();
+        let mut body = json!({"chunk": chunk, "start": from.unwrap_or("now")});
+        if let Some(to) = to {
+            body[if of == "messages" {
+                "end"
+            } else {
+                "next_batch"
+            }] = to.into();
+        }
+        let from = from.map(ToOwned::to_owned);
+        let asked = move |request: &Request| {
+            let mut query = request.url.query_pairs();
+            query
+                .find(|(k, _)| k == "from")
+                .map(|(_, v)| v.into_owned())
+                == from
+        };
+        Mock::given(method("GET"))
+            .and(path_regex(format!("/rooms/.*/{of}")))
+            .and(asked)
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(home.server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_long_thread_loads_page_by_page() {
+        let home = Home::new().await;
+        home.receive(vec![message("$three", BOB, 500, "three", in_thread())])
+            .await;
+        let two = message("$two", CARA, 400, "two", in_thread());
+        let three = message("$three", BOB, 500, "three", in_thread());
+        page(&home, "relations/", None, vec![two, three], Some("older")).await;
+        let one = message("$one", CARA, 300, "one", in_thread());
+        page(&home, "relations/", Some("older"), vec![one], None).await;
+        let root = message("$root", BOB, 200, "lunch?", Value::Null);
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/.*/event/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(root))
+            .mount(home.server.server())
+            .await;
+        let mut thread = home.view(Some("$root")).await;
+        thread.bodies(&["two", "three"]).await;
+        let view = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        while !home.loom.paginate_back(view, 10).await.unwrap() {}
+        thread.bodies(&["lunch?", "one", "two", "three"]).await;
+    }
+
+    /// Asking a chat for more goes past a page of nothing but thread replies.
+    #[tokio::test]
+    async fn older_messages_come_past_hidden_replies() {
+        let home = Home::new().await;
+        home.loom.set_thread_replies_hidden(true);
+        home.sync(json!({"timeline": {
+            "limited": true, "prev_batch": "one",
+            "events": [message("$new", BOB, 900, "new", Value::Null)]
+        }}))
+        .await;
+        let replies = vec![
+            message("$a", CARA, 700, "a", in_thread()),
+            message("$b", CARA, 800, "b", in_thread()),
+        ];
+        page(&home, "messages", Some("one"), replies, Some("two")).await;
+        let old = vec![message("$old", BOB, 100, "old", Value::Null)];
+        page(&home, "messages", Some("two"), old, Some("three")).await;
+        let mut chat = home.view(None).await;
+        chat.bodies(&["new"]).await;
+        assert!(!home.loom.paginate_back(ROOM, 10).await.unwrap());
+        chat.bodies(&["old", "new"]).await;
+    }
+
+    /// Hiding a reply does not hide who read that far.
+    #[tokio::test]
+    async fn a_hidden_reply_leaves_its_readers_in_the_chat() {
+        let home = Home::with_thread().await;
+        home.loom.set_thread_replies_hidden(true);
+        home.sync(json!({"ephemeral": {"events": [{
+            "type": "m.receipt", "content": {"$one": {"m.read": {"@dana:loom.test": {"ts": 600}}}}
+        }]}}))
+        .await;
+        let mut chat = home.view(None).await;
+        let read = |e: &TimelineEntry| e.read_by.iter().any(|u| u == "@dana:loom.test");
+        chat.until(|all| bodies(all) == ["hello", "lunch?"] && read(by(all, "lunch?")))
+            .await;
+    }
+
+    /// A chat whose newest event is a reply in a thread can be read.
+    #[tokio::test]
+    async fn reading_a_chat_covers_a_newer_reply_in_a_thread() {
+        for hide in [false, true] {
+            let home = Home::with_thread().await;
+            home.loom.set_thread_replies_hidden(hide);
+            home.sync(json!({"unread_notifications": {
+                "notification_count": 4, "highlight_count": 0
+            }}))
+            .await;
+            let row = || async {
+                let room = home.loom.room(ROOM).unwrap();
+                crate::summarize(&room, &Value::Null).await
+            };
+            let before = row().await;
+            assert_eq!(before.last_message.as_deref(), Some("noon then"));
+            assert!(before.unread > 0);
+            home.view(None).await.until(|all| count(all) == 2).await;
+            assert_eq!(
+                home.loom.newest_event(ROOM).await.unwrap().as_deref(),
+                Some("$two")
+            );
+            let mark = home.loom.mark_read(ROOM, false, None).await.unwrap();
+            assert_eq!(mark, ReadMark::Sent);
+            // Without a thread, so that it covers the reply as well.
+            assert_eq!(
+                home.sent(1).await,
+                [json!({"m.fully_read": "$two", "m.read": "$two"})]
+            );
+            home.sync(json!({
+                "ephemeral": {"events": [{"type": "m.receipt", "content": {
+                    "$two": {"m.read": {ME: {"ts": 500}}}
+                }}]},
+                "unread_notifications": {"notification_count": 0, "highlight_count": 0}
+            }))
+            .await;
+            let row = row().await;
+            assert_eq!(row.unread, 0);
+            assert_eq!(row.last_message.as_deref(), Some("noon then"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_thread_has_receipts_of_its_own() {
+        for (private, kind) in [(false, "m.read"), (true, "m.read.private")] {
+            let home = Home::with_thread().await;
+            let read = |up_to| home.loom.mark_thread_read(ROOM, "$root", private, up_to);
+            assert_eq!(read(Some("$one")).await.unwrap(), ReadMark::Sent);
+            assert_eq!(read(None).await.unwrap(), ReadMark::Sent);
+            home.sent(2).await;
+            let sent = home.sent.lock().unwrap().clone();
+            for ((path, body), id) in sent.iter().zip(["one", "two"]) {
+                assert!(path.contains(&format!("/receipt/{kind}/")), "{path}");
+                assert!(path.ends_with(id), "{path}");
+                assert_eq!(*body, json!({"thread_id": "$root"}));
+            }
+        }
+        // A message nobody answered has no thread to read.
+        let home = Home::with_thread().await;
+        let mark = home.loom.mark_thread_read(ROOM, "$hello", false, None);
+        assert_eq!(mark.await.unwrap(), ReadMark::Nothing);
+        home.sent(0).await;
+    }
+
+    #[tokio::test]
+    async fn who_read_a_reply_shows_on_it() {
+        let home = Home::with_thread().await;
+        home.receive(vec![message("$mine", ME, 500, "on my way", in_thread())])
+            .await;
+        let mut thread = home.view(Some("$root")).await;
+        thread.until(|all| bodies(all).contains(&"on my way")).await;
+        home.sync(json!({"ephemeral": {"events": [{
+            "type": "m.receipt", "content": {
+                "$mine": {"m.read": {CARA: {"ts": 600, "thread_id": "$root"}}}
+            }
+        }]}}))
+        .await;
+        let all = thread
+            .until(|all| {
+                all.iter()
+                    .any(|e| e.body == "on my way" && !e.read_by.is_empty())
+            })
+            .await;
+        assert_eq!(by(&all, "on my way").read_by, [CARA]);
+        // The inbox knows its latest message was read as well.
+        let room = home.loom.room(ROOM).unwrap();
+        assert!(crate::summarize(&room, &Value::Null).await.last_read);
+    }
+
+    #[tokio::test]
+    async fn what_is_written_in_a_thread_stays_in_it() {
+        let home = Home::with_thread().await;
+        let loom = &home.loom;
+        let on = |root| ChatView {
+            room: ROOM,
+            thread: Some(root),
+        };
+        // The first message of a new thread.
+        loom.send_text(on("$hello"), "first").await.unwrap();
+        home.sent(1).await;
+        let mut thread = home.view(Some("$root")).await;
+        let all = thread
+            .until(|all| bodies(all).ends_with(&["yes", "noon then"]))
+            .await;
+        // One answers a certain message; what follows only follows.
+        let id = &by(&all, "yes").id;
+        let answer = ItemAction::Reply("same".into());
+        loom.item_action(on("$root"), id, answer).await.unwrap();
+        home.sent(2).await;
+        loom.send_location(on("$root"), "Cafe", "geo:1.5,2.5")
+            .await
+            .unwrap();
+        home.sent(3).await;
+        let file = async |to: Option<&str>| {
+            loom.send_media(
+                on("$root"),
+                vec![1; 100],
+                "menu.pdf",
+                "application/pdf",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                to.map(Into::into),
+            )
+            .await
+            .unwrap();
+        };
+        file(None).await;
+        home.sent(4).await;
+        file(Some("$two")).await;
+        let sent = home.sent(5).await;
+        let relation = |root: &str, to: &str, falling_back: bool| {
+            json!({
+                "rel_type": "m.thread", "event_id": root, "is_falling_back": falling_back,
+                "m.in_reply_to": {"event_id": to}
+            })
+        };
+        let of = |at: usize| {
+            let mut relation = sent[at]["m.relates_to"].clone();
+            // The specification's default.
+            if relation["is_falling_back"].is_null() {
+                relation["is_falling_back"] = false.into();
+            }
+            relation
+        };
+        assert_eq!(sent[0]["body"], "first");
+        assert_eq!(of(0), relation("$hello", "$hello", true));
+        assert_eq!(sent[1]["body"], "same");
+        assert_eq!(of(1), relation("$root", "$one", false));
+        for (at, kind) in [(2, "m.location"), (3, "m.file")] {
+            assert_eq!(sent[at]["msgtype"], kind);
+            let relation = of(at);
+            assert_eq!(relation["rel_type"], "m.thread", "{kind}");
+            assert_eq!(relation["event_id"], "$root", "{kind}");
+            assert_eq!(relation["is_falling_back"], true, "{kind}");
+            assert!(relation["m.in_reply_to"]["event_id"].is_string(), "{kind}");
+        }
+        assert_eq!(sent[4]["msgtype"], "m.file");
+        assert_eq!(of(4), relation("$root", "$two", false));
+    }
+
+    #[tokio::test]
+    async fn a_reply_from_the_chat_keeps_the_thread_it_answers() {
+        let home = Home::with_thread().await;
+        let mut chat = home.view(None).await;
+        let all = chat.until(|all| count(all) == 2).await;
+        let reply = ItemAction::Reply("same".into());
+        let id = &by(&all, "yes").id;
+        home.loom.item_action(ROOM, id, reply).await.unwrap();
+        let relation = &home.sent(1).await[0]["m.relates_to"];
+        assert_eq!(relation["rel_type"], "m.thread");
+        assert_eq!(relation["event_id"], "$root");
+        assert_eq!(relation["m.in_reply_to"]["event_id"], "$one");
+        assert_ne!(relation["is_falling_back"], true);
+    }
+
+    #[tokio::test]
+    async fn a_message_can_be_changed_from_its_thread() {
+        let home = Home::with_thread().await;
+        home.receive(vec![message("$mine", ME, 500, "on my way", in_thread())])
+            .await;
+        let loom = &home.loom;
+        let view = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        let mut thread = home.view(Some("$root")).await;
+        let all = thread.until(|all| bodies(all).contains(&"on my way")).await;
+        let mine = by(&all, "on my way").id.clone();
+        let theirs = by(&all, "yes").id.clone();
+        let act = async |id: String, action| loom.item_action(view, &id, action).await;
+        // An item of the thread is nothing in the chat.
+        home.view(None).await.until(|all| count(all) == 3).await;
+        let delete = || ItemAction::Redact { reason: None };
+        assert!(loom.item_action(ROOM, &mine, delete()).await.is_err());
+        act(mine.clone(), ItemAction::Edit("almost there".into()))
+            .await
+            .unwrap();
+        let edit = &home.sent(1).await[0];
+        assert_eq!(edit["m.relates_to"]["rel_type"], "m.replace");
+        assert_eq!(edit["m.relates_to"]["event_id"], "$mine");
+        assert_eq!(edit["m.new_content"]["body"], "almost there");
+        act(theirs, ItemAction::React("+1".into())).await.unwrap();
+        let reaction = &home.sent(2).await[1];
+        assert_eq!(reaction["m.relates_to"]["event_id"], "$one");
+        act(mine, delete()).await.unwrap();
+        home.sent(3).await;
+        let path = home.sent.lock().unwrap()[2].0.clone();
+        assert!(path.contains("/redact/") && path.contains("mine"), "{path}");
+        // An answer to something outside would leave the thread.
+        let reply = act("$hello".into(), ItemAction::Reply("no".into())).await;
+        assert!(reply.is_err());
+    }
+}
