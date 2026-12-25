@@ -2,7 +2,11 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        ValueListenable;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -51,7 +55,18 @@ import "typing.dart";
   Composer,
 ])
 class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
-  const new({super.key, this.compact = false});
+  const new({required this.behind, super.key, this.compact = false});
+
+  /// How far messages have gone under the header, from 0 to 1.
+  final ValueListenable<double> behind;
+
+  /// The surface over the messages: the page's own while none are under it, and
+  /// lighter as they go [behind].
+  static Color surface(BuildContext c, double behind) => Color.lerp(
+    Theme.of(c).scaffoldBackgroundColor,
+    Theme.of(c).colorScheme.surfaceContainer,
+    behind,
+  )!;
 
   /// Beside the rail, in a window with little height to spare: 56 dp, with
   /// the person's networks in it.
@@ -77,167 +92,175 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         if (shown == null || shown == r.roomId) r.roomId,
     ];
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
-    return AppBar(
-      toolbarHeight: _height,
-      flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
-      actions: [
-        if (ChatNetworks.inHeader(c) && p.routes.length > 1)
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              // Beside the rail, the face, 80 dp of the name and the three
-              // buttons after this.
-              maxWidth: MediaQuery.sizeOf(c).width - 360,
-            ),
-            child: const ChatNetworks(compact: true),
-          ),
-        GhostHeaderPill(target: p.id, rooms: shownRooms),
-        // What protects the chat on show: the network in use, not the
-        // person as a whole (#414).
-        TrustLock(
-          room: roomMapProvider(session)
-              .select((rooms) => rooms.value?[route.roomId]),
-          cached: roomsFromCacheProvider(session),
-        ),
-        if (direct) _CallButton(person: p, current: route),
-        PopupMenuButton<_MenuAction>(
-          tooltip: "More options",
-          icon: const Icon(Symbols.more_vert_rounded),
-          onSelected: (action) {
-            switch (action) {
-              case _MenuAction.media:
-                unawaited(c.openPage<void>(SharedMediaPage(p)));
-              case _MenuAction.ghost:
-                ref.read(preferencesProvider.notifier).tick();
-                final GhostController ghost = ref.read(ghostProvider(session));
-                final bool chatOn = contactGhosted(ghost, p);
-                unawaited(
-                  ghost
-                      .setChat(
-                        p.id,
-                        chatOn ? null : ghostForever,
-                        rooms: [for (final r in p.routes) r.roomId],
-                      )
-                      .catchError((Object _) {}),
-                );
-              case _MenuAction.settings:
-                unawaited(
-                  c.openPage<void>(
-                    RouteSettingsPage(person: p, selected: route.roomId),
-                  ),
-                );
-            }
-          },
-          itemBuilder: (menuCtx) {
-            final ColorScheme cs = Theme.of(menuCtx).colorScheme;
-            final GhostController ghost = ref.read(ghostProvider(session));
-            final bool chatOn = contactGhosted(ghost, p);
-            final bool globalOn = ghost.isGlobalActive;
-            final bool active = chatOn || globalOn;
-            return [
-              RoundedMenuItem.icon(
-                Symbols.photo_library_rounded,
-                "Shared media",
-                value: _MenuAction.media,
-                first: true,
+    return ValueListenableBuilder(
+      valueListenable: behind,
+      builder: (c, behind, _) => AppBar(
+        toolbarHeight: _height,
+        backgroundColor: surface(c, behind),
+        flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
+        actions: [
+          if (ChatNetworks.inHeader(c) && p.routes.length > 1)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                // Beside the rail, the face, 80 dp of the name and the three
+                // buttons after this.
+                maxWidth: MediaQuery.sizeOf(c).width - 360,
               ),
-              RoundedMenuItem(
-                value: _MenuAction.ghost,
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Icon(
-                      Symbols.visibility_off_rounded,
-                      size: 20,
-                      fill: active ? 1 : 0,
-                      color: active ? cs.primary : null,
+              child: const ChatNetworks(compact: true),
+            ),
+          GhostHeaderPill(target: p.id, rooms: shownRooms),
+          // What protects the chat on show: the network in use, not the
+          // person as a whole (#414).
+          TrustLock(
+            room: roomMapProvider(session)
+                .select((rooms) => rooms.value?[route.roomId]),
+            cached: roomsFromCacheProvider(session),
+          ),
+          if (direct) _CallButton(person: p, current: route),
+          PopupMenuButton<_MenuAction>(
+            tooltip: "More options",
+            icon: const Icon(Symbols.more_vert_rounded),
+            onSelected: (action) {
+              switch (action) {
+                case _MenuAction.media:
+                  unawaited(c.openPage<void>(SharedMediaPage(p)));
+                case _MenuAction.ghost:
+                  ref.read(preferencesProvider.notifier).tick();
+                  final GhostController ghost = ref.read(
+                    ghostProvider(session),
+                  );
+                  final bool chatOn = contactGhosted(ghost, p);
+                  unawaited(
+                    ghost
+                        .setChat(
+                          p.id,
+                          chatOn ? null : ghostForever,
+                          rooms: [for (final r in p.routes) r.roomId],
+                        )
+                        .catchError((Object _) {}),
+                  );
+                case _MenuAction.settings:
+                  unawaited(
+                    c.openPage<void>(
+                      RouteSettingsPage(person: p, selected: route.roomId),
                     ),
-                    const Expanded(child: Text("Ghost Mode")),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
+                  );
+              }
+            },
+            itemBuilder: (menuCtx) {
+              final ColorScheme cs = Theme.of(menuCtx).colorScheme;
+              final GhostController ghost = ref.read(ghostProvider(session));
+              final bool chatOn = contactGhosted(ghost, p);
+              final bool globalOn = ghost.isGlobalActive;
+              final bool active = chatOn || globalOn;
+              return [
+                RoundedMenuItem.icon(
+                  Symbols.photo_library_rounded,
+                  "Shared media",
+                  value: _MenuAction.media,
+                  first: true,
+                ),
+                RoundedMenuItem(
+                  value: _MenuAction.ghost,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Icon(
+                        Symbols.visibility_off_rounded,
+                        size: 20,
+                        fill: active ? 1 : 0,
+                        color: active ? cs.primary : null,
                       ),
-                      decoration: BoxDecoration(
-                        color: active
-                            ? cs.secondaryContainer
-                            : cs.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        chatOn
-                            ? "On"
-                            : globalOn
-                            ? "Global"
-                            : "Off",
-                        style: type(
-                          11.5,
-                          FontWeight.w600,
-                          active
-                              ? cs.onSecondaryContainer
-                              : cs.onSurfaceVariant,
+                      const Expanded(child: Text("Ghost Mode")),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? cs.secondaryContainer
+                              : cs.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          chatOn
+                              ? "On"
+                              : globalOn
+                              ? "Global"
+                              : "Off",
+                          style: type(
+                            11.5,
+                            FontWeight.w600,
+                            active
+                                ? cs.onSecondaryContainer
+                                : cs.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              RoundedMenuItem.icon(
-                Symbols.tune_rounded,
-                "Chat settings",
-                value: _MenuAction.settings,
-                last: true,
-              ),
-            ];
-          },
-        ),
-        const SizedBox(width: 4),
-      ],
-      titleSpacing: compact ? 14 : 0,
-      title: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () => unawaited(openContactProfile(c, p)),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Row(
-            children: [
-              Hero(
-                tag: p.id,
-                // Drop overlapping badges on the header avatar when the
-                // multi-network switcher chip bar is shown below.
-                child: Avatar(
-                  p,
-                  size: compact ? 36 : 44,
-                  active: route.roomId,
-                  // Rooms often lack an avatar while the partner has one.
-                  photoSource: direct
-                      ? ref.watch(heardProvider.select((e) => e?.senderAvatar))
-                      : null,
-                  badges:
-                      p.routes.length == 1 &&
-                      !(direct && !chat.showBadge(route.network)),
+                RoundedMenuItem.icon(
+                  Symbols.tune_rounded,
+                  "Chat settings",
+                  value: _MenuAction.settings,
+                  last: true,
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      !chat.members
-                          ? p.name
-                          : ref.watch(
-                                  roomNameProvider(session, route.roomId),
-                                ) ??
-                                p.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: compact ? type(17, FontWeight.w500) : type(20),
-                    ),
-                    const _HeaderStatus(),
-                  ],
+              ];
+            },
+          ),
+          const SizedBox(width: 4),
+        ],
+        titleSpacing: compact ? 14 : 0,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => unawaited(openContactProfile(c, p)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+            child: Row(
+              children: [
+                Hero(
+                  tag: p.id,
+                  // Drop overlapping badges on the header avatar when the
+                  // multi-network switcher chip bar is shown below.
+                  child: Avatar(
+                    p,
+                    size: compact ? 36 : 44,
+                    active: route.roomId,
+                    // Rooms often lack an avatar while the partner has one.
+                    photoSource: direct
+                        ? ref.watch(
+                            heardProvider.select((e) => e?.senderAvatar),
+                          )
+                        : null,
+                    badges:
+                        p.routes.length == 1 &&
+                        !(direct && !chat.showBadge(route.network)),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        !chat.members
+                            ? p.name
+                            : ref.watch(
+                                    roomNameProvider(session, route.roomId),
+                                  ) ??
+                                  p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: compact ? type(17, FontWeight.w500) : type(20),
+                      ),
+                      const _HeaderStatus(),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -247,7 +270,9 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(FlagProperty("compact", value: compact, ifTrue: "compact"));
+    properties
+      ..add(DiagnosticsProperty<ValueListenable<double>>("behind", behind))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"));
   }
 }
 

@@ -9,6 +9,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/scroll_edge_fade.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/bar_glass.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/code_view.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -108,6 +109,76 @@ void main() {
     await t.pumpAndSettle();
     check(top).findsOne();
     check(t.getRect(bottom)).equals(rest);
+  });
+
+  testWidgets("the chat header is lighter only while messages are under it", (
+    t,
+  ) async {
+    final session = MockLoom();
+    Future<(Color, Color)> header(String id) async {
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == id,
+      );
+      await show(
+        t,
+        session,
+        Conversation(
+          key: ValueKey(id),
+          person: person,
+          initialRoom: person.routes.first.roomId,
+        ),
+      );
+      final BuildContext c = t.element(find.byType(AppBar));
+      return (
+        Theme.of(c).scaffoldBackgroundColor,
+        Theme.of(c).colorScheme.surfaceContainer,
+      );
+    }
+
+    // The header, and what is between it and the messages.
+    void isAll(Color color) {
+      final List<Finder> parts = [
+        find
+            .descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(Material),
+            )
+            .first,
+        find
+            .ancestor(
+              of: find.byType(SaveSenderSuggestion),
+              matching: find.byType(Material),
+            )
+            .first,
+      ];
+      for (final part in parts) {
+        check(t.widget<Material>(part).color).equals(color);
+        check(t.getSize(part).width).equals(440);
+      }
+      check(t.getRect(parts[1]).top).equals(t.getRect(parts[0]).bottom);
+    }
+
+    final (Color flat, Color lit) = await header("ines");
+    check(lit).not((c) => c.equals(flat));
+    isAll(lit);
+    final ScrollController scroll = t
+        .widget<CustomScrollView>(
+          find.byWidgetPredicate((w) => w is CustomScrollView && w.reverse),
+        )
+        .controller!;
+    // Up to the start of the history, where nothing is under it.
+    for (var i = 0; i < 20 && scroll.position.extentAfter > 0; i++) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await t.pumpAndSettle();
+    }
+    isAll(flat);
+    scroll.jumpTo(scroll.position.maxScrollExtent - 16);
+    await t.pumpAndSettle();
+    isAll(Color.lerp(flat, lit, .5)!);
+
+    // One message, well below the header.
+    await header("iris");
+    isAll(flat);
   });
 
   // #392: the fade starts where messages meet the message bar and ends

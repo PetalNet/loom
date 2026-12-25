@@ -92,6 +92,7 @@ curve.
 | **Reaction pills** | One value for each pill | A new pill grows from 0.6 over `c.springMotion`, `springy`, and is opaque by halfway. One that leaves shrinks and fades over `c.leaveMotion`, `easeLeave`. The line opens and closes like a fold on the same value. Your own tint changes over `c.motion` | At once |
 | **Pin drag** | The finger, then one value | The tile lifts to 1.05 over `c.motion`, `swift`, and follows the finger exactly. The others slide aside as in a reorder. Let go, it travels from the finger to its slot on `moveSpring` with the finger's speed while it shrinks back | It follows the finger; lift, slots and drop are at once |
 | **Pane change** (another chat in a wide window) | One fade | The two chats cross over `c.motion`: `easeEnter` in, `easeLeave` out. The sidebar does not move | At once |
+| **Chat header** | How far messages have gone under it | From the page's colour to `surfaceContainer` over the first 16 dp, with what sits between it and the messages | The same: it follows the scroll |
 | **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
 
 Pressing something is not a change of this kind: ink ripples and M3's own state

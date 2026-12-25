@@ -242,6 +242,7 @@ class ChatPage extends HookConsumerWidget {
                 !selection.isCollapsed);
       },
     );
+    final ValueNotifier<double> behind = useValueNotifier(0);
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
@@ -256,23 +257,35 @@ class ChatPage extends HookConsumerWidget {
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !inlineTray,
-      appBar: ChatHeader(compact: c.hasRail),
+      appBar: ChatHeader(behind: behind, compact: c.hasRail),
       body: SafeArea(
         top: false,
         child: Column(
           key: history.body,
           children: [
-            const _MatchBar(),
-            const _RoomBanners(),
-            for (final r in person.routes)
-              if (shown == null || shown == r.roomId)
-                ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
-            if (person.routes.length > 1 && !ChatNetworks.inHeader(c))
-              const ChatNetworks()
-            else
-              const SizedBox(height: 4),
-            SaveSenderSuggestion(person: person),
-            const Expanded(child: ChatMessages()),
+            // One surface with the header.
+            ValueListenableBuilder(
+              valueListenable: behind,
+              builder: (c, behind, above) => Material(
+                color: ChatHeader.surface(c, behind),
+                child: SizedBox(width: double.infinity, child: above),
+              ),
+              child: Column(
+                children: [
+                  const _MatchBar(),
+                  const _RoomBanners(),
+                  for (final r in person.routes)
+                    if (shown == null || shown == r.roomId)
+                      ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
+                  if (person.routes.length > 1 && !ChatNetworks.inHeader(c))
+                    const ChatNetworks()
+                  else
+                    const SizedBox(height: 4),
+                  SaveSenderSuggestion(person: person),
+                ],
+              ),
+            ),
+            Expanded(child: ChatMessages(behind: behind)),
             ComposerBar(
               padding: MediaQuery.paddingOf(c).bottom,
               keyboard: MediaQuery.viewInsetsOf(c).bottom,

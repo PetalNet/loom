@@ -2,6 +2,9 @@ import "dart:async";
 import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
+import "package:flutter/rendering.dart" show RenderSliver;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -49,7 +52,19 @@ const _edge = 8.0;
   MessageDialogs,
 ])
 class ChatMessages extends HookConsumerWidget {
-  const new({super.key});
+  const new({required this.behind, super.key});
+
+  /// Set to how far messages have gone under the header: 0 with none there, 1
+  /// from 16 dp.
+  final ValueNotifier<double> behind;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      DiagnosticsProperty<ValueNotifier<double>>("behind", behind),
+    );
+  }
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -86,6 +101,27 @@ class ChatMessages extends HookConsumerWidget {
     );
     final ScrollController scroll = ref.watch(chatControlsProvider).scroll;
     final UniqueKey center = useMemoized(UniqueKey.new);
+    // What is above the oldest message.
+    final GlobalKey oldest = useMemoized(GlobalKey.new);
+    // From where the oldest message is, and not from how far the list
+    // scrolls: a short chat scrolls too, by the room under the controls.
+    void follow() {
+      final edge = oldest.currentContext?.findRenderObject() as RenderSliver?;
+      if (edge == null || !scroll.hasClients) return;
+      final ScrollPosition at = scroll.position;
+      final double over =
+          edge.constraints.precedingScrollExtent -
+          at.viewportDimension -
+          at.pixels;
+      behind.value = (over / 16).clamp(0, 1);
+    }
+
+    useEffect(() {
+      scroll.addListener(follow);
+      return () => scroll.removeListener(follow);
+      // ignore_keys: follow
+    }, [scroll]);
+
     return NotificationListener<SizeChangedLayoutNotification>(
       onNotification: (_) {
         WidgetsBinding.instance.addPostFrameCallback((_) => history.measure());
@@ -190,6 +226,7 @@ class ChatMessages extends HookConsumerWidget {
                       child: NotificationListener<ScrollMetricsNotification>(
                         onNotification: (_) {
                           history.holdBottom();
+                          follow();
                           return false;
                         },
                         // Bubbles size to the pane, not the window.
@@ -290,8 +327,9 @@ class ChatMessages extends HookConsumerWidget {
                                                 ),
                                         ),
                                       ),
-                                      const SliverToBoxAdapter(
-                                        child: SizedBox(height: 8),
+                                      SliverToBoxAdapter(
+                                        key: oldest,
+                                        child: const SizedBox(height: 8),
                                       ),
                                     ],
                                   ),
