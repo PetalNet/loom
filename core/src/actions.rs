@@ -928,40 +928,52 @@ impl LoomClient {
             None => (None, None),
         };
         let tl = self.timeline(room_id).await?;
-        let in_reply_to = match reply_to.as_deref().map(|id| (id, EventId::parse(id))) {
-            None => None,
-            Some((_, Ok(id))) => Some(id),
-            // The SDK has to read the original from the server to answer it.
-            Some((item_id, Err(_))) => Some(
-                tl.items()
-                    .await
-                    .iter()
-                    .find(|i| i.unique_id().0 == item_id)
-                    .and_then(|i| i.as_event())
-                    .and_then(|e| e.event_id().map(ToOwned::to_owned))
-                    .context("the original message is not sent yet")?,
-            ),
+        let (in_reply_to, extra_content) = match reply_to.as_deref() {
+            None => (None, None),
+            Some(id) => match EventId::parse(id) {
+                Ok(id) => (Some(id), None),
+                Err(_) => {
+                    let items = tl.items().await;
+                    let original = items
+                        .iter()
+                        .find(|i| i.unique_id().0 == id)
+                        .and_then(|i| i.as_event())
+                        .context("item no longer in this timeline")?;
+                    match (original.identifier(), original.event_id()) {
+                        (_, Some(id)) => (Some(id.to_owned()), None),
+                        (TimelineEventItemId::TransactionId(id), None) => {
+                            let root = original.content().thread_root();
+                            let reply = crate::outbox::file_reply_to_unsent(&id, root)?;
+                            (None, Some(reply))
+                        }
+                        (_, None) => anyhow::bail!("no message to reply to"),
+                    }
+                }
+            },
         };
+        let waits = extra_content.is_some();
         let config = AttachmentConfig {
             info: Some(info),
             caption,
             mentions,
             in_reply_to,
+            extra_content,
             thumbnail: attachment_thumbnail(&mime, thumbnail),
             ..Default::default()
         };
-        tl.send_attachment(
-            AttachmentSource::Data {
-                bytes,
-                filename: filename.to_owned(),
-            },
-            mime,
-            config,
-        )
-        .use_send_queue()
-        .await
-        .sdk()?;
-        Ok(())
+        let source = AttachmentSource::Data {
+            bytes,
+            filename: filename.to_owned(),
+        };
+        let send = async {
+            let send = tl.send_attachment(source, mime, config);
+            send.use_send_queue().await.sdk()
+        };
+        if waits {
+            self.outbox.park_replies(tl.room(), send).await
+        } else {
+            send.await
+        }
     }
 
     /// Account data holding the "Delete for me" list, synced to every

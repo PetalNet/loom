@@ -184,10 +184,6 @@ final class MatrixChatAdapter extends ChatAdapter {
     return null;
   }
 
-  /// How the core refuses a file that answers a message still waiting to go
-  /// out (`send_media` in core/src/actions.rs).
-  static const _unsentOriginal = "the original message is not sent yet";
-
   @override
   String? mediaIssue(String room, Event? reply) =>
       reply != null && reply.roomId != room
@@ -195,32 +191,27 @@ final class MatrixChatAdapter extends ChatAdapter {
       : null;
   @override
   Future<String?> media(String room, ChatAttachment item, Event? reply) async {
-    try {
-      await session.sendMedia(
-        roomId: room,
-        bytes: item.bytes,
-        filename: item.name,
-        mimetype: item.mime,
-        caption: item.caption.isEmpty ? null : item.caption,
+    await session.sendMedia(
+      roomId: room,
+      bytes: item.bytes,
+      filename: item.name,
+      mimetype: item.mime,
+      caption: item.caption.isEmpty ? null : item.caption,
+      width: item.width,
+      height: item.height,
+      durationMs: item.durationMs,
+      waveform: item.voice ? item.waveform : null,
+      // A poster or small copy other clients show before downloading the
+      // file, which they cannot ask the server for in an encrypted room.
+      thumbnail: await mediaThumbnail(
+        item.bytes,
+        item.mime,
+        item.name,
         width: item.width,
         height: item.height,
-        durationMs: item.durationMs,
-        waveform: item.voice ? item.waveform : null,
-        // A poster or small copy other clients show before downloading the
-        // file, which they cannot ask the server for in an encrypted room.
-        thumbnail: await mediaThumbnail(
-          item.bytes,
-          item.mime,
-          item.name,
-          width: item.width,
-          height: item.height,
-        ),
-        replyTo: reply?.eventId ?? reply?.id,
-      );
-    } on Object catch (e) {
-      if (!e.toString().contains(_unsentOriginal)) rethrow;
-      return "The message you’re replying to isn’t sent yet. Try again once it is.";
-    }
+      ),
+      replyTo: reply?.eventId ?? reply?.id,
+    );
     return null;
   }
 }

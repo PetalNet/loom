@@ -7,7 +7,8 @@
 //! neither sends it nor passes it. Once the original is sent the reply gets
 //! the real ID and goes out; if the original is cancelled it goes out as an
 //! ordinary message. The stand-in and the mark are stored with the request, so
-//! this survives a restart.
+//! this survives a restart. For a file the stand-in waits in the request that
+//! finishes its upload, and the upload is what is parked.
 //!
 //! A message held up by a lost connection gets the server's time of when it
 //! finally went out. When a room's queue stops, everything waiting in it gets
@@ -27,7 +28,8 @@ use matrix_sdk::{
             AnyMessageLikeEventContent,
             relation::{InReplyTo, Thread},
             room::message::{
-                Relation, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+                FormattedBody, MessageType, Relation, RoomMessageEventContent,
+                RoomMessageEventContentWithoutRelation,
             },
         },
         serde::Raw,
@@ -35,7 +37,8 @@ use matrix_sdk::{
     send_queue::{LocalEchoContent, RoomSendQueueUpdate, SendQueueUpdate},
 };
 use matrix_sdk_base::store::{
-    DependentQueuedRequestKind, QueueWedgeError, QueuedRequestKind, SerializableEventContent,
+    DependentQueuedRequest, DependentQueuedRequestKind, QueueWedgeError, QueuedRequest,
+    QueuedRequestKind, SerializableEventContent,
 };
 use matrix_sdk_common::sleep::sleep;
 use serde_json::Value;
@@ -115,10 +118,44 @@ pub(crate) fn reply_to_unsent(
     })))
 }
 
-/// The unsent original a queued event replies to.
-fn original_of(content: &SerializableEventContent) -> Option<OwnedTransactionId> {
-    let content: Value = serde_json::from_str(content.raw().0.json().get()).ok()?;
-    original_in(&content)
+/// What makes a file a reply to the queued message `original`: extra content
+/// for its event. Queue it through [`Outbox::park_replies`].
+pub(crate) fn file_reply_to_unsent(
+    original: &TransactionId,
+    thread_root: Option<OwnedEventId>,
+) -> Result<serde_json::Map<String, Value>> {
+    let reply = RoomMessageEventContent::text_plain("").into();
+    let mut reply = serde_json::to_value(reply_to_unsent(reply, original, thread_root)?)?;
+    let relation = reply["m.relates_to"].take();
+    Ok([("m.relates_to".to_owned(), relation)]
+        .into_iter()
+        .collect())
+}
+
+/// The unsent original that a queued message, or the file a queued upload is
+/// for, replies to.
+fn original_of(
+    request: &QueuedRequest,
+    dependents: &[DependentQueuedRequest],
+) -> Option<OwnedTransactionId> {
+    match &request.kind {
+        QueuedRequestKind::Event { content, .. } => {
+            original_in(&serde_json::from_str(content.raw().0.json().get()).ok()?)
+        }
+        QueuedRequestKind::MediaUpload { related_to, .. } => {
+            let file = dependents
+                .iter()
+                .find(|d| *d.own_transaction_id == **related_to)?;
+            match &file.kind {
+                DependentQueuedRequestKind::FinishUpload {
+                    extra_content: Some(extra),
+                    ..
+                } => original_in(&extra.clone().into()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 fn original_in(content: &Value) -> Option<OwnedTransactionId> {
@@ -225,9 +262,14 @@ impl Outbox {
         let client = room.client();
         let store = client.state_store();
         let requests = store.load_send_queue_requests(room.room_id()).await.sdk()?;
+        // A photo's own event waits as a dependent of its upload.
+        let dependents = store
+            .load_dependent_queued_requests(room.room_id())
+            .await
+            .sdk()?;
         let mut originals = HashSet::new();
         for request in &requests {
-            let Some(original) = request.as_event().and_then(original_of) else {
+            let Some(original) = original_of(request, &dependents) else {
                 continue;
             };
             if !request.error.as_ref().is_some_and(parked) {
@@ -252,11 +294,6 @@ impl Outbox {
             .lock()
             .unwrap()
             .extend(originals.iter().cloned());
-        // A photo's own event waits as a dependent of its upload.
-        let dependents = store
-            .load_dependent_queued_requests(room.room_id())
-            .await
-            .sdk()?;
         originals.retain(|original| {
             !requests.iter().any(|r| r.transaction_id == *original)
                 && !dependents
@@ -355,8 +392,10 @@ impl Outbox {
         for room in rooms.iter().filter_map(|id| client.get_room(id)) {
             // Asking for a room's queue starts it, so leave the others alone.
             let requests = store.load_send_queue_requests(room.room_id()).await;
-            let mut events = requests.iter().flatten().filter_map(|r| r.as_event());
-            if !events.any(|content| original_of(content).is_some()) {
+            let dependents = store.load_dependent_queued_requests(room.room_id()).await;
+            let dependents = dependents.unwrap_or_default();
+            let mut requests = requests.iter().flatten();
+            if !requests.any(|r| original_of(r, &dependents).is_some()) {
                 continue;
             }
             if let Err(e) = self.park_replies(&room, async { Ok(()) }).await {
@@ -432,6 +471,10 @@ async fn date_requests(room: &Room, only: Option<&HashSet<OwnedTransactionId>>) 
 }
 
 async fn release(room: &Room, original: &TransactionId, id: Option<&OwnedEventId>) -> Result<()> {
+    let client = room.client();
+    let store = client.state_store();
+    let dependents = store.load_dependent_queued_requests(room.room_id()).await;
+    let dependents = dependents.sdk()?;
     let (echoes, _) = room.send_queue().subscribe().await.sdk()?;
     for echo in echoes {
         let LocalEchoContent::Event {
@@ -447,6 +490,38 @@ async fn release(room: &Room, original: &TransactionId, id: Option<&OwnedEventId
         if original_in(&content).as_deref() != Some(original) {
             continue;
         }
+        let file = dependents
+            .iter()
+            .find(|d| *d.own_transaction_id == *echo.transaction_id);
+        if let Some(file) = file {
+            let mut kind = file.kind.clone();
+            let DependentQueuedRequestKind::FinishUpload {
+                local_echo,
+                extra_content: Some(extra),
+                ..
+            } = &mut kind
+            else {
+                continue;
+            };
+            let mut settled = Value::from(std::mem::take(extra));
+            settle_content(&mut settled, id);
+            if let Value::Object(settled) = settled {
+                *extra = settled;
+            }
+            let (caption, formatted) = caption_in(&local_echo.msgtype);
+            let mentions = local_echo.mentions.clone();
+            store
+                .update_dependent_queued_request(room.room_id(), &file.own_transaction_id, kind)
+                .await
+                .sdk()?;
+            // The caption stays as it is; this shows the timeline the rest.
+            send_handle
+                .edit_media_caption(caption, formatted, mentions)
+                .await
+                .sdk()?;
+            send_handle.unwedge().await.sdk()?;
+            continue;
+        }
         settle_content(&mut content, id);
         // Replacing the content also takes the mark off and wakes the queue.
         send_handle
@@ -455,6 +530,17 @@ async fn release(room: &Room, original: &TransactionId, id: Option<&OwnedEventId
             .sdk()?;
     }
     Ok(())
+}
+
+fn caption_in(file: &MessageType) -> (Option<String>, Option<FormattedBody>) {
+    let (caption, formatted) = match file {
+        MessageType::Image(m) => (m.caption(), m.formatted_caption()),
+        MessageType::Video(m) => (m.caption(), m.formatted_caption()),
+        MessageType::Audio(m) => (m.caption(), m.formatted_caption()),
+        MessageType::File(m) => (m.caption(), m.formatted_caption()),
+        _ => (None, None),
+    };
+    (caption.map(ToOwned::to_owned), formatted.cloned())
 }
 
 /// The event ID the server gave a transaction of this device, if the event
@@ -698,37 +784,91 @@ mod tests {
         content["m.relates_to"]["m.in_reply_to"]["event_id"].as_str()
     }
 
+    /// Sends a photo with a caption, as a reply to the message `to`.
+    async fn answer_with_photo(loom: &LoomClient, caption: &str, to: &str, thumbnail: bool) {
+        let thumbnail = thumbnail.then(|| crate::MediaThumbnail {
+            bytes: vec![1; 40],
+            mimetype: "image/jpeg".into(),
+            width: 32,
+            height: 18,
+        });
+        loom.send_media(
+            ROOM,
+            vec![1; 100],
+            "p.jpg",
+            "image/jpeg",
+            Some(caption.into()),
+            None,
+            None,
+            None,
+            None,
+            thumbnail,
+            Some(to.into()),
+        )
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
-    async fn a_photo_answers_a_sent_message_and_refuses_an_unsent_one() {
+    async fn photos_wait_for_the_unsent_messages_they_answer() {
         let home = Homeserver::new().await;
         let loom = home.open().await;
-        let photo = async |to: String| {
-            loom.send_media(
-                ROOM,
-                vec![1; 100],
-                "p.jpg",
-                "image/jpeg",
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                Some(to),
-            )
-            .await
+        loom.send_text(ROOM, "one").await.unwrap();
+        answer_with_photo(&loom, "two", &entry(&loom, "one").await.id, true).await;
+        // One answers a photo that still has to upload.
+        answer_with_photo(&loom, "three", &entry(&loom, "two").await.id, false).await;
+        answer_with_photo(&loom, "four", "$hello", false).await;
+        loom.send_text(ROOM, "five").await.unwrap();
+        // Editing the caption keeps it waiting, and a reply.
+        act(&loom, "two", ItemAction::Edit("two **!**".into())).await;
+
+        let check = |reply: &TimelineEntry| {
+            assert_eq!(reply.delivery.as_deref(), Some("sending"));
+            let quote = reply.reply.as_ref().unwrap();
+            assert_eq!(quote.body.as_deref(), Some("one"));
         };
-        loom.send_text(ROOM, "waiting").await.unwrap();
-        assert!(photo(entry(&loom, "waiting").await.id).await.is_err());
-        photo("$hello".into()).await.unwrap();
-        photo(entry(&loom, "hello").await.id).await.unwrap();
+        check(&entry(&loom, "two **!**").await);
+        let loom = home.reopen(loom).await;
+        check(&entry(&loom, "two **!**").await);
+
         home.reconnect(&loom).await;
-        let sent = home.accepted(3).await;
-        assert_eq!(bodies(&sent), ["waiting", "p.jpg", "p.jpg"]);
-        for photo in &sent[1..] {
+        let sent = home.accepted(5).await;
+        assert_eq!(bodies(&sent), ["one", "two **!**", "three", "four", "five"]);
+        assert_eq!(
+            sent.iter().map(original).collect::<Vec<_>>(),
+            [None, Some("$sent1"), Some("$sent2"), Some("$hello"), None]
+        );
+        for photo in &sent[1..4] {
             assert_eq!(photo["msgtype"], "m.image");
-            assert_eq!(original(photo), Some("$hello"));
+            assert!(
+                photo["url"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("mxc://loom.test/")
+            );
         }
+        assert_eq!(sent[1]["formatted_body"], "two <strong>!</strong>");
+        assert!(sent[1]["info"]["thumbnail_url"].is_string());
+        let quote = entry(&loom, "three").await.reply.unwrap();
+        assert_eq!(quote.event_id, "$sent2");
+        loom.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_photo_outlives_the_unsent_message_it_answers() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        loom.send_text(ROOM, "refused").await.unwrap();
+        answer_with_photo(&loom, "kept", &entry(&loom, "refused").await.id, false).await;
+        answer_with_photo(&loom, "dropped", &entry(&loom, "kept").await.id, true).await;
+        home.reconnect(&loom).await;
+        assert!(home.accepted(1).await.is_empty());
+        act(&loom, "dropped", ItemAction::Cancel).await;
+        act(&loom, "refused", ItemAction::Cancel).await;
+        let sent = home.accepted(1).await;
+        assert_eq!(bodies(&sent), ["kept"]);
+        assert!(sent[0].get("m.relates_to").is_none());
+        loom.stop().await;
     }
 
     /// An edit of a photo changes its caption, sent or still waiting.
