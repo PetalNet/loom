@@ -644,7 +644,12 @@ Widget _liftedPin(WidgetRef ref, InboxEntry entry) {
   );
 }
 
-/// The pins, six of them until expanded, or all while one is dragged.
+/// Whether a pin shows its newest message: one from someone else, unread.
+bool _pinHasMessage(ThreadRow? r) =>
+    r != null && r.unread > 0 && r.latest.delivery == Delivery.received;
+
+/// The pins, six of them until expanded, or all while one is dragged. A row
+/// where no pin has a line under its name is shorter.
 @Dependencies([inboxView, InboxFilters, InboxActions])
 class _PinGrid extends HookConsumerWidget {
   const new();
@@ -662,23 +667,46 @@ class _PinGrid extends HookConsumerWidget {
     final int shown = expanded || dragging.value
         ? ids.length
         : math.min(6, ids.length);
+    final String? failed = ref.watch(inboxActionsProvider);
+    final ISet<String> lined = ref.watch(
+      inboxViewProvider.select(
+        (v) => {
+          for (final id in v.pinIds)
+            if (_pinHasMessage(v.pins[id]?.entry?.full)) id,
+        }.lock,
+      ),
+    );
     return SliverMainAxisGroup(
       slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(_gutter, 16, _gutter, 0),
-          sliver: SliverGrid.builder(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisExtent: _pinHeight(c),
-            ),
-            itemCount: shown,
-            itemBuilder: (_, i) => _PinTile(
-              ids[i],
-              key: ValueKey(ids[i]),
-              onDrag: (active) => dragging.value = active,
+        for (final (i, row) in [
+          for (var at = 0; at < shown; at += 3)
+            ids.sublist(at, math.min(at + 3, shown)),
+        ].indexed)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(_gutter, i == 0 ? 16 : 4, _gutter, 0),
+            sliver: TweenAnimationBuilder<double>(
+              tween: Tween(
+                end: row.any((id) => id == failed || lined.contains(id))
+                    ? 1
+                    : 0,
+              ),
+              duration: c.motion,
+              curve: swift,
+              builder: (c, line, _) => SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 4,
+                  mainAxisExtent: _pinHeight(c, line: line),
+                ),
+                itemCount: row.length,
+                itemBuilder: (_, i) => _PinTile(
+                  row[i],
+                  key: ValueKey(row[i]),
+                  onDrag: (active) => dragging.value = active,
+                ),
+              ),
             ),
           ),
-        ),
         if (ids.length > 6)
           SliverToBoxAdapter(
             child: Center(
@@ -782,7 +810,7 @@ class _PinTile extends ConsumerWidget {
           ? _open(c, ref, entry)
           : unawaited(openContactProfile(c, person)),
       child: Padding(
-        padding: const EdgeInsets.all(4),
+        padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
         child: Column(
           children: [
             Stack(
@@ -828,7 +856,7 @@ class _PinTile extends ConsumerWidget {
                 Theme.of(c).colorScheme.onSurface,
               ),
             ),
-            if (failed || unread > 0 && r?.latest.delivery == Delivery.received)
+            if (failed || _pinHasMessage(r))
               Flexible(
                 child: Builder(
                   builder: (c) {

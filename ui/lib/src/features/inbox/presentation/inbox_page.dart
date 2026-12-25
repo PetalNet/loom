@@ -353,11 +353,13 @@ class _InboxPage extends HookConsumerWidget {
 const _gutter = 12.0;
 
 /// A pinned chat's tile: 120 dp, plus what large text adds to its 13 sp name
-/// and 12 sp message.
-double _pinHeight(BuildContext c) {
+/// and 12 sp message. [line] is how much of the message's line it has room
+/// for, from 0 in a row without one to 1.
+double _pinHeight(BuildContext c, {required double line}) {
   final TextScaler scaler = MediaQuery.textScalerOf(c);
   final double added = scaler.scale(13) - 13 + scaler.scale(12) - 12;
-  return 120 + math.max(0, added * type(13).height!);
+  final double full = 120 + math.max(0, added * type(13).height!);
+  return full - (1 - line) * scaler.scale(12) * type(12).height!;
 }
 
 /// Where each of [ids] is in its list now, by its row's key ([prefix] and

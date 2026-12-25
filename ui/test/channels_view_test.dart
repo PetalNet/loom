@@ -247,7 +247,10 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    check(find.byType(SliverGrid), because: "Chats keeps its grid").findsOne();
+    check(
+      find.byType(SliverGrid),
+      because: "Chats keeps its grid",
+    ).findsAtLeast(1);
     await t.tap(find.byTooltip("Channels"));
     await t.pumpAndSettle();
 
