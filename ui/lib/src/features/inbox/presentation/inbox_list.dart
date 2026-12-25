@@ -1,5 +1,8 @@
 part of "inbox_page.dart";
 
+/// What the search bar says while empty, and the droplet that becomes it.
+const _searchHint = "Search conversations";
+
 /// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
 /// the account button. The panel beside the rail has neither button: it has
 /// no page to go back to, and the rail has the account.
@@ -56,7 +59,7 @@ class _SearchBar extends ConsumerWidget {
                   Theme.of(c).colorScheme.onSurface,
                 ),
                 decoration: const InputDecoration(
-                  hintText: "Search conversations",
+                  hintText: _searchHint,
                   filled: false,
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(vertical: 12),

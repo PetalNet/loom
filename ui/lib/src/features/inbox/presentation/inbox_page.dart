@@ -16,7 +16,9 @@ import "package:flutter/foundation.dart"
         IterableProperty,
         ObjectFlagProperty,
         StringProperty;
-import "package:flutter/gestures.dart" show PointerDeviceKind;
+import "package:flutter/gestures.dart"
+    show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kTouchSlop;
+import "package:flutter/physics.dart";
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -74,6 +76,7 @@ import "view_switcher.dart";
 
 part "channels_view.dart";
 part "inbox_list.dart";
+part "pull_search.dart";
 part "rail.dart";
 
 /// A pin's short label: a person's first name, but a whole group name
@@ -174,8 +177,9 @@ class _InboxPage extends HookConsumerWidget {
     final AnimationController reveal = useAnimationController(initialValue: 1);
     final ObjectRef<double> side = useRef<double>(0);
     final ObjectRef<bool> tracking = useRef(false);
-    // The window to go back to from Search.
+    // The window to go back to from Search, and the view it showed.
     final ObjectRef<String> window = useRef("Chats");
+    final ObjectRef<ChatsView> view = useRef(ChatsView.recent);
     // Swaps the page. Only ever called while nothing shows.
     @Dependencies([InboxPicks, InboxFilters])
     void change(String name) {
@@ -183,7 +187,10 @@ class _InboxPage extends HookConsumerWidget {
       if (scroll.hasClients) scroll.jumpTo(0);
       // The ticks belong to the page that is leaving.
       ref.read(inboxPicksProvider.notifier).clear();
-      if (!current().searching) window.value = current().tab;
+      if (!current().searching) {
+        window.value = current().tab;
+        view.value = current().view;
+      }
       ref.read(inboxFiltersProvider.notifier).go(name);
     }
 
@@ -299,6 +306,47 @@ class _InboxPage extends HookConsumerWidget {
       ref.read(inboxFiltersProvider.notifier).query(query);
     }
 
+    // Pulling the page down opens Search, and closes it again.
+    final AnimationController pullAt = useAnimationController(
+      lowerBound: double.negativeInfinity,
+      upperBound: double.infinity,
+    );
+    final _SearchPull pull = useMemoized(() => _SearchPull(pullAt));
+    useEffect(() => pull.dispose, const []);
+    // Opens or closes Search the way a pull does, at the finger's [speed].
+    @Dependencies([InboxPicks, InboxFilters])
+    void turn({double speed = 0}) {
+      final bool open = !current().searching;
+      final String to = open ? "Search" : window.value;
+      @Dependencies([InboxPicks, InboxFilters])
+      void swap() {
+        change(to);
+        if (!open) ref.read(inboxFiltersProvider.notifier).show(view.value);
+      }
+
+      if (c.motion == Duration.zero) {
+        pull.armed.value = false;
+        position.value = _Toolbar.tabs.indexOf(to).toDouble();
+        return swap();
+      }
+      if (pull.settling || reveal.value < 1) return;
+      if (pull.resting) pullAt.value = open ? 0 : 1;
+      position.animateTo(
+        _Toolbar.tabs.indexOf(to).toDouble(),
+        duration: c.motion * 1.6,
+        curve: Curves.easeOutCubic,
+      );
+      unawaited(
+        pull.settle(
+          open ? 1 : 0,
+          speed: open ? speed : -speed,
+          onSwap: () {
+            if (c.mounted) swap();
+          },
+        ),
+      );
+    }
+
     return Scaffold(
       // Back from Search is the window it was opened over. The panel closes
       // from there instead.
@@ -313,7 +361,7 @@ class _InboxPage extends HookConsumerWidget {
             // Back from a view of Chats is Recent.
             show(ChatsView.recent);
           } else {
-            go(window.value);
+            turn();
           }
         },
         child: CallbackShortcuts(
@@ -342,24 +390,40 @@ class _InboxPage extends HookConsumerWidget {
                           child: page,
                         ),
                       ),
-                      child: Column(
-                        children: [
-                          if (filter.panel) ...[
-                            _SearchBar(focus: field, onQuery: find),
-                            if (!filter.searching)
-                              _PanelTabs(tab: filter.tab, onSelect: change),
-                          ] else if (filter.searching)
-                            _SearchBar(
-                              focus: field,
-                              onQuery: ref
-                                  .read(inboxFiltersProvider.notifier)
-                                  .query,
-                              onBack: () => go(window.value),
+                      child: _PullStage(
+                        pull: pull,
+                        scroll: scroll,
+                        searching: filter.searching,
+                        // The panel's search field is always there.
+                        enabled: () =>
+                            reveal.value == 1 && !picking && !filter.panel,
+                        haptics: () => ref.read(preferencesProvider).haptics,
+                        onRelease: (speed) => turn(speed: speed),
+                        child: Column(
+                          children: [
+                            if (filter.panel) ...[
+                              _SearchBar(focus: field, onQuery: find),
+                              if (!filter.searching)
+                                _PanelTabs(tab: filter.tab, onSelect: change),
+                            ] else if (filter.searching)
+                              _PullBar(
+                                pull: pull,
+                                child: _SearchBar(
+                                  focus: field,
+                                  onQuery: ref
+                                      .read(inboxFiltersProvider.notifier)
+                                      .query,
+                                  onBack: turn,
+                                ),
+                              ),
+                            Expanded(
+                              child: _PullBody(
+                                pull: pull,
+                                child: _InboxList(scroll: scroll, onView: show),
+                              ),
                             ),
-                          Expanded(
-                            child: _InboxList(scroll: scroll, onView: show),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -370,47 +434,54 @@ class _InboxPage extends HookConsumerWidget {
                   left: 16,
                   right: 16,
                   bottom: 18,
-                  child: _SelectionBar(
-                    child: filter.panel
-                        ? const SizedBox(height: 52)
-                        : _Toolbar(
-                            position: position,
-                            onSelect: select,
-                            onDragStart: () {
-                              position.stop();
-                              // The page follows the finger only from rest; caught
-                              // mid-change it finishes on release.
-                              tracking.value =
-                                  reveal.value == 1 && c.motion > Duration.zero;
-                            },
-                            onDrag: (tabs) {
-                              position.value += tabs;
-                              if (!tracking.value) return;
-                              // The tab under the marker shows, so a held finger
-                              // never leaves the screen empty: its page fades out
-                              // toward the halfway point and the next one fades in
-                              // from there.
-                              final int near = position.value.round();
-                              final double away = position.value - near;
-                              if (_Toolbar.tabs[near] != current().tab) {
-                                change(_Toolbar.tabs[near]);
-                              }
-                              if (away != 0) side.value = away > 0 ? -1 : 1;
-                              reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
-                            },
-                            onDragEnd: (speed) {
-                              tracking.value = false;
-                              final double at = position.value;
-                              final int to = speed.abs() < 300
-                                  ? at.round()
-                                  : speed > 0
-                                  ? at.ceil()
-                                  : at.floor();
-                              go(_Toolbar.tabs[to]);
-                            },
-                            onNewChat: () =>
-                                unawaited(c.openPage<void>(_newChat(c, ref))),
-                          ),
+                  child: AnimatedBuilder(
+                    animation: pullAt,
+                    // One change of page at a time.
+                    builder: (_, bar) =>
+                        IgnorePointer(ignoring: !pull.resting, child: bar),
+                    child: _SelectionBar(
+                      child: filter.panel
+                          ? const SizedBox(height: 52)
+                          : _Toolbar(
+                              position: position,
+                              onSelect: select,
+                              onDragStart: () {
+                                position.stop();
+                                // The page follows the finger only from rest; caught
+                                // mid-change it finishes on release.
+                                tracking.value =
+                                    reveal.value == 1 &&
+                                    c.motion > Duration.zero;
+                              },
+                              onDrag: (tabs) {
+                                position.value += tabs;
+                                if (!tracking.value) return;
+                                // The tab under the marker shows, so a held finger
+                                // never leaves the screen empty: its page fades out
+                                // toward the halfway point and the next one fades in
+                                // from there.
+                                final int near = position.value.round();
+                                final double away = position.value - near;
+                                if (_Toolbar.tabs[near] != current().tab) {
+                                  change(_Toolbar.tabs[near]);
+                                }
+                                if (away != 0) side.value = away > 0 ? -1 : 1;
+                                reveal.value = 1 - (2 * away.abs()).clamp(0, 1);
+                              },
+                              onDragEnd: (speed) {
+                                tracking.value = false;
+                                final double at = position.value;
+                                final int to = speed.abs() < 300
+                                    ? at.round()
+                                    : speed > 0
+                                    ? at.ceil()
+                                    : at.floor();
+                                go(_Toolbar.tabs[to]);
+                              },
+                              onNewChat: () =>
+                                  unawaited(c.openPage<void>(_newChat(c, ref))),
+                            ),
+                    ),
                   ),
                 ),
               ],
