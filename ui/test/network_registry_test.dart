@@ -245,6 +245,8 @@ void main() {
           .requireValue
           .singleWhere((r) => r.id == id);
       check(local.muted).isTrue();
+      // iMessage has no threads (#236).
+      check(local.threads).isFalse();
       check(local.unread).equals(BigInt.zero);
       await container.read(addressBookProvider(s)).split(merged.contact);
       await container.pump();

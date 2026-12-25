@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use flutter_rust_bridge::frb;
-use loom_core::{LoomClient, beeper, edits::ListEdits};
+use loom_core::{ChatView, LoomClient, beeper, edits::ListEdits};
 use tokio::sync::Notify;
 
 use crate::frb_generated::StreamSink;
@@ -120,6 +120,9 @@ pub struct RoomSummary {
     pub deletes: bool,
     #[frb(default = true)]
     pub locations: bool,
+    /// A message can have a thread under it (#236).
+    #[frb(default = true)]
+    pub threads: bool,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -282,6 +285,22 @@ pub struct BridgeStatus {
     pub message: Option<String>,
 }
 
+/// The chat of a room or, with the event ID of its root, one of its threads.
+fn view<'a>(room: &'a str, thread: &'a Option<String>) -> ChatView<'a> {
+    ChatView {
+        room,
+        thread: thread.as_deref(),
+    }
+}
+
+fn read_mark(mark: loom_core::ReadMark) -> ReadMark {
+    match mark {
+        loom_core::ReadMark::Sent => ReadMark::Sent,
+        loom_core::ReadMark::Nothing => ReadMark::Nothing,
+        loom_core::ReadMark::Unreachable => ReadMark::Unreachable,
+    }
+}
+
 fn bridge(b: loom_core::BridgeStatus) -> BridgeStatus {
     BridgeStatus {
         status: b.status,
@@ -361,6 +380,28 @@ pub struct Poll {
     pub ended: bool,
 }
 
+/// What a message's thread holds, for the summary under it (#236). It
+/// leaves out people this account ignores and what it deleted for itself.
+pub struct ThreadSummary {
+    /// The replies, with those still being sent.
+    pub count: u32,
+    /// The first people who replied, at most three.
+    pub people: Vec<Typer>,
+    /// None while this device has not got it.
+    pub latest: Option<ThreadReply>,
+}
+
+/// The newest reply in a thread.
+pub struct ThreadReply {
+    /// None while it is being sent.
+    pub event_id: Option<String>,
+    pub sender: String,
+    pub sender_name: Option<String>,
+    /// As the inbox would put it: "Photo" for a photo.
+    pub body: String,
+    pub ts: u64,
+}
+
 // `frb` here only so the field default below reaches the Dart constructor.
 #[frb]
 pub struct TimelineEntry {
@@ -404,7 +445,11 @@ pub struct TimelineEntry {
     pub read_receipts: Vec<ReadReceipt>,
     pub media: Option<MediaInfo>,
     pub reply: Option<ReplyQuote>,
+    /// The root of the thread this message is in.
     pub thread_root: Option<String>,
+    /// In a chat, what the thread under this message holds. None without
+    /// one, and for everything inside a thread.
+    pub thread: Option<ThreadSummary>,
     /// m.location only: the `geo:` URI.
     pub geo_uri: Option<String>,
     /// The message's sanitized HTML `formatted_body`, if it has one.
@@ -863,6 +908,7 @@ impl LoomSession {
                             edits: r.edits,
                             deletes: r.deletes,
                             locations: r.locations,
+                            threads: r.threads,
                         })
                         .collect(),
                 })
@@ -873,9 +919,15 @@ impl LoomSession {
         .await
     }
 
+    /// The room's chat or, with a message's event ID as `thread`, the thread
+    /// under it (#236). A thread loads its newest replies by itself; its root
+    /// comes with the oldest of them. In the calls below too, `thread` says
+    /// that something is shown, sent or acted on there. An item's ID is only
+    /// good in the view it came from.
     pub async fn timeline(
         &self,
         room_id: String,
+        thread: Option<String>,
         cancellation: &SubscriptionCancellation,
         sink: StreamSink<TimelineEdit>,
     ) -> Result<()> {
@@ -883,7 +935,7 @@ impl LoomSession {
         let c = self.inner.clone();
         on_rt(async move {
             let edits = ListEdits::default();
-            c.subscribe_timeline_until(&room_id, stop, move |items| {
+            c.subscribe_timeline_until(view(&room_id, &thread), stop, move |items| {
                 let Some(edit) = edits.next(items) else {
                     return true;
                 };
@@ -952,6 +1004,17 @@ impl LoomSession {
                                 media: r.media.map(media),
                             }),
                             thread_root: i.thread_root,
+                            thread: i.thread.map(|t| ThreadSummary {
+                                count: t.count,
+                                people: t.people.into_iter().map(typer).collect(),
+                                latest: t.latest.map(|l| ThreadReply {
+                                    event_id: l.event_id,
+                                    sender: l.sender,
+                                    sender_name: l.sender_name,
+                                    body: l.body,
+                                    ts: l.ts,
+                                }),
+                            }),
                             geo_uri: i.geo_uri,
                             html: i.html,
                             poll: i.poll.map(|p| Poll {
@@ -980,9 +1043,40 @@ impl LoomSession {
         .await
     }
 
-    pub async fn paginate_back(&self, room_id: String, count: u16) -> Result<bool> {
+    pub async fn paginate_back(
+        &self,
+        room_id: String,
+        count: u16,
+        thread: Option<String>,
+    ) -> Result<bool> {
         let c = self.inner.clone();
-        on_rt(async move { c.paginate_back(&room_id, count).await }).await
+        on_rt(async move { c.paginate_back(view(&room_id, &thread), count).await }).await
+    }
+
+    /// Leaves the replies in threads out of the chats they are in (#236), or
+    /// puts them back; open chats follow. Off until this is called: only an
+    /// app that shows `TimelineEntry.thread` and opens threads may hide them.
+    pub async fn set_thread_replies_hidden(&self, hidden: bool) {
+        self.inner.set_thread_replies_hidden(hidden);
+    }
+
+    /// Marks a thread read, up to `up_to` or its newest message, with a
+    /// receipt for this thread alone. The chat's unread count includes
+    /// replies in threads until `mark_read` covers them.
+    pub async fn mark_thread_read(
+        &self,
+        room_id: String,
+        thread: String,
+        private: bool,
+        up_to: Option<String>,
+    ) -> Result<ReadMark> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.mark_thread_read(&room_id, &thread, private, up_to.as_deref())
+                .await
+        })
+        .await
+        .map(read_mark)
     }
 
     /// Asks the homeserver for messages containing `term` in `room_ids`,
@@ -1018,9 +1112,14 @@ impl LoomSession {
         .await
     }
 
-    pub async fn send_text(&self, room_id: String, body: String) -> Result<()> {
+    pub async fn send_text(
+        &self,
+        room_id: String,
+        body: String,
+        thread: Option<String>,
+    ) -> Result<()> {
         let c = self.inner.clone();
-        on_rt(async move { c.send_text(&room_id, &body).await }).await
+        on_rt(async move { c.send_text(view(&room_id, &thread), &body).await }).await
     }
 
     /// Whether "@room" can be offered in a room: a Matrix group where this
@@ -1226,18 +1325,24 @@ impl LoomSession {
         room_id: String,
         body: String,
         geo_uri: String,
+        thread: Option<String>,
     ) -> Result<()> {
         let c = self.inner.clone();
-        on_rt(async move { c.send_location(&room_id, &body, &geo_uri).await }).await
+        on_rt(async move {
+            c.send_location(view(&room_id, &thread), &body, &geo_uri)
+                .await
+        })
+        .await
     }
 
-    /// Use `TimelineEntry.id` from this room's snapshot. For a reaction the result
+    /// Use `TimelineEntry.id` from this view's snapshot. For a reaction the result
     /// means added vs removed; receipt and retry return whether any work was needed.
     pub async fn timeline_action(
         &self,
         room_id: String,
         item_id: String,
         action: TimelineAction,
+        thread: Option<String>,
     ) -> Result<bool> {
         use loom_core::actions::ItemAction as A;
         let action = match action {
@@ -1254,7 +1359,11 @@ impl LoomSession {
             TimelineAction::Redact { reason } => A::Redact { reason },
         };
         let c = self.inner.clone();
-        on_rt(async move { c.item_action(&room_id, &item_id, action).await }).await
+        on_rt(async move {
+            c.item_action(view(&room_id, &thread), &item_id, action)
+                .await
+        })
+        .await
     }
 
     pub async fn resolve_notification(
@@ -1392,11 +1501,7 @@ impl LoomSession {
         let c = self.inner.clone();
         on_rt(async move { c.mark_read(&room_id, private, up_to.as_deref()).await })
             .await
-            .map(|mark| match mark {
-                loom_core::ReadMark::Sent => ReadMark::Sent,
-                loom_core::ReadMark::Nothing => ReadMark::Nothing,
-                loom_core::ReadMark::Unreachable => ReadMark::Unreachable,
-            })
+            .map(read_mark)
     }
 
     /// The room's `m.fully_read` marker as the server holds it: where the
@@ -1437,6 +1542,7 @@ impl LoomSession {
         waveform: Option<Vec<f32>>,
         thumbnail: Option<MediaThumbnail>,
         reply_to: Option<String>,
+        thread: Option<String>,
     ) -> Result<()> {
         let c = self.inner.clone();
         let thumbnail = thumbnail.map(|t| loom_core::MediaThumbnail {
@@ -1447,7 +1553,7 @@ impl LoomSession {
         });
         on_rt(async move {
             c.send_media(
-                &room_id,
+                view(&room_id, &thread),
                 bytes,
                 &filename,
                 &mimetype,
@@ -1489,9 +1595,14 @@ impl LoomSession {
     }
 
     /// "Delete for me": hides a message on this account's devices only.
-    pub async fn hide_for_me(&self, room_id: String, item_id: String) -> Result<()> {
+    pub async fn hide_for_me(
+        &self,
+        room_id: String,
+        item_id: String,
+        thread: Option<String>,
+    ) -> Result<()> {
         let c = self.inner.clone();
-        on_rt(async move { c.hide_for_me(&room_id, &item_id).await }).await
+        on_rt(async move { c.hide_for_me(view(&room_id, &thread), &item_id).await }).await
     }
 
     /// Contacts combined or split by hand, as account-data JSON (#111).

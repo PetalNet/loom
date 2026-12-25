@@ -102,6 +102,11 @@ final class MatrixChatAdapter extends ChatAdapter {
   bool canChange(Event event, {required bool unsend}) => true;
   @override
   bool canReact(Event event) => true;
+
+  // A thread is under an event the server has.
+  @override
+  bool canThread(Event event, RoomSummary? room) =>
+      event.eventId != null && (room?.threads ?? true);
   @override
   bool canIgnore(Event event, Network service) =>
       service == Network.matrix &&

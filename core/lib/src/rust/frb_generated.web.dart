@@ -191,6 +191,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove dco_decode_box_autoadd_room_move(dynamic raw);
 
   @protected
+  ThreadReply dco_decode_box_autoadd_thread_reply(dynamic raw);
+
+  @protected
+  ThreadSummary dco_decode_box_autoadd_thread_summary(dynamic raw);
+
+  @protected
   TimelineAction dco_decode_box_autoadd_timeline_action(dynamic raw);
 
   @protected
@@ -333,6 +339,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove? dco_decode_opt_box_autoadd_room_move(dynamic raw);
 
   @protected
+  ThreadReply? dco_decode_opt_box_autoadd_thread_reply(dynamic raw);
+
+  @protected
+  ThreadSummary? dco_decode_opt_box_autoadd_thread_summary(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -439,6 +451,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Tapback dco_decode_tapback(dynamic raw);
+
+  @protected
+  ThreadReply dco_decode_thread_reply(dynamic raw);
+
+  @protected
+  ThreadSummary dco_decode_thread_summary(dynamic raw);
 
   @protected
   TimelineAction dco_decode_timeline_action(dynamic raw);
@@ -663,6 +681,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove sse_decode_box_autoadd_room_move(SseDeserializer deserializer);
 
   @protected
+  ThreadReply sse_decode_box_autoadd_thread_reply(SseDeserializer deserializer);
+
+  @protected
+  ThreadSummary sse_decode_box_autoadd_thread_summary(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TimelineAction sse_decode_box_autoadd_timeline_action(
     SseDeserializer deserializer,
   );
@@ -829,6 +855,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove? sse_decode_opt_box_autoadd_room_move(SseDeserializer deserializer);
 
   @protected
+  ThreadReply? sse_decode_opt_box_autoadd_thread_reply(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  ThreadSummary? sse_decode_opt_box_autoadd_thread_summary(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -949,6 +985,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Tapback sse_decode_tapback(SseDeserializer deserializer);
+
+  @protected
+  ThreadReply sse_decode_thread_reply(SseDeserializer deserializer);
+
+  @protected
+  ThreadSummary sse_decode_thread_summary(SseDeserializer deserializer);
 
   @protected
   TimelineAction sse_decode_timeline_action(SseDeserializer deserializer);
@@ -1219,6 +1261,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_thread_reply(
+    ThreadReply self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_thread_summary(
+    ThreadSummary self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_timeline_action(
     TimelineAction self,
     SseSerializer serializer,
@@ -1441,6 +1495,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_thread_reply(
+    ThreadReply? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_thread_summary(
+    ThreadSummary? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -1575,6 +1641,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_tapback(Tapback self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_thread_reply(ThreadReply self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_thread_summary(ThreadSummary self, SseSerializer serializer);
 
   @protected
   void sse_encode_timeline_action(

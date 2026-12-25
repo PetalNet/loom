@@ -64,7 +64,7 @@ Not confirmed:
 
 Two limits, both after Loom restarts: what is left of a deleted reply shows in
 the chat again, as deleting it took away the thread it was in; and a thread
-this device only has in part counts the replies it has, until it is opened.
+this device only has in part counts the replies it has.
 
 Left out for now: following threads, the Unread Threads list, Also send to
 chat, and starting a poll in a thread.

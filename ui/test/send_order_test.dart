@@ -73,14 +73,18 @@ class _Slow implements rust.LoomSession {
   Future<String> userId() async => "@me:example";
 
   @override
-  Future<void> sendText({required String roomId, required String body}) =>
-      _take(roomId, body);
+  Future<void> sendText({
+    required String roomId,
+    required String body,
+    String? thread,
+  }) => _take(roomId, body);
 
   @override
   Future<void> sendLocation({
     required String roomId,
     required String body,
     required String geoUri,
+    String? thread,
   }) => _take(roomId, body);
 
   @override
@@ -88,6 +92,7 @@ class _Slow implements rust.LoomSession {
     required String roomId,
     required String itemId,
     required rust.TimelineAction action,
+    String? thread,
   }) async {
     await _take(roomId, (action as rust.TimelineAction_Reply).body);
     return true;
@@ -106,6 +111,7 @@ class _Slow implements rust.LoomSession {
     Float32List? waveform,
     rust.MediaThumbnail? thumbnail,
     String? replyTo,
+    String? thread,
   }) => _take(roomId, filename);
 
   @override

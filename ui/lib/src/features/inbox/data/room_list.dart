@@ -107,6 +107,7 @@ Map<String, Object?> _room(RoomSummary r) => {
   "edit": r.edits,
   "del": r.deletes,
   "loc": r.locations,
+  "thr": r.threads,
   "av": r.avatar,
   "faces": [
     for (final f in r.faces) {"u": f.userId, "n": f.name, "a": f.avatar},
@@ -158,6 +159,7 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   edits: m["edit"] as bool? ?? true,
   deletes: m["del"] as bool? ?? true,
   locations: m["loc"] as bool? ?? true,
+  threads: m["thr"] as bool? ?? true,
   avatar: m["av"] as String?,
   faces: [
     for (final f

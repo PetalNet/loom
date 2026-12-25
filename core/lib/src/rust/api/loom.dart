@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `room_move`, `session`, `shared`, `typer`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `room_move`, `session`, `shared`, `typer`, `view`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
@@ -183,7 +183,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   Future<ReadMarker?> fullyRead({required String roomId});
 
   /// "Delete for me": hides a message on this account's devices only.
-  Future<void> hideForMe({required String roomId, required String itemId});
+  Future<void> hideForMe({
+    required String roomId,
+    required String itemId,
+    String? thread,
+  });
 
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
@@ -229,6 +233,16 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? upTo,
   });
 
+  /// Marks a thread read, up to `up_to` or its newest message, with a
+  /// receipt for this thread alone. The chat's unread count includes
+  /// replies in threads until `mark_read` covers them.
+  Future<ReadMark> markThreadRead({
+    required String roomId,
+    required String thread,
+    required bool private,
+    String? upTo,
+  });
+
   Future<void> markUnread({required String roomId});
 
   /// Downloads and decrypts `MediaInfo.source` (or `.thumbnail`). A size asks
@@ -261,7 +275,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// This account's avatar, a source for `media_bytes`.
   Future<String?> ownAvatar();
 
-  Future<bool> paginateBack({required String roomId, required int count});
+  Future<bool> paginateBack({
+    required String roomId,
+    required int count,
+    String? thread,
+  });
 
   /// Contacts combined or split by hand, as account-data JSON (#111).
   Future<String> peopleLinks();
@@ -356,6 +374,7 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String roomId,
     required String body,
     required String geoUri,
+    String? thread,
   });
 
   /// Sends a photo, video or file through the SDK send queue; `width`/`height`
@@ -375,9 +394,14 @@ abstract class LoomSession implements RustOpaqueInterface {
     Float32List? waveform,
     MediaThumbnail? thumbnail,
     String? replyTo,
+    String? thread,
   });
 
-  Future<void> sendText({required String roomId, required String body});
+  Future<void> sendText({
+    required String roomId,
+    required String body,
+    String? thread,
+  });
 
   /// Starts or stops this account's typing notice in the room (#249).
   Future<void> sendTyping({required String roomId, required bool typing});
@@ -467,6 +491,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Renames the room for everyone in it.
   Future<void> setRoomName({required String roomId, required String name});
 
+  /// Leaves the replies in threads out of the chats they are in (#236), or
+  /// puts them back; open chats follow. Off until this is called: only an
+  /// app that shows `TimelineEntry.thread` and opens threads may hide them.
+  Future<void> setThreadRepliesHidden({required bool hidden});
+
   /// Sets encryption up on an account that has none: cross-signing keys,
   /// a key backup and a new recovery key. `password` answers a server
   /// that asks for it before taking the keys.
@@ -478,17 +507,24 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<String> startSync();
 
+  /// The room's chat or, with a message's event ID as `thread`, the thread
+  /// under it (#236). A thread loads its newest replies by itself; its root
+  /// comes with the oldest of them. In the calls below too, `thread` says
+  /// that something is shown, sent or acted on there. An item's ID is only
+  /// good in the view it came from.
   Stream<TimelineEdit> timeline({
     required String roomId,
+    String? thread,
     required SubscriptionCancellation cancellation,
   });
 
-  /// Use `TimelineEntry.id` from this room's snapshot. For a reaction the result
+  /// Use `TimelineEntry.id` from this view's snapshot. For a reaction the result
   /// means added vs removed; receipt and retry return whether any work was needed.
   Future<bool> timelineAction({
     required String roomId,
     required String itemId,
     required TimelineAction action,
+    String? thread,
   });
 
   /// Emits once it is listening, then each time anyone's identity or
@@ -1619,6 +1655,9 @@ class RoomSummary {
   final bool deletes;
   final bool locations;
 
+  /// A message can have a thread under it (#236).
+  final bool threads;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -1660,6 +1699,7 @@ class RoomSummary {
     this.edits = true,
     this.deletes = true,
     this.locations = true,
+    this.threads = true,
   });
 
   @override
@@ -1703,7 +1743,8 @@ class RoomSummary {
       replies.hashCode ^
       edits.hashCode ^
       deletes.hashCode ^
-      locations.hashCode;
+      locations.hashCode ^
+      threads.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1749,7 +1790,8 @@ class RoomSummary {
           replies == other.replies &&
           edits == other.edits &&
           deletes == other.deletes &&
-          locations == other.locations;
+          locations == other.locations &&
+          threads == other.threads;
 }
 
 class RoomTrust {
@@ -1926,6 +1968,72 @@ class Tapback {
           retry == other.retry;
 }
 
+/// The newest reply in a thread.
+class ThreadReply {
+  /// None while it is being sent.
+  final String? eventId;
+  final String sender;
+  final String? senderName;
+
+  /// As the inbox would put it: "Photo" for a photo.
+  final String body;
+  final BigInt ts;
+
+  const ThreadReply({
+    this.eventId,
+    required this.sender,
+    this.senderName,
+    required this.body,
+    required this.ts,
+  });
+
+  @override
+  int get hashCode =>
+      eventId.hashCode ^
+      sender.hashCode ^
+      senderName.hashCode ^
+      body.hashCode ^
+      ts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThreadReply &&
+          runtimeType == other.runtimeType &&
+          eventId == other.eventId &&
+          sender == other.sender &&
+          senderName == other.senderName &&
+          body == other.body &&
+          ts == other.ts;
+}
+
+/// What a message's thread holds, for the summary under it (#236). It
+/// leaves out people this account ignores and what it deleted for itself.
+class ThreadSummary {
+  /// The replies, with those still being sent.
+  final int count;
+
+  /// The first people who replied, at most three.
+  final List<Typer> people;
+
+  /// None while this device has not got it.
+  final ThreadReply? latest;
+
+  const ThreadSummary({required this.count, required this.people, this.latest});
+
+  @override
+  int get hashCode => count.hashCode ^ people.hashCode ^ latest.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThreadSummary &&
+          runtimeType == other.runtimeType &&
+          count == other.count &&
+          people == other.people &&
+          latest == other.latest;
+}
+
 @freezed
 sealed class TimelineAction with _$TimelineAction {
   const TimelineAction._();
@@ -2034,7 +2142,13 @@ class TimelineEntry {
   final List<ReadReceipt> readReceipts;
   final MediaInfo? media;
   final ReplyQuote? reply;
+
+  /// The root of the thread this message is in.
   final String? threadRoot;
+
+  /// In a chat, what the thread under this message holds. None without
+  /// one, and for everything inside a thread.
+  final ThreadSummary? thread;
 
   /// m.location only: the `geo:` URI.
   final String? geoUri;
@@ -2074,6 +2188,7 @@ class TimelineEntry {
     this.media,
     this.reply,
     this.threadRoot,
+    this.thread,
     this.geoUri,
     this.html,
     this.poll,
@@ -2109,6 +2224,7 @@ class TimelineEntry {
       media.hashCode ^
       reply.hashCode ^
       threadRoot.hashCode ^
+      thread.hashCode ^
       geoUri.hashCode ^
       html.hashCode ^
       poll.hashCode;
@@ -2146,6 +2262,7 @@ class TimelineEntry {
           media == other.media &&
           reply == other.reply &&
           threadRoot == other.threadRoot &&
+          thread == other.thread &&
           geoUri == other.geoUri &&
           html == other.html &&
           poll == other.poll;

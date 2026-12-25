@@ -37,6 +37,7 @@ class _Core extends Fake implements rust.LoomSession {
   Stream<rust.TimelineEdit> timeline({
     required String roomId,
     required rust.SubscriptionCancellation cancellation,
+    String? thread,
   }) => Stream.fromIterable([
     const rust.TimelineEdit(start: 0, remove: 0, insert: []),
     rust.TimelineEdit(start: 0, remove: 0, insert: [_entry("a"), _entry("b")]),

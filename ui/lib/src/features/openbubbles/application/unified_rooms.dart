@@ -49,6 +49,7 @@ RoomSummary _archiveSummary(BackupChat chat, String me, Control prefs) {
     isBridgeBot: false,
     faces: const [],
     reactions: false,
+    threads: false,
   );
 }
 
@@ -153,6 +154,7 @@ List<RoomSummary> localSummaries(
         isBridgeBot: false,
         faces: const [],
         reactions: true,
+        threads: false,
       ),
     );
   }

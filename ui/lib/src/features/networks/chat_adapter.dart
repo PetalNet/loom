@@ -65,6 +65,11 @@ abstract class ChatAdapter {
   bool canChange(Event event, {required bool unsend});
   bool canReact(Event event);
 
+  /// A thread can be started or answered under [event] (#236): the transport
+  /// has threads, and so does the network of its [room]. An existing thread
+  /// can be read either way.
+  bool canThread(Event event, RoomSummary? room) => false;
+
   /// The sender is a Matrix account that can go on this account's ignore
   /// list (#252). A bridged person cannot: the list is Matrix's own.
   bool canIgnore(Event event, Network service) => false;
