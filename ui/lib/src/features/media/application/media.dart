@@ -112,13 +112,13 @@ SmallImage tileImage(Uint8List bytes) =>
 bool lacksThumbnail(Object? error) =>
     error.toString().contains("in place of a thumbnail");
 
-/// A picture for the views that show it at its full size: its bytes, and in
-/// how many eighths of that size to decode them ([fullImage]), once the
-/// decoder has said how many pixels they hold. Throws [PictureTooLarge] for
-/// too many. A few kilobytes can hold a picture that takes gigabytes, and
-/// decoding that would end the app.
+/// A picture for the views that show it at its full size: its bytes, that size
+/// in pixels, and in how many eighths of it to decode them ([fullImage]). The
+/// size is the decoder's, as senders may leave theirs out or get it wrong.
+/// Throws [PictureTooLarge] for too many pixels. A few kilobytes can hold a
+/// picture that takes gigabytes, and decoding that would end the app.
 @Riverpod(retry: noRetry)
-Future<({Uint8List bytes, int eighths})> wholePicture(
+Future<({Uint8List bytes, int eighths, int width, int height})> wholePicture(
   Ref ref,
   LoomSession session,
   String source,
@@ -126,7 +126,8 @@ Future<({Uint8List bytes, int eighths})> wholePicture(
   final Uint8List bytes = await ref.watch(
     mediaBytesProvider(session, source).future,
   );
-  return (bytes: bytes, eighths: await fullViewEighths(bytes));
+  final (:int eighths, :int width, :int height) = await fullView(bytes);
+  return (bytes: bytes, eighths: eighths, width: width, height: height);
 }
 
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as

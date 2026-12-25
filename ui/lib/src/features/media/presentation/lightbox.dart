@@ -723,9 +723,8 @@ class _Photo extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final AsyncValue<({Uint8List bytes, int eighths})> bytes = ref.watch(
-      wholePictureProvider(session, media.source),
-    );
+    final AsyncValue<({Uint8List bytes, int eighths, int width, int height})>
+    bytes = ref.watch(wholePictureProvider(session, media.source));
     final TransformationController ctrl = useTransformationController();
     final TickerProvider tick = useSingleTickerProvider();
     final AnimationController anim = useMemoized(
@@ -749,8 +748,6 @@ class _Photo extends HookConsumerWidget {
     final ObjectRef<bool> stepped = useRef(false);
     final ObjectRef<Duration?> quiet = useRef(null);
     final ObjectRef<bool> waiting = useRef(false);
-    final int w = media.width ?? 0;
-    final int h = media.height ?? 0;
     final double dpr = MediaQuery.devicePixelRatioOf(c);
 
     /// How much of a long screenshot is above and below the page.
@@ -920,7 +917,14 @@ class _Photo extends HookConsumerWidget {
       builder: (c, box) {
         final Size size = box.biggest;
         final Size free = clear.deflateSize(size);
-        if (bytes.value case (bytes: final data, :final eighths)?) {
+        // Its own size, as its sender may not have said, or said wrong.
+        if (bytes.value
+            case (
+                  bytes: final data,
+                  :final eighths,
+                  width: final w,
+                  height: final h,
+                )?) {
           final double px = imageScale(
             data,
             dpr,
@@ -929,17 +933,14 @@ class _Photo extends HookConsumerWidget {
           );
           // One this tall keeps its width and scrolls rather than shrink to
           // the page's height (#159).
-          final bool tall = w > 0 && h > 0 && h / w > 2.2;
+          final bool tall = h / w > 2.2;
           final double openingScale = math.min(
             1,
-            math.min(
-              w > 0 ? free.width * px / w : 1.0,
-              h > 0 && !tall ? free.height * px / h : 1.0,
-            ),
+            math.min(free.width * px / w, tall ? 1.0 : free.height * px / h),
           );
           // To twice the zoom where a pixel of the photo fills one of the
-          // screen: a panorama opens as a thin strip. The size is the
-          // sender's word, so there is an end to it.
+          // screen: a panorama opens as a thin strip. There is an end to it
+          // for a picture that is hardly more than a line.
           final double most = clampDouble(
             2 * px / (openingScale * dpr),
             6,

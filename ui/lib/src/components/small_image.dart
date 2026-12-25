@@ -57,15 +57,25 @@ Future<(int width, int height)> pictureSize(Uint8List bytes) =>
 /// at its full size: all eight, up to [photoPixels]. A larger photo that can be
 /// decoded at a reduced size gets as many as [reducedPixels] allows. Throws
 /// [PictureTooLarge] for any other.
-Future<int> fullViewEighths(Uint8List bytes) async {
+Future<int> fullViewEighths(Uint8List bytes) async =>
+    (await fullView(bytes)).eighths;
+
+/// [fullViewEighths], and the whole picture's size as [pictureSize] gives it.
+Future<({int eighths, int width, int height})> fullView(Uint8List bytes) async {
   final (int width, int height) = await pictureSize(bytes);
   final int pixels = width * height;
   if (width > 0 && height > 0) {
-    if (pixels <= photoPixels) return 8;
+    if (pixels <= photoPixels) {
+      return (eighths: 8, width: width, height: height);
+    }
     if (pixels <= reduciblePixels &&
         decodesReduced(bytes) &&
         await reducesJpegs()) {
-      return _eighths(pixels, reducedPixels);
+      return (
+        eighths: _eighths(pixels, reducedPixels),
+        width: width,
+        height: height,
+      );
     }
   }
   throw PictureTooLarge(width, height);

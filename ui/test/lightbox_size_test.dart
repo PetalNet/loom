@@ -72,11 +72,12 @@ class _Bytes extends MockLoom {
   }) async => bytes;
 }
 
+/// Opens [png], whose sender said it is [w] by [h], or nothing.
 Future<Size> _shown(
   WidgetTester t,
   Uint8List png,
-  int w,
-  int h, {
+  int? w,
+  int? h, {
   double dpr = 1,
   Size viewport = const Size(1200, 900),
   bool multiple = false,
@@ -366,9 +367,11 @@ void main() {
       int h, {
       Size page = const Size(1200, 900),
       double dpr = 1,
+      (int?, int?)? said,
     }) async {
       final Uint8List? png = await t.runAsync(() => _png(w, h));
-      await _shown(t, png!, w, h, viewport: page, dpr: dpr, multiple: true);
+      final (int? sw, int? sh) = said ?? (w, h);
+      await _shown(t, png!, sw, sh, viewport: page, dpr: dpr, multiple: true);
     }
 
     Future<void> doubleTap(WidgetTester t, Offset where) async {
@@ -511,11 +514,18 @@ void main() {
       check(at(t).top).isLessThan(450);
     });
 
-    for (final double dpr in [1, 3]) {
-      testWidgets("such as a panorama zooms to all its pixels at $dpr", (
-        t,
-      ) async {
-        await open(t, 8000, 500, page: const Size(540, 800), dpr: dpr);
+    for (final (double dpr, (int?, int?) said, String size) in [
+      (1, (8000, 500), "its size"),
+      (3, (8000, 500), "its size"),
+      // iMessage never says.
+      (1, (null, null), "no size"),
+      (3, (null, null), "no size"),
+      (3, (80, 500), "a wrong size"),
+    ]) {
+      testWidgets("such as a panorama sent with $size zooms to all its pixels "
+          "at $dpr", (t) async {
+        const page = Size(540, 800);
+        await open(t, 8000, 500, page: page, dpr: dpr, said: said);
         check(at(t).width).isCloseTo(540, .01);
         final Offset middle = at(t).center;
         double pixels() => at(t).width * dpr / 8000;
@@ -527,6 +537,18 @@ void main() {
         check(pixels()).isGreaterOrEqual(1);
         await pinch(t, middle, const Offset(1, 0), 180);
         check(t.widget<Image>(photo).filterQuality).equals(FilterQuality.none);
+      });
+    }
+
+    for (final (int?, int?) said in [(null, null), (2000, 300)]) {
+      testWidgets("that is long opens at its own width though its sender said "
+          "$said", (t) async {
+        await open(t, 300, 2000, said: said);
+        check(at(t).size).equals(const Size(300, 2000));
+        check(at(t).top).equals(64);
+        await t.dragFrom(const Offset(600, 450), const Offset(0, -3000));
+        await t.pumpAndSettle();
+        check(at(t).bottom).equals(900 - 164);
       });
     }
 
