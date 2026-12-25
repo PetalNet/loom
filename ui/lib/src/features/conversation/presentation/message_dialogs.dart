@@ -15,6 +15,7 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/photo.dart";
 import "../../../shared/shown_id.dart";
 import "../../media/application/arrival.dart";
+import "../../media/application/viewable.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
@@ -284,7 +285,7 @@ class MessageDialogs extends _$MessageDialogs {
     final Endpoint route = ref.read(chatRouteProvider);
     final List<Event> photos = [
       for (final e in ref.read(shownTimelineProvider).events)
-        if (e.kind != "sticker" && viewable(e.media)) e,
+        if (e.kind != "sticker" && isViewable(e)) e,
     ];
     // Groups name and show the actual sender, as their bubbles do.
     final List<RoomSummary>? rooms = ref

@@ -33,6 +33,7 @@ import "../../session/domain/session.dart";
 import "../application/arrival.dart";
 import "../application/media.dart";
 import "../application/source_resolver.dart";
+import "../application/viewable.dart";
 import "../data/copy_image.dart";
 import "../data/save_photo.dart";
 import "../data/share_files.dart"
@@ -112,12 +113,12 @@ class Lightbox extends HookConsumerWidget {
     final bool android =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final bool controlsHidden =
-        zoomed || (hidePhotoControls.value && !_isVideo(media));
+        zoomed || (hidePhotoControls.value && !isVideo(e));
     final now = DateTime.now();
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final bool odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
-    final bool zooms = !_isVideo(media);
+    final bool zooms = !isVideo(e);
     useEffect(() {
       if (!zooms) return null;
       holdPagePinch(held: true);
@@ -195,7 +196,7 @@ class Lightbox extends HookConsumerWidget {
                           scale.value = 1;
                           view.value = null;
                         },
-                        itemBuilder: (_, i) => _isVideo(items[i].media!)
+                        itemBuilder: (_, i) => isVideo(items[i])
                             ? _Video(
                                 key: ValueKey(items[i].id),
                                 media: items[i].media!,
@@ -278,7 +279,7 @@ class Lightbox extends HookConsumerWidget {
                                 itemBuilder: (_) => [
                                   for (final v in [
                                     "Info",
-                                    if (canCopyImage && !_isVideo(media))
+                                    if (canCopyImage && !isVideo(e))
                                       "Copy image",
                                     "Save",
                                   ])
@@ -1135,7 +1136,7 @@ class _Strip extends ConsumerWidget {
           itemBuilder: (c, i) {
             final MediaInfo m = items[i].media!;
             // A video without a poster gets a play mark, not broken bytes.
-            if (_isVideo(m) && m.thumbnail == null) {
+            if (isVideo(items[i]) && m.thumbnail == null) {
               return GestureDetector(
                 onTap: () => onPick(i),
                 child: Container(
@@ -1218,8 +1219,6 @@ class _Pill extends StatelessWidget {
     child: child,
   );
 }
-
-bool _isVideo(MediaInfo m) => (m.mimetype ?? "").startsWith("video/");
 
 /// 0:42, 12:05, 1:02:09.
 String _length(Duration d) {

@@ -50,11 +50,17 @@ class _Files extends MockLoom {
   }
 }
 
-Event _event(String room, MediaInfo media, {String? id}) => Event(
+Event _event(
+  String room,
+  MediaInfo media, {
+  String? id,
+  String kind = "text",
+}) => Event(
   id: id ?? media.source,
   roomId: room,
   eventId: id ?? media.source,
   body: media.filename,
+  kind: kind,
   time: DateTime(2026),
   delivery: Delivery.received,
   media: media,
@@ -75,6 +81,7 @@ void main() {
     WidgetTester t,
     List<MediaInfo> media, {
     bool shared = false,
+    String kind = "text",
   }) async {
     for (final channel in [
       "com.llfbandit.record/messages",
@@ -104,7 +111,9 @@ void main() {
           else
             ...previewOverrides(session),
           mergedConversationProvider(session, person.id).overrideWithValue(
-            AsyncData([for (final m in media) _event(room, m)].toIList()),
+            AsyncData(
+              [for (final m in media) _event(room, m, kind: kind)].toIList(),
+            ),
           ),
         ],
         child: MaterialApp(
@@ -130,13 +139,24 @@ void main() {
     check(session.asked.map((a) => a.$1)).contains("cover");
     check(session.asked.map((a) => a.$1).contains("report")).isFalse();
     await t.tap(find.byType(MediaView));
-    await t.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 500)),
-    );
+    const whole = "the whole report";
+    bool done() {
+      if (saved == null) return false;
+      final file = File(saved!);
+      return file.existsSync() && file.readAsStringSync() == whole;
+    }
+
+    // Real files take as long as the machine needs.
+    for (var i = 0; i < 1000 && !done(); i++) {
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await t.pump();
+    }
     await t.pumpAndSettle();
     // The original, not a resized copy, and nothing opens over the chat.
     check(session.asked).contains(("report", null));
-    check(File(saved!).readAsStringSync()).equals("the whole report");
+    check(File(saved!).readAsStringSync()).equals(whole);
     check(find.byType(MediaView)).findsOne();
     check(find.byType(Lightbox)).findsNothing();
   });
@@ -180,6 +200,40 @@ void main() {
           await t.pumpWidget(const SizedBox());
         },
       );
+    }
+  }
+
+  // Matrix lets a sender leave the type out.
+  for (final kind in ["image", "video"]) {
+    for (final String? type in [null, "application/octet-stream"]) {
+      testWidgets("a thumbnail sent as $kind of type $type opens the viewer", (
+        t,
+      ) async {
+        FakePlayer();
+        await show(t, [
+          pictures["a photo"]!,
+          MediaInfo(
+            source: "untyped",
+            filename: "tide",
+            mimetype: type,
+            thumbnail: "poster",
+          ),
+        ], kind: kind);
+        await t.tap(
+          find.byWidgetPredicate(
+            (w) => w is MediaView && w.media.source == "untyped",
+          ),
+        );
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        final Lightbox box = t.widget<Lightbox>(find.byType(Lightbox));
+        check(box.items[box.initial].id).equals("untyped");
+        // A photo zooms; a video plays.
+        check(find.byType(InteractiveViewer).evaluate().isNotEmpty)
+            .equals(kind == "image");
+        check(saved).isNull();
+        await t.pumpWidget(const SizedBox());
+      });
     }
   }
 

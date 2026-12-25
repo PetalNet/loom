@@ -12,6 +12,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../composer/data/location.dart";
+import "../../media/application/viewable.dart";
 import "../../media/presentation/link_card.dart";
 import "../../networks/chat_adapter.dart";
 import "../../session/application/account.dart";
@@ -46,11 +47,6 @@ bool isAudio(Event e) =>
     e.media != null &&
     (e.kind == "audio" ||
         (e.media!.mimetype ?? "").startsWith("audio/") && !isTile(e));
-
-/// Photos and videos open in the lightbox; other files do not.
-bool viewable(MediaInfo? m) =>
-    (m?.mimetype ?? "").startsWith("image/") ||
-    (m?.mimetype ?? "").startsWith("video/");
 
 /// A web link in a message's text.
 typedef MessageLink = ({Uri uri, bool whole, String? shown});
@@ -109,8 +105,9 @@ class MessageContent extends ConsumerWidget {
     final MediaInfo? media = e.media;
     // A photo or video has a viewer; any other file is saved, whether it
     // shows a thumbnail or only its name.
-    void open(MediaInfo m) =>
-        unawaited(viewable(m) ? dialogs.openLightbox(e) : actions.download(m));
+    void open(MediaInfo m) => unawaited(
+      isViewable(e) ? dialogs.openLightbox(e) : actions.download(m),
+    );
     // A long caption is cut off like a long message (#31).
     Widget caption(String cap) => selectable(
       ExpandableBody(
