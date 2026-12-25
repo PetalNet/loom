@@ -15,6 +15,7 @@ import "package:loom_ui_shell/src/features/people/application/address_book.dart"
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/account_service.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_sessions.dart";
@@ -96,6 +97,16 @@ class _Account implements AccountService {
 class _Stored extends MockLoom {
   @override
   bool get storesOnDevice => true;
+}
+
+/// Sync statuses come from the test, as the core reports them.
+class _Dropping extends _Stored {
+  final status = StreamController<String>();
+  @override
+  Stream<String> startSync() async* {
+    yield "synced";
+    yield* status.stream;
+  }
 }
 
 /// iMessage on this phone, as the account page sees it.
@@ -219,8 +230,12 @@ Future<void> _signOut(WidgetTester t, String button) async {
   await t.pump(Durations.long4);
 }
 
-Future<_Account?> _open(WidgetTester t, {bool signedIn = true}) async {
-  final MockLoom session = signedIn ? _Stored() : MockLoom();
+Future<_Account?> _open(
+  WidgetTester t, {
+  bool signedIn = true,
+  MockLoom? session,
+}) async {
+  session ??= signedIn ? _Stored() : MockLoom();
   final _Account? account = signedIn ? _Account() : null;
   await t.pumpWidget(
     ProviderScope(
@@ -528,6 +543,45 @@ void main() {
     await t.pump(Durations.long4);
     check(shown()).equals("Synced");
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("with no connection it says offline, not connecting", (t) async {
+    final session = _Dropping();
+    addTearDown(session.status.close);
+    await _open(t, session: session);
+    // The Matrix account's row, then the header's indicator.
+    Future<void> shows(String status, String row, String indicator) async {
+      session.status.add(status);
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      check(find.text("https://matrix.example.org · $row").evaluate()).length
+          .equals(1);
+      check(find.text(indicator).evaluate()).length.equals(1);
+    }
+
+    await shows("synced", "Synced", "Synced");
+    // As in a chat, one failure is not offline yet.
+    await shows("error: a", "Connecting", "Syncing…");
+    await shows("error: b", "Offline", "Offline");
+    await shows(reconnecting, "Reconnecting", "Reconnecting…");
+    await shows("error: c", "Offline", "Offline");
+
+    await t.tap(find.text("Offline"));
+    await t.pumpAndSettle();
+    check(
+      find
+          .descendant(
+            of: find.widgetWithText(SettingsRow, "Messages"),
+            matching: find.text("Offline"),
+          )
+          .evaluate(),
+    ).length.equals(1);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+
+    await shows("synced", "Synced", "Synced");
+    // A session the server ended will not come back by itself.
+    await shows(signedOut, "Stopped · sign out and back in", "Needs attention");
   });
 
   testWidgets("devices have their own short page", (t) async {

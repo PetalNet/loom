@@ -21,8 +21,10 @@ import "../../../components/pick_photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
+import "../../conversation/application/offline.dart";
 import "../../media/data/link_preview_cache.dart" show isLinkPreviewKey;
 import "../../media/data/media_drafts.dart";
+import "../../networks/registry.dart" show networkRegistryProvider;
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
 import "../../people/application/address_book.dart";
@@ -73,29 +75,44 @@ String signOutNote({
 ].join("\n\n");
 
 /// How the header's one sync indicator reads.
-enum _Sync { synced, syncing, attention }
+enum _Sync { synced, syncing, offline, reconnecting, attention }
 
-String _matrixSync(AsyncValue<String> sync) => sync.hasError
+/// The login's own connection, by the rules its chats go by.
+NetworkConnection _matrixConnection(WidgetRef ref, LoomSession session) =>
+    ref.watch(
+      connectionProvider(
+        session,
+        ref
+            .watch(networkRegistryProvider(session))
+            .adapters
+            .firstWhere((a) => !a.deviceOnly),
+      ),
+    );
+
+String _matrixSync(AsyncValue<String> sync, NetworkConnection connection) =>
+    sync.hasError
     ? "Check connection"
+    : connection.offline
+    ? (connection.reconnecting ? "Reconnecting" : "Offline")
     : switch (sync.value) {
         "synced" => "Synced",
-        "offline" => "Waiting for the network",
         staleKeys || signedOut => "Stopped · sign out and back in",
         _ => "Connecting",
       };
 
 /// The one indicator answers for everything its detail sheet lists: Matrix
 /// messages, contacts and, where it runs, iMessage. Anything stuck outranks
-/// anything still moving. [saving] is a profile change on its way to the
-/// account; merely loading this page is not syncing.
+/// having no connection, which outranks anything still moving. [saving] is a
+/// profile change on its way to the account; merely loading this page is not
+/// syncing.
 _Sync _overall(
   AsyncValue<String> sync,
+  NetworkConnection connection,
   AddressBook? contacts,
   OpenBubblesNetwork? local, {
   required bool saving,
 }) {
   if (sync.hasError ||
-      sync.value == "offline" ||
       syncEnded(sync.value) ||
       (contacts != null &&
           (contacts.locked || contacts.status == "Verify device to sync")) ||
@@ -104,6 +121,9 @@ _Sync _overall(
           (local.error != null ||
               (!local.connected && local.stage != "stopped")))) {
     return _Sync.attention;
+  }
+  if (connection.offline) {
+    return connection.reconnecting ? _Sync.reconnecting : _Sync.offline;
   }
   return sync.value == "synced" &&
           !saving &&
@@ -393,6 +413,8 @@ class _Devices extends ConsumerState<AccountDevices> {
     final (String label, Color ink) = switch (state) {
       _Sync.synced => ("Synced", colors.onSecondaryContainer),
       _Sync.syncing => ("Syncing…", colors.onSecondaryContainer),
+      _Sync.offline => ("Offline", colors.onSecondaryContainer),
+      _Sync.reconnecting => ("Reconnecting…", colors.onSecondaryContainer),
       _Sync.attention => ("Needs attention", colors.onErrorContainer),
     };
     return Semantics(
@@ -430,8 +452,14 @@ class _Devices extends ConsumerState<AccountDevices> {
                             size: 18,
                             color: ink,
                           ),
-                          _Sync.syncing => CircularProgressIndicator(
+                          _Sync.syncing ||
+                          _Sync.reconnecting => CircularProgressIndicator(
                             strokeWidth: 2,
+                            color: ink,
+                          ),
+                          _Sync.offline => Icon(
+                            Symbols.cloud_off_rounded,
+                            size: 18,
                             color: ink,
                           ),
                           _Sync.attention => Icon(
@@ -634,6 +662,7 @@ class _Devices extends ConsumerState<AccountDevices> {
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     final AsyncValue<String> sync = ref.watch(syncStatusProvider(_session));
+    final NetworkConnection connection = _matrixConnection(ref, _session);
     final real = _service != null;
     final AddressBook? contacts = real
         ? ref.watch(addressBookProvider(_session))
@@ -655,7 +684,13 @@ class _Devices extends ConsumerState<AccountDevices> {
               ListenableBuilder(
                 listenable: Listenable.merge([local]),
                 builder: (context, _) => header(
-                  _overall(sync, contacts, local, saving: _saving > 0),
+                  _overall(
+                    sync,
+                    connection,
+                    contacts,
+                    local,
+                    saving: _saving > 0,
+                  ),
                 ),
               ),
               if (_info case final String message)
@@ -672,7 +707,10 @@ class _Devices extends ConsumerState<AccountDevices> {
                   SettingsRow(
                     "Matrix",
                     leading: const Mark(Network.matrix, size: 36),
-                    detail: [?server, _matrixSync(sync)].join(" · "),
+                    detail: [
+                      ?server,
+                      _matrixSync(sync, connection),
+                    ].join(" · "),
                   ),
                   if (apple)
                     ListenableBuilder(
@@ -819,6 +857,7 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ThemeData theme = Theme.of(context);
     final AsyncValue<String> sync = ref.watch(syncStatusProvider(session));
+    final NetworkConnection connection = _matrixConnection(ref, session);
     final AddressBook? contacts = widget.live
         ? ref.watch(addressBookProvider(session))
         : null;
@@ -834,7 +873,7 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
               child: Text("Sync", style: theme.textTheme.titleLarge),
             ),
             SettingsGroup(null, [
-              SettingsRow("Messages", detail: _matrixSync(sync)),
+              SettingsRow("Messages", detail: _matrixSync(sync, connection)),
               if (contacts != null) ...[
                 SettingsRow(
                   "Contacts",
