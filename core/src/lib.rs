@@ -5174,6 +5174,7 @@ async fn identity(
                     room,
                     &bridge.excluded,
                     peer.as_ref().map(|p| p.user_id.as_str()),
+                    roster,
                 )
                 .await
             }
@@ -5827,25 +5828,30 @@ async fn direct_member(room: &matrix_sdk::Room, roster: &Roster) -> Option<Strin
 }
 
 /// The avatar of the only other joined person in a room without its own
-/// avatar, leaving out this account, the bridge's users and its bots.
+/// avatar, leaving out this account, the bridge's users and its bots, and
+/// the service members the room names.
 async fn sole_other_avatar(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
     roster: &Roster,
 ) -> Option<matrix_sdk::ruma::OwnedMxcUri> {
     let me = room.own_user_id().as_str();
+    let service = room.service_members().unwrap_or_default();
     let mut others = roster.members(room).await.iter().filter(|m| {
         m["content"]["membership"] == "join"
-            && m["state_key"]
-                .as_str()
-                .is_some_and(|u| u != me && !excluded.contains(u))
+            && m["state_key"].as_str().is_some_and(|u| {
+                u != me && !excluded.contains(u) && !service.iter().any(|s| s.as_str() == u)
+            })
             && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
     });
     let only = others.next()?;
     if others.next().is_some() {
         return None;
     }
-    only["content"]["avatar_url"].as_str().map(Into::into)
+    only["content"]["avatar_url"]
+        .as_str()
+        .map(matrix_sdk::ruma::OwnedMxcUri::from)
+        .filter(|u| u.is_valid())
 }
 
 /// Joined people other than this account and the bridge's bots and users.
@@ -6155,16 +6161,24 @@ async fn former_members(
 
 /// A DM's partner's avatar: from the room's heroes, else their member
 /// event in the store (bridged DMs often send only that).
+///
+/// A server that names no heroes, or more than one person, leaves the roster
+/// to say who the partner is ([`sole_other_avatar`]): one person's face on
+/// a chat with several would be the wrong one (#118).
 async fn dm_avatar(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
     peer: Option<&str>,
+    roster: &Roster,
 ) -> Option<matrix_sdk::ruma::OwnedMxcUri> {
     let mut heroes = room.heroes().await;
     heroes.retain(|h| match peer {
         Some(id) => h.user_id.as_str() == id,
         None => !excluded.contains(h.user_id.as_str()),
     });
+    if peer.is_none() && heroes.len() != 1 {
+        return sole_other_avatar(room, excluded, roster).await;
+    }
     let usable = |u: &&matrix_sdk::ruma::OwnedMxcUri| u.is_valid();
     if let Some(u) = heroes
         .iter()
@@ -9100,6 +9114,134 @@ mod tests {
         ] {
             let row = super::summarize(&loom.room(id).unwrap(), &serde_json::Value::Null).await;
             assert!(row.avatar.is_some_and(|a| a.contains(photo)), "{id}");
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// Synapse names no heroes, and gives no summary at all, unless a client
+    /// loads members lazily, which Loom does not. A direct chat then takes
+    /// its photo from the member events it was sent (#118).
+    async fn a_direct_chat_without_heroes_takes_the_partners_photo() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let state = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": &me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let member = |id: &str, membership: &str, extra: serde_json::Value| {
+            let mut content = json!({"membership": membership, "avatar_url": format!("mxc://mx.test/{}",
+                id[1..].split(':').next().unwrap())});
+            content
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            state("m.room.member", id, content)
+        };
+        let own = member(&me, "join", json!({}));
+        let mira = member("@mira:mx.test", "join", json!({}));
+        let ines = member("@ines:mx.test", "join", json!({}));
+        let bot = member(
+            "@bot:mx.test",
+            "join",
+            json!({"com.beeper.bridge.is_bridge_bot": true}),
+        );
+        let faceless = member("@mira:mx.test", "join", json!({"avatar_url": null}));
+        let helper = member("@helper:mx.test", "join", json!({}));
+        let helpers = state(
+            "io.element.functional_members",
+            "",
+            json!({"service_members": ["@helper:mx.test"]}),
+        );
+        let photo = |url: &str| state("m.room.avatar", "", json!({"url": url}));
+        let name = state("m.room.name", "", json!({"name": "Kitchen plans"}));
+        let bridge = json!({"type": "m.bridge", "state_key": "wa", "sender": "@whatsappbot:mx.test",
+            "event_id": "$b", "origin_server_ts": 1,
+            "content": {"protocol": {"id": "whatsapp"}, "bridgebot": "@whatsappbot:mx.test"}});
+        let bridgebot = member("@whatsappbot:mx.test", "join", json!({}));
+        let two_heroes = json!({"m.heroes": ["@ines:mx.test", "@mira:mx.test"],
+            "m.joined_member_count": 2, "m.invited_member_count": 1});
+        // (room, state besides this account's own membership, summary, photo)
+        let cases = [
+            ("!plain", vec![mira.clone()], None, Some("mira")),
+            ("!named", vec![mira.clone(), name], None, Some("mira")),
+            (
+                "!emptied",
+                vec![mira.clone(), photo("")],
+                None,
+                Some("mira"),
+            ),
+            (
+                "!own",
+                vec![mira.clone(), photo("mxc://mx.test/room")],
+                None,
+                Some("room"),
+            ),
+            ("!bot", vec![bot.clone(), mira.clone()], None, Some("mira")),
+            (
+                "!helped",
+                vec![helper, helpers, mira.clone()],
+                None,
+                Some("mira"),
+            ),
+            // The bridge names its bot, which does not call itself one.
+            (
+                "!bridged",
+                vec![bridge, bridgebot, mira.clone()],
+                None,
+                Some("mira"),
+            ),
+            ("!faceless", vec![bot, faceless], None, None),
+            ("!three", vec![ines.clone(), mira.clone()], None, None),
+            (
+                "!heroes",
+                vec![ines.clone(), mira.clone()],
+                Some(two_heroes.clone()),
+                None,
+            ),
+            // Only who has joined: an invitation's photo is the inviter's word.
+            (
+                "!asked",
+                vec![member("@ines:mx.test", "invite", json!({})), mira.clone()],
+                Some(two_heroes),
+                Some("mira"),
+            ),
+        ];
+        let rooms: serde_json::Map<_, _> = cases
+            .iter()
+            .map(|(id, events, summary, _)| {
+                let mut all = vec![own.clone()];
+                all.extend(events.iter().cloned());
+                let mut room = json!({"state": {"events": all}});
+                if let Some(summary) = summary {
+                    room["summary"] = summary.clone();
+                }
+                (format!("{id}:mx.test"), room)
+            })
+            .collect();
+        let ids: Vec<_> = rooms.keys().cloned().collect();
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1",
+                    "account_data": {"events": [
+                        {"type": "m.direct", "content": {"@mira:mx.test": ids}}]},
+                    "rooms": {"join": rooms}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, _, _, photo) in cases {
+            let room = loom.room(&format!("{id}:mx.test")).unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            assert!(row.is_direct, "{id}");
+            let shown = photo.map(|p| format!(r#"{{"url":"mxc://mx.test/{p}"}}"#));
+            assert_eq!(row.avatar, shown, "{id}");
         }
     }
 
