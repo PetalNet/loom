@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/media/application/media.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 Future<void> _pump(WidgetTester t, LoomSession session, Widget child) =>
@@ -296,6 +297,57 @@ void main() {
     container.dispose();
   });
 
+  // #118: the account's photo address was asked for once a session. One
+  // failure, as on a phone that just woke up, was taken for "no photo".
+  testWidgets("a failed ask for this account's photo is made again", (t) async {
+    final session = _OwnPhoto([null, "me"]);
+    await _pump(t, session, const MaterialApp(home: _TwoOwnPhotos()));
+    await t.pump();
+    check(session.asked).equals(1);
+    check(find.byType(Image).evaluate()).isEmpty();
+    check(find.byIcon(Symbols.person_rounded).evaluate()).length.equals(2);
+
+    await t.pump(const Duration(seconds: 3));
+    await t.pumpAndSettle();
+    // Two pictures of the same account ask once between them.
+    check(session.asked).equals(2);
+    check(find.byType(Image).evaluate()).length.equals(2);
+    check(find.byIcon(Symbols.person_rounded).evaluate()).isEmpty();
+  });
+
+  testWidgets("this account's photo is asked for when the app comes back", (
+    t,
+  ) async {
+    final session = _OwnPhoto([null, null, null, null, "me"]);
+    await _pump(t, session, const MaterialApp(home: _TwoOwnPhotos()));
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(seconds: 30));
+    }
+    check(session.asked).equals(4);
+    check(find.byType(Image).evaluate()).isEmpty();
+
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    check(session.asked).equals(5);
+    check(find.byType(Image).evaluate()).length.equals(2);
+  });
+
+  testWidgets("an account without a photo is asked about once", (t) async {
+    final session = _OwnPhoto([""]);
+    await _pump(t, session, const MaterialApp(home: _TwoOwnPhotos()));
+    await t.pump();
+    await t.pump(const Duration(minutes: 5));
+    await _pump(t, session, const MaterialApp(home: SizedBox()));
+    await t.pump(const Duration(minutes: 5));
+    await _pump(t, session, const MaterialApp(home: _TwoOwnPhotos()));
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await t.pumpAndSettle();
+    check(session.asked).equals(1);
+    check(find.byIcon(Symbols.person_rounded).evaluate()).length.equals(2);
+  });
+
   // #118: the bytes of a photo came and the app could not draw them, which
   // on a phone looked the same as a photo that never came.
   testWidgets("a photo that cannot be decoded says so in the log, once", (
@@ -426,6 +478,38 @@ class _Counting extends MockLoom {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     );
   }
+}
+
+class _TwoOwnPhotos extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c) =>
+      const Row(children: [AccountPhoto(size: 28), AccountPhoto(size: 40)]);
+}
+
+/// Answers each ask for the account's photo with the next of [answers]: null
+/// fails, "" is an account without one. The last is given from then on.
+class _OwnPhoto extends MockLoom {
+  new(this.answers);
+  final List<String?> answers;
+  int asked = 0;
+
+  @override
+  Future<String?> ownAvatar() async {
+    final String? answer = answers[asked.clamp(0, answers.length - 1)];
+    asked++;
+    if (answer == null) throw StateError("no connection");
+    return answer.isEmpty ? null : answer;
+  }
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async => _pixel;
 }
 
 class _Junk extends MockLoom {

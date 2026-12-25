@@ -160,6 +160,89 @@ final class MediaBytesFamily extends $Family
   String toString() => r'mediaBytesProvider';
 }
 
+/// The source of this account's own photo, null when it has none. An error is
+/// a question that got no answer, not an account without a photo.
+
+@ProviderFor(ownAvatar)
+final ownAvatarProvider = OwnAvatarFamily._();
+
+/// The source of this account's own photo, null when it has none. An error is
+/// a question that got no answer, not an account without a photo.
+
+final class OwnAvatarProvider
+    extends $FunctionalProvider<AsyncValue<String?>, String?, FutureOr<String?>>
+    with $FutureModifier<String?>, $FutureProvider<String?> {
+  /// The source of this account's own photo, null when it has none. An error is
+  /// a question that got no answer, not an account without a photo.
+  OwnAvatarProvider._({
+    required OwnAvatarFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: noRetry,
+         name: r'ownAvatarProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$ownAvatarHash();
+
+  @override
+  String toString() {
+    return r'ownAvatarProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<String?> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<String?> create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return ownAvatar(ref, argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is OwnAvatarProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$ownAvatarHash() => r'57f90be2ec1546b464c1db105674e11f0e31f338';
+
+/// The source of this account's own photo, null when it has none. An error is
+/// a question that got no answer, not an account without a photo.
+
+final class OwnAvatarFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<String?>, LoomSession> {
+  OwnAvatarFamily._()
+    : super(
+        retry: noRetry,
+        name: r'ownAvatarProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The source of this account's own photo, null when it has none. An error is
+  /// a question that got no answer, not an account without a photo.
+
+  OwnAvatarProvider call(LoomSession session) =>
+      OwnAvatarProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'ownAvatarProvider';
+}
+
 /// A picture for the views that show it at its full size: its bytes, and in
 /// how many eighths of that size to decode them ([fullImage]), once the
 /// decoder has said how many pixels they hold. Throws [PictureTooLarge] for

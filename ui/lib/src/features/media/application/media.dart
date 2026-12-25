@@ -84,6 +84,14 @@ Future<Uint8List> mediaBytes(
   }
 }
 
+/// The source of this account's own photo, null when it has none. An error is
+/// a question that got no answer, not an account without a photo.
+@Riverpod(retry: noRetry)
+Future<String?> ownAvatar(Ref ref, LoomSession session) {
+  ref.retainSession(session);
+  return session.ownAvatar();
+}
+
 /// A photo, video poster or sticker as a chat's tile shows it: enough pixels
 /// for the largest tile on the sharpest screen.
 SmallImage tileImage(Uint8List bytes) =>

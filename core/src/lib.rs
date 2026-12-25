@@ -1622,14 +1622,24 @@ impl LoomClient {
     }
 
     /// This account's avatar as a `media_bytes` source: the cached one,
-    /// else the server's.
-    pub async fn own_avatar(&self) -> Option<String> {
+    /// else the server's. None is an account without a photo; a question
+    /// nobody answered is an error, to be asked again (#118).
+    pub async fn own_avatar(&self) -> Result<Option<String>> {
         let account = self.client.account();
-        let url = match account.get_cached_avatar_url().await {
-            Ok(Some(u)) => Some(u),
-            _ => account.get_avatar_url().await.ok().flatten(),
-        };
-        url.and_then(|u| avatar_source(&u))
+        if let Ok(Some(url)) = account.get_cached_avatar_url().await {
+            return Ok(avatar_source(&url));
+        }
+        match account.get_avatar_url().await {
+            Ok(url) => Ok(url.and_then(|u| avatar_source(&u))),
+            // An account that never set up a profile.
+            Err(e)
+                if e.as_client_api_error()
+                    .is_some_and(|api| api.status_code == reqwest::StatusCode::NOT_FOUND) =>
+            {
+                Ok(None)
+            }
+            Err(e) => Err(e).sdk(),
+        }
     }
 
     pub fn data_dir(&self) -> &Path {

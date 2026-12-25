@@ -1755,7 +1755,7 @@ impl LoomSession {
     /// This account's avatar, a source for `media_bytes`.
     pub async fn own_avatar(&self) -> Result<Option<String>> {
         let c = self.inner.clone();
-        on_rt(async move { Ok::<_, anyhow::Error>(c.own_avatar().await) }).await
+        on_rt(async move { c.own_avatar().await }).await
     }
 
     /// Fills the preview of every room without one, eight at a time, each

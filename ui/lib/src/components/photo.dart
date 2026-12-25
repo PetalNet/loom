@@ -3,6 +3,7 @@ import "dart:async";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderBase;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -29,6 +30,46 @@ const _askAgainAfter = [
   Duration(seconds: 15),
   Duration(seconds: 60),
 ];
+
+/// Asks for [request] again if its last load failed. Another widget showing
+/// the same may have asked a moment ago.
+void _askAgain<T>(WidgetRef ref, ProviderBase<AsyncValue<T>> request) {
+  final AsyncValue<T> now = ref.read(request);
+  if (now.hasError && !now.isLoading) ref.invalidate(request);
+}
+
+/// Asks for a failed [request] again while it is on screen: after each of the
+/// waits in [_askAgainAfter], and whenever the app comes back to the front.
+/// [failure] is the error it last ended in, null while it loads or once it
+/// has loaded.
+void _useAskAgain<T>(
+  WidgetRef ref,
+  ProviderBase<AsyncValue<T>>? request,
+  Object? failure,
+) {
+  // How many times it has been asked for again.
+  final ObjectRef<(Object?, int)> asked = useRef((request, 0));
+  if (asked.value.$1 != request) asked.value = (request, 0);
+
+  // Each failure is a new error object, so a load that fails again within
+  // one frame still starts the next wait.
+  useEffect(() {
+    final int count = asked.value.$2;
+    if (request == null || failure == null) return null;
+    if (count >= _askAgainAfter.length) return null;
+    final timer = Timer(_askAgainAfter[count], () {
+      asked.value = (request, count + 1);
+      _askAgain(ref, request);
+    });
+    return timer.cancel;
+  }, [ref, request, failure]);
+  useOnAppLifecycleStateChange((_, now) {
+    if (now != AppLifecycleState.resumed) return;
+    if (request == null || failure == null) return;
+    asked.value = (request, 0);
+    _askAgain(ref, request);
+  });
+}
 
 /// The pictures [_tellUndecodable] has told of.
 final _undecodable = <String>{};
@@ -106,30 +147,7 @@ class MatrixPhoto extends HookConsumerWidget {
       if (bytes?.isEmpty ?? false) bytes = null;
     }
     final key = "$src@$px";
-    // How many times this photo has been asked for again.
-    final ObjectRef<(String, int)> asked = useRef((key, 0));
-    if (asked.value.$1 != key) asked.value = (key, 0);
-    // Each failure is a new error object, so a load that fails again
-    // within one frame still starts the next wait.
-    useEffect(() {
-      final again = request;
-      final int count = asked.value.$2;
-      if (again == null || failure == null) return null;
-      if (count >= _askAgainAfter.length) return null;
-      final timer = Timer(_askAgainAfter[count], () {
-        asked.value = (key, count + 1);
-        ref.invalidate(again);
-      });
-      return timer.cancel;
-    }, [key, request, failure]);
-    useOnAppLifecycleStateChange((_, now) {
-      final again = request;
-      if (now != AppLifecycleState.resumed) return;
-      if (again == null || failure == null) return;
-      asked.value = (key, 0);
-      ref.invalidate(again);
-    });
-
+    _useAskAgain(ref, request, failure);
     Widget undecodable(BuildContext _, Object error, StackTrace? _) {
       _tellUndecodable(src!, error);
       return fallback;
@@ -224,20 +242,22 @@ class MatrixPhoto extends HookConsumerWidget {
 }
 
 /// This account's photo, or the person placeholder until it loads (or when
-/// there is none).
+/// there is none). Which photo it is, is asked for again like the photo
+/// itself when that failed.
 class AccountPhoto extends HookConsumerWidget {
   const new({required this.size, super.key});
   final double size;
 
-  static final _sources = Expando<Future<String?>>();
-  static void refresh(LoomSession session) => _sources[session] = null;
-
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String? source = useFuture(
-      _sources[session] ??= session.ownAvatar().catchError((Object _) => null),
-    ).data;
+    final OwnAvatarProvider request = ownAvatarProvider(session);
+    final AsyncValue<String?> source = ref.watch(request);
+    _useAskAgain(
+      ref,
+      request,
+      source.hasError && !source.isLoading ? source.error : null,
+    );
     final placeholder = CircleAvatar(
       radius: size / 2,
       backgroundColor: Theme.of(c).colorScheme.primaryContainer,
@@ -246,7 +266,11 @@ class AccountPhoto extends HookConsumerWidget {
     return SizedBox.square(
       dimension: size,
       child: ClipOval(
-        child: MatrixPhoto(source: source, size: size, fallback: placeholder),
+        child: MatrixPhoto(
+          source: source.value,
+          size: size,
+          fallback: placeholder,
+        ),
       ),
     );
   }

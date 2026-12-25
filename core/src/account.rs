@@ -72,11 +72,11 @@ impl LoomClient {
     pub async fn update_avatar(&self, bytes: Vec<u8>) -> Result<()> {
         // Without where it was taken, on what, and any notes in the file.
         let (image_type, bytes) = crate::photo::without_metadata(&bytes)?;
-        self.client
-            .account()
-            .upload_avatar(&image_type, bytes)
-            .await
-            .sdk()?;
+        let account = self.client.account();
+        account.upload_avatar(&image_type, bytes).await.sdk()?;
+        // The SDK keeps the photo's address, and learns a new one only by
+        // asking for it. The photo is set whether or not that is answered.
+        let _ = account.get_avatar_url().await;
         Ok(())
     }
 
@@ -416,6 +416,101 @@ mod tests {
                 assert!(!holds(upload, gone), "{gone}");
             }
         }
+    }
+
+    /// #118: an account photo nobody could ask for is not an account
+    /// without one, which the app would never ask about again.
+    #[tokio::test]
+    async fn an_account_photo_that_could_not_be_asked_for_is_an_error() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let not_found = json!({"errcode": "M_NOT_FOUND", "error": "Profile was not found"});
+        let answers = [
+            (500, json!({}), Err(())),
+            (
+                403,
+                json!({"errcode": "M_FORBIDDEN", "error": "No"}),
+                Err(()),
+            ),
+            (404, not_found, Ok(None)),
+            (200, json!({}), Ok(None)),
+            (200, json!({"avatar_url": null}), Ok(None)),
+            (
+                200,
+                json!({"avatar_url": "mxc://loom.test/me"}),
+                Ok(Some(r#"{"url":"mxc://loom.test/me"}"#.to_owned())),
+            ),
+        ];
+        for (code, body, want) in answers {
+            let server = MatrixMockServer::new().await;
+            let client = server.client_builder().build().await;
+            let loom = LoomClient::new(client, std::env::temp_dir());
+            let profile = Mock::given(method("GET"))
+                .and(path_regex(".*/profile/.*/avatar_url$"))
+                .respond_with(ResponseTemplate::new(code).set_body_json(&body))
+                .mount_as_scoped(server.server())
+                .await;
+            let got = loom.own_avatar().await.map_err(|_| ());
+            assert_eq!(got, want, "{code} {body}");
+            // A known photo needs no server.
+            drop(profile);
+            if let Ok(Some(_)) = want {
+                assert_eq!(loom.own_avatar().await.map_err(|_| ()), want);
+            }
+        }
+    }
+
+    /// The photo just chosen is this account's photo, not the one the SDK
+    /// kept from before.
+    #[tokio::test]
+    async fn a_new_profile_photo_replaces_the_one_known_before() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let profile = |photo: &str| {
+            Mock::given(method("GET"))
+                .and(path_regex(".*/profile/.*/avatar_url$"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"avatar_url": format!("mxc://loom.test/{photo}")})),
+                )
+                .mount_as_scoped(server.server())
+        };
+        let answer = |verb: &str, path: &str, body: serde_json::Value| {
+            Mock::given(method(verb))
+                .and(path_regex(path))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(server.server())
+        };
+        answer(
+            "GET",
+            ".*/media/config$",
+            json!({"m.upload.size": 10_000_000}),
+        )
+        .await;
+        answer(
+            "POST",
+            ".*/media/v3/upload$",
+            json!({"content_uri": "mxc://loom.test/new"}),
+        )
+        .await;
+        answer("PUT", ".*/profile/.*/avatar_url$", json!({})).await;
+        let before = profile("old").await;
+        assert!(loom.own_avatar().await.unwrap().unwrap().contains("old"));
+        drop(before);
+        let _after = profile("new").await;
+        loom.update_avatar(crate::photo::tests::png_with_metadata())
+            .await
+            .unwrap();
+        assert!(loom.own_avatar().await.unwrap().unwrap().contains("new"));
     }
 
     #[tokio::test]

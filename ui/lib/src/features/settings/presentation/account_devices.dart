@@ -23,6 +23,7 @@ import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
 import "../../conversation/application/offline.dart";
+import "../../media/application/media.dart" show ownAvatarProvider;
 import "../../media/data/link_preview_cache.dart" show isLinkPreviewKey;
 import "../../media/data/media_drafts.dart";
 import "../../networks/registry.dart" show networkRegistryProvider;
@@ -289,13 +290,18 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Future<void> avatar() => run(() async {
+    // The new photo is for every page, also once this one is closed.
+    final ProviderContainer app = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
     final (:Uint8List? bytes, :String? wrong) = await context.pickPhoto(
       note: "People you chat with on Matrix can see it.",
     );
     if (wrong != null) _info = wrong;
     if (bytes == null) return;
     await _work(() => _service!.setPhoto(bytes));
-    AccountPhoto.refresh(_session);
+    app.invalidate(ownAvatarProvider(_session));
     await reload();
   });
 
