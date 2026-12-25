@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/application/timeline_view.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -255,15 +256,13 @@ void main() {
   });
 
   testWidgets("tapping a tile opens it and shows nothing under it", (t) async {
-    // A file with a thumbnail is a tile but not a lightbox photo, so a tap
-    // opens the plain full-size view.
-    const file = MediaInfo(
+    // What a tap on a file's tile does is in file_thumbnail_test.
+    const photo = MediaInfo(
       source: "launch",
-      thumbnail: "launch",
-      filename: "report.pdf",
-      mimetype: "application/pdf",
+      filename: "launch.jpg",
+      mimetype: "image/jpeg",
     );
-    await show(t, [event("doc", media: file)]);
+    await show(t, [event("photo", media: photo)]);
     await t.pumpAndSettle();
     await t.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
@@ -276,10 +275,11 @@ void main() {
       await t.tap(find.byType(MediaView));
       await t.pump();
       await t.pump(const Duration(milliseconds: 500));
-      check(find.text("report.pdf")).findsOne();
+      check(find.byType(Lightbox)).findsOne();
       navigator.pop();
       await t.pump();
       await t.pump(const Duration(milliseconds: 500));
+      check(find.byType(Lightbox)).findsNothing();
     }
 
     await tapAndClose();

@@ -107,6 +107,10 @@ class MessageContent extends ConsumerWidget {
       _ => bubbleText(ink),
     };
     final MediaInfo? media = e.media;
+    // A photo or video has a viewer; any other file is saved, whether it
+    // shows a thumbnail or only its name.
+    void open(MediaInfo m) =>
+        unawaited(viewable(m) ? dialogs.openLightbox(e) : actions.download(m));
     // A long caption is cut off like a long message (#31).
     Widget caption(String cap) => selectable(
       ExpandableBody(
@@ -152,13 +156,7 @@ class MessageContent extends ConsumerWidget {
         if (media != null && isSticker(e) && isTile(e))
           MediaView(media: media, sticker: true, label: e.body)
         else if (media != null && isTile(e)) ...[
-          MediaView(
-            media: media,
-            radius: 20,
-            onOpen: viewable(media)
-                ? () => unawaited(dialogs.openLightbox(e))
-                : null,
-          ),
+          MediaView(media: media, radius: 20, onOpen: () => open(media)),
           // The caption is its own ordinary bubble under the tile.
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
             const SizedBox(height: 2),
@@ -187,13 +185,7 @@ class MessageContent extends ConsumerWidget {
               sticker: isSticker(e),
               label: isSticker(e) ? e.body : null,
               own: own,
-              onOpen: viewable(media)
-                  ? () => unawaited(dialogs.openLightbox(e))
-                  : MediaView.isTile(media)
-                  ? null
-                  : () => unawaited(
-                      ref.read(messageActionsProvider.notifier).download(media),
-                    ),
+              onOpen: isSticker(e) ? null : () => open(media),
             ),
           ),
           if (media.caption case final cap? when cap.trim().isNotEmpty) ...[

@@ -166,31 +166,40 @@ void main() {
     sender: "@quill:example.org",
   );
 
-  /// Opens [photo] in the lightbox, and by a tap on its tile in the plain
-  /// view, and has [see] look at each.
+  /// Opens [photo] in the lightbox, by itself and by a tap on its tile, and
+  /// has [see] look at each.
   Future<void> inBothViews(
     WidgetTester t,
     MockLoom session,
     Event photo,
     void Function() see,
   ) async {
+    final lightbox = Lightbox(
+      items: [photo],
+      initial: 0,
+      sender: (_) => "Quill",
+      avatar: (_) => const SizedBox(),
+      network: (_) => Network.matrix,
+      reacts: (_) => true,
+      replies: (_) => true,
+      onReply: (_) {},
+      onReact: (_) {},
+    );
     for (final Widget view in [
-      Lightbox(
-        items: [photo],
-        initial: 0,
-        sender: (_) => "Quill",
-        avatar: (_) => const SizedBox(),
-        network: (_) => Network.matrix,
-        reacts: (_) => true,
-        replies: (_) => true,
-        onReply: (_) {},
-        onReact: (_) {},
-      ),
+      lightbox,
       Scaffold(
         body: SizedBox(
           width: 240,
           height: 240,
-          child: MediaView(media: photo.media!),
+          child: Builder(
+            builder: (c) => MediaView(
+              media: photo.media!,
+              onOpen: () => unawaited(
+                Navigator.of(c)
+                    .push(MaterialPageRoute<void>(builder: (_) => lightbox)),
+              ),
+            ),
+          ),
         ),
       ),
     ]) {

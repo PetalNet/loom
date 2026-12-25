@@ -29,9 +29,7 @@ import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
 import "../../media/application/source_resolver.dart";
 import "../../media/data/caf.dart";
-import "../../media/data/save_photo.dart";
 import "../../media/presentation/audio_player.dart";
-import "../../media/presentation/photo_problem.dart";
 import "../../media/presentation/waveform.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -84,8 +82,8 @@ class MediaView extends HookConsumerWidget {
   /// 20 for a tile standing alone in the timeline.
   final double radius;
 
-  /// Opens the lightbox, or for a file saves it; without it a tap on a photo
-  /// opens a plain full-size view.
+  /// Opens the lightbox, or for a file saves it. Without it a tap does
+  /// nothing.
   final VoidCallback? onOpen;
 
   @override
@@ -319,7 +317,7 @@ class MediaView extends HookConsumerWidget {
         gaplessPlayback: true,
       ),
       AsyncData(value: final data) => GestureDetector(
-        onTap: onOpen ?? () => _open(c),
+        onTap: onOpen,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -349,7 +347,7 @@ class MediaView extends HookConsumerWidget {
         ),
       ),
       _ when failed => GestureDetector(
-        onTap: opens ? onOpen ?? () => _open(c) : retry,
+        onTap: opens ? onOpen : retry,
         child: ColoredBox(
           color: blank,
           child: Center(
@@ -433,71 +431,6 @@ class MediaView extends HookConsumerWidget {
         ),
       ),
     );
-  }
-
-  void _open(BuildContext c) => Navigator.of(c)
-      .push(MaterialPageRoute<void>(builder: (_) => _FullPhoto(media: media)));
-}
-
-/// Full-size view: the original file, not the thumbnail.
-class _FullPhoto extends HookConsumerWidget {
-  const new({required this.media});
-  final MediaInfo media;
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(currentSessionProvider);
-    // What Save did, in place of the name for a few seconds.
-    final ValueNotifier<String?> notice = useState<String?>(null);
-    useEffect(() {
-      if (notice.value == null) return null;
-      final t = Timer(const Duration(seconds: 4), () => notice.value = null);
-      return t.cancel;
-    }, [notice.value]);
-    return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(
-          notice.value ?? media.filename,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          IconButton(
-            tooltip: "Save",
-            onPressed: () async {
-              final String said = await savePhoto(session, media);
-              if (c.mounted) notice.value = said;
-            },
-            icon: const Icon(Symbols.download_rounded),
-          ),
-        ],
-      ),
-      body: Center(
-        child: switch (ref.watch(wholePictureProvider(session, media.source))) {
-          AsyncValue(value: (:final Uint8List bytes, :final int eighths)?) =>
-            InteractiveViewer(
-              maxScale: 5,
-              child: NativeImage(
-                bytes: bytes,
-                child: Image(image: fullImage(bytes, eighths)),
-              ),
-            ),
-          AsyncError(:final Object error) => PhotoProblem(
-            media: media,
-            error: error,
-          ),
-          _ => const CircularProgressIndicator(),
-        },
-      ),
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<MediaInfo>("media", media));
   }
 }
 
