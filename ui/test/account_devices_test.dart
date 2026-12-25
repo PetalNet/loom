@@ -11,6 +11,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
@@ -55,8 +56,14 @@ class _Account implements AccountService {
   /// or the devices.
   Completer<void>? slow;
 
+  /// Set while the server can't be reached.
+  bool unreachable = false;
+
   @override
-  Future<void> signOut() async => log.add("server");
+  Future<void> signOut() async {
+    if (unreachable) throw StateError("offline");
+    log.add("server");
+  }
 
   @override
   Future<SavedAs> savedAs() async => _saved;
@@ -579,6 +586,39 @@ void main() {
     check(account.log).deepEquals(["media", "imessage"]);
     check(find.textContaining("iMessage is still on this phone").evaluate())
         .isEmpty();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("a chat still open writes no draft back once they are erased, "
+      "and does while signed in", (t) async {
+    final (
+      :MockLoom session,
+      :_Account account,
+      :_Phone phone,
+      :SharedPreferences store,
+      record: _,
+    ) = await _phone(
+      t,
+    );
+    final drafts = RoomDrafts(store, session.userId(), session);
+    account.unreachable = true;
+    await _signOut(t, "Sign out");
+    check(account.log).isEmpty();
+    drafts.write(_room, "Still here", null);
+    check(drafts.read(_room).text).equals("Still here");
+
+    // iMessage stays, so the page does too, and with it the chats.
+    account.unreachable = false;
+    phone.stuck = true;
+    await _signOut(t, "Sign out");
+    check(account.log).deepEquals(["server", "media", "imessage"]);
+    drafts.write(_room, "Written back", null);
+    await t.pump();
+    check(store.getKeys().where((key) => key.startsWith("draft."))).isEmpty();
+    // The same person signing in again keeps theirs.
+    final next = RoomDrafts(store, session.userId(), _Stored())
+      ..write(_room, "Mine again", null);
+    check(next.read(_room).text).equals("Mine again");
     debugDefaultTargetPlatformOverride = null;
   });
 

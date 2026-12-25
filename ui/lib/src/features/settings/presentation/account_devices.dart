@@ -337,7 +337,7 @@ class _Devices extends ConsumerState<AccountDevices> {
       }
       // Drafts travel with the account. Send any that haven't gone yet, so
       // the confirmation only counts what would really be lost.
-      final drafts = RoomDrafts(prefs, user);
+      final drafts = RoomDrafts(prefs, user, login);
       final int text = await drafts
           .flush(login)
           .timeout(
@@ -379,6 +379,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     }
     _appleLeft = false;
     await clearAccountPush();
+    RoomDrafts.end(login);
     // The Matrix account's data goes first and on its own, so nothing that
     // happens to iMessage below can leave its keys and chats on the device.
     await MediaDrafts.discardAll();

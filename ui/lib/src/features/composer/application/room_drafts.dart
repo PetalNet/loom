@@ -28,9 +28,24 @@ typedef _Entry = ({
 /// newer of the two copies wins, except that text typed here which never
 /// reached the account is never dropped for it.
 class RoomDrafts {
-  const new(this.prefs, this.user);
+  const new(this.prefs, this.user, [this.login]);
   final SharedPreferences? prefs;
   final String user;
+
+  /// Whose drafts these are, so that nothing is saved for it once it [ended].
+  final LoomSession? login;
+
+  static final _ended = Expando<bool>();
+
+  /// Signing out erases this [login]'s drafts from here on. A chat that closes
+  /// or a send that fails after it writes none of them back. A sign-in starts
+  /// another login, whose drafts are kept.
+  static void end(LoomSession login) => _ended[login] = true;
+
+  bool get ended => switch (login) {
+    final LoomSession login => _ended[login] ?? false,
+    null => false,
+  };
   String _key(String room) => "draft.${jsonEncode([user, room])}";
 
   static final _pushing = <String, Future<void>>{};
@@ -65,12 +80,15 @@ class RoomDrafts {
     "ts": e.ts,
   };
 
-  void _store(String room, _Entry e) => unawaited(
-    prefs?.setString(
-      _key(room),
-      jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
-    ),
-  );
+  void _store(String room, _Entry e) {
+    if (ended) return;
+    unawaited(
+      prefs?.setString(
+        _key(room),
+        jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
+      ),
+    );
+  }
 
   void _remove(String room) {
     final String key = _key(room);
