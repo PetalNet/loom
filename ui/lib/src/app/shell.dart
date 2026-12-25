@@ -2,7 +2,7 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, StringProperty;
+    show DiagnosticPropertiesBuilder, ObjectFlagProperty, StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
@@ -29,13 +29,21 @@ import "../features/settings/application/control.dart";
 import "../shared/debug.dart";
 import "theme.dart";
 
-/// Exposes which contact is open in the wide 2-panel detail pane so the
-/// sidebar can keep its active row highlighted across both GoRouter and
+/// Exposes which contact is open in the detail pane so the sidebar or the
+/// rail can keep its active row highlighted across both GoRouter and
 /// in-memory selection updates.
 class SelectedSidebarChat extends InheritedWidget {
-  const new({required this.personId, required super.child, super.key});
+  const new({
+    required this.personId,
+    required super.child,
+    this.onOpen,
+    super.key,
+  });
 
   final String? personId;
+
+  /// Called as a chat is opened from here.
+  final VoidCallback? onOpen;
 
   static ({String? personId})? maybeOf(BuildContext context) {
     final SelectedSidebarChat? found = context
@@ -50,16 +58,21 @@ class SelectedSidebarChat extends InheritedWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(StringProperty("personId", personId));
+    properties
+      ..add(StringProperty("personId", personId))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onOpen", onOpen));
   }
 }
 
-/// The sidebar's pages, tab and scroll, and its width. Each address with a
-/// chat in it is a page with a [Shell] of its own, so they pass one sidebar
-/// between them.
+/// The sidebar's pages, tab and scroll, and its width, and the rail that
+/// stands for it in a narrower window. Each address with a chat in it is a
+/// page with a [Shell] of its own, so they pass one sidebar between them.
 class _Sidebar {
   final nav = GlobalKey<NavigatorState>();
   final width = ValueNotifier<double>(384);
+  final GlobalKey rail = GlobalKey();
+  final panel = ValueNotifier<RailPanel?>(null);
+  final panelPages = GlobalKey<NavigatorState>();
 }
 
 /// Each session's sidebar.
@@ -69,6 +82,8 @@ final _sidebars = Expando<_Sidebar>();
 /// flush to the window edges, holding the phone inbox; the conversation flat
 /// on the window background. The sidebar starts at 384 dp and drags between
 /// 320 and 560 dp.
+///
+/// A computer's window under [wide] has the [InboxRail] in its place.
 class Shell extends HookConsumerWidget {
   const new({this.room, super.key});
   final String? room;
@@ -91,7 +106,16 @@ class Shell extends HookConsumerWidget {
     final GoRouter? router = GoRouter.maybeOf(context);
     useListenable(router?.routerDelegate);
     final bool front = router == null || _front(router) == room;
-    final bool expanded = context.isWide;
+    final bool expanded = context.hasPane;
+    final bool rail = context.hasRail;
+    // A panel left open does not come back when the window narrows again.
+    useEffect(() {
+      if (rail) return null;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => sidebar.panel.value = null,
+      );
+      return null;
+    }, [rail, sidebar]);
     final ModalRoute<Object?>? self = ModalRoute.of(context);
     // Widening the window folds pages the phone UI pushed above the shell back
     // into it: the open chat is already the selection, so it shows in the pane.
@@ -155,70 +179,89 @@ class Shell extends HookConsumerWidget {
     return HeroMode(
       enabled: false,
       child: Scaffold(
-        body: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        body: Stack(
+          fit: StackFit.expand,
           children: [
-            SizedBox(
-              width: width,
-              child: !front
-                  ? null
-                  : Theme(
-                      data: base.copyWith(
-                        scaffoldBackgroundColor: tonal,
-                        appBarTheme: base.appBarTheme.copyWith(
-                          backgroundColor: tonal,
-                        ),
-                      ),
-                      child: ColoredBox(
-                        color: tonal,
-                        child: SelectedSidebarChat(
-                          personId: person?.id,
-                          child: NavigatorPopHandler(
-                            onPopWithResult: (_) =>
-                                sidebar.nav.currentState?.maybePop(),
-                            child: Navigator(
-                              key: sidebar.nav,
-                              onGenerateRoute: (_) => MaterialPageRoute<void>(
-                                builder: (_) => const Inbox(),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: rail ? railWidth : width,
+                  child: !front || rail
+                      ? null
+                      : Theme(
+                          data: base.copyWith(
+                            scaffoldBackgroundColor: tonal,
+                            appBarTheme: base.appBarTheme.copyWith(
+                              backgroundColor: tonal,
+                            ),
+                          ),
+                          child: ColoredBox(
+                            color: tonal,
+                            child: SelectedSidebarChat(
+                              personId: person?.id,
+                              child: NavigatorPopHandler(
+                                onPopWithResult: (_) =>
+                                    sidebar.nav.currentState?.maybePop(),
+                                child: Navigator(
+                                  key: sidebar.nav,
+                                  onGenerateRoute: (_) =>
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => const Inbox(),
+                                      ),
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                ),
+                if (!rail)
+                  MouseRegion(
+                    cursor: SystemMouseCursors.resizeColumn,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onHorizontalDragUpdate: (d) => sidebar.width.value =
+                          (sidebar.width.value + d.delta.dx)
+                              .clamp(320, 560)
+                              .toDouble(),
+                      child: const SizedBox(width: 6),
                     ),
+                  ),
+                Expanded(
+                  // The same chat as the window crosses [wide].
+                  key: const ValueKey("chat pane"),
+                  child: chat == null
+                      ? const EmptyState(
+                          Symbols.forum_rounded,
+                          "No chat open",
+                          "Pick a chat on the left, or start one with +.",
+                        )
+                      // A route's modal barrier hides everything painted before it
+                      // from screen readers, up to the nearest semantics boundary.
+                      // This one keeps the inbox readable beside the chat.
+                      : Semantics(
+                          container: true,
+                          child: Navigator(
+                            key: chat.key,
+                            // A declarative page updates the sender even when the
+                            // same person's wide detail pane remains mounted.
+                            pages: [MaterialPage<void>(child: chat)],
+                            onDidRemovePage: (_) {},
+                          ),
+                        ),
+                ),
+              ],
             ),
-            MouseRegion(
-              cursor: SystemMouseCursors.resizeColumn,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragUpdate: (d) =>
-                    sidebar.width.value = (sidebar.width.value + d.delta.dx)
-                        .clamp(320, 560)
-                        .toDouble(),
-                child: const SizedBox(width: 6),
+            if (rail && front)
+              SelectedSidebarChat(
+                personId: person?.id,
+                onOpen: () => sidebar.panel.value = null,
+                child: InboxRail(
+                  key: sidebar.rail,
+                  panel: sidebar.panel,
+                  pages: sidebar.panelPages,
+                ),
               ),
-            ),
-            Expanded(
-              child: chat == null
-                  ? const EmptyState(
-                      Symbols.forum_rounded,
-                      "No chat open",
-                      "Pick a chat on the left, or start one with +.",
-                    )
-                  // A route's modal barrier hides everything painted before it
-                  // from screen readers, up to the nearest semantics boundary.
-                  // This one keeps the inbox readable beside the chat.
-                  : Semantics(
-                      container: true,
-                      child: Navigator(
-                        key: chat.key,
-                        // A declarative page updates the sender even when the
-                        // same person's wide detail pane remains mounted.
-                        pages: [MaterialPage<void>(child: chat)],
-                        onDidRemovePage: (_) {},
-                      ),
-                    ),
-            ),
           ],
         ),
       ),
@@ -324,16 +367,19 @@ KeyEventResult escapeBack(
   }
   final NavigatorState near =
       (focus == null ? null : Navigator.maybeOf(focus)) ?? root;
-  final NavigatorState? sidebar = session == null
-      ? null
-      : _sidebars[session]?.nav.currentState;
-  final bool beside =
-      sidebar != null &&
-      sidebar.mounted &&
-      (ModalRoute.of(sidebar.context)?.isCurrent ?? false);
+  final _Sidebar? sidebar = session == null ? null : _sidebars[session];
+  // The sidebar, or the rail in its place.
+  final BuildContext? side =
+      sidebar?.nav.currentContext ?? sidebar?.rail.currentContext;
+  final bool beside = side != null && (ModalRoute.of(side)?.isCurrent ?? false);
+  final bool panel = beside && sidebar!.panel.value != null;
   for (final NavigatorState nav in {
-    if (!beside || near != root) near,
-    if (beside) sidebar else root,
+    if (panel)
+      ?sidebar.panelPages.currentState
+    else ...[
+      if (!beside || near != root) near,
+      if (beside) ?sidebar!.nav.currentState else root,
+    ],
   }) {
     late Route<Object?> top;
     nav.popUntil((route) {
@@ -344,6 +390,10 @@ KeyEventResult escapeBack(
     if (top is PopupRoute) return KeyEventResult.ignored;
     if (top.popDisposition == RoutePopDisposition.bubble) continue;
     nav.maybePop();
+    return KeyEventResult.handled;
+  }
+  if (panel) {
+    sidebar.panel.value = null;
     return KeyEventResult.handled;
   }
   return KeyEventResult.ignored;

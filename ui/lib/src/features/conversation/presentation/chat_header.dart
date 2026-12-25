@@ -2,7 +2,7 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty;
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -14,6 +14,7 @@ import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../ghost/ghost_ui.dart";
+import "../../inbox/application/room_reads.dart";
 import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../media/presentation/shared_media.dart";
 import "../../networks/chat_adapter.dart";
@@ -28,10 +29,12 @@ import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
+import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
 import "../application/offline.dart";
 import "../application/presence.dart";
+import "network_chips.dart";
 import "trust_lock.dart";
 import "typing.dart";
 
@@ -45,12 +48,19 @@ import "typing.dart";
   chatConnection,
   networkNames,
   heard,
+  Composer,
 ])
 class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
-  const new({super.key});
+  const new({super.key, this.compact = false});
+
+  /// Beside the rail, in a window with little height to spare: 56 dp, with
+  /// the person's networks in it.
+  final bool compact;
+
+  double get _height => compact ? 56 : 64;
 
   @override
-  Size get preferredSize => const Size.fromHeight(64);
+  Size get preferredSize => Size.fromHeight(_height);
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -68,9 +78,18 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
     ];
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
     return AppBar(
-      toolbarHeight: 64,
+      toolbarHeight: _height,
       flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
       actions: [
+        if (ChatNetworks.inHeader(c) && p.routes.length > 1)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              // Beside the rail, the face, 80 dp of the name and the three
+              // buttons after this.
+              maxWidth: MediaQuery.sizeOf(c).width - 360,
+            ),
+            child: const ChatNetworks(compact: true),
+          ),
         GhostHeaderPill(target: p.id, rooms: shownRooms),
         // What protects the chat on show: the network in use, not the
         // person as a whole (#414).
@@ -173,7 +192,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         ),
         const SizedBox(width: 4),
       ],
-      titleSpacing: 0,
+      titleSpacing: compact ? 14 : 0,
       title: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => unawaited(openContactProfile(c, p)),
@@ -187,7 +206,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                 // multi-network switcher chip bar is shown below.
                 child: Avatar(
                   p,
-                  size: 44,
+                  size: compact ? 36 : 44,
                   active: route.roomId,
                   // Rooms often lack an avatar while the partner has one.
                   photoSource: direct
@@ -212,7 +231,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                                 p.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: type(20),
+                      style: compact ? type(17, FontWeight.w500) : type(20),
                     ),
                     const _HeaderStatus(),
                   ],
@@ -223,6 +242,75 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         ),
       ),
     );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("compact", value: compact, ifTrue: "compact"));
+  }
+}
+
+/// The person's networks, to pick the one to send on.
+@Dependencies([
+  currentChat,
+  chatRoute,
+  shownRoom,
+  chatRooms,
+  networkNames,
+  Composer,
+])
+class ChatNetworks extends ConsumerWidget {
+  const new({this.compact = false, super.key});
+
+  /// In the header of a window with a rail.
+  final bool compact;
+
+  /// Whether the header has them: beside the rail, unless the window is so
+  /// narrow that they would leave the person no room for a name.
+  static bool inHeader(BuildContext c) =>
+      c.hasRail && MediaQuery.sizeOf(c).width >= 480;
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, person.id))
+        .unlockView;
+    final ISet<String> unread = ref.watch(
+      chatRoomsProvider.select((r) => r.unread),
+    );
+    final ISet<String> reads = ref.watch(
+      roomReadsProvider(session).select(
+        (read) => ISet({...chips.map((r) => r.roomId).where(read.containsKey)}),
+      ),
+    );
+    return NetworkChips(
+      compact: compact,
+      // Two names fit beside the person's from about here on.
+      icons: compact && (chips.length > 2 || MediaQuery.sizeOf(c).width < 672),
+      names: ref.watch(networkNamesProvider).unlockView,
+      routes: chips,
+      typing: watchTyping(
+        ref,
+        person.routes,
+        chips,
+        ref.watch(shownRoomProvider),
+      ).routes,
+      unread: {
+        for (final r in chips)
+          if (!reads.contains(r.roomId) && unread.contains(r.roomId)) r.roomId,
+      },
+      current: ref.watch(chatRouteProvider),
+      onPick: ref.read(composerProvider.notifier).pickRoute,
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("compact", value: compact, ifTrue: "compact"));
   }
 }
 

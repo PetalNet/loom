@@ -24,6 +24,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
+import "../../../components/identity.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/section.dart";
 import "../../../shared/shown_id.dart";
@@ -235,7 +236,9 @@ class ComposerBar extends HookConsumerWidget {
         const _MentionPicker(),
         // Keep the sender visible when the selected chip scrolls off
         // screen. The picker grows from this label (hold3).
-        if (p.routes.length > 1)
+        // Beside a rail the header's chips never scroll off, and the field
+        // names the network.
+        if (p.routes.length > 1 && !c.hasRail)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Align(
@@ -390,6 +393,8 @@ class ComposerBar extends HookConsumerWidget {
                           c,
                           hint: state.picks.isNotEmpty
                               ? "Add a caption"
+                              : c.hasRail
+                              ? "Message on ${names[route.roomId] ?? routeName(c, route)}"
                               : "Message",
                           controller: text.draft,
                           readOnly:

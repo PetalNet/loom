@@ -8,17 +8,13 @@ part of 'inbox_view.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// The tab an inbox opens on.
 
 @ProviderFor(inboxStart)
 final inboxStartProvider = InboxStartProvider._();
 
-/// The tab an inbox opens on.
-
 final class InboxStartProvider
-    extends $FunctionalProvider<String, String, String>
-    with $Provider<String> {
-  /// The tab an inbox opens on.
+    extends $FunctionalProvider<InboxStart, InboxStart, InboxStart>
+    with $Provider<InboxStart> {
   InboxStartProvider._()
     : super(
         from: null,
@@ -35,24 +31,24 @@ final class InboxStartProvider
 
   @$internal
   @override
-  $ProviderElement<String> $createElement($ProviderPointer pointer) =>
+  $ProviderElement<InboxStart> $createElement($ProviderPointer pointer) =>
       $ProviderElement(pointer);
 
   @override
-  String create(Ref ref) {
+  InboxStart create(Ref ref) {
     return inboxStart(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(String value) {
+  Override overrideWithValue(InboxStart value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<String>(value),
+      providerOverride: $SyncValueProvider<InboxStart>(value),
     );
   }
 }
 
-String _$inboxStartHash() => r'd1b6bcf5cd46e2a19a4ffc61f305057bb25720da';
+String _$inboxStartHash() => r'73aa5177636b5d7ae3ebc2b25beec1e3c857232e';
 
 @ProviderFor(InboxFilters)
 final inboxFiltersProvider = InboxFiltersProvider._();
@@ -90,7 +86,7 @@ final class InboxFiltersProvider
   }
 }
 
-String _$inboxFiltersHash() => r'1713506a2f3cfc44e3e1aba2397cac7d31ccf1a9';
+String _$inboxFiltersHash() => r'7868fbd20180c5f1d20f40600b51b1b63c0f4a06';
 
 abstract class _$InboxFilters extends $Notifier<InboxFilter> {
   InboxFilter build();
@@ -156,7 +152,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'90631c55a5ca390a4d9c19ae203c7a4ef5da1bf1';
+String _$inboxViewHash() => r'd8bc7b200c6ad84a587a8692f0d8869002da7397';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also

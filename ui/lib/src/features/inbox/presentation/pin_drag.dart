@@ -25,11 +25,17 @@ class PinDrag extends HookWidget {
     required this.onOpen,
     required this.child,
     this.selected = false,
+    this.selectedFill,
+    this.radius = 16,
     super.key,
   });
   final String id;
   final bool enabled;
   final bool selected;
+
+  /// The open chat's highlight, where the hover colour is not enough.
+  final Color? selectedFill;
+  final double radius;
   final void Function(String, String) onMove;
   final ValueChanged<bool> onDrag;
 
@@ -52,8 +58,10 @@ class PinDrag extends HookWidget {
     final tile = Semantics(
       selected: selected,
       child: Material(
-        color: selected ? Theme.of(context).hoverColor : Colors.transparent,
-        borderRadius: BorderRadius.circular(16),
+        color: selected
+            ? selectedFill ?? Theme.of(context).hoverColor
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(radius),
         clipBehavior: Clip.antiAlias,
         child: TouchHold(
           onHold: enabled ? null : () => onMenu(context, null),
@@ -61,7 +69,7 @@ class PinDrag extends HookWidget {
             onTap: onOpen,
             onSecondaryTapDown: (_) => skipBrowserMenu(),
             onSecondaryTapUp: (d) => onMenu(context, d.globalPosition),
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(radius),
             child: child,
           ),
         ),
@@ -91,7 +99,7 @@ class PinDrag extends HookWidget {
                   color: incoming.isEmpty
                       ? null
                       : Theme.of(context).colorScheme.secondaryContainer,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(radius),
                 ),
                 child: Semantics(
                   onLongPress: () => onMenu(context, null),
@@ -252,6 +260,8 @@ class PinDrag extends HookWidget {
       ..add(StringProperty("id", id))
       ..add(DiagnosticsProperty<bool>("enabled", enabled))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(ColorProperty("selectedFill", selectedFill))
+      ..add(DoubleProperty("radius", radius))
       ..add(
         ObjectFlagProperty<void Function(String, String)>.has("onMove", onMove),
       )

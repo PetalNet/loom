@@ -174,7 +174,7 @@ void main() {
     check(find.byTooltip("Cancel reply")).findsOne();
 
     // The picker is a popover here too: it leaves the composer in place.
-    final Finder composer = find.widgetWithText(TextField, "Message");
+    final Finder composer = find.widgetWithText(TextField, "Message on Matrix");
     final Rect field = t.getRect(composer);
     await t.tap(find.byTooltip("Emoji"));
     await t.pumpAndSettle();

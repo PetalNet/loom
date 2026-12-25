@@ -1,12 +1,14 @@
 part of "inbox_page.dart";
 
 /// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
-/// the account button.
-@Dependencies([InboxFilters])
+/// the account button. The panel beside the rail has neither button: it has
+/// no page to go back to, and the rail has the account.
+@Dependencies([inboxView, InboxFilters])
 class _SearchBar extends ConsumerWidget {
-  const new({required this.focus, required this.onBack});
+  const new({required this.focus, required this.onQuery, this.onBack});
   final FocusNode focus;
-  final VoidCallback onBack;
+  final ValueChanged<String> onQuery;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -20,17 +22,34 @@ class _SearchBar extends ConsumerWidget {
         ),
         child: Row(
           children: [
-            IconButton(
-              tooltip: "Back",
-              onPressed: onBack,
-              icon: const Icon(Symbols.arrow_back_rounded, size: 22),
-            ),
+            if (onBack == null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                child: Icon(Symbols.search_rounded, size: 22, color: c.muted),
+              )
+            else
+              IconButton(
+                tooltip: "Back",
+                onPressed: onBack,
+                icon: const Icon(Symbols.arrow_back_rounded, size: 22),
+              ),
             Expanded(
               child: TextField(
                 focusNode: focus,
                 autofocus: true,
-                onChanged: (v) =>
-                    ref.read(inboxFiltersProvider.notifier).query(v.trim()),
+                onChanged: (v) => onQuery(v.trim()),
+                // Enter opens the best match, as it does in any finder.
+                onSubmitted: !c.canHover
+                    ? null
+                    : (_) {
+                        final InboxView view = ref.read(inboxViewProvider);
+                        if (ref.read(inboxFiltersProvider).query.isEmpty ||
+                            view.visible.isEmpty) {
+                          focus.requestFocus();
+                        } else {
+                          _open(c, ref, view.entries[view.visible.first]!);
+                        }
+                      },
                 style: type(
                   16,
                   FontWeight.w400,
@@ -51,7 +70,10 @@ class _SearchBar extends ConsumerWidget {
             // (o.png), so account and settings sit in
             // the search pill. Ringed so it reads as
             // a button (#408).
-            AccountButton(onPressed: () => c.openSettings(settingsPage())),
+            if (onBack != null)
+              AccountButton(onPressed: () => c.openSettings(settingsPage()))
+            else
+              const SizedBox(width: 12),
           ],
         ),
       ),
@@ -63,7 +85,47 @@ class _SearchBar extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<FocusNode>("focus", focus))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onBack", onBack));
+      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onQuery", onQuery))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onBack", onBack));
+  }
+}
+
+/// The toolbar's two windows, at the head of the panel beside the rail.
+class _PanelTabs extends StatelessWidget {
+  const new({required this.tab, required this.onSelect});
+  final String tab;
+  final ValueChanged<String> onSelect;
+
+  @override
+  Widget build(BuildContext c) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 16),
+    child: Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Wrap(
+        spacing: 8,
+        children: [
+          for (final t in _Toolbar.tabs.skip(1))
+            ChoiceChip(
+              label: Text(t),
+              selected: tab == t,
+              showCheckmark: false,
+              side: BorderSide.none,
+              shape: const StadiumBorder(),
+              backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
+              selectedColor: Theme.of(c).colorScheme.secondaryContainer,
+              onSelected: (_) => onSelect(t),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("tab", tab))
+      ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect));
   }
 }
 
@@ -169,11 +231,17 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool searching, :bool channels, :bool chats) = ref.watch(
-      inboxFiltersProvider.select(
-        (f) => (searching: f.searching, channels: f.channels, chats: f.chats),
-      ),
-    );
+    final (:bool searching, :bool channels, :bool chats, :bool panel) = ref
+        .watch(
+          inboxFiltersProvider.select(
+            (f) => (
+              searching: f.searching,
+              channels: f.channels,
+              chats: f.chats,
+              panel: f.panel,
+            ),
+          ),
+        );
     final (
       :bool loaded,
       :IList<String> visible,
@@ -234,7 +302,7 @@ class _InboxList extends ConsumerWidget {
                       id: visible[i],
                       prefix: "",
                       tagged: false,
-                      compact: false,
+                      compact: panel,
                       hash: false,
                     )),
                   ),
@@ -613,10 +681,10 @@ class _InboxTile extends ConsumerWidget {
   }
 }
 
-/// The contact whose chat is open beside the inbox on wide windows.
+/// The contact whose chat is open beside the inbox or the rail.
 String? _openChatId(BuildContext c, WidgetRef ref) {
   final ({String? personId})? sidebar = SelectedSidebarChat.maybeOf(c);
-  if (!c.isWide) return null;
+  if (!c.hasPane) return null;
   return sidebar != null
       ? sidebar.personId
       : ref.watch(selectedChatProvider.select((s) => s?.personId));

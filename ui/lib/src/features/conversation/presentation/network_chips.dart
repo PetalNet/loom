@@ -46,6 +46,8 @@ class NetworkChips extends HookConsumerWidget {
     required this.typing,
     required this.unread,
     required this.onPick,
+    this.compact = false,
+    this.icons = false,
     super.key,
   });
   final Map<String, String> names;
@@ -54,6 +56,12 @@ class NetworkChips extends HookConsumerWidget {
   final List<Endpoint> typing;
   final Set<String> unread;
   final ValueChanged<Endpoint> onPick;
+
+  /// 36 dp in all, to sit in a header.
+  final bool compact;
+
+  /// Only the networks' marks, with their names in tooltips.
+  final bool icons;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -231,7 +239,9 @@ class NetworkChips extends HookConsumerWidget {
     final ColorScheme colors = Theme.of(c).colorScheme;
     final Color tint = colors.surfaceContainerHigh;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 4)
+          : const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
       child: Material(
         color: tint,
         shape: const StadiumBorder(),
@@ -257,7 +267,7 @@ class NetworkChips extends HookConsumerWidget {
                   child: SingleChildScrollView(
                     controller: scroll,
                     scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.all(4),
+                    padding: EdgeInsets.all(compact ? 2 : 4),
                     child: Row(
                       children: [
                         for (final r in routes)
@@ -269,7 +279,8 @@ class NetworkChips extends HookConsumerWidget {
                             held: holding.value && aimed.value == r.roomId,
                             unread: unread.contains(r.roomId),
                             typing: typing.contains(r),
-                            maxLabel: constraints.maxWidth * .55,
+                            maxLabel: icons ? 0 : constraints.maxWidth * .55,
+                            height: compact ? 32 : 40,
                             onTap: () => onPick(r),
                           ),
                       ],
@@ -331,7 +342,9 @@ class NetworkChips extends HookConsumerWidget {
       ..add(IterableProperty<String>("unread", unread))
       ..add(IterableProperty<Endpoint>("typing", typing))
       ..add(DiagnosticsProperty<Endpoint>("current", current))
-      ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick));
+      ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
+      ..add(FlagProperty("icons", value: icons, ifTrue: "icons"));
   }
 }
 
@@ -346,6 +359,7 @@ class _Chip extends HookWidget {
     required this.unread,
     required this.typing,
     required this.maxLabel,
+    required this.height,
     required this.onTap,
     super.key,
   });
@@ -358,7 +372,10 @@ class _Chip extends HookWidget {
   final bool held;
   final bool unread;
   final bool typing;
+
+  /// The most room for the name; with none, a tooltip says it.
   final double maxLabel;
+  final double height;
   final VoidCallback onTap;
 
   @override
@@ -366,7 +383,7 @@ class _Chip extends HookWidget {
     final ValueNotifier<bool> pressed = useState(false);
     final bool still = MediaQuery.disableAnimationsOf(c);
     final ColorScheme colors = Theme.of(c).colorScheme;
-    return Semantics(
+    final Widget chip = Semantics(
       button: true,
       selected: lit,
       label: name,
@@ -393,29 +410,31 @@ class _Chip extends HookWidget {
               onTap: onTap,
               onHighlightChanged: (down) => pressed.value = down,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 40),
+                constraints: BoxConstraints(minHeight: height),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
                     routeMark(c, route, 20),
-                    const SizedBox(width: 6),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: maxLabel),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(
-                          14,
-                          FontWeight.w600,
-                          Color.lerp(
-                            colors.onSurfaceVariant,
-                            colors.onSecondaryContainer,
-                            t,
+                    if (maxLabel > 0) ...[
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: maxLabel),
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(
+                            14,
+                            FontWeight.w600,
+                            Color.lerp(
+                              colors.onSurfaceVariant,
+                              colors.onSecondaryContainer,
+                              t,
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                     if (unread)
                       const Padding(
                         padding: EdgeInsetsDirectional.only(start: 6),
@@ -430,6 +449,7 @@ class _Chip extends HookWidget {
         ),
       ),
     );
+    return maxLabel > 0 ? chip : Tooltip(message: name, child: chip);
   }
 
   @override
@@ -443,6 +463,7 @@ class _Chip extends HookWidget {
       ..add(FlagProperty("unread", value: unread, ifTrue: "unread"))
       ..add(FlagProperty("typing", value: typing, ifTrue: "typing"))
       ..add(DoubleProperty("maxLabel", maxLabel))
+      ..add(DoubleProperty("height", height))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }

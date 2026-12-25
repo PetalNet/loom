@@ -18,8 +18,10 @@ import "package:material_ui/material_ui.dart";
 
 void main() {
   Future<void> show(WidgetTester t, MockLoom session, Widget home) async {
-    await t.binding.setSurfaceSize(const Size(440, 500));
-    addTearDown(() => t.binding.setSurfaceSize(null));
+    t.view
+      ..physicalSize = const Size(440, 500)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],

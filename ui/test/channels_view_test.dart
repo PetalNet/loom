@@ -68,13 +68,15 @@ void main() {
   testWidgets("a mouse over the pins gets an arrow to the ones past the edge", (
     t,
   ) async {
-    await channels(t, MockLoom(), size: const Size(360, 2400));
+    // The sidebar is narrower than its pins.
+    await channels(t, MockLoom(), size: const Size(1000, 2400));
     final Finder strip = key("channel pins");
     final Finder last = find.descendant(
       of: strip,
       matching: find.text("Weekend walks"),
     );
-    check(t.getRect(last).right).isGreaterThan(360);
+    final double edge = t.getRect(strip).right;
+    check(t.getRect(last).right).isGreaterThan(edge);
     final Finder arrow = find.descendant(
       of: strip,
       matching: find.byIcon(Symbols.chevron_right_rounded),
@@ -89,7 +91,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(arrow.hitTestable());
     await t.pumpAndSettle();
-    check(t.getRect(last).right).isLessThan(360);
+    check(t.getRect(last).right).isLessThan(edge);
     check(
       find
           .descendant(

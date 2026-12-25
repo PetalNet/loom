@@ -22,9 +22,11 @@ import "inbox_rows.dart";
 part "inbox_view.freezed.dart";
 part "inbox_view.g.dart";
 
-/// The tab an inbox opens on.
+/// The tab an inbox opens on, and whether it is the panel beside the rail.
+typedef InboxStart = ({String tab, bool panel});
+
 @Riverpod(dependencies: [])
-String inboxStart(Ref ref) => throw UnimplementedError();
+InboxStart inboxStart(Ref ref) => throw UnimplementedError();
 
 /// What the Chats list shows (#242): the inbox itself, or one of the places
 /// a chat can be put out of it. One switcher is the only way in to each, so
@@ -75,6 +77,10 @@ abstract class InboxFilter with _$InboxFilter {
     /// Search, Chats and Channels are the bar's three destinations (#386).
     required String tab,
 
+    /// In the panel beside the rail, which has the pins: here they are rows
+    /// among the others.
+    @Default(false) bool panel,
+
     /// Which of Chats' views shows (#242).
     @Default(ChatsView.recent) ChatsView view,
 
@@ -100,10 +106,13 @@ abstract class InboxFilter with _$InboxFilter {
 @Riverpod(dependencies: [inboxStart])
 class InboxFilters extends _$InboxFilters {
   @override
-  InboxFilter build() => InboxFilter(tab: ref.read(inboxStartProvider));
+  InboxFilter build() {
+    final (:String tab, :bool panel) = ref.read(inboxStartProvider);
+    return InboxFilter(tab: tab, panel: panel);
+  }
 
   /// Goes to a tab. Search starts afresh each time.
-  void go(String tab) => state = InboxFilter(tab: tab);
+  void go(String tab) => state = InboxFilter(tab: tab, panel: state.panel);
   void show(ChatsView view) => state = state.copyWith(view: view);
   void folder(String folder) => state = state.copyWith(folder: folder);
   void query(String query) => state = state.copyWith(query: query);
@@ -254,7 +263,7 @@ InboxView inboxView(Ref ref) {
   // lead with their own; every other view of Chats and the Bridges filter
   // list theirs as rows.
   final bool showPins =
-      filter.recent ||
+      filter.recent && !filter.panel ||
       filter.channels ||
       searching &&
           filter.account != null &&

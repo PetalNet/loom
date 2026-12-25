@@ -24,6 +24,7 @@ Set<String> screenIds(Contact p) => {p.id, for (final r in p.routes) r.roomId};
 /// staying underneath: for a chat that moved to a new room (#246), where
 /// going back should not land on the room it left.
 void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
+  c.getInheritedWidgetOfExactType<SelectedSidebarChat>()?.onOpen?.call();
   final ProviderContainer scope = ProviderScope.containerOf(c, listen: false);
   if (GoRouter.maybeOf(c) case final router?) {
     final String target = room ?? p.routes.first.roomId;
@@ -42,7 +43,7 @@ void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
       if (top != target) router.go(path);
     } else if (top == null ||
         replace ||
-        c.isWide ||
+        c.hasPane ||
         open.any(theirs.contains)) {
       // No chat is open, or this person's is, or the window has one chat
       // pane beside the inbox: `go` shows the one chat.
@@ -60,7 +61,7 @@ void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
     personId: p.id,
     roomId: room,
   ));
-  if (c.isWide) {
+  if (c.hasPane) {
     if (showing == p.id) _leavePagesAbove(c);
     return;
   }
@@ -128,7 +129,7 @@ void closeLeft(BuildContext c, Contact p, String room) {
   }
   if (near != root && !sidebar) near.popUntil((r) => r.isFirst);
   if (router == null) {
-    if (!c.isWide) root.popUntil((r) => r.isFirst);
+    if (!c.hasPane) root.popUntil((r) => r.isFirst);
     return;
   }
   root.popUntil((r) => r.settings is Page || r.isFirst);

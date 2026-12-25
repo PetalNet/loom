@@ -16,7 +16,9 @@ T _$identity<T>(T value) => value;
 mixin _$InboxFilter {
 
 /// Search, Chats and Channels are the bar's three destinations (#386).
- String get tab;/// Which of Chats' views shows (#242).
+ String get tab;/// In the panel beside the rail, which has the pins: here they are rows
+/// among the others.
+ bool get panel;/// Which of Chats' views shows (#242).
  ChatsView get view;/// Search looks everywhere, with one filter of its own for the bridges'
 /// chats, which no view lists.
  String get folder; String get query;/// Search's login, by its scope.
@@ -32,20 +34,20 @@ $InboxFilterCopyWith<InboxFilter> get copyWith => _$InboxFilterCopyWithImpl<Inbo
 @override
 bool operator ==(Object other) {
   final _this = this as InboxFilter;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxFilter&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.view, _this.view) || other.view == _this.view)&&(identical(other.folder, _this.folder) || other.folder == _this.folder)&&(identical(other.query, _this.query) || other.query == _this.query)&&(identical(other.account, _this.account) || other.account == _this.account));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InboxFilter&&(identical(other.tab, _this.tab) || other.tab == _this.tab)&&(identical(other.panel, _this.panel) || other.panel == _this.panel)&&(identical(other.view, _this.view) || other.view == _this.view)&&(identical(other.folder, _this.folder) || other.folder == _this.folder)&&(identical(other.query, _this.query) || other.query == _this.query)&&(identical(other.account, _this.account) || other.account == _this.account));
 }
 
 
 @override
 int get hashCode {
   final _this = this as InboxFilter;
-  return Object.hash(runtimeType,_this.tab,_this.view,_this.folder,_this.query,_this.account);
+  return Object.hash(runtimeType,_this.tab,_this.panel,_this.view,_this.folder,_this.query,_this.account);
 }
 
 @override
 String toString() {
   final _this = this as InboxFilter;
-  return 'InboxFilter(tab: ${_this.tab}, view: ${_this.view}, folder: ${_this.folder}, query: ${_this.query}, account: ${_this.account})';
+  return 'InboxFilter(tab: ${_this.tab}, panel: ${_this.panel}, view: ${_this.view}, folder: ${_this.folder}, query: ${_this.query}, account: ${_this.account})';
 }
 
 
@@ -56,7 +58,7 @@ abstract mixin class $InboxFilterCopyWith<$Res>  {
   factory $InboxFilterCopyWith(InboxFilter value, $Res Function(InboxFilter) _then) = _$InboxFilterCopyWithImpl;
 @useResult
 $Res call({
- String tab, ChatsView view, String folder, String query, String? account
+ String tab, bool panel, ChatsView view, String folder, String query, String? account
 });
 
 
@@ -73,10 +75,11 @@ class _$InboxFilterCopyWithImpl<$Res>
 
 /// Create a copy of InboxFilter
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? tab = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? tab = null,Object? panel = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
   return _then(InboxFilter(
 tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as String,panel: null == panel ? _self.panel : panel // ignore: cast_nullable_to_non_nullable
+as bool,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
 as ChatsView,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
 as String,query: null == query ? _self.query : query // ignore: cast_nullable_to_non_nullable
 as String,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable
@@ -165,10 +168,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String tab,  ChatsView view,  String folder,  String query,  String? account)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String tab,  bool panel,  ChatsView view,  String folder,  String query,  String? account)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InboxFilter() when $default != null:
-return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.panel,_that.view,_that.folder,_that.query,_that.account);case _:
   return orElse();
 
 }
@@ -186,10 +189,10 @@ return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);cas
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String tab,  ChatsView view,  String folder,  String query,  String? account)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String tab,  bool panel,  ChatsView view,  String folder,  String query,  String? account)  $default,) {final _that = this;
 switch (_that) {
 case _InboxFilter():
-return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.panel,_that.view,_that.folder,_that.query,_that.account);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -206,10 +209,10 @@ return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);cas
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String tab,  ChatsView view,  String folder,  String query,  String? account)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String tab,  bool panel,  ChatsView view,  String folder,  String query,  String? account)?  $default,) {final _that = this;
 switch (_that) {
 case _InboxFilter() when $default != null:
-return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);case _:
+return $default(_that.tab,_that.panel,_that.view,_that.folder,_that.query,_that.account);case _:
   return null;
 
 }
@@ -221,11 +224,14 @@ return $default(_that.tab,_that.view,_that.folder,_that.query,_that.account);cas
 
 
 class _InboxFilter extends InboxFilter {
-  const _InboxFilter({required this.tab, this.view = ChatsView.recent, this.folder = "All", this.query = "", this.account}): super._();
+  const _InboxFilter({required this.tab, this.panel = false, this.view = ChatsView.recent, this.folder = "All", this.query = "", this.account}): super._();
   
 
 /// Search, Chats and Channels are the bar's three destinations (#386).
 @override final  String tab;
+/// In the panel beside the rail, which has the pins: here they are rows
+/// among the others.
+@override@JsonKey() final  bool panel;
 /// Which of Chats' views shows (#242).
 @override@JsonKey() final  ChatsView view;
 /// Search looks everywhere, with one filter of its own for the bridges'
@@ -245,18 +251,18 @@ _$InboxFilterCopyWith<_InboxFilter> get copyWith => __$InboxFilterCopyWithImpl<_
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxFilter&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.view, view) || other.view == view)&&(identical(other.folder, folder) || other.folder == folder)&&(identical(other.query, query) || other.query == query)&&(identical(other.account, account) || other.account == account));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _InboxFilter&&(identical(other.tab, tab) || other.tab == tab)&&(identical(other.panel, panel) || other.panel == panel)&&(identical(other.view, view) || other.view == view)&&(identical(other.folder, folder) || other.folder == folder)&&(identical(other.query, query) || other.query == query)&&(identical(other.account, account) || other.account == account));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,tab,view,folder,query,account);
+    return Object.hash(runtimeType,tab,panel,view,folder,query,account);
 }
 
 @override
 String toString() {
-    return 'InboxFilter(tab: $tab, view: $view, folder: $folder, query: $query, account: $account)';
+    return 'InboxFilter(tab: $tab, panel: $panel, view: $view, folder: $folder, query: $query, account: $account)';
 }
 
 
@@ -267,7 +273,7 @@ abstract mixin class _$InboxFilterCopyWith<$Res> implements $InboxFilterCopyWith
   factory _$InboxFilterCopyWith(_InboxFilter value, $Res Function(_InboxFilter) _then) = __$InboxFilterCopyWithImpl;
 @override @useResult
 $Res call({
- String tab, ChatsView view, String folder, String query, String? account
+ String tab, bool panel, ChatsView view, String folder, String query, String? account
 });
 
 
@@ -284,10 +290,11 @@ class __$InboxFilterCopyWithImpl<$Res>
 
 /// Create a copy of InboxFilter
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? tab = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? tab = null,Object? panel = null,Object? view = null,Object? folder = null,Object? query = null,Object? account = freezed,}) {
   return _then(_InboxFilter(
 tab: null == tab ? _self.tab : tab // ignore: cast_nullable_to_non_nullable
-as String,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
+as String,panel: null == panel ? _self.panel : panel // ignore: cast_nullable_to_non_nullable
+as bool,view: null == view ? _self.view : view // ignore: cast_nullable_to_non_nullable
 as ChatsView,folder: null == folder ? _self.folder : folder // ignore: cast_nullable_to_non_nullable
 as String,query: null == query ? _self.query : query // ignore: cast_nullable_to_non_nullable
 as String,account: freezed == account ? _self.account : account // ignore: cast_nullable_to_non_nullable

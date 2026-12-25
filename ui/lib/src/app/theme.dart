@@ -28,7 +28,8 @@ const swift = Cubic(.22, 1, .36, 1);
 
 /// M3's expanded width class: from here on the inbox and the conversation sit
 /// side by side. It decides layout only: what a mouse and keyboard can do goes
-/// by [LoomContext.canHover], at every width.
+/// by [LoomContext.canHover], at every width. A computer's narrower window has
+/// a layout of its own, [LoomContext.hasRail].
 const wide = 840.0;
 
 /// M3's vertical menu: 16 dp corners, and 48 dp rows whose highlight sits
@@ -98,6 +99,14 @@ extension LoomContext on BuildContext {
 
   /// At least [wide]: the inbox and the conversation side by side.
   bool get isWide => MediaQuery.sizeOf(this).width >= wide;
+
+  /// A computer's window too narrow for the sidebar: the conversation beside
+  /// a rail of faces, with the inbox in a panel over it.
+  bool get hasRail => canHover && !isWide;
+
+  /// The conversation has a pane of its own, beside the inbox or the rail,
+  /// which a chat opens in. Without one a chat is a page over the inbox.
+  bool get hasPane => canHover || isWide;
 
   /// Pushes [page] with Loom's fade-and-scale route.
   ///

@@ -61,10 +61,10 @@ void main() {
       .focusNode!
       .hasPrimaryFocus;
 
-  testWidgets("one pane: a chat opens ready to type in, and Esc leaves it", (
+  testWidgets("two panes: Esc closes what is over the chat, one at a time", (
     t,
   ) async {
-    await open(t, width: 700);
+    await open(t, width: 900);
     await pick(t, "Milo");
     check(typing(t)).isTrue();
     // What is open over the composer closes first.
@@ -75,7 +75,7 @@ void main() {
     check(find.text("Browse")).findsNothing();
     check(typing(t)).isTrue();
     check(chat).findsOne();
-    // Then the page over the chat, then the chat.
+    // Then the page over the chat.
     await t.tap(
       find.descendant(
         of: find.byType(AppBar),
@@ -86,9 +86,6 @@ void main() {
     check(chat).findsNothing();
     await press(t, LogicalKeyboardKey.escape);
     check(chat).findsOne();
-    await press(t, LogicalKeyboardKey.escape);
-    check(chat).findsNothing();
-    check(inbox).findsOne();
   }, variant: desktop);
 
   testWidgets("two panes: Esc lets go of ticked chats, never of the chat", (

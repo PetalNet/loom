@@ -26,14 +26,12 @@ import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
 import "../../inbox/application/inbox_rows.dart" show selectedChatProvider;
-import "../../inbox/application/room_reads.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart" show contactsProvider;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
-import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
@@ -46,10 +44,8 @@ import "composer_bar.dart";
 import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
-import "network_chips.dart";
 import "pinned_banner.dart";
 import "select_text.dart";
-import "typing.dart";
 
 /// A chat's screen. While the chat is an invite nobody has answered, that is
 /// the invite (#242): the chat below is not built, so nothing of the room is
@@ -132,7 +128,7 @@ class Conversation extends HookConsumerWidget {
     if (!c.mounted) return;
     if (GoRouter.maybeOf(c) case final router?) return router.go("/");
     ref.read(selectedChatProvider.notifier).open(null);
-    if (!c.isWide) Navigator.of(c).maybePop();
+    if (!c.hasPane) Navigator.of(c).maybePop();
   }
 
   @override
@@ -234,7 +230,7 @@ class ChatPage extends HookConsumerWidget {
     // A channel slides away under a finger (#466); a chat never does.
     useLeaveSwipe(
       c,
-      enabled: person.kind == Kind.channels && !c.isWide,
+      enabled: person.kind == Kind.channels && !c.hasPane,
       when: () {
         final ComposerState state = ref.read(composerProvider);
         final TextSelection selection = controls.text.draft.selection;
@@ -259,7 +255,7 @@ class ChatPage extends HookConsumerWidget {
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !inlineTray,
-      appBar: const ChatHeader(),
+      appBar: ChatHeader(compact: c.hasRail),
       body: SafeArea(
         top: false,
         child: Column(
@@ -270,8 +266,8 @@ class ChatPage extends HookConsumerWidget {
             for (final r in person.routes)
               if (shown == null || shown == r.roomId)
                 ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
-            if (person.routes.length > 1)
-              const _Chips()
+            if (person.routes.length > 1 && !ChatNetworks.inHeader(c))
+              const ChatNetworks()
             else
               const SizedBox(height: 4),
             SaveSenderSuggestion(person: person),
@@ -392,52 +388,6 @@ class _MatchBar extends HookConsumerWidget {
     return Unfold(
       open: count > 0,
       child: IgnorePointer(ignoring: count == 0, child: last.value),
-    );
-  }
-}
-
-/// The person's networks, to pick the one to send on.
-@Dependencies([
-  currentChat,
-  chatRoute,
-  shownRoom,
-  chatRooms,
-  networkNames,
-  Composer,
-])
-class _Chips extends ConsumerWidget {
-  const new();
-
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession session = ref.watch(currentSessionProvider);
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
-    final List<Endpoint> chips = ref
-        .watch(chipOrderProvider(session, person.id))
-        .unlockView;
-    final ISet<String> unread = ref.watch(
-      chatRoomsProvider.select((r) => r.unread),
-    );
-    final ISet<String> reads = ref.watch(
-      roomReadsProvider(session).select(
-        (read) => ISet({...chips.map((r) => r.roomId).where(read.containsKey)}),
-      ),
-    );
-    return NetworkChips(
-      names: ref.watch(networkNamesProvider).unlockView,
-      routes: chips,
-      typing: watchTyping(
-        ref,
-        person.routes,
-        chips,
-        ref.watch(shownRoomProvider),
-      ).routes,
-      unread: {
-        for (final r in chips)
-          if (!reads.contains(r.roomId) && unread.contains(r.roomId)) r.roomId,
-      },
-      current: ref.watch(chatRouteProvider),
-      onPick: ref.read(composerProvider.notifier).pickRoute,
     );
   }
 }

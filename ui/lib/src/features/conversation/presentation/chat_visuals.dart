@@ -205,6 +205,7 @@ Widget _composerField(
     style: _composerText(Theme.of(c).colorScheme.onSurface),
     decoration: InputDecoration(
       hintText: hint,
+      hintMaxLines: 1,
       hintStyle: _composerText(c.muted),
       filled: false,
       isDense: true,
