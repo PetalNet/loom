@@ -238,12 +238,19 @@ NetworkPrivacy networkPrivacy(Network n) => switch (n) {
   ),
 };
 
-/// Whether the bridge to [network], the core's ID for it, sends SMS and
-/// nothing else, whatever its network's own app can do: mautrix-imessage
-/// gives such a bridge an ID of its own (#102).
+/// Whether a chat on [network], the core's ID for it, is SMS and nothing
+/// else, whatever its network's own app can do (#102). mautrix-imessage says
+/// `imessage-sms` or `android-sms` of such a chat, and calls its Android
+/// bridge `androidsms`; mautrix-gmessages says `gmessages-sms`. Plain `sms`
+/// is only another name for a Google Messages bridge, whose chats can be RCS.
 bool _onlyTexts(String network) {
   final String id = network.toLowerCase();
-  return id.contains("imessage-sms") || id.contains("android-sms");
+  return const [
+    "imessage-sms",
+    "android-sms",
+    "androidsms",
+    "gmessages-sms",
+  ].any(id.contains);
 }
 
 /// The facts about the far side of a bridge to [network], the core's ID for

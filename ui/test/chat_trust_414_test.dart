@@ -1172,7 +1172,13 @@ void main() {
   // #102: two of mautrix-imessage's protocol IDs are for bridges that send
   // SMS, whatever network Loom files them under.
   test("a bridge that sends SMS is never called end-to-end encrypted", () {
-    for (final network in ["imessage-sms", "android-sms", "iMessage-SMS"]) {
+    for (final network in [
+      "imessage-sms",
+      "android-sms",
+      "iMessage-SMS",
+      "androidsms",
+      "gmessages-sms",
+    ]) {
       final NetworkPrivacy privacy = bridgedPrivacy(network);
       check(because: network, privacy.seal).equals(NetworkSeal.never);
       check(because: network, privacy.fact)
@@ -1199,6 +1205,13 @@ void main() {
         trust.links.last.label,
       ).equals("Readable by carriers");
       check(because: network, trust.links.last.sealed).isFalse();
+    }
+    // Names for a Google Messages bridge, whose chats can also be RCS.
+    for (final network in ["sms", "gmessages", "gmessages-rcs"]) {
+      check(
+        because: network,
+        bridgedPrivacy(network),
+      ).equals(networkPrivacy(Network.messages));
     }
     for (final network in ["imessage-ios", "imessage-nosip"]) {
       check(
