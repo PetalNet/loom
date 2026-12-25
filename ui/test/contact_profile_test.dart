@@ -88,6 +88,15 @@ class _FixtureSession extends MockLoom {
   }) async => _tinyPng;
 }
 
+class _GroupOfTwo extends _FixtureSession {
+  new(super._rooms);
+
+  @override
+  Future<List<Typer>> mentionCandidates({required String roomId}) async => [
+    const Typer(userId: "@ann:example.org", name: "Ann"),
+  ];
+}
+
 void main() {
   test(
     "banner and avatar overrides round-trip through ContactStore merge",
@@ -583,6 +592,54 @@ void main() {
       check(find.text("Instagram")).findsAtLeast(1);
     },
   );
+
+  /// Opens a page from inside the app's own scope.
+  Future<void> show(
+    WidgetTester t,
+    MockLoom session,
+    String name,
+    void Function(BuildContext context, Contact card) open,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 860));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              final Contact? card = ref
+                  .watch(addressBookProvider(session))
+                  .cards
+                  .where((c) => c.name == name)
+                  .firstOrNull;
+              return TextButton(
+                onPressed: card == null ? null : () => open(context, card),
+                child: const Text("Open"),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("Open"));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets("a group's people include you", (t) async {
+    final session = _GroupOfTwo([
+      _room("!group", "Trip planning", isDirect: false),
+    ]);
+    await show(
+      t,
+      session,
+      "Trip planning",
+      (context, card) => unawaited(openContactProfile(context, card)),
+    );
+    check(find.textContaining("2 people")).findsOne();
+    check(find.textContaining("1 people")).findsNothing();
+  });
 
   testWidgets(
     "Combine with in the chat menu opens the linking page, phone contacts included",

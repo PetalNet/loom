@@ -1603,7 +1603,8 @@ class _HeroSubtitle extends StatelessWidget {
     if (!person) {
       final String net = newest?.label ?? "Group";
       final suffix = groupMemberCount != null && groupMemberCount! > 0
-          ? "$groupMemberCount people"
+          // The roster leaves this account out.
+          ? "${groupMemberCount! + 1} people"
           : "Group";
       return Text("$net · $suffix", style: style);
     }
