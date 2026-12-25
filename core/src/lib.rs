@@ -689,6 +689,32 @@ async fn share_store(client: &Client, holder: &str) -> Result<()> {
         .sdk()
 }
 
+/// Has the SDK read this device's keys again the first time it takes the
+/// store's lock, before it uses them.
+///
+/// A restored session's keys can be in memory before it has a lock, and
+/// another tab may have made and uploaded new ones since. The SDK takes what it holds
+/// when it creates the lock for current all the same, and would then write
+/// the old keys back over them (#333). It counts, in the store, who had the
+/// keys last, and reads them again when the count is not the one it left; so
+/// the count is moved on. Far on, for no tab to have reached it: others may
+/// be counting at the same moment.
+async fn read_keys_again(store: &matrix_sdk_base::crypto::store::DynCryptoStore) -> Result<()> {
+    // The SDK's own name for it, which it keeps to itself.
+    const COUNT: &str = "generation-counter";
+    // None while another tab is about to write the first: this one has no
+    // count of its own then, and reads the keys again for that.
+    let Some(count) = store.get_custom_value(COUNT).await? else {
+        return Ok(());
+    };
+    let count = u64::from_le_bytes(count.as_slice().try_into()?);
+    let next = count.wrapping_add(now_ms());
+    store
+        .set_custom_value(COUNT, next.to_le_bytes().to_vec())
+        .await?;
+    Ok(())
+}
+
 /// One /sync of the loop, starting after `since`, the loop's last response.
 ///
 /// Where tabs share the crypto store (`holder` is this tab's name for its
@@ -1529,8 +1555,7 @@ impl LoomClient {
             let dir = data_dir.clone();
             tokio::task::spawn_blocking(move || disk::sweep(&dir));
         }
-        outbox::Outbox::date_left(&client).await;
-        let mut loom = Self::signed_in(client, data_dir, crypto_store, keeper).await?;
+        let mut loom = Self::signed_in(client, data_dir, crypto_store, keeper, true).await?;
         loom.store = Some(store);
         Ok(loom)
     }
@@ -1541,11 +1566,13 @@ impl LoomClient {
     /// Sending uses this device's keys as reading does, and a copy that sent
     /// before its first sync could write its old keys over the ones another
     /// tab had made since (#333). So without the lock there is no client.
+    /// A session `restored` from a store may find it in use there.
     async fn signed_in(
         client: Client,
         data_dir: PathBuf,
         crypto_store: Arc<matrix_sdk_base::crypto::store::DynCryptoStore>,
         tokens: signin::TokenKeeper,
+        restored: bool,
     ) -> Result<Self> {
         // Only the browser shares a store between running copies of Loom:
         // elsewhere `build_client` gives it to one process, with no name.
@@ -1555,6 +1582,13 @@ impl LoomClient {
             .map(str::to_owned);
         if let Some(holder) = &holder {
             share_store(&client, holder).await?;
+            if restored {
+                read_keys_again(&*crypto_store).await?;
+            }
+        }
+        if restored {
+            // After the lock, which must not wait for a long queue.
+            outbox::Outbox::date_left(&client).await;
         }
         let mut loom = Self::with_crypto_store(client, data_dir, Some(crypto_store));
         loom.store_holder = holder;
@@ -1573,7 +1607,7 @@ impl LoomClient {
         store: disk::OpenStore,
     ) -> Result<Self> {
         let session = client.clone();
-        match Self::signed_in(client, data_dir, crypto_store, tokens).await {
+        match Self::signed_in(client, data_dir, crypto_store, tokens, false).await {
             Ok(mut loom) => {
                 store.keep();
                 loom.store = Some(store);
@@ -11915,9 +11949,16 @@ mod shared_store_tests {
         }
     }
 
+    type Keys = Arc<matrix_sdk_base::crypto::store::DynCryptoStore>;
+
     /// One copy of Loom on the store in `dir`, signed in as the same device
-    /// as every other, as a restore or a sign-in hands it to the app.
+    /// as every other, as a restore hands it to the app.
     async fn tab(server: &MatrixMockServer, dir: &Dir, holder: Option<&str>) -> LoomClient {
+        opened(session(server, dir, holder).await, dir).await
+    }
+
+    /// The first half of a restore: the session is back, with no lock yet.
+    async fn session(server: &MatrixMockServer, dir: &Dir, holder: Option<&str>) -> (Client, Keys) {
         let lock = match holder {
             Some(name) => CrossProcessLockConfig::multi_process(name),
             None => CrossProcessLockConfig::SingleProcess,
@@ -11936,7 +11977,12 @@ mod shared_store_tests {
             .on_builder(|b| b.cross_process_store_config(lock).store_config(stores))
             .build()
             .await;
-        LoomClient::signed_in(client, dir.0.clone(), keys, Default::default())
+        (client, keys)
+    }
+
+    /// The second half.
+    async fn opened((client, keys): (Client, Keys), dir: &Dir) -> LoomClient {
+        LoomClient::signed_in(client, dir.0.clone(), keys, Default::default(), true)
             .await
             .unwrap()
     }
@@ -12091,9 +12137,40 @@ mod shared_store_tests {
         // the keys again whatever it knew, and most often finds it free.
         tokio::time::sleep(Duration::from_millis(700)).await;
         sync(&server, &two).await;
-        let uploads = sent(&server, "/keys/upload").await;
-        assert!(uploads.len() > between, "and so did the second");
+        let after = sent(&server, "/keys/upload").await.len();
+        assert!(after > between, "and so did the second");
+        no_key_was_uploaded_twice(&server).await;
+    }
 
+    /// Two that take turns count as they go, and each knows by the count
+    /// whether the other had the keys. One that is only opening has none.
+    #[tokio::test]
+    async fn a_tab_opened_while_another_makes_keys_uploads_none_twice() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        // It has the count to itself, and leaves it as it is from here on.
+        sync(&server, &one).await;
+        let two = session(&server, &dir, Some("tab-two")).await;
+        // The SDK reads them when they are first asked for, as its own start
+        // and anything else may do.
+        two.0.encryption().uploaded_key_count().await.unwrap();
+        let before = sent(&server, "/keys/upload").await.len();
+        sync(&server, &one).await;
+        let between = sent(&server, "/keys/upload").await.len();
+        assert!(between > before, "the first tab made keys");
+        // Until its lease is over, so the second finds the store free.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let two = opened(two, &dir).await;
+        sync(&server, &two).await;
+        let after = sent(&server, "/keys/upload").await.len();
+        assert!(after > between, "and so did the second");
+        no_key_was_uploaded_twice(&server).await;
+    }
+
+    /// No one-time key of the device was uploaded with different contents
+    /// under an ID it had used.
+    async fn no_key_was_uploaded_twice(server: &MatrixMockServer) {
+        let uploads = sent(server, "/keys/upload").await;
         let mut keys = HashMap::new();
         for upload in &uploads {
             for (id, key) in upload["one_time_keys"].as_object().into_iter().flatten() {
