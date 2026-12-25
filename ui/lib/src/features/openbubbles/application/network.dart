@@ -119,6 +119,16 @@ class OpenBubblesNetwork extends ChangeNotifier {
   final _unconfirmed =
       <String, ({Direct route, String? scope, Map<String, Wire> rows})>{};
 
+  /// The chats whose draft holds what an earlier run never sent, and since
+  /// when. They stay listed even while the worker has no message there.
+  final _waiting = <Direct, int>{};
+
+  /// When the unsent draft of a chat with no messages was written.
+  int? waitingSince(Direct route) => _waiting[route];
+
+  /// Goes up as the history is cleared.
+  int _clears = 0;
+
   static const _channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final _store = const HistoryStore();
   Backup? backup;
@@ -279,7 +289,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }
 
   void releaseDirect(Direct route, String? scope) {
-    if (_closed || scope != historyScope || chats[route]?.isEmpty != true) {
+    if (_closed ||
+        scope != historyScope ||
+        _waiting.containsKey(route) ||
+        chats[route]?.isEmpty != true) {
       return;
     }
     chats.remove(route);
@@ -298,10 +311,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// as this is called, so a draft read after it finds everything.
   Future<void> recoverUnsent(Direct route) async {
     final int login = _login;
+    final int clears = _clears;
     final String? scope = _scope;
     final String room = localRoomId(route, scope);
     final List<UnsentItem> handed = await _unsent?.recover(room) ?? const [];
-    if (_closed || login != _login || handed.isEmpty) return;
+    if (_closed || login != _login || clears != _clears || handed.isEmpty) {
+      return;
+    }
     _unconfirmed[room] ??= (
       route: route,
       scope: scope,
@@ -323,10 +339,32 @@ class OpenBubblesNetwork extends ChangeNotifier {
     if (_showUnconfirmed()) notifyListeners();
   }
 
+  /// Lists every chat an earlier run left something unsent in. The first
+  /// message to someone new is in no row of the worker's, so nothing else
+  /// would show that it is still here.
+  Future<void> _findUnsent(String scope) async {
+    final int login = _login;
+    final List<({UnsentChat chat, bool draft, int time})> found =
+        await _unsent?.chats(scope) ?? const [];
+    for (final (:chat, :draft, :time) in found) {
+      if (_closed || login != _login || scope != _scope) return;
+      final Direct route = (sender: chat.sender, peer: chat.peer);
+      if (draft) _waiting[route] = time;
+      await recoverUnsent(route);
+    }
+    if (!_closed && login == _login && _showUnconfirmed()) notifyListeners();
+  }
+
   /// Puts the unconfirmed messages in their chats, but for those the worker
-  /// has a row of its own for. Returns whether a chat changed.
+  /// has a row of its own for, and lists the chats still [_waiting]. Returns
+  /// whether a chat changed.
   bool _showUnconfirmed() {
     var changed = false;
+    for (final Direct route in _waiting.keys) {
+      if (chats.containsKey(route) || !_validRoute(route)) continue;
+      chats[route] = {};
+      changed = true;
+    }
     for (final MapEntry(key: room, value: held) in _unconfirmed.entries) {
       if (!connected || held.scope != _scope) continue;
       held.rows.removeWhere((id, row) {
@@ -335,7 +373,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           (chats[held.route] ??= {})[id] = row;
           changed = true;
         } else if (!identical(known, row)) {
-          _unsent?.remove(room, id);
+          _unsent?.remove(room, id, sent: true);
           return true;
         }
         return false;
@@ -680,8 +718,16 @@ class OpenBubblesNetwork extends ChangeNotifier {
   }) async {
     final id = message["id"]! as String;
     final int time = saved.time;
-    final String room = localRoomId(route, _scope);
-    _unsent?.add(room, saved, file);
+    final String? scope = _scope;
+    final String room = localRoomId(route, scope);
+    _unsent?.add(
+      room,
+      scope == null
+          ? null
+          : (scope: scope, sender: route.sender, peer: route.peer),
+      saved,
+      file,
+    );
     final Wire echo = {
       ...message,
       "sender": route.sender,
@@ -705,10 +751,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (!_closed) notifyListeners();
     }
     if (sent) {
-      _unsent?.remove(room, id);
+      _unsent?.remove(room, id, sent: true);
     } else if (_unsent case final unsent?) {
-      // The caller puts it back in the message bar first, on this answer.
-      Timer.run(() => unsent.remove(room, id));
+      // The caller saves it with the chat's draft first, on this answer. The
+      // drafts are written in order, so the copy goes only after that.
+      Timer.run(() => unsent.remove(room, id, sent: false));
     }
     return sent;
   }
@@ -895,9 +942,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
       }
       if (type == "clearHistory" && code == null) {
         _unconfirmed.clear();
-        for (final Direct route in chats.keys) {
-          _unsent?.forget(localRoomId(route, _scope)).ignore();
-        }
+        _clears++;
+        _unsent?.forget(_scope, [
+          for (final Direct route in chats.keys) localRoomId(route, _scope),
+        ]).ignore();
       }
       if (_scope != scope ||
           next["historyRestored"] == true ||
@@ -912,6 +960,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         chats.clear();
       }
       final bool newlyConnected = !connected || scope != _scope;
+      if (scope != _scope) _waiting.clear();
       _scope = scope;
       state = next;
       if (connected && newlyConnected) MediaDrafts.keepApple();
@@ -967,6 +1016,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (connected) {
         _attempts = 0;
         _reconnect?.cancel();
+        if (newlyConnected && scope != null) _findUnsent(scope).ignore();
         if (newlyConnected &&
             localAndroid &&
             !_resuming &&
@@ -1067,6 +1117,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       }
       _unsent?.reset();
       _unconfirmed.clear();
+      _waiting.clear();
       ++_revision;
       await _store.save(null);
       if (_closed) return;

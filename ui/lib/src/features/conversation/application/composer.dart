@@ -94,8 +94,9 @@ abstract class ComposerState with _$ComposerState {
   bool get busy => uploading || recording || capturing;
 }
 
-/// A file whose send failed, and the recording it was if it was one.
-typedef _Returned = ({ReviewPick pick, VoiceDraft? voice});
+/// A file for the bar that found it taken, and the recording it was if it was
+/// one: its send failed, or it was in a draft that took a while to read.
+typedef _Returned = ({ReviewPick pick, VoiceDraft? voice, bool failed});
 
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.
@@ -190,8 +191,7 @@ class Composer extends _$Composer {
       _handoff?.cancel();
       _draft.removeListener(queueDraft);
       _controls.text.field.removeListener(_stopTypingOffField);
-      saveDraft();
-      _keepReturned();
+      _leave();
       _syncDrafts();
       stopPageListener();
     });
@@ -273,6 +273,10 @@ class Composer extends _$Composer {
   final _unsynced = <String>{};
   Timer? _syncTimer;
   final _draftTickets = <String, Object>{};
+
+  /// The room's saved draft is still being read. Nothing is saved over it
+  /// until then: it can hold messages already sent off once, which are
+  /// nowhere else (#447).
   bool _loadingDraft = false;
 
   // Probe existing route-scoped drafts only on first opening a combined
@@ -341,14 +345,39 @@ class Composer extends _$Composer {
     if (_now.editing != null || _now.uploading) return;
     final String room = _route.roomId;
     if (_cannotSend(room)) return;
-    if (!_loadingDraft || _draft.text.isNotEmpty || _now.reply != null) {
-      _loadingDraft = false;
+    if (!_loadingDraft) {
       unawaited(_saveText(room, _now.hasMedia ? "" : _draft.text, _now.reply));
       _unsynced.add(room);
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 2), _syncDrafts);
     }
     unawaited(_storeMedia());
+  }
+
+  /// Saves the bar as its room is left. What is in it joins a draft that is
+  /// still being read, as it would have in the bar.
+  void _leave() {
+    saveDraft();
+    final String room = _route.roomId;
+    if (!_chat(room).readOnly && !_now.uploading) {
+      final (String text, Event? reply) = _now.editing == null
+          ? (_now.hasMedia ? "" : _draft.text, _now.reply)
+          : (_beforeEdit?.$1.text ?? "", _beforeEdit?.$2);
+      if (_loadingDraft && (text.trim().isNotEmpty || reply != null)) {
+        _restoring = _restoring.then((_) => _addText(room, text, reply));
+      }
+      if (_loadingMedia) {
+        final VoiceDraft? voice = _now.voice;
+        _keep(room, [
+          for (final pick in staged())
+            (pick: pick, voice: voice, failed: false),
+          ..._returned,
+        ]);
+      }
+    }
+    // They are saved with what is staged, and with every file still to go out
+    // of a batch being sent.
+    if (_sending == null) _returned.clear();
   }
 
   void _syncDrafts() {
@@ -384,15 +413,19 @@ class Composer extends _$Composer {
       final ChatDraft saved = await loading;
       if (!ref.mounted ||
           _route.roomId != room ||
-          _draftTickets[room] != ticket ||
-          !_loadingDraft ||
-          _draft.text.isNotEmpty ||
-          _now.editing != null ||
-          _now.hasMedia) {
+          _draftTickets[room] != ticket) {
         return;
       }
-      _draft.text = saved.text;
-      _set(_now.copyWith(reply: _now.reply ?? saved.reply));
+      _loadingDraft = false;
+      if (_draft.text.isEmpty && _now.editing == null && !_now.hasMedia) {
+        _draft.text = saved.text;
+        _set(_now.copyWith(reply: _now.reply ?? saved.reply));
+      } else if (saved.text.trim().isNotEmpty) {
+        // Older than what was typed or picked meanwhile, so it goes above.
+        _putBack(_route, saved.text, saved.reply);
+      } else {
+        saveDraft();
+      }
     } on Object {
       if (ref.mounted && _route.roomId == room) {
         report("Could not restore this draft.");
@@ -400,8 +433,10 @@ class Composer extends _$Composer {
     } finally {
       if (ref.mounted &&
           _route.roomId == room &&
-          _draftTickets[room] == ticket) {
+          _draftTickets[room] == ticket &&
+          _loadingDraft) {
         _loadingDraft = false;
+        if (_draft.text.isNotEmpty) queueDraft();
       }
     }
   }
@@ -465,6 +500,9 @@ class Composer extends _$Composer {
 
   final _captions = Map<XFile, String>.identity();
   bool _storedMedia = false;
+
+  /// The same as [_loadingDraft], for the files.
+  bool _loadingMedia = false;
   int _generation = 0;
   String get _draftOwner => _chat(_route.roomId).draftOwner;
 
@@ -476,55 +514,71 @@ class Composer extends _$Composer {
   ];
 
   Future<void> _restoreMedia() async {
+    _loadingMedia = false;
     if (!_persistMedia || _readOnly) return;
     final int version = ++_generation;
     final String room = _route.roomId;
     final String text = _draft.text;
+    _loadingMedia = true;
     try {
       final StagedMedia saved = await StagedDrafts.load(_draftOwner, room);
-      if (!ref.mounted ||
-          version != _generation ||
-          saved.items.isEmpty ||
-          _now.hasMedia ||
+      if (!ref.mounted || version != _generation) return;
+      _loadingMedia = false;
+      final VoiceDraft? voice = switch (saved.voiceMs) {
+        final int ms => VoiceDraft(
+          file: saved.items.single.file,
+          durationMs: ms,
+          bars: saved.voiceBars,
+        ),
+        null => null,
+      };
+      if (saved.items.isEmpty) {
+        // What was picked meanwhile is still to be saved.
+        if (_now.hasMedia || _returned.isNotEmpty) saveDraft();
+        return;
+      }
+      _storedMedia = true;
+      if (_now.hasMedia ||
           _now.editing != null ||
           _now.recording ||
           _now.capturing ||
           _draft.text != text) {
-        return;
-      }
-      _storedMedia = true;
-      if (saved.voiceMs case final ms?) {
-        _set(
-          _now.copyWith(
-            voice: VoiceDraft(
-              file: saved.items.single.file,
-              durationMs: ms,
-              bars: saved.voiceBars,
-            ),
-          ),
-        );
+        // The bar was used meanwhile, so they join what it holds.
+        _returned.insertAll(0, [
+          for (final pick in saved.items)
+            (pick: pick, voice: voice, failed: false),
+        ]);
+        _takeBack();
+        if (_returned.isNotEmpty) unawaited(_storeMedia());
+      } else if (voice != null) {
+        _set(_now.copyWith(voice: voice));
         _draft.text = saved.items.single.caption;
       } else {
         stage(saved.items);
       }
     } on Object {
       if (ref.mounted && version == _generation) {
+        _loadingMedia = false;
         report("Could not restore attachments.");
       }
     }
   }
 
+  /// The files being sent that are still to be handed over.
+  List<ReviewPick>? _sending;
+
+  /// Saves the bar's files, and those waiting for the bar with them.
   Future<void> _storeMedia() async {
-    if (!_persistMedia || (!_storedMedia && !_now.hasMedia)) return;
+    final bool holds = _now.hasMedia || _returned.isNotEmpty;
+    if (!_persistMedia || _loadingMedia || (!_storedMedia && !holds)) return;
     final int version = ++_generation;
-    _storedMedia = _now.hasMedia;
+    _storedMedia = holds;
     try {
-      await StagedDrafts.save(
+      await _saveStaged(
         _draftOwner,
         _route.roomId,
-        staged(),
-        _now.voice?.durationMs,
-        _now.voice?.bars,
+        _sending ?? staged(),
+        _now.voice,
       );
     } on Object {
       if (ref.mounted && version == _generation) {
@@ -534,6 +588,24 @@ class Composer extends _$Composer {
         );
       }
     }
+  }
+
+  Future<void> _saveStaged(
+    String owner,
+    String room,
+    List<ReviewPick> items, [
+    VoiceDraft? voice,
+  ]) {
+    // One recording by itself comes back as one.
+    final VoiceDraft? only =
+        voice ?? (items.isEmpty ? _returned.singleOrNull?.voice : null);
+    return StagedDrafts.save(
+      owner,
+      room,
+      [...items, for (final file in _returned) file.pick],
+      only?.durationMs,
+      only?.bars,
+    );
   }
 
   /// Stages exactly [items], the first's caption in the field.
@@ -811,8 +883,7 @@ class Composer extends _$Composer {
 
   void _activate(Endpoint next) {
     _touched++;
-    saveDraft();
-    _keepReturned();
+    _leave();
     _generation++;
     ref.read(pickedRouteProvider.notifier).pick(next);
     _route = next;
@@ -926,7 +997,9 @@ class Composer extends _$Composer {
     try {
       saved = await _chat(e.roomId).edit(ref, e, raw, text);
     } finally {
-      if (ref.mounted && identical(_edit, edit) && identical(_submitted, turn)) {
+      if (ref.mounted &&
+          identical(_edit, edit) &&
+          identical(_submitted, turn)) {
         _set(_now.copyWith(savingEdit: null));
       }
     }
@@ -1082,7 +1155,22 @@ class Composer extends _$Composer {
     }
   }
 
-  /// Files whose send failed while the bar had no room for them.
+  /// Puts what was typed in [room] under the draft it never got to join.
+  Future<void> _addText(String room, String text, Event? reply) async {
+    try {
+      final ChatDraft saved = await _chat(room).load(_drafts, room);
+      await _saveText(
+        room,
+        [saved.text, text].where((t) => t.trim().isNotEmpty).join("\n"),
+        saved.reply ?? reply,
+      );
+    } on Object {
+      // What was saved is as it was.
+    }
+  }
+
+  /// Files that came while the bar had no room for them. They are saved with
+  /// the ones staged there.
   final _returned = <_Returned>[];
 
   /// Waits for the network's answer about a file already shown in the chat,
@@ -1099,16 +1187,20 @@ class Composer extends _$Composer {
       issue = "Attachment not sent.";
     }
     if (issue == null) return;
-    if (ref.mounted && _route == target) {
+    if (_route == target && (ref.mounted || _sending != null)) {
       _returned.add(file);
       report(issue);
+      _takeBack();
+      // The network lets go of its own copy after this, so a file that has to
+      // wait for the bar is saved now (#447).
+      if (_returned.isNotEmpty) unawaited(_storeMedia());
     } else {
       _keep(target.roomId, [file]);
     }
   }
 
-  /// Stages what failed to send, after what is staged since. A recording, a
-  /// voice note or an edit has the bar to itself, so the files wait for it.
+  /// Stages what came back, after what is staged since. A recording, a voice
+  /// note or an edit has the bar to itself, so the files wait for it.
   void _takeBack() {
     if (_returned.isEmpty ||
         !ref.mounted ||
@@ -1130,7 +1222,8 @@ class Composer extends _$Composer {
         selection: TextSelection.collapsed(offset: joined.length),
       );
     }
-    if (files case [(pick: _, :final voice?)] when _now.picks.isEmpty) {
+    if (files case [(pick: _, :final voice?, failed: _)]
+        when _now.picks.isEmpty) {
       _set(_now.copyWith(voice: voice));
     } else {
       for (final file in files) {
@@ -1139,38 +1232,28 @@ class Composer extends _$Composer {
       _set(
         _now.copyWith(
           picks: _now.picks.addAll(files.map((f) => f.pick.file)),
-          retry: true,
+          retry: _now.retry || files.any((f) => f.failed),
         ),
       );
     }
     saveDraft();
   }
 
-  void _keepReturned() {
-    if (_returned.isEmpty) return;
-    _keep(_route.roomId, [..._returned]);
-    _returned.clear();
-  }
-
   /// Adds [files] to what the [room]'s draft holds, for when it is opened.
   void _keep(String room, List<_Returned> files) {
-    if (!_persistMedia) return;
-    final String owner = _chat(room).draftOwner;
-    _restoring = _restoring.then((_) async {
-      try {
-        final StagedMedia saved = await StagedDrafts.load(owner, room);
-        final VoiceDraft? voice = files.singleOrNull?.voice;
-        await StagedDrafts.save(
-          owner,
-          room,
-          [...saved.items, for (final file in files) file.pick],
-          saved.items.isEmpty ? voice?.durationMs : null,
-          voice?.bars,
-        );
-      } on Object {
+    if (!_persistMedia || files.isEmpty) return;
+    final VoiceDraft? voice = files.singleOrNull?.voice;
+    unawaited(
+      StagedDrafts.add(
+        _chat(room).draftOwner,
+        room,
+        [for (final file in files) file.pick],
+        voice?.durationMs,
+        voice?.bars,
+      ).catchError((Object _) {
         if (ref.mounted) report("Could not recover the failed attachment.");
-      }
-    });
+      }),
+    );
   }
 
   /// Sends the picked photos (the caption rides on the first), or the file
@@ -1203,6 +1286,7 @@ class Composer extends _$Composer {
     final List<ReviewPick> batch = staged();
     final remaining = [...batch];
     saveDraft();
+    _sending = remaining;
     _set(
       _now.copyWith(
         uploading: true,
@@ -1241,7 +1325,13 @@ class Composer extends _$Composer {
         );
         if (adapter.showsBeforeConfirmed) {
           // It is in the chat and in line, so the bar is free again.
-          unawaited(_confirmFile(target, answer, (pick: item, voice: audio)));
+          unawaited(
+            _confirmFile(target, answer, (
+              pick: item,
+              voice: audio,
+              failed: true,
+            )),
+          );
           WidgetsBinding.instance.addPostFrameCallback(
             (_) => _followSent(target),
           );
@@ -1254,14 +1344,10 @@ class Composer extends _$Composer {
           quoted = null;
           if (ref.mounted) _set(_now.copyWith(reply: null));
         }
-        if (_persistMedia) {
+        // A draft still being read holds none of these.
+        if (_persistMedia && !_loadingMedia) {
           try {
-            await StagedDrafts.save(
-              adapter.draftOwner,
-              target.roomId,
-              remaining,
-              null,
-            );
+            await _saveStaged(adapter.draftOwner, target.roomId, remaining);
           } on Object {
             report("Could not update saved attachments.");
           }
@@ -1273,6 +1359,7 @@ class Composer extends _$Composer {
         _set(_now.copyWith(processed: _now.processed + 1));
       }
     }
+    _sending = null;
     if (!ref.mounted) return;
     final bool retry = remaining.isNotEmpty && _now.error == null;
     _set(
@@ -1286,7 +1373,7 @@ class Composer extends _$Composer {
       _set(_now.copyWith(voice: null));
       stage(remaining);
     }
-    _storedMedia = remaining.isNotEmpty;
+    _storedMedia = remaining.isNotEmpty || _returned.isNotEmpty;
     saveDraft();
   }
 }

@@ -51,6 +51,23 @@ final class StagedDrafts {
     StagedDrafts._(items, voiceMs, voiceBars)._read,
   );
 
+  /// Adds [items] to what the draft holds, with nothing saved in between.
+  static Future<void> add(
+    String user,
+    String room,
+    List<DraftPick> items,
+    int? voiceMs, [
+    List<double>? voiceBars,
+  ]) {
+    final more = StagedDrafts._(items, voiceMs, voiceBars);
+    return MediaDrafts.together(
+      (drafts) async => await drafts.save(user, room, [
+        ...await drafts.load(user, room),
+        ...await more._read(),
+      ]),
+    );
+  }
+
   Future<List<DraftItem>> _read() async {
     // Check the whole batch before reading any bytes. Oversized attachments
     // remain sendable; only persistence is refused.

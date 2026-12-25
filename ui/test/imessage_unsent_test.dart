@@ -28,8 +28,8 @@ void main() {
   final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const local = "local:imessage";
-  final String scope = "a" * 32;
-  final String room = localRoomId(route, scope);
+  late String scope;
+  final String room = localRoomId(route, "a" * 32);
 
   /// The phone's encrypted store, by the owner, room and use of each draft.
   late Map<String, Uint8List> storage;
@@ -41,6 +41,9 @@ void main() {
 
   /// While set, the worker takes a message and never answers.
   late bool silent;
+
+  /// While set, a poll waits for it.
+  Completer<void>? polling;
   late String? code;
 
   Future<OpenBubblesNetwork> start() async {
@@ -84,6 +87,7 @@ void main() {
   );
 
   setUp(() {
+    scope = "a" * 32;
     storage = {};
     full = (_) => false;
     rows = [
@@ -100,6 +104,7 @@ void main() {
     ];
     asked = [];
     silent = false;
+    polling = null;
     code = null;
     final handlers = <String, Future<Object?> Function(MethodCall)>{
       "media_drafts": (call) async {
@@ -140,6 +145,7 @@ void main() {
             });
           }
         }
+        if (cmd["type"] == "poll") await polling?.future;
         if (cmd["type"] == "clearHistory") rows.clear();
         return jsonEncode({
           "stage": "registered",
@@ -204,7 +210,7 @@ void main() {
     final OpenBubblesNetwork after = await start();
     await after.recoverUnsent(route);
     check(await text()).equals(("Two\nTyped since", "theirs"));
-    check(await text(other)).equals(("", null));
+    // Each chat gets back its own.
     await after.recoverUnsent(other);
     check(await text(other)).equals(("Elsewhere", null));
   });
@@ -292,11 +298,77 @@ void main() {
     unawaited(before.send(route, "One"));
     await saved();
     final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(after.chats[route]!.values.map((row) => row["status"]))
+        .deepEquals(["received", "uncertain"]);
+    await after.request("clearHistory");
+    check(after.chats).isEmpty();
+    await after.request("poll");
+    check(after.chats).isEmpty();
+    await saved();
+    check(copies()).isEmpty();
+    final OpenBubblesNetwork third = await start();
+    await third.recoverUnsent(route);
+    check(third.chats).isEmpty();
+  });
+
+  test("clearing the history reaches chats that were not opened", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    // The first message to someone new: the worker keeps no row of it.
+    unawaited(before.send(other, "One"));
+    await saved();
+    final OpenBubblesNetwork after = await start();
     await after.request("clearHistory");
     await saved();
     check(copies()).isEmpty();
-    await (await start()).recoverUnsent(route);
     check(after.chats).isEmpty();
+    final OpenBubblesNetwork third = await start();
+    await third.recoverUnsent(other);
+    check(third.chats).isEmpty();
+  });
+
+  test("a first message to someone new is listed again", () async {
+    OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(network.send(other, "Hello"));
+    await saved();
+    final int now = DateTime.now().millisecondsSinceEpoch;
+
+    // Nobody opens the chat: it is there with its draft, until that is gone.
+    for (var run = 0; run < 2; run++) {
+      network = await start();
+      await saved();
+      check(network.chats[other]).isNotNull().isEmpty();
+      check(network.waitingSince(other)).isNotNull().isCloseTo(now, 60000);
+      check(await text(other)).equals(("Hello", null));
+      // Looking at it and leaving again doesn't unlist it.
+      network.releaseDirect(other, scope);
+      await network.request("poll");
+      check(network.chats).containsKey(other);
+    }
+    await saveAppleDraft(localRoomId(other, scope), "", null);
+    network = await start();
+    await saved();
+    check(network.chats.keys).deepEquals([route]);
+    check(asked).deepEquals(["One"]);
+  });
+
+  test("a first message the worker had is listed as unconfirmed", () async {
+    OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(other, "Hello"));
+    await saved();
+    network = await start();
+    await saved();
+    check(network.chats[other]).isNotNull();
+    check(network.chats[other]!.values.single["status"]).equals("uncertain");
+    // Another login sees nothing of it.
+    scope = "b" * 32;
+    network = await start();
+    await saved();
+    check(network.chats.keys).deepEquals([route]);
   });
 
   test("a sent message leaves no copy behind", () async {
@@ -343,12 +415,22 @@ void main() {
   test("a message that can't be marked as sent keeps no copy", () async {
     final OpenBubblesNetwork network = await start();
     silent = true;
+    polling = Completer();
+    final Future<bool> poll = network.request("poll");
     unawaited(network.send(route, "One"));
+    await saved();
+    String copy() => latin1.decode(
+      storage[copies().singleWhere((key) => key.contains(room))]!,
+    );
+    check(copy()).contains("One");
+    check(copy()).not((it) => it.contains("handed"));
     // Its copy says it still waits, and the phone runs out of room.
-    await MediaDrafts.load(local, room);
     full = (key) => key.contains(":unsent");
+    polling!.complete();
+    await poll;
     await saved();
     check(asked).deepEquals(["One"]);
+    check(copies().where((key) => key.contains(room))).isEmpty();
     full = (_) => false;
     final OpenBubblesNetwork after = await start();
     await after.recoverUnsent(route);
@@ -411,7 +493,7 @@ void main() {
     silent = true;
     unawaited(network.send(route, "One"));
     await saved();
-    final String key = copies().single;
+    final String key = copies().singleWhere((k) => k.contains(room));
     storage[key] = Uint8List.fromList([0]);
     silent = false;
     network = await start();

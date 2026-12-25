@@ -610,6 +610,145 @@ void main() {
     check(chat.calls).isEmpty();
   });
 
+  group("an unsent draft", () {
+    const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
+    late Map<String, Uint8List> kept;
+
+    /// While set, nothing saved can be read.
+    Completer<void>? reading;
+    setUp(() {
+      kept = {};
+      reading = null;
+    });
+
+    Future<_Chat> run(WidgetTester t) async {
+      // The phone closed the app: what the old run does as it goes is lost.
+      final Map<String, Uint8List> before = Map.of(kept);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpAndSettle();
+      kept
+        ..clear()
+        ..addAll(before);
+      MediaDrafts.reset();
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(drafts, (
+        call,
+      ) async {
+        if (call.method == "load") {
+          await reading?.future;
+          return kept[call.arguments];
+        }
+        final [Object? key, Object? value] = call.arguments as List<Object?>;
+        value == null
+            ? kept.remove(key)
+            : kept[key! as String] = value as Uint8List;
+        return null;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          drafts,
+          null,
+        ),
+      );
+      final chat = _Chat(unsent: UnsentItems());
+      await chat.open(t, stores: _Stores());
+      return chat;
+    }
+
+    /// Closed on two texts and a file behind a send with no answer, then
+    /// opened again with what was saved still to be read.
+    @Dependencies([Composer])
+    Future<_Chat> closedOn(WidgetTester t, {bool file = false}) async {
+      final _Chat chat = await run(t);
+      chat.hold = Completer<void>().future;
+      await write(t, "First thought");
+      await write(t, "Second thought");
+      await write(t, "Third thought");
+      if (file) await attach(t, ["a.pdf"], "The lease");
+      reading = Completer();
+      return await run(t);
+    }
+
+    Future<void> read(WidgetTester t) async {
+      reading!.complete();
+      reading = null;
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets("joins what was typed before it could be read", (t) async {
+      await closedOn(t);
+      check(bar(t)).equals("");
+      await t.enterText(find.byType(EditableText), "Still typing");
+      await t.pump(const Duration(seconds: 1));
+      await read(t);
+      check(bar(t)).equals("Second thought\nThird thought\nStill typing");
+      await run(t);
+      check(bar(t)).equals("Second thought\nThird thought\nStill typing");
+    });
+
+    testWidgets("comes back after an edit started before it was read", (
+      t,
+    ) async {
+      await closedOn(t);
+      await menu(t, "Mine");
+      await tap(t, "Edit");
+      await read(t);
+      check(bar(t)).equals("Mine");
+      await t.tap(find.byTooltip("Cancel edit"));
+      await t.pumpAndSettle();
+      check(bar(t)).equals("Second thought\nThird thought");
+    });
+
+    testWidgets("is kept when the chat is left before it was read", (t) async {
+      await closedOn(t);
+      await t.enterText(find.byType(EditableText), "Still typing");
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpWidget(const SizedBox());
+      await read(t);
+      await run(t);
+      check(bar(t)).equals("Second thought\nThird thought\nStill typing");
+    });
+
+    testWidgets("with files joins what was picked before it was read", (
+      t,
+    ) async {
+      await closedOn(t, file: true);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.enterText(find.byType(EditableText), "The keys");
+      await t.pump(const Duration(seconds: 1));
+      await read(t);
+      const lease = "Second thought\nThird thought\nThe lease";
+      @Dependencies([Composer])
+      List<(String, String)> staged() => [
+        for (final f in composer(t).staged()) (f.file.name, f.caption),
+      ];
+      check(staged()).deepEquals([("b.pdf", "The keys"), ("a.pdf", lease)]);
+      // Neither failed here, so nothing says so.
+      check(find.text("Retry failed attachments")).findsNothing();
+      await run(t);
+      check(staged()).deepEquals([("b.pdf", "The keys"), ("a.pdf", lease)]);
+    });
+
+    testWidgets("keeps a file that failed while the bar was taken", (t) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await attach(t, ["a.pdf", "b.pdf"], "The lease");
+      await menu(t, "Mine");
+      await tap(t, "Edit");
+      chat.code = "offline";
+      gate.complete();
+      await t.pumpAndSettle();
+      check(bar(t)).equals("Mine");
+      // Only the draft holds them now, and the app is closed on the edit.
+      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      await run(t);
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals([("a.pdf", "The lease\nFirst thought"), ("b.pdf", "")]);
+    });
+  });
+
   testWidgets("restored history is never presented as an uncertain send", (
     t,
   ) async {
@@ -876,6 +1015,45 @@ void main() {
     check(chat.calls.map((c) => c["text"]))
         .deepEquals(["Revised", "Revised again"]);
     check(bar(t)).equals("");
+  });
+
+  testWidgets("an edit on its way shows, and other words can follow it", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t);
+    VoidCallback? button() => t
+        .widget<IconButton>(
+          find.ancestor(
+            of: find.byTooltip("Send message"),
+            matching: find.byType(IconButton),
+          ),
+        )
+        .onPressed;
+    final Finder saving = find.bySemanticsLabel(RegExp("Saving edit"));
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    check(saving).findsNothing();
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "Revised");
+    check(saving).findsOne();
+    check(button()).isNull();
+    await t.enterText(find.byType(EditableText), "Revised again");
+    await t.pump();
+    check(button()).isNotNull();
+    await write(t, "Revised again");
+    check(button()).isNull();
+    // Back to how it was, which the first edit is about to change.
+    await write(t, "Mine");
+    check(chat.calls.map((c) => c["text"])).deepEquals(["Revised"]);
+    gate.complete();
+    await t.pumpAndSettle();
+    check(chat.calls.map((c) => c["text"]))
+        .deepEquals(["Revised", "Revised again", "Mine"]);
+    check(saving).findsNothing();
+    check(bar(t)).equals("");
+    check(find.textContaining("Edit not confirmed")).findsNothing();
   });
 
   testWidgets(

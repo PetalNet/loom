@@ -54,7 +54,17 @@ class UnsentItem {
   }
 }
 
+/// A chat with messages waiting, as it is found again after a restart: the
+/// worker may have no message of its own there.
+typedef UnsentChat = ({String scope, String sender, String peer});
+
 class _Room {
+  /// The chat, once something of this run waits there, and since when.
+  (UnsentChat, int)? chat;
+
+  /// What came back is in the draft, and may be all there is of the chat.
+  bool drafted = false;
+
   /// What the last run left: nothing until the room is opened.
   List<UnsentItem> before = [];
   final now = <UnsentItem>[];
@@ -75,14 +85,24 @@ class _Room {
 /// A copy that can't be saved never holds the message itself back.
 class UnsentItems {
   static const _user = "$localApple:unsent";
+
+  /// Where [_index] is saved, among the rooms.
+  static const _listed = "$localApple:rooms";
   final _rooms = <String, _Room>{};
+
+  /// The chats with something waiting, by room, or null until it is read. A
+  /// room's ID is a hash, so this is the only way back to its chat.
+  Map<String, (UnsentChat, int)>? _index;
+  bool _indexUnreadable = false;
 
   _Room _room(String id) => _rooms[id] ??= _Room();
 
   /// Saves [item], and [file]'s bytes with it. Its place among the drafts is
-  /// taken as this is called, so it is saved before the bar is cleared.
-  void add(String id, UnsentItem item, [DraftItem? file]) {
+  /// taken as this is called, so it is saved before the bar is cleared. With
+  /// no [chat] it can only be found by the room's ID.
+  void add(String id, UnsentChat? chat, UnsentItem item, [DraftItem? file]) {
     final _Room room = _room(id);
+    if (chat != null) room.chat ??= (chat, item.time);
     room.now.add(item);
     room.version++;
     _flush(id, room).ignore();
@@ -114,9 +134,11 @@ class UnsentItems {
     }
   }
 
-  /// Forgets an item that was sent, or that went back to its message bar.
-  void remove(String id, String itemId) {
+  /// Forgets an item that was [sent], or that went back to its message bar.
+  void remove(String id, String itemId, {required bool sent}) {
     final _Room room = _room(id);
+    // The worker has a message of the chat now, so it needs no help.
+    if (sent) room.drafted = false;
     final List<UnsentItem> gone = [
       ...room.now,
       ...room.before,
@@ -144,17 +166,128 @@ class UnsentItems {
     return [...room.before.where((item) => item._handed)];
   }
 
-  /// Drops what [recover] returned, for when a chat's history is cleared.
-  Future<void> forget(String id) async {
-    await recover(id);
-    final _Room room = _room(id);
-    room.before.removeWhere((item) => item._handed);
-    room.version++;
-    await _flush(id, room);
+  /// Drops what [recover] returns, in every chat of [scope] and in [rooms],
+  /// for when the history is cleared. A chat not opened since the restart is
+  /// no exception.
+  Future<void> forget(String? scope, Iterable<String> rooms) async {
+    final ids = {...rooms};
+    await MediaDrafts.together((drafts) async {
+      ids.addAll([
+        for (final MapEntry(:key, :value) in (await _open(drafts)).entries)
+          if (value.$1.scope == scope) key,
+      ]);
+      for (final id in ids) {
+        final _Room room = _room(id);
+        try {
+          await _write(drafts, id, room);
+          final int had = room.before.length;
+          room.before.removeWhere((item) => item._handed);
+          if (room.before.length == had) continue;
+          room.version++;
+          await _write(drafts, id, room);
+        } on Object {
+          // The others are cleared all the same.
+        }
+      }
+    });
   }
 
+  /// The chats of [scope] an earlier run left something in, with when it was
+  /// written and whether it is in the chat's draft. Puts it there first.
+  Future<List<({UnsentChat chat, int time, bool draft})>> chats(String scope) =>
+      MediaDrafts.together((drafts) async {
+        final found = <({UnsentChat chat, int time, bool draft})>[];
+        final gone = <String>[];
+        final Map<String, (UnsentChat, int)> index = {...await _open(drafts)};
+        for (final MapEntry(key: id, value: (chat, time)) in index.entries) {
+          if (chat.scope != scope) continue;
+          final _Room room = _room(id);
+          var draft = true;
+          try {
+            await _write(drafts, id, room);
+            draft =
+                (await drafts.load(appleTextDrafts, id)).isNotEmpty ||
+                (await drafts.load(localApple, id)).isNotEmpty;
+          } on Object {
+            // What can't be read is still there.
+          }
+          if (draft ||
+              room.unreadable ||
+              room.before.isNotEmpty ||
+              room.now.isNotEmpty) {
+            found.add((chat: chat, time: time, draft: draft));
+          } else {
+            gone.add(id);
+          }
+        }
+        if (gone.isNotEmpty) {
+          await _saveIndex(
+            drafts,
+            {..._index!}..removeWhere((id, _) => gone.contains(id)),
+          );
+        }
+        return found;
+      });
+
+  Future<Map<String, (UnsentChat, int)>> _open(DraftAccess drafts) async {
+    if (_index case final index?) return index;
+    try {
+      final DraftItem? saved = (await drafts.load(_user, _listed)).firstOrNull;
+      return _index = {
+        if (saved != null)
+          for (final MapEntry(:key, :value) in (jsonDecode(
+            utf8.decode(saved.bytes),
+          ) as Map<String, Object?>).entries)
+            if (value case [
+              final String scope,
+              final String sender,
+              final String peer,
+              final int time,
+            ])
+              key: ((scope: scope, sender: sender, peer: peer), time),
+      };
+    } on Object {
+      _indexUnreadable = true;
+      return _index = {};
+    }
+  }
+
+  /// Without it a chat may not be listed after a restart, but nothing saved
+  /// is lost, so failing to write it holds nothing up.
+  Future<void> _saveIndex(
+    DraftAccess drafts,
+    Map<String, (UnsentChat, int)> index,
+  ) async {
+    if (_indexUnreadable) return;
+    try {
+      await drafts.save(_user, _listed, [
+        if (index.isNotEmpty)
+          _json({
+            for (final MapEntry(:key, value: (chat, time)) in index.entries)
+              key: [chat.scope, chat.sender, chat.peer, time],
+          }),
+      ]);
+      _index = index;
+    } on Object {
+      // The next change writes it again.
+    }
+  }
+
+  static DraftItem _json(Object value) => (
+    name: "",
+    mime: "application/json",
+    bytes: utf8.encode(jsonEncode(value)),
+    caption: "",
+    voiceMs: null,
+    voiceBars: null,
+  );
+
   /// Everything saved was erased with the login.
-  void reset() => _rooms.clear();
+  void reset() {
+    _rooms.clear();
+    _index = null;
+    _indexUnreadable = false;
+  }
 
   Future<void> _flush(String id, _Room room) =>
       MediaDrafts.together((drafts) => _write(drafts, id, room));
@@ -172,20 +305,18 @@ class UnsentItems {
     if (room.unreadable || room.written == room.version) return;
     final int version = room.version;
     final List<UnsentItem> items = [...room.before, ...room.now];
+    final Map<String, (UnsentChat, int)> index = await _open(drafts);
+    if (room.chat case final chat?
+        when items.isNotEmpty && !index.containsKey(id)) {
+      await _saveIndex(drafts, {...index, id: chat});
+    }
     await drafts.save(_user, id, [
-      if (items.isNotEmpty)
-        (
-          name: "",
-          mime: "application/json",
-          bytes: utf8.encode(
-            jsonEncode([for (final item in items) item._json()]),
-          ),
-          caption: "",
-          voiceMs: null,
-          voiceBars: null,
-        ),
+      if (items.isNotEmpty) _json([for (final item in items) item._json()]),
     ]);
     room.written = version;
+    if (items.isEmpty && !room.drafted && index.containsKey(id)) {
+      await _saveIndex(drafts, {...index}..remove(id));
+    }
   }
 
   static List<UnsentItem> _list(List<DraftItem> saved) => saved.isEmpty
@@ -253,6 +384,7 @@ class UnsentItems {
         }
       }
       room.before.removeWhere(taken.contains);
+      if (taken.isNotEmpty) room.drafted = true;
       room.version++;
     } on Object {
       // Still saved where it was, to try again on the next start.

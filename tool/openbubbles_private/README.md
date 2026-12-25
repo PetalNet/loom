@@ -21,8 +21,9 @@ an uncertain operation. Submission is separate from delivery and read receipts.
 
 Messages waiting to go to the worker are also saved in the encrypted draft
 store. If the app is closed on them, those the worker never had go back into
-the chat's draft when it is next opened, and one it had without answering is
-shown as unconfirmed. Neither is sent again by itself.
+the chat's draft once iMessage is connected again, and one it had without
+answering is shown as unconfirmed. The chat is listed even if the worker has no
+message there yet. Neither is sent again by itself.
 
 ## Signing out
 
@@ -35,7 +36,9 @@ iMessage drafts and their key. The imported engine file is not account data and
 stays, so the next account does not have to import it again. Sign-out is
 local: it does not contact Apple, whose servers drop the registration when
 it lapses. **Sign out of iMessage** on the iMessage page erases the same and
-leaves the Matrix account signed in. **Stop connection** remains the way to pause iMessage without
+leaves the Matrix account signed in. Transcripts of voice notes go too, those of
+Matrix chats included, as they are saved without saying whose they are; Loom
+makes them again. **Stop connection** remains the way to pause iMessage without
 signing out.
 
 ## Android delivery

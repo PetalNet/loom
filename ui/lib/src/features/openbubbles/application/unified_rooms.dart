@@ -122,8 +122,9 @@ List<RoomSummary> localSummaries(
         unread++;
       }
     }
-    // An explicitly chosen recipient can have an empty history.
-    final int time = last?["time"] as int? ?? 0;
+    // An explicitly chosen recipient can have an empty history. One with an
+    // unsent draft is as recent as that.
+    final int time = last?["time"] as int? ?? network.waitingSince(d) ?? 0;
     results.add(
       RoomSummary(
         id: id,
