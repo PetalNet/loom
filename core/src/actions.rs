@@ -6027,6 +6027,108 @@ mod thumbnail_tests {
         }
     }
 
+    /// #258: in an encrypted chat the poster is encrypted like the video.
+    /// The first copy of the message this device shows points at files here,
+    /// whatever the chat; what is sent is the one after the uploads.
+    #[tokio::test]
+    async fn an_encrypted_video_carries_an_encrypted_poster() {
+        use matrix_sdk::{
+            ruma::{device_id, user_id},
+            send_queue::RoomSendQueueUpdate as Update,
+        };
+        use serde_json::json;
+        let id = room_id!("!video:loom.test");
+        let server = MatrixMockServer::new().await;
+        server.mock_crypto_endpoints_preset().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(user_id!("@mira:loom.test"), device_id!("PHONE"))
+            .build()
+            .await;
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {id.as_str(): {"state": {"events": [
+                    {"type": "m.room.member", "state_key": client.user_id(),
+                        "sender": client.user_id(), "event_id": "$me", "origin_server_ts": 1,
+                        "content": {"membership": "join"}},
+                    {"type": "m.room.encryption", "state_key": "", "sender": client.user_id(),
+                        "event_id": "$encryption", "origin_server_ts": 1,
+                        "content": {"algorithm": "m.megolm.v1.aes-sha2"}},
+                ]}}}}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        server
+            .mock_room_state_encryption()
+            .encrypted()
+            .mount()
+            .await;
+        server
+            .mock_authenticated_media_config()
+            .ok_default()
+            .mount()
+            .await;
+        // The poster goes up first.
+        for uploaded in ["mxc://loom.test/poster", "mxc://loom.test/clip"] {
+            server
+                .mock_upload()
+                .ok(uploaded.into())
+                .up_to_n_times(1)
+                .expect(1)
+                .mount()
+                .await;
+        }
+        let room = client.get_room(id).unwrap();
+        assert!(room.encryption_state().is_encrypted());
+        let (_, mut updates) = room.send_queue().subscribe().await.unwrap();
+        let loom = crate::LoomClient::new(client, std::env::temp_dir());
+        loom.send_media(
+            id.as_str(),
+            vec![1, 2, 3],
+            "clip.mp4",
+            "video/mp4",
+            None,
+            Some(1920),
+            Some(1080),
+            Some(4000),
+            None,
+            Some(poster()),
+            None,
+        )
+        .await
+        .unwrap();
+        let sent = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                match updates.recv().await.unwrap() {
+                    Update::ReplacedLocalEvent { new_content, .. } => break new_content,
+                    Update::SendError { error, .. } => panic!("not uploaded: {error}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap();
+        let content: serde_json::Value = serde_json::from_str(sent.raw().0.json().get()).unwrap();
+        assert_eq!(content["msgtype"], "m.video");
+        assert_eq!(content["file"]["url"], "mxc://loom.test/clip");
+        assert!(content["url"].is_null(), "{content}");
+        let info = &content["info"];
+        let file = &info["thumbnail_file"];
+        assert_eq!(file["url"], "mxc://loom.test/poster", "{content}");
+        assert!(file["key"]["k"].is_string(), "{content}");
+        assert!(file["iv"].is_string(), "{content}");
+        assert!(file["hashes"]["sha256"].is_string(), "{content}");
+        assert!(info["thumbnail_url"].is_null(), "{content}");
+        let about = &info["thumbnail_info"];
+        assert_eq!(about["mimetype"], "image/jpeg");
+        assert_eq!(
+            (&about["w"], &about["h"], &about["size"]),
+            (&json!(320), &json!(180), &json!(40))
+        );
+    }
+
     #[test]
     fn photos_and_videos_keep_a_usable_preview() {
         for kind in ["image/jpeg", "video/mp4"] {
