@@ -462,15 +462,34 @@ class LiveSession
       ready.then((h) => h.paginateBack(roomId: roomId, count: count));
   @override
   Future<void> fillPreviews() => ready.then((h) => h.fillPreviews());
+
+  /// The last message each room was asked to send.
+  final _sending = <String, Future<void>>{};
+
+  /// Runs [send] once every message sent to the room before it is queued, or
+  /// has failed. The core prepares each message before queueing it, so two
+  /// at once could trade places.
+  Future<void> _inTurn(
+    String roomId,
+    Future<void> Function(rust.LoomSession) send,
+  ) {
+    final Future<void> turn = (_sending[roomId] ?? Future.value()).then(
+      (_) async => await send(await ready),
+    );
+    _sending[roomId] = turn.then((_) {}, onError: (_) {});
+    return turn;
+  }
+
   @override
   Future<void> sendText({required String roomId, required String body}) =>
-      ready.then((h) => h.sendText(roomId: roomId, body: body));
+      _inTurn(roomId, (h) => h.sendText(roomId: roomId, body: body));
   @override
   Future<void> sendLocation({
     required String roomId,
     required String body,
     required String geoUri,
-  }) => ready.then(
+  }) => _inTurn(
+    roomId,
     (h) => h.sendLocation(roomId: roomId, body: body, geoUri: geoUri),
   );
   @override
@@ -785,7 +804,10 @@ class LiveSession
     required String roomId,
     required String itemId,
     required String body,
-  }) => _act(roomId, itemId, rust.TimelineAction.reply(body: body));
+  }) => _inTurn(
+    roomId,
+    (_) => _act(roomId, itemId, rust.TimelineAction.reply(body: body)),
+  );
   @override
   Future<void> redact({required String roomId, required String itemId}) =>
       _act(roomId, itemId, const rust.TimelineAction.redact());
@@ -933,18 +955,21 @@ class LiveSession
     String? replyTo,
   }) async {
     try {
-      await (await ready).sendMedia(
-        roomId: roomId,
-        bytes: Uint8List.fromList(bytes),
-        filename: filename,
-        mimetype: mimetype,
-        caption: caption,
-        width: width,
-        height: height,
-        durationMs: durationMs == null ? null : BigInt.from(durationMs),
-        waveform: waveform == null ? null : Float32List.fromList(waveform),
-        thumbnail: thumbnail,
-        replyTo: replyTo,
+      await _inTurn(
+        roomId,
+        (h) => h.sendMedia(
+          roomId: roomId,
+          bytes: Uint8List.fromList(bytes),
+          filename: filename,
+          mimetype: mimetype,
+          caption: caption,
+          width: width,
+          height: height,
+          durationMs: durationMs == null ? null : BigInt.from(durationMs),
+          waveform: waveform == null ? null : Float32List.fromList(waveform),
+          thumbnail: thumbnail,
+          replyTo: replyTo,
+        ),
       );
     } on Object catch (e, stack) {
       // The composer shows only "Attachment not sent." (#322).
