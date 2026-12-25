@@ -4916,7 +4916,14 @@ fn fallback(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Fal
     if v.get("state_key").is_some() {
         return None;
     }
-    let c = &v["content"];
+    let mut c = &v["content"];
+    // An edit's own body is "* " and the text, for clients that show no edits.
+    if v["type"] == "m.room.message"
+        && c["m.relates_to"]["rel_type"] == "m.replace"
+        && c["m.new_content"].is_object()
+    {
+        c = &c["m.new_content"];
+    }
     let text = match v["type"].as_str().unwrap_or_default() {
         "m.room.encrypted" => "Encrypted message".to_owned(),
         "m.room.message" => match c["msgtype"].as_str().unwrap_or_default() {
@@ -11243,6 +11250,21 @@ mod tests {
         let empty = message(serde_json::json!({"msgtype": "m.text", "body": "fine",
             "format": "org.matrix.custom.html", "formatted_body": "<mx-reply>x</mx-reply>"}));
         assert_eq!(super::fallback(&empty).unwrap().1, "fine");
+        // An edit is previewed by its new text.
+        let edit = |new: serde_json::Value| {
+            let mut content = serde_json::json!({"msgtype": "m.text", "body": "* at **7**",
+                "format": "org.matrix.custom.html", "formatted_body": "* at <b>7</b>",
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$a"}});
+            content["m.new_content"] = new;
+            super::fallback(&message(content)).unwrap().1
+        };
+        let html = serde_json::json!({"msgtype": "m.text", "body": "at **7**",
+            "format": "org.matrix.custom.html", "formatted_body": "at <b>7</b>"});
+        assert_eq!(edit(html), "at 7");
+        assert_eq!(
+            edit(serde_json::json!({"msgtype": "m.text", "body": "at 8"})),
+            "at 8"
+        );
         // Tags nested deep enough to run out of stack: what is near the top.
         let deep = format!("<p>top</p>{}bottom", "<div>".repeat(12_000));
         let deep = message(serde_json::json!({"msgtype": "m.text", "body": "top",
