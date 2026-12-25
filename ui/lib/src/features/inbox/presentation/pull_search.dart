@@ -25,12 +25,22 @@ class _SearchPull {
 
   /// Letting go now changes the page.
   final ValueNotifier<bool> armed = ValueNotifier(false);
-  bool settling = false;
+
+  /// The spring that has the page. One that was cut short is over too, but
+  /// whatever cut it has the page by then.
+  TickerFuture? _spring;
+  bool get settling => _spring != null;
+
+  /// A finger has the page. Whatever else moves it takes it from the finger,
+  /// which has to start again.
+  bool inHand = false;
 
   bool get resting => at.value == 0 || at.value == 1;
 
   /// Lets go at once, on Search or not.
   void drop({required bool searching}) {
+    _spring = null;
+    inHand = false;
     armed.value = false;
     at.value = searching ? 1 : 0;
   }
@@ -45,14 +55,15 @@ class _SearchPull {
   }
 
   /// Springs to [target], calling [onSwap] once as the page changes, and
-  /// [onMove] on every frame with how much of the way it has come.
+  /// [onMove] on every frame with how much of the way it has come. It ends
+  /// however the spring does: there, cut short, or with the inbox gone.
   Future<void> settle(
     double target, {
     double speed = 0,
     VoidCallback? onSwap,
     ValueChanged<double>? onMove,
   }) async {
-    settling = true;
+    inHand = false;
     var swapped = false;
     final double from = at.value;
     void watch() {
@@ -63,24 +74,33 @@ class _SearchPull {
     }
 
     at.addListener(watch);
+    final TickerFuture spring = at.animateWith(
+      springTo(
+        pageSpring,
+        from,
+        target,
+        speed: speed.clamp(-_fastest, _fastest),
+      ),
+    );
+    _spring = spring;
     try {
-      await at.animateWith(
-        springTo(
-          pageSpring,
-          from,
-          target,
-          speed: speed.clamp(-_fastest, _fastest),
-        ),
-      );
+      await spring.orCancel;
       at.value = target;
+    } on TickerCanceled {
+      // Whatever cut it short puts the page where it goes.
     } finally {
       at.removeListener(watch);
-      settling = false;
-      armed.value = false;
+      if (_spring == spring) {
+        _spring = null;
+        armed.value = false;
+      }
     }
   }
 
-  void dispose() => armed.dispose();
+  void dispose() {
+    _spring = null;
+    armed.dispose();
+  }
 }
 
 /// How far [x] is between [from] and [to], eased.
@@ -139,7 +159,7 @@ class _PullStage extends HookWidget {
 
     void letGo({required bool cancelled}) {
       final double speed = tracker.value?.getVelocity().pixelsPerSecond.dy ?? 0;
-      final bool wasPulling = pulling.value;
+      final bool wasPulling = pulling.value && pull.inHand;
       final bool armed = pull.armed.value;
       reset();
       if (!wasPulling) return;
@@ -165,11 +185,14 @@ class _PullStage extends HookWidget {
         if (d.distance < kTouchSlop) return;
         // Sideways swipes a row, and upward scrolls.
         if (d.dx.abs() * 1.3 > d.dy) return reset();
+        // Something else started to change the page meanwhile, such as Back.
+        if (pull.settling || !enabled()) return reset();
         hold.value?.cancel();
-        pulling.value = true;
+        pulling.value = pull.inHand = true;
         // The list lets go of this finger, so it can't scroll under the pull.
         if (scroll.hasClients) scroll.jumpTo(0);
       }
+      if (!pull.inHand) return reset();
       final double pulled =
           math.max(0, d.dy - kTouchSlop) / _SearchPull.distance;
       pull.follow(pulled, closing: searching);

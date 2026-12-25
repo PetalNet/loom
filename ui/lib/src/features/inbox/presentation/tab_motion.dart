@@ -203,6 +203,8 @@ class _TabMotion {
   /// The finger has moved by [tabs]. The tab under the marker shows, so a held
   /// finger never leaves the screen empty.
   void drag(double tabs) {
+    // This finger never took hold: a pull or Back had the page.
+    if (!_dragging) return;
     // Something else changed the tab meanwhile, such as Back.
     if (position.isAnimating) grab();
     _seen();
@@ -215,6 +217,7 @@ class _TabMotion {
 
   /// The finger lets go at [speed], in dp a second.
   void release(double speed) {
+    if (!_dragging) return;
     _dragging = false;
     if (position.isAnimating) return;
     _seen();
@@ -240,7 +243,8 @@ class _TabMotion {
   }
 
   /// A pull changes the page, and takes the marker to [to] with it. Returns
-  /// what moves the marker, from 0 to 1.
+  /// what moves the marker, from 0 to 1. Until [pulled], nothing else may take
+  /// it: a tab picked or a finger on the bar meanwhile is ignored.
   ValueChanged<double> pull(int to) {
     final double from = at;
     _pulled = true;

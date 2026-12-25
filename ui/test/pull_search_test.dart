@@ -175,6 +175,153 @@ void main() {
     await landTogether(t, opens: false);
     expect(find.byType(InboxViewSwitcher), findsNothing);
   });
+  // Nothing is left over: the page shows fully, with the marker on its tab,
+  // and every tab still opens.
+  Future<void> allWell(WidgetTester t, String on) async {
+    await t.pumpAndSettle();
+    void shows(String tab) {
+      expect(bar, tab == "Search" ? findsOneWidget : findsNothing);
+      expect(
+        find.byType(InboxViewSwitcher),
+        tab == "Chats" ? findsOneWidget : findsNothing,
+      );
+      expect(bright(t), 1);
+      final FadeTransition fade = t.widget(
+        find
+            .ancestor(
+              of: find.byType(CustomScrollView),
+              matching: find.byType(FadeTransition),
+            )
+            .first,
+      );
+      expect(fade.opacity.value, 1);
+    }
+
+    shows(on);
+    final double at = marker(t);
+    final others = ["Search", "Chats", "Channels"]..remove(on);
+    // Others first, and [on] last.
+    for (final tab in [...others, on]) {
+      await t.tap(find.byTooltip(tab));
+      await t.pumpAndSettle();
+      shows(tab);
+    }
+    expect(marker(t), at);
+  }
+
+  // A tab picked with Enter, which nothing over the bar stops.
+  void enter(WidgetTester t, String tab) => t
+      .widget<InkWell>(
+        find
+            .descendant(
+              of: find.byTooltip(tab),
+              matching: find.byType(InkWell),
+              matchRoot: true,
+            )
+            .first,
+      )
+      .onTap!();
+
+  Future<void> frames(WidgetTester t, int n) async {
+    for (var i = 0; i < n; i++) {
+      await t.pump(const Duration(milliseconds: 8));
+    }
+  }
+
+  for (final pulled in [0.0, 90.0, 220.0]) {
+    testWidgets("Back wins over a finger that has pulled $pulled dp", (
+      t,
+    ) async {
+      // One that has not pulled and does not move is a tap.
+      for (final moves in [true, if (pulled > 0) false]) {
+        await start(t);
+        await t.tap(find.byTooltip("Search"));
+        await t.pumpAndSettle();
+        final TestGesture g = await t.startGesture(const Offset(200, 200));
+        await g.moveBy(Offset(0, pulled));
+        await t.pump();
+        await t.binding.handlePopRoute();
+        await frames(t, 6);
+        if (moves) {
+          await g.moveBy(const Offset(0, 40));
+          await frames(t, 4);
+          await g.moveBy(const Offset(0, 40));
+          await frames(t, 4);
+        }
+        await g.up();
+        await allWell(t, "Chats");
+        // And the next pull is one like any other.
+        await drag(t, 120, 60);
+        expect(bar, findsOneWidget);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+  }
+  testWidgets("a tab picked while Search opens or closes leaves no trace", (
+    t,
+  ) async {
+    await start(t);
+    for (final tab in ["Channels", "Chats", "Search"]) {
+      for (final n in [0, 1, 4, 20]) {
+        // A pull that opens Search.
+        final TestGesture g = await t.startGesture(const Offset(200, 300));
+        for (var i = 1; i <= 25; i++) {
+          await g.moveBy(
+            const Offset(0, 8),
+            timeStamp: const Duration(milliseconds: 8) * i,
+          );
+          await t.pump(const Duration(milliseconds: 8));
+        }
+        // Nor does one picked while the finger holds the page.
+        enter(t, tab);
+        await g.up(timeStamp: const Duration(milliseconds: 200));
+        await frames(t, n);
+        enter(t, tab);
+        await allWell(t, "Search");
+        // Back, which closes it.
+        await t.binding.handlePopRoute();
+        await frames(t, n);
+        enter(t, tab);
+        await allWell(t, "Channels");
+        await t.tap(find.byTooltip("Chats"));
+        await t.pumpAndSettle();
+      }
+    }
+  });
+  testWidgets("a finger on the bar waits for Back to be done", (t) async {
+    await start(t);
+    for (final n in [0, 1, 4, 20]) {
+      await t.tap(find.byTooltip("Chats"));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Search"));
+      await t.pumpAndSettle();
+      final TestGesture g = await t.startGesture(
+        t.getCenter(find.byTooltip("Search")),
+      );
+      await t.binding.handlePopRoute();
+      await frames(t, n);
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(const Offset(20, 0));
+        await frames(t, 1);
+      }
+      await g.up();
+      await allWell(t, "Chats");
+      // The next one moves the marker as ever.
+      await t.drag(find.byTooltip("Chats"), const Offset(80, 0));
+      await allWell(t, "Channels");
+    }
+  });
+  testWidgets("leaving the inbox while Search opens is safe", (t) async {
+    await start(t);
+    final TestGesture g = await t.startGesture(const Offset(200, 300));
+    await g.moveBy(const Offset(0, 220));
+    await t.pump();
+    await g.up();
+    await frames(t, 4);
+    await t.pumpWidget(const SizedBox());
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
   testWidgets("a pull from a scrolled list only scrolls", (t) async {
     await start(t);
     t.view.physicalSize = const Size(384, 480);

@@ -178,6 +178,9 @@ marker goes with it.
   lands on the same frame. From Channels it passes over Chats, which does not
   show.
 - Back, and the arrow in Search, are the same change with no finger.
+- One change of page at a time. From when the finger pulls until the page has
+  landed, a tab that is picked and a finger on the bar are ignored. Back during
+  a pull takes the page from the finger, which has to be put down again.
 - Back while a tab is still coming in turns the marker round, back to the
   window Search was opened from.
 

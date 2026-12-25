@@ -172,6 +172,17 @@ class _InboxPage extends HookConsumerWidget {
     );
     final AnimationController reveal = useAnimationController(initialValue: 1);
     final _TabMotion tabs = useMemoized(() => _TabMotion(position, reveal));
+    useEffect(() => tabs.dispose, const []);
+    // Pulling the page down opens Search, and closes it again.
+    final AnimationController pullAt = useAnimationController(
+      lowerBound: double.negativeInfinity,
+      upperBound: double.infinity,
+    );
+    final _SearchPull pull = useMemoized(() => _SearchPull(pullAt));
+    useEffect(() => pull.dispose, const []);
+    // One change of page at a time: a pull, or Back from Search, has it until
+    // it lands. Enter and a finger already on the bar get past what stops taps.
+    bool busy() => pull.settling || !pull.resting;
     // The window to go back to from Search, and the view it showed.
     final ObjectRef<String> window = useRef("Chats");
     final ObjectRef<ChatsView> view = useRef(ChatsView.recent);
@@ -225,6 +236,7 @@ class _InboxPage extends HookConsumerWidget {
 
     @Dependencies([InboxFilters])
     void select(String name) {
+      if (busy()) return;
       final int tab = _Toolbar.tabs.indexOf(name);
       if (tab != tabs.heading) {
         kept.value = null;
@@ -283,13 +295,6 @@ class _InboxPage extends HookConsumerWidget {
       ref.read(inboxFiltersProvider.notifier).query(query);
     }
 
-    // Pulling the page down opens Search, and closes it again.
-    final AnimationController pullAt = useAnimationController(
-      lowerBound: double.negativeInfinity,
-      upperBound: double.infinity,
-    );
-    final _SearchPull pull = useMemoized(() => _SearchPull(pullAt));
-    useEffect(() => pull.dispose, const []);
     // Opens or closes Search the way a pull does, at the finger's [speed].
     @Dependencies([InboxFilters])
     void turn({double speed = 0}) {
@@ -302,7 +307,7 @@ class _InboxPage extends HookConsumerWidget {
       }
       if (pull.settling) return;
       // The marker is still on its way: it turns back from where it is.
-      if (!tabs.resting) return tabs.go(to);
+      if (!tabs.resting && pull.resting) return tabs.go(to);
       if (pull.resting) pullAt.value = open ? 0 : 1;
       final ValueChanged<double> onMove = tabs.pull(to);
       unawaited(
@@ -426,6 +431,7 @@ class _InboxPage extends HookConsumerWidget {
                               motion: tabs,
                               onSelect: select,
                               onGrab: () {
+                                if (busy()) return;
                                 kept.value = current().chats
                                     ? current().view
                                     : null;
