@@ -72,6 +72,8 @@ import "../application/inbox_view.dart";
 import "../application/room_reads.dart";
 import "carried.dart";
 import "chat_menu.dart";
+import "fade_swap.dart";
+import "moving_rows.dart";
 import "pin_drag.dart";
 import "swipe_row.dart";
 import "view_switcher.dart";

@@ -1,5 +1,5 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, FlagProperty;
+    show DiagnosticPropertiesBuilder, DiagnosticsProperty, FlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -44,24 +44,7 @@ class Unfold extends HookWidget {
       }
       return null;
     }, [open, motion]);
-    return AnimatedBuilder(
-      animation: shown,
-      child: child,
-      builder: (_, content) {
-        final double t = shown.value;
-        if (t == 0) return const SizedBox.shrink();
-        return ClipRect(
-          child: Align(
-            alignment: sideways
-                ? AlignmentDirectional.topStart
-                : Alignment.topCenter,
-            heightFactor: t,
-            widthFactor: sideways ? t : null,
-            child: Opacity(opacity: t, child: content),
-          ),
-        );
-      },
-    );
+    return UnfoldTransition(open: shown, sideways: sideways, child: child);
   }
 
   @override
@@ -69,6 +52,52 @@ class Unfold extends HookWidget {
     super.debugFillProperties(properties);
     properties
       ..add(FlagProperty("open", value: open, ifTrue: "open"))
+      ..add(FlagProperty("sideways", value: sideways, ifTrue: "sideways"));
+  }
+}
+
+/// An [Unfold] that [open] drives, from 0 to 1, for one that has to keep step
+/// with other things.
+class UnfoldTransition extends StatelessWidget {
+  const new({
+    required this.open,
+    required this.child,
+    this.sideways = false,
+    super.key,
+  });
+  final Animation<double> open;
+  final Widget child;
+
+  /// See [Unfold.sideways].
+  final bool sideways;
+
+  @override
+  Widget build(BuildContext c) => AnimatedBuilder(
+    animation: open,
+    child: child,
+    builder: (_, content) {
+      final double t = open.value;
+      if (t == 0) return const SizedBox.shrink();
+      return ClipRect(
+        // Open, it leaves alone what its content draws past the edge.
+        clipBehavior: t == 1 ? Clip.none : Clip.hardEdge,
+        child: Align(
+          alignment: sideways
+              ? AlignmentDirectional.topStart
+              : Alignment.topCenter,
+          heightFactor: t,
+          widthFactor: sideways ? t : null,
+          child: Opacity(opacity: t, child: content),
+        ),
+      );
+    },
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Animation<double>>("open", open))
       ..add(FlagProperty("sideways", value: sideways, ifTrue: "sideways"));
   }
 }

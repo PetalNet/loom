@@ -72,6 +72,14 @@ class _ChannelsView extends HookConsumerWidget {
     final String? selectedId = _openChatId(c, ref);
     // Null is All. A server that has gone falls back to it below.
     final ValueNotifier<String?> picked = useState<String?>(null);
+    // What the page under the strip is of. It changes while it does not show.
+    final ValueNotifier<String?> shown = useState<String?>(null);
+    final FadeSwap swap = useFadeSwap();
+    void pick(String? id) {
+      if (id == picked.value) return;
+      picked.value = id;
+      swap.run(c, () => shown.value = id);
+    }
 
     Endpoint routeOf(ThreadRow r) => r.contact.routes.firstWhere(
       (e) => e.roomId == r.latest.roomId,
@@ -156,7 +164,7 @@ class _ChannelsView extends HookConsumerWidget {
         ),
       ),
     );
-    final int at = groups.indexWhere((g) => g.id == picked.value);
+    final int at = groups.indexWhere((g) => g.id == shown.value);
     final List<ThreadRow> active = [
       for (final r in rows)
         if (r.unread > 0 && !r.muted) r,
@@ -197,256 +205,273 @@ class _ChannelsView extends HookConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _StripTile(
+                  key: const ValueKey("strip"),
                   name: "All",
-                  selected: at < 0,
+                  selected: !groups.any((g) => g.id == picked.value),
                   unread: groups.fold(0, (sum, g) => sum + g.unread),
-                  onTap: () => picked.value = null,
+                  onTap: () => pick(null),
                 ),
                 for (final g in groups)
                   _StripTile(
+                    key: ValueKey("strip ${g.id}"),
                     name: g.name,
                     network: g.server ? g.route.network : null,
                     selected: g.id == picked.value,
                     unread: g.unread,
-                    onTap: () => picked.value = g.id,
+                    onTap: () => pick(g.id),
                   ),
               ],
             ),
           ),
         ),
-        if (at >= 0) ...[
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: card([
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _GroupTitle(
-                          name: groups[at].name,
-                          network: groups[at].server
-                              ? groups[at].route.network
-                              : null,
-                          detail: _detail(groups[at], labels[at]),
+        SliverFadeTransition(
+          opacity: swap.shown,
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              if (at >= 0) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: card([
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _GroupTitle(
+                                name: groups[at].name,
+                                network: groups[at].server
+                                    ? groups[at].route.network
+                                    : null,
+                                detail: _detail(groups[at], labels[at]),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: "Back to all channels",
+                              onPressed: () => pick(null),
+                              icon: const Icon(Symbols.close_rounded, size: 22),
+                            ),
+                          ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: "Back to all channels",
-                        onPressed: () => picked.value = null,
-                        icon: const Icon(Symbols.close_rounded, size: 22),
-                      ),
-                    ],
+                    ]),
                   ),
                 ),
-              ]),
-            ),
-          ),
-          if (groups[at].rows.any((r) => !r.muted))
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: card([
-                  const SizedBox(height: 6),
-                  ...channels(
-                    groups[at],
-                    groups[at].rows.where((r) => !r.muted),
-                  ),
-                  const SizedBox(height: 6),
-                ]),
-              ),
-            ),
-          // Muted channels wait at the bottom, dimmed.
-          if (groups[at].rows.any((r) => r.muted)) ...[
-            const SliverToBoxAdapter(
-              child: Section("Muted", inset: _gutter + 12),
-            ),
-            SliverToBoxAdapter(
-              child: Opacity(
-                opacity: .56,
-                child: card([
-                  const SizedBox(height: 6),
-                  ...channels(
-                    groups[at],
-                    groups[at].rows.where((r) => r.muted),
-                  ),
-                  const SizedBox(height: 6),
-                ]),
-              ),
-            ),
-          ],
-          // Never moved for you: the space's chats that are still in Chats,
-          // to open from here or to send over together.
-          if (groups[at].waiting.isNotEmpty) ...[
-            const SliverToBoxAdapter(
-              child: Section("Still in Chats", inset: _gutter + 12),
-            ),
-            SliverToBoxAdapter(
-              child: card([
-                const SizedBox(height: 6),
-                for (final r in groups[at].waiting)
-                  _tile((
-                    id: r.contact.id,
-                    prefix: "waiting ",
-                    tagged: false,
-                    compact: true,
-                    hash: false,
-                  )),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-                    child: TextButton.icon(
-                      onPressed: () => unawaited(
-                        ref.read(inboxActionsProvider.notifier).moveToChannels([
-                          for (final r in groups[at].waiting)
-                            view.entries[r.contact.id]!,
-                        ]),
-                      ),
-                      icon: const Icon(Symbols.tag_rounded, size: 18),
-                      label: Text(
-                        groups[at].waiting.length == 1
-                            ? "Move to Channels"
-                            : "Move all to Channels",
-                      ),
+                if (groups[at].rows.any((r) => !r.muted))
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: card([
+                        const SizedBox(height: 6),
+                        ...channels(
+                          groups[at],
+                          groups[at].rows.where((r) => !r.muted),
+                        ),
+                        const SizedBox(height: 6),
+                      ]),
                     ),
                   ),
-                ),
-              ]),
-            ),
-          ],
-        ] else ...[
-          if (view.pinIds.isNotEmpty)
-            SliverToBoxAdapter(
-              child: SideScroll(
-                key: const ValueKey("channel pins"),
-                padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 0),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    for (final id in view.pinIds)
-                      if (view.pins[id]?.entry case final entry?)
-                        _PinChip(
-                          key: ValueKey("pin $id"),
-                          contact: entry.person,
-                          unread: entry.row.unread > 0,
-                          selected: selectedId == id,
-                          onTap: () => _open(c, ref, entry),
-                          onMenu: (chip, pointer) => unawaited(
-                            _openMenu(
-                              chip,
-                              ref,
-                              entry,
-                              _liftedPin(ref, entry),
-                              pointer: pointer,
-                              row: false,
+                // Muted channels wait at the bottom, dimmed.
+                if (groups[at].rows.any((r) => r.muted)) ...[
+                  const SliverToBoxAdapter(
+                    child: Section("Muted", inset: _gutter + 12),
+                  ),
+                  SliverToBoxAdapter(
+                    child: Opacity(
+                      opacity: .56,
+                      child: card([
+                        const SizedBox(height: 6),
+                        ...channels(
+                          groups[at],
+                          groups[at].rows.where((r) => r.muted),
+                        ),
+                        const SizedBox(height: 6),
+                      ]),
+                    ),
+                  ),
+                ],
+                // Never moved for you: the space's chats that are still in Chats,
+                // to open from here or to send over together.
+                if (groups[at].waiting.isNotEmpty) ...[
+                  const SliverToBoxAdapter(
+                    child: Section("Still in Chats", inset: _gutter + 12),
+                  ),
+                  SliverToBoxAdapter(
+                    child: card([
+                      const SizedBox(height: 6),
+                      for (final r in groups[at].waiting)
+                        _tile((
+                          id: r.contact.id,
+                          prefix: "waiting ",
+                          tagged: false,
+                          compact: true,
+                          hash: false,
+                        )),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+                          child: TextButton.icon(
+                            onPressed: () => unawaited(
+                              ref
+                                  .read(inboxActionsProvider.notifier)
+                                  .moveToChannels([
+                                    for (final r in groups[at].waiting)
+                                      view.entries[r.contact.id]!,
+                                  ]),
+                            ),
+                            icon: const Icon(Symbols.tag_rounded, size: 18),
+                            label: Text(
+                              groups[at].waiting.length == 1
+                                  ? "Move to Channels"
+                                  : "Move all to Channels",
                             ),
                           ),
                         ),
-                  ],
-                ),
-              ),
-            ),
-          if (active.isNotEmpty) ...[
-            const SliverToBoxAdapter(
-              child: Section("Active now", inset: _gutter + 12),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: _gutter),
-              sliver: SliverList.builder(
-                itemCount: active.length,
-                findChildIndexCallback: _rowIndex([
-                  for (final r in active) r.contact.id,
-                ], prefix: "active "),
-                itemBuilder: (_, i) => _tile((
-                  id: active[i].contact.id,
-                  prefix: "active ",
-                  tagged: true,
-                  compact: false,
-                  hash: false,
-                )),
-              ),
-            ),
-          ],
-          if (listed.isEmpty)
-            const SliverFillRemaining(
-              hasScrollBody: false,
-              child: EmptyState(
-                Symbols.tag_rounded,
-                "No channels yet",
-                "Pick a space above to see its chats and move them here.",
-              ),
-            )
-          else
-            const SliverToBoxAdapter(
-              child: Section("Servers & communities", inset: _gutter + 12),
-            ),
-          SliverList.builder(
-            itemCount: listed.length,
-            itemBuilder: (c, at) {
-              final int i = listed[at];
-              final _Group g = groups[i];
-              final bool folded = folds[i];
-              final Widget body = card([
-                Semantics(
-                  button: true,
-                  expanded: !folded,
-                  child: InkWell(
-                    onTap: () => unawaited(
-                      ref
-                          .read(controlProvider(session))
-                          .set("channels.fold/${g.id}", !folded),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
+                      ),
+                    ]),
+                  ),
+                ],
+              ] else ...[
+                if (view.pinIds.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: SideScroll(
+                      key: const ValueKey("channel pins"),
+                      padding: const EdgeInsets.fromLTRB(
+                        _gutter,
+                        12,
+                        _gutter,
+                        0,
+                      ),
                       child: Row(
                         spacing: 8,
                         children: [
-                          Expanded(
-                            child: _GroupTitle(
-                              name: g.name,
-                              network: g.server ? g.route.network : null,
-                              detail: _detail(g, labels[i]),
-                            ),
-                          ),
-                          if (g.unread > 0) _Count(g.unread),
-                          AnimatedRotation(
-                            turns: folded ? 0 : .5,
-                            duration: c.motion,
-                            curve: Unfold.curve,
-                            child: Icon(
-                              Symbols.expand_more_rounded,
-                              size: 22,
-                              color: c.muted,
-                            ),
-                          ),
+                          for (final id in view.pinIds)
+                            if (view.pins[id]?.entry case final entry?)
+                              _PinChip(
+                                key: ValueKey("pin $id"),
+                                contact: entry.person,
+                                unread: entry.row.unread > 0,
+                                selected: selectedId == id,
+                                onTap: () => _open(c, ref, entry),
+                                onMenu: (chip, pointer) => unawaited(
+                                  _openMenu(
+                                    chip,
+                                    ref,
+                                    entry,
+                                    _liftedPin(ref, entry),
+                                    pointer: pointer,
+                                    row: false,
+                                  ),
+                                ),
+                              ),
                         ],
                       ),
                     ),
                   ),
-                ),
-                // The channels stay while the card closes over them (#390).
-                Unfold(
-                  open: !folded,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ...channels(g, g.rows),
-                      const SizedBox(height: 6),
-                    ],
+                // One list, so that a channel that joins Active now, the servers it
+                // pushes down and the server it lifts all move together (#390).
+                MovingRows(
+                  scope: view.rooms.hasValue,
+                  ids: [
+                    if (active.isNotEmpty) "Active now",
+                    for (final r in active) "active ${r.contact.id}",
+                    if (listed.isNotEmpty) "Servers & communities",
+                    for (final i in listed) "server ${groups[i].id}",
+                  ],
+                  empty: const EmptyState(
+                    Symbols.tag_rounded,
+                    "No channels yet",
+                    "Pick a space above to see its chats and move them here.",
                   ),
+                  row: (key) {
+                    if (active
+                            .where((r) => "active ${r.contact.id}" == key)
+                            .firstOrNull
+                        case final r?) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: _gutter,
+                        ),
+                        child: _tile((
+                          id: r.contact.id,
+                          prefix: "active ",
+                          tagged: true,
+                          compact: false,
+                          hash: false,
+                        )),
+                      );
+                    }
+                    final int i = groups.indexWhere(
+                      (g) => "server ${g.id}" == key,
+                    );
+                    if (i < 0) return Section(key, inset: _gutter + 12);
+                    final _Group g = groups[i];
+                    final bool folded = folds[i];
+                    final Widget body = card([
+                      Semantics(
+                        button: true,
+                        expanded: !folded,
+                        child: InkWell(
+                          onTap: () => unawaited(
+                            ref
+                                .read(controlProvider(session))
+                                .set("channels.fold/${g.id}", !folded),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
+                            child: Row(
+                              spacing: 8,
+                              children: [
+                                Expanded(
+                                  child: _GroupTitle(
+                                    name: g.name,
+                                    network: g.server ? g.route.network : null,
+                                    detail: _detail(g, labels[i]),
+                                  ),
+                                ),
+                                if (g.unread > 0) _Count(g.unread),
+                                AnimatedRotation(
+                                  turns: folded ? 0 : .5,
+                                  duration: c.motion,
+                                  curve: Unfold.curve,
+                                  child: Icon(
+                                    Symbols.expand_more_rounded,
+                                    size: 22,
+                                    color: c.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // The channels stay while the card closes over them (#390).
+                      Unfold(
+                        open: !folded,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ...channels(g, g.rows),
+                            const SizedBox(height: 6),
+                          ],
+                        ),
+                      ),
+                    ]);
+                    return Padding(
+                      key: ValueKey(key),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: g.quiet
+                          ? Opacity(opacity: .56, child: body)
+                          : body,
+                    );
+                  },
                 ),
-              ]);
-              return Padding(
-                key: ValueKey("server ${g.id}"),
-                padding: const EdgeInsets.only(bottom: 8),
-                child: g.quiet ? Opacity(opacity: .56, child: body) : body,
-              );
-            },
+              ],
+            ],
           ),
-        ],
+        ),
       ],
     );
   }
@@ -460,17 +485,23 @@ class _ServerMark extends StatelessWidget {
     required this.name,
     required this.size,
     this.network,
-    this.selected = false,
+    this.selected = 0,
   });
   final String name;
   final double size;
   final Network? network;
-  final bool selected;
+
+  /// How far it is selected, from 0 to 1.
+  final double selected;
 
   @override
   Widget build(BuildContext c) {
     final ColorScheme cs = Theme.of(c).colorScheme;
-    final Color ink = selected ? cs.onSecondaryContainer : cs.onSurfaceVariant;
+    final Color ink = Color.lerp(
+      cs.onSurfaceVariant,
+      cs.onSecondaryContainer,
+      selected,
+    )!;
     // One letter where two would run under the network mark.
     final String? letters = network == null
         ? null
@@ -480,16 +511,19 @@ class _ServerMark extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          AnimatedContainer(
-            duration: c.withTheme(c.motion),
+          Container(
             width: size,
             height: size,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: selected ? cs.secondaryContainer : cs.surfaceContainerHigh,
+              color: Color.lerp(
+                cs.surfaceContainerHigh,
+                cs.secondaryContainer,
+                selected,
+              ),
               borderRadius: BorderRadius.circular(channelRadius(size)),
               border: Border.all(
-                color: selected ? cs.primary : Colors.transparent,
+                color: cs.primary.withValues(alpha: cs.primary.a * selected),
                 width: 2,
               ),
             ),
@@ -532,12 +566,13 @@ class _ServerMark extends StatelessWidget {
       ..add(StringProperty("name", name))
       ..add(DoubleProperty("size", size))
       ..add(EnumProperty<Network?>("network", network))
-      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"));
+      ..add(DoubleProperty("selected", selected));
   }
 }
 
 /// One choice in the server strip: the square, its unread count and a
-/// one-line name.
+/// one-line name. The square's fill, its letters and the name all turn on one
+/// value (#390).
 class _StripTile extends StatelessWidget {
   const new({
     required this.name,
@@ -545,6 +580,7 @@ class _StripTile extends StatelessWidget {
     required this.unread,
     required this.onTap,
     this.network,
+    super.key,
   });
   final String name;
   final bool selected;
@@ -571,34 +607,39 @@ class _StripTile extends StatelessWidget {
             width: 84,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                spacing: 6,
-                children: [
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      _ServerMark(
-                        name: name,
-                        // Leaves 12 dp on each side, as in a chat row.
-                        size: 60,
-                        network: network,
-                        selected: selected,
-                      ),
-                      if (unread > 0)
-                        Positioned(top: -4, right: -6, child: _Count(unread)),
-                    ],
-                  ),
-                  Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(
-                      12,
-                      selected ? FontWeight.w600 : FontWeight.w500,
-                      selected ? cs.onSurface : cs.onSurfaceVariant,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: selected ? 1 : 0),
+                duration: c.withTheme(c.motion),
+                curve: swift,
+                builder: (_, on, _) => Column(
+                  spacing: 6,
+                  children: [
+                    Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        _ServerMark(
+                          name: name,
+                          // Leaves 12 dp on each side, as in a chat row.
+                          size: 60,
+                          network: network,
+                          selected: on,
+                        ),
+                        if (unread > 0)
+                          Positioned(top: -4, right: -6, child: _Count(unread)),
+                      ],
                     ),
-                  ),
-                ],
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(
+                        12,
+                        FontWeight.lerp(FontWeight.w500, FontWeight.w600, on)!,
+                        Color.lerp(cs.onSurfaceVariant, cs.onSurface, on),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
