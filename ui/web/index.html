@@ -375,13 +375,17 @@
     // So report the scale only once a pinch rests (one sharp redraw), and
     // while pinched in report the layout size, so the browser magnifies the
     // app like any page; at 1x the keyboard insets stay as is.
+    // Safari shrinks innerWidth and innerHeight by the pinch, so the layout
+    // size is the document's there, or the app would draw only a corner of the
+    // page. On a Mac its devicePixelRatio grows with the pinch too: divide that
+    // out of the scale, as Flutter multiplies the two.
     if (window.visualViewport) {
       const real = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "scale");
-      let scale = 1, rest;
+      let scale = 1, flat = devicePixelRatio, rest;
+      const root = document.documentElement;
       visualViewport.addEventListener("resize", (e) => {
         if (!e.isTrusted) return;
-        document.documentElement.classList.toggle("page-zoomed",
-          real.get.call(visualViewport) > 1.001);
+        root.classList.toggle("page-zoomed", real.get.call(visualViewport) > 1.001);
         clearTimeout(rest);
         rest = setTimeout(() => {
           const now = real.get.call(visualViewport);
@@ -390,8 +394,16 @@
           visualViewport.dispatchEvent(new Event("resize"));
         }, 250);
       });
-      Object.defineProperty(visualViewport, "scale", { get: () => scale });
-      for (const [key, layout] of [["width", () => innerWidth], ["height", () => innerHeight]]) {
+      Object.defineProperty(visualViewport, "scale", {
+        get() {
+          if (real.get.call(this) <= 1.001) flat = devicePixelRatio;
+          return scale * flat / devicePixelRatio;
+        },
+      });
+      for (const [key, layout] of [
+        ["width", () => Math.max(innerWidth, root.clientWidth)],
+        ["height", () => Math.max(innerHeight, root.clientHeight)],
+      ]) {
         const own = Object.getOwnPropertyDescriptor(VisualViewport.prototype, key);
         Object.defineProperty(visualViewport, key, {
           get() { return real.get.call(this) > 1.001 ? layout() : own.get.call(this); },
@@ -401,7 +413,7 @@
       // unchanged, and a pinch fires one per step. Zoomed in, that frame is
       // scale² the pixels, so pinching back out stalled on each step. Pass
       // Flutter's listeners only the events that change what they read.
-      const seen = () => [visualViewport.scale, Math.round(visualViewport.width),
+      const seen = () => [(visualViewport.scale * devicePixelRatio).toFixed(3), Math.round(visualViewport.width),
         Math.round(visualViewport.height)].join();
       const listen = visualViewport.addEventListener.bind(visualViewport);
       const unlisten = visualViewport.removeEventListener.bind(visualViewport);
