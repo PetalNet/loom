@@ -48,7 +48,7 @@ void main() {
     check(zoe).findsOne();
   });
 
-  // Settings has one way in, the account button beside search (#54).
+  // Settings has one way in, the account button at the top of the inbox (#54).
   testWidgets("New chat and Contacts carry no Settings button", (t) async {
     final session = MockLoom();
     await t.pumpWidget(

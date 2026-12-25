@@ -419,7 +419,19 @@ class _InboxPage extends HookConsumerWidget {
                             Expanded(
                               child: _PullBody(
                                 pull: pull,
-                                child: _InboxList(scroll: scroll, onView: show),
+                                child: Column(
+                                  children: [
+                                    if (!filter.panel && !filter.searching)
+                                      const _AccountRow(),
+                                    Expanded(
+                                      key: const ValueKey("inbox list"),
+                                      child: _InboxList(
+                                        scroll: scroll,
+                                        onView: show,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ],

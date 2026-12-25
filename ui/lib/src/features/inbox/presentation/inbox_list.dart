@@ -69,10 +69,8 @@ class _SearchBar extends ConsumerWidget {
                 ),
               ),
             ),
-            // Not mocked yet: the toolbar has no avatar
-            // (o.png), so account and settings sit in
-            // the search pill. Ringed so it reads as
-            // a button (#408).
+            // Where [_AccountRow] has it on the other tabs. Ringed so it
+            // reads as a button (#408).
             if (onBack != null)
               AccountButton(onPressed: () => c.openSettings(settingsPage()))
             else
@@ -91,6 +89,23 @@ class _SearchBar extends ConsumerWidget {
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onQuery", onQuery))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onBack", onBack));
   }
+}
+
+/// The account button at the top of Chats and Channels, where the search pill
+/// has it (#54). It is above the list rather than in it, so it is there while
+/// the list loads, is empty or scrolls, and covers no pin.
+class _AccountRow extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+    // The search pill puts it on the right however the text runs.
+    child: Align(
+      alignment: Alignment.centerRight,
+      child: AccountButton(onPressed: () => c.openSettings(settingsPage())),
+    ),
+  );
 }
 
 /// The toolbar's two windows, at the head of the panel beside the rail.

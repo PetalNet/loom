@@ -289,6 +289,12 @@ void main() {
       t,
     ) async {
       await app(t, const Size(412, 640));
+      // Up past the account button's row, to the middle of the window.
+      t
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!
+          .jumpTo(58);
+      await t.pump();
       await t.longPress(find.text("Lev Novak"));
       await t.pumpAndSettle();
       check(find.text("Archive")).findsOne();

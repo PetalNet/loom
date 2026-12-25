@@ -7,6 +7,7 @@ import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/photo.dart" show AccountButton;
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/directory_page.dart";
@@ -159,6 +160,18 @@ void main() {
     },
     variant: desktop,
   );
+
+  testWidgets("the rail has the one account button, its panel none", (t) async {
+    await open(t);
+    final Finder account = find.byType(AccountButton);
+    check(account).findsOne();
+    final Rect place = t.getRect(account);
+    await tap(t, find.byTooltip("Find a chat"));
+    check(panel).findsOne();
+    check(account).findsOne();
+    check(t.getRect(account)).equals(place);
+    check(find.descendant(of: panel, matching: account)).findsNothing();
+  }, variant: desktop);
 
   testWidgets("Alt and an arrow step through the rail, pins first", (t) async {
     await open(t);

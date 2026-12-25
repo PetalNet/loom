@@ -212,6 +212,23 @@ void main() {
     check(t.element(inbox)).identicalTo(sidebar);
   });
 
+  testWidgets("a wide window: Settings is one click from Chats and Channels", (
+    t,
+  ) async {
+    await open(t, inRoom: true, desktop: true);
+    final String from = shown(t);
+    for (final tab in ["Chats", "Channels"]) {
+      await t.tap(find.byTooltip(tab));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Account and Settings"));
+      await t.pumpAndSettle();
+      check(find.byType(SettingsPage)).findsOne();
+      await back(t);
+      check(find.byType(SettingsPage)).findsNothing();
+      check(shown(t)).equals(from);
+    }
+  });
+
   testWidgets("a wide window: Chat on the pane's contact page shows the chat", (
     t,
   ) async {
