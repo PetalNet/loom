@@ -22,11 +22,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use eyeball_im::Vector;
+use eyeball_im::{Vector, VectorDiff};
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::TimelineEvent,
-    event_cache::EventCacheError,
+    event_cache::{EventCacheError, RoomEventCacheUpdate},
     ruma::{
         EventId, OwnedEventId, RoomId,
         api::client::receipt::create_receipt::v3::ReceiptType,
@@ -38,6 +38,7 @@ use matrix_sdk_ui::timeline::{
     TimelineFocus, TimelineItem,
 };
 use serde_json::Value;
+use tokio::sync::broadcast::error::RecvError;
 use tracing::warn;
 
 use crate::{
@@ -197,12 +198,34 @@ fn belongs(event: &EventTimelineItem, root: &EventId) -> bool {
     event.event_id() == Some(root) || event.content().thread_root().as_deref() == Some(root)
 }
 
-/// Whether `items`, those of a thread, go back to its root, so that there is
-/// nothing older to load. With a root from the room's timeline no reply is
-/// missing either: that one has no gaps, and replies are newer than the root.
-pub(crate) fn has_root(items: &Vector<Arc<TimelineItem>>, root: &EventId) -> bool {
+/// Whether `chat`, the timeline of the room, goes back to the root of a
+/// thread. Then nothing of the thread is missing: a room's timeline has no
+/// gaps, and replies are newer than the root. The thread's own timeline does
+/// not tell, as it can have the root and a gap after it.
+pub(crate) async fn has_root(chat: &Timeline, root: &EventId) -> bool {
+    let items = chat.items().await;
     let mut events = items.iter().filter_map(|i| i.as_event());
     events.any(|e| e.event_id() == Some(root))
+}
+
+/// The newest reply somebody else sent, in the items of a thread's own
+/// timeline. The SDK stores what is sent from here without the gap before it.
+pub(crate) fn newest_received(items: &Vector<Arc<TimelineItem>>) -> Option<OwnedEventId> {
+    let mut events = items.iter().rev().filter_map(|i| i.as_event());
+    let newest = events.find(|e| e.is_remote_event() && !e.is_own())?;
+    newest.event_id().map(ToOwned::to_owned)
+}
+
+/// Whether a sync left out some of the room: the SDK then starts its timeline
+/// anew. Missed updates may have said so.
+pub(crate) fn left_some_out(update: &Result<RoomEventCacheUpdate, RecvError>) -> bool {
+    match update {
+        Ok(RoomEventCacheUpdate::UpdateTimelineEvents(new)) => {
+            new.diffs.iter().any(|d| matches!(d, VectorDiff::Clear))
+        }
+        Ok(_) | Err(RecvError::Closed) => false,
+        Err(RecvError::Lagged(_)) => true,
+    }
 }
 
 /// The items of the thread of `root`: `own`, which its timeline has, with
@@ -298,9 +321,9 @@ async fn more(room: &Room, root: &EventId, count: u16) -> Result<bool, EventCach
     Ok(false)
 }
 
-/// Loads the newest replies of a thread that is being opened. Without a
-/// connection it tries again after each sync that ends well, which `sync`
-/// tells.
+/// Loads the newest replies of a thread that is being opened, or those that a
+/// sync left out of an open one. Without a connection it tries again after
+/// each sync that ends well, which `sync` tells.
 pub(crate) async fn first_page(
     tl: Arc<Timeline>,
     root: OwnedEventId,
@@ -678,7 +701,8 @@ impl LoomClient {
         let Some(root) = root else {
             return tl.paginate_backwards(count).await.sdk();
         };
-        if has_root(&self.items_in(view.room, Some(&root)).await?, &root) {
+        let chat = self.timeline(view.room).await?;
+        if has_root(&chat, &root).await {
             return Ok(true);
         }
         more(tl.room(), &root, count).await.sdk()
@@ -1685,6 +1709,96 @@ mod tests {
         home.view(Some("$root"))
             .await
             .bodies(&["lunch?", "r0", "r1", "r2", "r3"])
+            .await;
+    }
+
+    /// A sync leaves out `$three`, and with it the whole thread, which was
+    /// loaded back to its root. `back` then brings `$four`: only the token
+    /// that comes with it leads to what is missing.
+    async fn away(home: &Home) {
+        let missed = vec![
+            message("$one", CARA, 300, "yes", in_thread()),
+            message("$two", BOB, 400, "noon then", in_thread()),
+            message("$three", CARA, 500, "see you", in_thread()),
+        ];
+        page(home, "relations/", None, missed[..2].to_vec(), None).await;
+        page(home, "relations/", Some("before four"), missed, None).await;
+        event(home, message("$root", BOB, 200, "lunch?", Value::Null)).await;
+        let id: OwnedEventId = "$root".try_into().unwrap();
+        let room = home.loom.room(ROOM).unwrap();
+        assert!(more(&room, &id, FIRST_PAGE).await.unwrap());
+        home.sync(json!({"timeline": {
+            "limited": true, "prev_batch": "gap",
+            "events": [message("$later", BOB, 900, "later", Value::Null)]
+        }}))
+        .await;
+        home.view(None).await.bodies(&["later"]).await;
+    }
+
+    async fn back(home: &Home) {
+        let four = message("$four", BOB, 950, "bye", in_thread());
+        home.sync(json!({"timeline": {"prev_batch": "before four", "events": [four]}}))
+            .await;
+    }
+
+    const WHOLE: [&str; 5] = ["lunch?", "yes", "noon then", "see you", "bye"];
+
+    #[tokio::test]
+    async fn a_thread_with_a_gap_is_not_whole() {
+        let home = Home::with_thread().await;
+        let id: OwnedEventId = "$root".try_into().unwrap();
+        // Keeps what is loaded of it, as a view would.
+        let own = home.loom.timeline_at(ROOM, Some(id.clone())).await.unwrap();
+        away(&home).await;
+        back(&home).await;
+        let shown = async || {
+            let items = home.loom.items_in(ROOM, Some(&id)).await.unwrap();
+            let events = items.iter().filter_map(|i| i.as_event());
+            let texts = events.filter_map(|e| Some(e.content().as_message()?.body().to_owned()));
+            texts.collect::<Vec<_>>()
+        };
+        let until = async |expected: &[&str]| {
+            for _ in 0..200 {
+                if shown().await == expected {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(shown().await, expected);
+        };
+        until(&["lunch?", "yes", "noon then", "bye"]).await;
+        while !home.loom.paginate_back(THREAD, 10).await.unwrap() {}
+        until(&WHOLE).await;
+        drop(own);
+    }
+
+    #[tokio::test]
+    async fn a_thread_opened_after_a_gap_fills_it() {
+        let home = Home::with_thread().await;
+        let id: OwnedEventId = "$root".try_into().unwrap();
+        let own = home.loom.timeline_at(ROOM, Some(id)).await.unwrap();
+        away(&home).await;
+        back(&home).await;
+        home.view(Some("$root")).await.bodies(&WHOLE).await;
+        drop(own);
+    }
+
+    /// Also when something was sent there first, which the SDK stores without
+    /// saying that anything is missing before it.
+    #[tokio::test]
+    async fn an_open_thread_fills_a_gap() {
+        let home = Home::with_thread().await;
+        let mut thread = home.view(Some("$root")).await;
+        thread.bodies(&WHOLE[..3]).await;
+        away(&home).await;
+        home.loom.send_text(THREAD, "on my way").await.unwrap();
+        home.sent(1).await;
+        thread
+            .until(|all| all.iter().any(|e| e.body == "on my way"))
+            .await;
+        back(&home).await;
+        thread
+            .until(|all| WHOLE.iter().all(|body| bodies(all).contains(body)))
             .await;
     }
 

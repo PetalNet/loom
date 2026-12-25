@@ -73,9 +73,11 @@ Three limits:
   again, as deleting it took away the thread it was in.
 - After Loom restarts, a thread this device only has in part counts the
   replies it has.
-- After a long time offline, a thread opened some other way than from its
-  original can lack replies from that time, until the chat is scrolled back
-  over them. Opened from its original it has them all.
+- After a long time offline, a thread whose original is not loaded in the
+  chat can lack replies from that time. The next reply somebody sends there
+  brings them, and so does scrolling the chat back over them. Until then
+  nothing tells the device that they exist. Opened from its original in the
+  chat, a thread has them all.
 
 Left out for now: following threads, the Unread Threads list, Also send to
 chat, and starting a poll in a thread.
@@ -95,9 +97,13 @@ What the core gives the app, all in `core/src/threads.rs`:
   `timeline_action` and `hide_for_me`. An item ID belongs to the view it came
   from; in any other it is refused, never taken for another message.
 - `timeline` with a thread shows every reply the chat has loaded, offline
-  too. When that does not go back to the original, it loads the first page of
-  replies by itself, and tries again after a sync if it cannot. A long thread
-  can start without its original until the oldest page is there.
+  too. When the chat does not go back to the original, it loads the first page
+  of replies by itself, and tries again after a sync if it cannot. It does so
+  again for an open thread when a reply comes after a sync that left some out.
+  A long thread can start without its original until the oldest page is there.
+- `paginate_back` on a thread can return true and later have more to load,
+  after such a sync: do not remember it for as long as the view is open. When
+  the sync left out more than a page, the oldest of it comes this way.
 - **The thread view must call `mark_thread_read` when it opens**, and again
   for a reply that arrives while it is open. `timeline` does not do it, so
   that Ghost Mode stays in charge; this is left to threads-ui. It loads the

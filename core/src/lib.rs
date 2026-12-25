@@ -2577,14 +2577,22 @@ impl LoomClient {
             // The thread's first page, once it turns out to be needed.
             let mut opening = futures_util::stream::FuturesUnordered::new();
             let mut opened = false;
+            // What was newest in the thread when a sync left some of the room
+            // out. The next reply comes with the way to what is missing.
+            let mut left_out = None;
             let mut cache_open = true;
             let mut ended = false;
             while !ended {
+                let newest = threads::newest_received(&items);
                 if let Some((chat, root)) = &chat {
                     let lacking = threads::from_chat(&all);
                     replies.extend(fetch_replies(chat, &lacking, &mut chat_fetched));
-                    if !opened && !threads::has_root(&all, root) {
+                    let behind = left_out.as_ref().is_some_and(|was| *was != newest);
+                    if (behind || !opened) && !threads::has_root(chat, root).await {
                         opened = true;
+                        if behind {
+                            left_out = None;
+                        }
                         let sync = sync_state.subscribe();
                         opening.push(threads::first_page(tl.clone(), root.clone(), sync));
                     }
@@ -2612,6 +2620,9 @@ impl LoomClient {
                             use tokio::sync::broadcast::error::RecvError;
                             if matches!(update, Err(RecvError::Closed)) {
                                 cache_open = false;
+                            }
+                            if threads::left_some_out(&update) {
+                                left_out = Some(newest.clone());
                             }
                         }
                         result = hidden_changes.changed() => if result.is_err() { return; },
