@@ -12,7 +12,10 @@ import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/page_swipe_stub.dart";
 import "package:material_ui/material_ui.dart";
+
+import "player_fake.dart";
 
 /// A solid w×h PNG, with a pHYs chunk for [dpi] when given.
 Future<Uint8List> _png(int w, int h, {int? dpi}) async {
@@ -77,12 +80,13 @@ Future<Size> _shown(
   double dpr = 1,
   Size viewport = const Size(1200, 900),
   bool multiple = false,
+  bool clip = false,
   String filename = "shot.png",
 }) async {
   t.view.devicePixelRatio = dpr;
   t.view.physicalSize = viewport * dpr;
   addTearDown(t.view.reset);
-  Event photo(String id) => Event(
+  Event photo(String id, {String type = "image/png"}) => Event(
     id: id,
     roomId: "!r:x",
     eventId: id,
@@ -93,7 +97,7 @@ Future<Size> _shown(
     media: MediaInfo(
       source: "$id$w×$h@$dpr",
       filename: filename,
-      mimetype: "image/png",
+      mimetype: type,
       width: w,
       height: h,
     ),
@@ -109,7 +113,11 @@ Future<Size> _shown(
         overrides: [accountProvider.overrideWithBuild((_, _) => _Bytes(png))],
         child: MaterialApp(
           home: Lightbox(
-            items: [photo("p"), if (multiple) photo("q")],
+            items: [
+              photo("p"),
+              if (multiple) photo("q"),
+              if (clip) photo("v", type: "video/mp4"),
+            ],
             initial: 0,
             sender: (_) => "A",
             avatar: (_) => const SizedBox(),
@@ -130,6 +138,11 @@ Future<Size> _shown(
   await t.pump();
   // On screen, after the FittedBox scales it.
   return t.getRect(find.byType(Image).first).size;
+}
+
+class _Player extends FakePlayer {
+  @override
+  Widget buildView(int playerId) => const SizedBox();
 }
 
 void main() {
@@ -600,6 +613,191 @@ void main() {
       check(at(t).top).isCloseTo(rest.top + 100, .01);
       expect(find.textContaining("1 of 2"), findsOneWidget);
     });
+
+    // One at 1.01 looks like one at rest, so it has to act like one.
+    testWidgets("that is long scrolls after a pinch that comes to nothing", (
+      t,
+    ) async {
+      await open(t, 300, 2000);
+      await wheel(t, const Offset(600, 400), 500);
+      final Rect rest = at(t);
+      final TestGesture still = await t.startGesture(
+        const Offset(600, 300),
+        pointer: 7,
+      );
+      final TestGesture moving = await t.startGesture(
+        const Offset(600, 500),
+        pointer: 8,
+      );
+      for (var i = 0; i < 20; i++) {
+        await moving.moveBy(const Offset(0, 5));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      expect(zoom, findsOneWidget);
+      for (var i = 0; i < 200 && at(t).width > 300 * 1.015; i++) {
+        await moving.moveBy(const Offset(0, -1));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      check(at(t).width).isGreaterThan(300 * 1.005);
+      final double top = at(t).top;
+      await t.pump(const Duration(milliseconds: 200));
+      await still.up();
+      await moving.up();
+      await t.pumpAndSettle();
+      check(at(t).width).isCloseTo(rest.width, .01);
+      check(at(t).top).isCloseTo(top, 15);
+
+      final Rect before = at(t);
+      await t.flingFrom(const Offset(600, 600), const Offset(0, -200), 1000);
+      await t.pumpAndSettle();
+      check(at(t).top).isLessThan(before.top - 150);
+      await t.flingFrom(const Offset(600, 400), const Offset(0, 200), 1000);
+      await t.pumpAndSettle();
+      expect(find.text("About"), findsNothing);
+      expect(find.byType(Lightbox), findsOneWidget);
+    });
+
+    /// Moves [finger] by [by] in all and lifts it on the way.
+    Future<void> flick(WidgetTester t, TestGesture finger, Offset by) async {
+      for (var i = 1; i <= 10; i++) {
+        await finger.moveBy(
+          by / 10,
+          timeStamp: Duration(milliseconds: 5000 + i * 16),
+        );
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await finger.up(timeStamp: const Duration(milliseconds: 5161));
+    }
+
+    testWidgets("that is long keeps its place when two fingers scroll it", (
+      t,
+    ) async {
+      await open(t, 300, 2000);
+      await wheel(t, const Offset(600, 400), 400);
+      final double start = at(t).top;
+      final TestGesture first = await t.startGesture(
+        const Offset(500, 600),
+        pointer: 7,
+      );
+      final TestGesture second = await t.startGesture(
+        const Offset(700, 600),
+        pointer: 8,
+      );
+      await t.pump(const Duration(milliseconds: 16));
+      for (var i = 0; i < 10; i++) {
+        await first.moveBy(const Offset(0, -10));
+        await second.moveBy(const Offset(0, -10));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      // One leaves before the other, which is still moving.
+      await first.up();
+      await flick(t, second, const Offset(0, -200));
+      final double lifted = at(t).top;
+      check(lifted).isLessThan(start - 200);
+      await t.pumpAndSettle();
+      check(at(t).top).isCloseTo(lifted, 15);
+      check(at(t).width).isCloseTo(300, .01);
+    });
+
+    testWidgets("that is long keeps its place when a pinch ends moving", (
+      t,
+    ) async {
+      await open(t, 300, 2000);
+      await wheel(t, const Offset(600, 400), 400);
+      await doubleTap(t, const Offset(600, 400));
+      final TestGesture first = await t.startGesture(
+        const Offset(600, 200),
+        pointer: 7,
+      );
+      final TestGesture second = await t.startGesture(
+        const Offset(600, 700),
+        pointer: 8,
+      );
+      for (var i = 0; i < 20; i++) {
+        await second.moveBy(const Offset(0, -22));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      expect(zoom, findsNothing);
+      await second.up();
+      await flick(t, first, const Offset(0, 200));
+      final double lifted = at(t).top;
+      await t.pumpAndSettle();
+      check(at(t).top).isCloseTo(lifted, 15);
+      check(at(t).width).isCloseTo(300, .01);
+    });
+
+    testWidgets("that is long zooms back out to one place at any frame", (
+      t,
+    ) async {
+      await open(t, 300, 2000);
+      const where = Offset(600, 400);
+      await doubleTap(t, where);
+      for (var i = 0; i < 3; i++) {
+        await t.dragFrom(where, const Offset(0, -600));
+        await t.pumpAndSettle();
+      }
+      final double shown = (400 - at(t).top) / 2.5;
+      await t.tapAt(where);
+      await t.pump(const Duration(milliseconds: 60));
+      await t.tapAt(where);
+      // Frames close enough together to have one just before the end.
+      for (var i = 0; i < 800; i++) {
+        await t.pump(const Duration(microseconds: 500));
+      }
+      await t.pumpAndSettle();
+      expect(zoom, findsNothing);
+      check(400 - at(t).top).isCloseTo(shown, .5);
+    });
+
+    testWidgets("zooms at a trackpad's smallest steps in a browser", (t) async {
+      await open(t, 300, 2000);
+      final Rect rect = at(t);
+      final mouse = TestPointer(9, PointerDeviceKind.mouse)
+        ..hover(const Offset(600, 400));
+      Future<void> step(double by) async {
+        await t.sendEventToBinding(mouse.scale(by));
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      for (var i = 0; i < 10; i++) {
+        await step(1.005);
+      }
+      check(at(t).width).isCloseTo(300 * 1.0511, .1);
+      for (var i = 0; i < 8; i++) {
+        await step(1 / 1.005);
+      }
+      await t.pumpAndSettle();
+      check(at(t).width).isCloseTo(rect.width, .01);
+      final Rect rest = at(t);
+      await wheel(t, const Offset(600, 400), 100);
+      check(at(t).top).isCloseTo(rest.top - 100, .01);
+    });
+
+    for (final (int w, int h) in [(780, 232), (300, 2000)]) {
+      testWidgets("of $w×$h keeps the browser from zooming its page", (
+        t,
+      ) async {
+        _Player();
+        final Uint8List? png = await t.runAsync(() => _png(w, h));
+        check(pagePinchHeld).isFalse();
+        await _shown(t, png!, w, h, clip: true);
+        check(pagePinchHeld).isTrue();
+        // Turning to a video lets go, and turning back holds again.
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        expect(find.textContaining("2 of 2"), findsOneWidget);
+        check(pagePinchHeld).isFalse();
+        await t.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await t.pump();
+        await t.pump(const Duration(seconds: 1));
+        check(pagePinchHeld).isTrue();
+        await t.pumpWidget(const SizedBox());
+        check(pagePinchHeld).isFalse();
+      });
+    }
 
     testWidgets("that is long scrolls at a slanted drag", (t) async {
       await open(t, 300, 2000);

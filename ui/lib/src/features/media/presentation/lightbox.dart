@@ -109,7 +109,7 @@ class Lightbox extends HookConsumerWidget {
 
     final Event e = items[page.value];
     final MediaInfo media = e.media!;
-    final bool zoomed = scale.value > 1.02;
+    final bool zoomed = _isZoom(scale.value);
     final bool android =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final bool controlsHidden =
@@ -689,6 +689,11 @@ double imageScale(
   return devicePixelRatio;
 }
 
+/// Whether a photo at [scale] counts as zoomed. Fingers that let go just short
+/// of its own size leave it a touch larger, which no one can see: that goes
+/// back to rest.
+bool _isZoom(double scale) => scale > 1.02;
+
 /// Where a zoomed photo is looked at: the size it opened at, and the part of
 /// it on screen, as fractions of it.
 typedef _View = ({Size photo, Rect part});
@@ -738,6 +743,12 @@ class _Photo extends HookConsumerWidget {
     final ValueNotifier<bool> moved = useState(false);
     final ObjectRef<bool> held = useRef(false);
     final ObjectRef<Matrix4> before = useRef(Matrix4.identity());
+    // At rest since the last touch: what is left of its fling is dropped.
+    final ObjectRef<bool> settled = useRef(false);
+    // Zoomed in steps, and since when no more have come.
+    final ObjectRef<bool> stepped = useRef(false);
+    final ObjectRef<Duration?> quiet = useRef(null);
+    final ObjectRef<bool> waiting = useRef(false);
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final double dpr = MediaQuery.devicePixelRatioOf(c);
@@ -781,32 +792,53 @@ class _Photo extends HookConsumerWidget {
       )..scaleByDouble(scale, scale, 1, 1);
     }
 
-    /// Hands what a zoom that is over moved back to the scrolling.
-    void settle() {
-      if (!c.mounted || held.value || ctrl.value.isIdentity()) return;
-      if (_zoomed(ctrl.value)) return;
-      final double y = ctrl.value.getTranslation().y;
-      if (scroll.hasClients && y.abs() > .01) {
-        final ScrollPosition at = scroll.position;
-        scroll.jumpTo(
-          clampDouble(at.pixels - y, at.minScrollExtent, at.maxScrollExtent),
-        );
-      }
-      ctrl.value = Matrix4.identity();
-    }
-
-    // After the frame, when nothing is in the middle of moving the photo.
+    /// Hands what a zoom that is over moved back to the scrolling, after the
+    /// frame, when nothing is in the middle of moving the photo.
     void settleSoon() {
+      if (waiting.value) return;
+      waiting.value = true;
       WidgetsBinding.instance
-        ..addPostFrameCallback((_) => settle())
+        ..addPostFrameCallback((now) {
+          waiting.value = false;
+          if (!c.mounted || held.value || ctrl.value.isIdentity()) return;
+          if (_zoomed(ctrl.value)) return;
+          // A browser sends a trackpad's pinch in steps smaller than what
+          // counts as a zoom, so give the next one time to come.
+          final bool more =
+              stepped.value &&
+              now - (quiet.value ??= now) < const Duration(milliseconds: 200);
+          if (more || anim.isAnimating) return settleSoon();
+          if (scroll.hasClients) {
+            final ScrollPosition at = scroll.position;
+            final double middle = at.viewportDimension / 2;
+            final double by = ctrl.toScene(Offset(0, middle)).dy - middle;
+            if (by.abs() > .01) {
+              scroll.jumpTo(
+                clampDouble(
+                  at.pixels + by,
+                  at.minScrollExtent,
+                  at.maxScrollExtent,
+                ),
+              );
+            }
+          }
+          settled.value = true;
+          ctrl.value = Matrix4.identity();
+        })
         ..ensureVisualUpdate();
     }
 
     useEffect(() {
       void report() {
         final Matrix4 m = ctrl.value;
+        // The viewer's fling sets where the photo is, not how far it moved,
+        // so after the scrolling took that over it would be added again.
+        if (settled.value && !m.isIdentity()) {
+          ctrl.value = Matrix4.identity();
+          return;
+        }
         final double scale = m.getMaxScaleOnAxis();
-        moved.value = _zoomed(m) || m.getTranslation().y.abs() > .01;
+        moved.value = !m.isIdentity();
         final Rect? photo = _zoomed(m) ? shown() : null;
         if (photo == null) {
           onZoom(scale, null);
@@ -839,6 +871,7 @@ class _Photo extends HookConsumerWidget {
     }, [onZoom]);
 
     void doubleTap() {
+      settled.value = false;
       final double s = _zoomed(ctrl.value) ? 1 : 2.5;
       // About the photo's nearest point: a tap beside a thin one must not
       // zoom into the black.
@@ -870,7 +903,8 @@ class _Photo extends HookConsumerWidget {
     // plain one scrolls instead, so that is put back as it was, or, in a
     // zoom, moved along.
     void wheel(PointerSignalEvent e) {
-      if (!_plainWheel(e) || beyond() == EdgeInsets.zero) return;
+      stepped.value = !_plainWheel(e) || beyond() == EdgeInsets.zero;
+      if (stepped.value) return;
       final Matrix4 m = before.value;
       final Offset at = MatrixUtils.transformPoint(m, Offset.zero);
       ctrl.value = _zoomed(m)
@@ -949,6 +983,9 @@ class _Photo extends HookConsumerWidget {
                 boundaryMargin: zooming ? beyond() : EdgeInsets.zero,
                 onInteractionStart: (_) {
                   held.value = true;
+                  settled.value = false;
+                  stepped.value = false;
+                  quiet.value = null;
                   before.value = ctrl.value.clone();
                 },
                 onInteractionEnd: (_) {
@@ -1006,7 +1043,7 @@ class _Photo extends HookConsumerWidget {
     );
   }
 
-  static bool _zoomed(Matrix4 m) => m.getMaxScaleOnAxis() > 1.0001;
+  static bool _zoomed(Matrix4 m) => _isZoom(m.getMaxScaleOnAxis());
 
   /// A turn of a mouse's wheel without Ctrl. Browsers send Ctrl and the wheel
   /// as a scale instead, but not for a Mac's own Ctrl key.
