@@ -12,3 +12,8 @@ void holdPageSwipe({required bool held}) {
     held ? "none" : "",
   );
 }
+
+/// While [held], a pinch goes to Loom instead of zooming the page, unless the
+/// page is zoomed in already. `web/index.html` reads the class.
+void holdPagePinch({required bool held}) =>
+    web.document.documentElement?.classList.toggle("photo-pinch", held);

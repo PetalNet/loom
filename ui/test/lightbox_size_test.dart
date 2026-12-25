@@ -230,6 +230,40 @@ void main() {
     check(t.getRect(photo).bottom).equals(900 - 164);
   });
 
+  testWidgets("a pinch zooms the photo while one finger stays still", (
+    t,
+  ) async {
+    final Uint8List? png = await t.runAsync(() => _png(400, 300));
+    await _shown(t, png!, 400, 300, multiple: true);
+    for (final across in [const Offset(1, 0), const Offset(0, 1)]) {
+      final Offset thumb = t.getCenter(find.byType(Image).first);
+      final TestGesture still = await t.startGesture(thumb, pointer: 1);
+      final TestGesture moving = await t.startGesture(
+        thumb + across * 100,
+        pointer: 2,
+      );
+      Future<void> spread(double by) async {
+        for (var i = 0; i < 20; i++) {
+          await t.pump(const Duration(milliseconds: 16));
+          await moving.moveBy(across * (by / 20));
+        }
+        await t.pump();
+      }
+
+      await spread(100);
+      expect(find.textContaining("×"), findsOneWidget);
+      await spread(-140);
+      expect(find.textContaining("×"), findsNothing);
+      await still.up();
+      await moving.up();
+      await t.pumpAndSettle();
+    }
+    // One finger still swipes to the next photo.
+    await t.fling(find.byType(PageView), const Offset(-400, 0), 1500);
+    await t.pumpAndSettle();
+    expect(find.textContaining("2 of 2"), findsOneWidget);
+  });
+
   testWidgets("Android opens portrait screenshots at natural size", (t) async {
     final Uint8List? png = await t.runAsync(() => _png(360, 800));
     final ui.Size size = await _shown(

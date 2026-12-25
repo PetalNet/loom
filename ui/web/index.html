@@ -336,11 +336,39 @@
   <!-- Pinch zoom is the browser's own (#112). Flutter web turns a trackpad
        pinch (ctrl+wheel) into a scale event and cancels the browser zoom, and
        sets touch-action: none on the page. Keep ctrl+wheel away from Flutter
-       without cancelling it, and let touch pinch through to the browser. -->
-  <style>body { touch-action: pinch-zoom !important; }</style>
+       without cancelling it, and let touch pinch through to the browser.
+       A photo in the viewer zooms by itself, so there Flutter gets the pinch
+       (photo-pinch, from lib/src/shared/page_swipe_web.dart), unless the page
+       is zoomed in already (page-zoomed): then a pinch still zooms it out. -->
+  <style>
+    html:not(.photo-pinch) body, html.page-zoomed body { touch-action: pinch-zoom !important; }
+  </style>
   <script>
-    addEventListener("wheel", (e) => { if (e.ctrlKey) e.stopImmediatePropagation(); },
+    const photoPinch = () => document.documentElement.matches(".photo-pinch:not(.page-zoomed)");
+    addEventListener("wheel", (e) => { if (e.ctrlKey && !photoPinch()) e.stopImmediatePropagation(); },
       { capture: true, passive: true });
+    // Safari on a Mac reports a trackpad pinch only as gesture events, which
+    // Flutter doesn't read. Hand it the ctrl+wheel other browsers send; its
+    // engine reads the scale as exp(-deltaY * devicePixelRatio / 200). Touch
+    // screens send gesture events too, beside the touches Flutter does read.
+    if (!navigator.maxTouchPoints) {
+      let last = 1;
+      addEventListener("gesturestart", (e) => {
+        last = 1;
+        if (photoPinch()) e.preventDefault();
+      }, { passive: false });
+      addEventListener("gesturechange", (e) => {
+        const step = e.scale / last;
+        last = e.scale;
+        if (!photoPinch()) return;
+        e.preventDefault();
+        e.target.dispatchEvent(new WheelEvent("wheel", {
+          bubbles: true, cancelable: true, composed: true, ctrlKey: true,
+          clientX: e.clientX, clientY: e.clientY,
+          deltaY: -200 * Math.log(step) / devicePixelRatio,
+        }));
+      }, { passive: false });
+    }
     // Flutter sizes the app to the visual viewport and multiplies its pixel
     // ratio by the pinch scale, so every pinch step re-laid out and redrew
     // the whole app (a 60-80 ms frame each): the zoom jumped and snapped.
@@ -352,6 +380,8 @@
       let scale = 1, rest;
       visualViewport.addEventListener("resize", (e) => {
         if (!e.isTrusted) return;
+        document.documentElement.classList.toggle("page-zoomed",
+          real.get.call(visualViewport) > 1.001);
         clearTimeout(rest);
         rest = setTimeout(() => {
           const now = real.get.call(visualViewport);

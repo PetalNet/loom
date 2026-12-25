@@ -25,6 +25,7 @@ import "../../../components/loom_dialog.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../../components/small_image.dart";
 import "../../../shared/native_image.dart";
+import "../../../shared/page_swipe.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
@@ -113,6 +114,22 @@ class Lightbox extends HookConsumerWidget {
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final bool odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
+    // Videos don't zoom, and an odd shape scrolls instead (#159).
+    final bool zooms = !_isVideo(media) && !odd;
+    useEffect(() {
+      if (!zooms) return null;
+      holdPagePinch(held: true);
+      return () => holdPagePinch(held: false);
+    }, [zooms]);
+    // From the second finger on, the swipes let go, or the page's would win a
+    // pinch where one finger stays still. A page already moving keeps its drag.
+    final ObjectRef<int> fingers = useRef(0);
+    final ValueNotifier<bool> pinching = useState(false);
+    void lift(PointerEvent _) {
+      if (--fingers.value < 2) pinching.value = false;
+    }
+
+    final bool still = zoomed || pinching.value;
     final String subtitle = [
       "${dayLabel(e.written ?? e.time, now)} ${clock(e.written ?? e.time)}",
       if (media.durationMs case final d?)
@@ -148,40 +165,53 @@ class Lightbox extends HookConsumerWidget {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: GestureDetector(
-                    onVerticalDragEnd: zoomed
-                        ? null
-                        : (d) {
-                            if ((d.primaryVelocity ?? 0) < -300) info();
-                            if ((d.primaryVelocity ?? 0) > 600) close();
-                          },
-                    child: PageView.builder(
-                      controller: pager,
-                      physics: zoomed
-                          ? const NeverScrollableScrollPhysics()
-                          : null,
-                      itemCount: items.length,
-                      onPageChanged: (i) {
-                        page.value = i;
-                        scale.value = 1;
-                        view.value = null;
-                      },
-                      itemBuilder: (_, i) => _isVideo(items[i].media!)
-                          ? _Video(
-                              key: ValueKey(items[i].id),
-                              media: items[i].media!,
-                              bottom: clear.bottom,
-                            )
-                          : _Photo(
-                              key: ValueKey(items[i].id),
-                              media: items[i].media!,
-                              clear: clear,
-                              onTap: android && !zoomed ? toggleControls : null,
-                              onZoom: (s, r) {
-                                scale.value = s;
-                                view.value = r;
-                              },
-                            ),
+                  child: Listener(
+                    onPointerDown: (_) {
+                      if (++fingers.value > 1 &&
+                          zooms &&
+                          pager.page == page.value) {
+                        pinching.value = true;
+                      }
+                    },
+                    onPointerUp: lift,
+                    onPointerCancel: lift,
+                    child: GestureDetector(
+                      onVerticalDragEnd: still
+                          ? null
+                          : (d) {
+                              if ((d.primaryVelocity ?? 0) < -300) info();
+                              if ((d.primaryVelocity ?? 0) > 600) close();
+                            },
+                      child: PageView.builder(
+                        controller: pager,
+                        physics: still
+                            ? const NeverScrollableScrollPhysics()
+                            : null,
+                        itemCount: items.length,
+                        onPageChanged: (i) {
+                          page.value = i;
+                          scale.value = 1;
+                          view.value = null;
+                        },
+                        itemBuilder: (_, i) => _isVideo(items[i].media!)
+                            ? _Video(
+                                key: ValueKey(items[i].id),
+                                media: items[i].media!,
+                                bottom: clear.bottom,
+                              )
+                            : _Photo(
+                                key: ValueKey(items[i].id),
+                                media: items[i].media!,
+                                clear: clear,
+                                onTap: android && !zoomed
+                                    ? toggleControls
+                                    : null,
+                                onZoom: (s, r) {
+                                  scale.value = s;
+                                  view.value = r;
+                                },
+                              ),
+                      ),
                     ),
                   ),
                 ),
