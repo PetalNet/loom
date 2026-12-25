@@ -721,23 +721,158 @@ async fn sync_token(client: &Client) -> Option<String> {
 /// background connection starts a client that nobody is looking at (#251).
 ///
 /// Every /sync carries it, the raw one of [`guarded_sync`] too, which the
-/// SDK's own setting cannot reach.
-#[derive(Clone, Default)]
-pub(crate) struct SyncPresence(Arc<std::sync::atomic::AtomicBool>);
+/// SDK's own setting cannot reach. A /sync can wait half a minute, so
+/// [`SyncPresence::keep_told`] tells the server of a change meanwhile.
+#[derive(Clone)]
+pub(crate) struct SyncPresence {
+    online: tokio::sync::watch::Sender<bool>,
+    server: tokio::sync::watch::Sender<Told>,
+}
+
+/// What the server has been told of this account.
+#[derive(Clone, Copy, Default)]
+struct Told {
+    /// It may have this account down as online.
+    online: bool,
+    /// A /sync is on its way.
+    asking: bool,
+}
+
+impl Default for SyncPresence {
+    fn default() -> Self {
+        Self {
+            online: tokio::sync::watch::channel(false).0,
+            server: tokio::sync::watch::channel(Told::default()).0,
+        }
+    }
+}
+
+/// One /sync on its way, and the presence it carries.
+struct Asked<'a>(&'a SyncPresence, bool);
+
+impl Asked<'_> {
+    fn state(&self) -> PresenceState {
+        presence_state(self.1)
+    }
+}
+
+impl Drop for Asked<'_> {
+    fn drop(&mut self) {
+        let online = *self.0.online.borrow();
+        self.0.server.send_modify(|told| {
+            told.asking = false;
+            // The SDK repeats a request that failed as it was, so this one
+            // can have said online again after the server was told otherwise.
+            told.online |= self.1 && !online;
+        });
+    }
+}
+
+fn presence_state(online: bool) -> PresenceState {
+    if online {
+        PresenceState::Online
+    } else {
+        PresenceState::Offline
+    }
+}
 
 impl SyncPresence {
+    /// How long a new presence has to last before a wait for news is begun
+    /// again with it.
+    const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
+
     pub(crate) fn set(&self, online: bool) {
-        self.0.store(online, std::sync::atomic::Ordering::SeqCst);
+        self.online
+            .send_if_modified(|now| std::mem::replace(now, online) != online);
     }
 
     /// Read for each request as it is made: it can change during the one
     /// before.
-    fn now(&self) -> PresenceState {
-        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
-            PresenceState::Online
-        } else {
-            PresenceState::Offline
+    fn ask(&self) -> Asked<'_> {
+        let online = *self.online.borrow();
+        self.server.send_modify(|told| {
+            told.asking = true;
+            // Not cleared by a /sync that says offline: servers take that as
+            // saying nothing, and have the account online a while longer.
+            told.online |= online;
+        });
+        Asked(self, online)
+    }
+
+    /// Waits until this is no longer what `asked` carries.
+    async fn changed_from(&self, asked: &Asked<'_>) {
+        let mut online = self.online.subscribe();
+        loop {
+            // The sender is in self.
+            let _ = online.wait_for(|now| *now != asked.1).await;
+            sleep(Self::SETTLE).await;
+            if *online.borrow_and_update() != asked.1 {
+                return;
+            }
         }
+    }
+
+    /// Tells the server of each change that the /sync on its way does not
+    /// carry, for as long as this is polled. One request at a time, so the
+    /// server hears the last word last.
+    async fn keep_told(&self, client: &Client) {
+        use std::time::Duration;
+        const FIRST: Duration = Duration::from_secs(5);
+        let mut online = self.online.subscribe();
+        let mut server = self.server.subscribe();
+        let mut pause = FIRST;
+        loop {
+            let now = *online.borrow_and_update();
+            let told = *server.borrow_and_update();
+            // The next /sync says online well enough, if none is on its way.
+            let news = if now {
+                told.asking && !told.online
+            } else {
+                told.online
+            };
+            if !news {
+                pause = FIRST;
+                tokio::select! {
+                    _ = online.changed() => {},
+                    _ = server.changed() => {},
+                }
+            } else if tell_presence(client, now).await {
+                self.server.send_modify(|told| told.online = now);
+            } else {
+                tokio::select! {
+                    _ = online.changed() => {},
+                    () = sleep(pause) => {},
+                }
+                pause = (pause * 2).min(Duration::from_secs(60));
+            }
+        }
+    }
+}
+
+/// Tells the server this account's presence at once. False if it is worth
+/// another try, which a server that keeps no presence is not.
+async fn tell_presence(client: &Client, online: bool) -> bool {
+    use matrix_sdk::ruma::api::client::presence::{get_presence, set_presence};
+    use std::time::Duration;
+    let Some(me) = client.user_id() else {
+        return true;
+    };
+    let once = |seconds| {
+        let config = client.request_config().disable_retry();
+        config.timeout(Duration::from_secs(seconds))
+    };
+    // Leaving the status message out would clear one set in another app.
+    let before = client
+        .send(get_presence::v3::Request::new(me.to_owned()))
+        .with_request_config(once(3))
+        .await;
+    let mut request = set_presence::v3::Request::new(me.to_owned(), presence_state(online));
+    request.status_msg = before.ok().and_then(|now| now.status_msg);
+    match client.send(request).with_request_config(once(10)).await {
+        Ok(_) => true,
+        Err(e) => e
+            .as_client_api_error()
+            .is_some_and(|e| e.status_code.is_client_error() && e.status_code.as_u16() != 429),
     }
 }
 
@@ -772,7 +907,8 @@ async fn sync_once(
     // Sent once the state store and event cache have the response, before
     // the SDK sends key requests, which can take many seconds.
     let mut applied = client.subscribe_to_all_room_updates();
-    let settings = settings.set_presence(presence.now());
+    let asked = presence.ask();
+    let settings = settings.set_presence(asked.state());
     let mut sync = std::pin::pin!(client.sync_once(settings));
     tokio::select! {
         biased;
@@ -982,22 +1118,39 @@ async fn guarded_sync(
     use matrix_sdk::ruma::api::client::sync::sync_events;
     use std::time::Duration;
     let Some(shared) = shared else {
+        // The SDK's own /sync does not say when its answer has come, and
+        // giving it up while it takes in keys would lose them. It is left to
+        // end by itself; the server is told of a change beside it.
         return sync_once(client, from, members, presence, settings)
             .await
             .sdk();
     };
     if let Some(since) = since {
-        let mut news = sync_events::v3::Request::new();
-        news.since = Some(since.to_owned());
-        news.timeout = Some(Duration::from_secs(30));
-        news.use_state_after = true;
-        news.set_presence = presence.now();
-        let patience = client.request_config().timeout(Duration::from_secs(60));
-        client
-            .send(news)
-            .with_request_config(patience)
-            .await
-            .sdk()?;
+        const WAIT: Duration = Duration::from_secs(30);
+        let began = Instant::now();
+        let mut left = WAIT;
+        loop {
+            let asked = presence.ask();
+            let mut news = sync_events::v3::Request::new();
+            news.since = Some(since.to_owned());
+            news.timeout = Some(left);
+            news.use_state_after = true;
+            news.set_presence = asked.state();
+            let patience = client.request_config().timeout(Duration::from_secs(60));
+            let news = client.send(news).with_request_config(patience);
+            // Nothing is lost with a wait given up: its answer would have
+            // been dropped, and the server still has everything after
+            // `since`. (The SDK renews an OAuth token in a task of its own.)
+            tokio::select! {
+                biased;
+                res = news.into_future() => {
+                    res.sdk()?;
+                    break;
+                },
+                () = presence.changed_from(&asked) => {},
+            }
+            left = WAIT.saturating_sub(began.elapsed());
+        }
     }
     share_store(client, &shared.holder).await?;
     let _lease = client
@@ -2144,7 +2297,8 @@ impl LoomClient {
         let presence = self.sync_presence.clone();
         let synced_at = self.synced_at.clone();
         let shared = self.shared_store.clone();
-        self.spawn(async move {
+        let (told, teller) = (self.sync_presence.clone(), self.client.clone());
+        let run = async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
 
             let mut backoff = 1;
@@ -2257,6 +2411,12 @@ impl LoomClient {
                         status.send_replace(RECONNECTING.to_owned());
                     }
                 }
+            }
+        };
+        self.spawn(async move {
+            tokio::select! {
+                () = run => {},
+                () = told.keep_told(&teller) => {},
             }
         });
         Ok(())
@@ -7808,7 +7968,7 @@ mod tests {
     }
 
     /// Ghost Mode turned on while a tab waits for news holds for the very
-    /// next request, which takes that news.
+    /// next request, and for the one that takes that news.
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn ghost_mode_turned_on_during_a_long_poll_covers_the_sync_after_it() {
@@ -7850,8 +8010,194 @@ mod tests {
         let open = requests(2).await;
         assert_eq!(open, [said("0", "online"), said("30000", "online")]);
         loom.set_ghost_presence(true).await.unwrap();
-        assert_eq!(requests(3).await[2], said("0", "offline"));
+        let after = requests(4).await;
+        assert_eq!(after[2].1, "offline");
+        assert_eq!(after[3], said("0", "offline"));
         loom.stop().await;
+    }
+
+    /// A browser's tab gives up its wait for news to say that it is no longer
+    /// in use, and asks again from the same place.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_presence_change_cuts_a_tabs_long_poll_short() {
+        use serde_json::json;
+        use std::time::Duration;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{path_regex, query_param},
+        };
+        let server = own_server().await;
+        let loom = tab(&server).await;
+        let answer = ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s1"}));
+        Mock::given(path_regex("/sync$"))
+            .and(query_param("timeout", "0"))
+            .respond_with(answer.clone())
+            .mount(server.server())
+            .await;
+        // Every wait for news lasts longer than the test.
+        Mock::given(path_regex("/sync$"))
+            .respond_with(answer.set_delay(Duration::from_secs(60)))
+            .mount(server.server())
+            .await;
+        loom.set_ghost_presence(false).await.unwrap();
+        loom.observe_sync(|_| true).await.unwrap();
+        eventually(async || presence_seen(&server).await.len() == 2).await;
+        // The same again is no change.
+        loom.set_ghost_presence(false).await.unwrap();
+        // Neither is one that does not last.
+        for offline in [true, false, true, false, true, false] {
+            loom.set_ghost_presence(offline).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_eq!(presence_seen(&server).await.len(), 2);
+        for (requests, offline, presence) in [(3, true, "offline"), (4, false, "online")] {
+            loom.set_ghost_presence(offline).await.unwrap();
+            eventually(async || presence_seen(&server).await.len() == requests).await;
+            let seen = presence_seen(&server).await;
+            let (timeout, said) = seen.last().unwrap();
+            assert_eq!(said, presence);
+            // What is left of the thirty seconds, not thirty more.
+            assert!((1..30_000).contains(&timeout.parse::<u32>().unwrap()));
+        }
+        let all = server.server().received_requests().await.unwrap();
+        let since = all.iter().filter(|r| r.url.path().ends_with("/sync"));
+        let since = since.filter_map(|r| {
+            let mut query = r.url.query_pairs();
+            query
+                .find(|(k, _)| k == "since")
+                .map(|(_, v)| v.into_owned())
+        });
+        assert_eq!(since.collect::<Vec<_>>(), ["s1"; 3]);
+        loom.stop().await;
+    }
+
+    /// Elsewhere the /sync goes on, for giving it up could lose keys, and the
+    /// server is told beside it. What the /sync brings is taken as ever.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_presence_change_is_told_during_a_long_poll() {
+        use serde_json::json;
+        use std::time::Duration;
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"presence": "online", "status_msg": "gone fishing"})),
+            )
+            .mount(server.server())
+            .await;
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("PUT"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(server.server())
+            .await;
+        let list = json!({"events": ["$gone"]});
+        let news = json!({"next_batch": "s1", "account_data": {"events": [
+            {"type": super::LoomClient::HIDDEN, "content": list}]}});
+        Mock::given(path_regex("/sync$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(news)
+                    .set_delay(Duration::from_secs(3)),
+            )
+            .mount(server.server())
+            .await;
+        let told = async || {
+            let all = server.server().received_requests().await.unwrap();
+            let puts = all.iter().filter(|r| r.method.as_str() == "PUT");
+            puts.map(|r| r.body_json::<serde_json::Value>().unwrap())
+                .map(|b| {
+                    assert_eq!(b["status_msg"], "gone fishing");
+                    b["presence"].as_str().unwrap().to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        loom.set_ghost_presence(false).await.unwrap();
+        loom.observe_sync(|_| true).await.unwrap();
+        eventually(async || presence_seen(&server).await.len() == 1).await;
+        // The /sync said so itself.
+        assert!(told().await.is_empty());
+        loom.set_ghost_presence(true).await.unwrap();
+        eventually(async || told().await == ["offline"]).await;
+        assert_eq!(presence_seen(&server).await.len(), 1, "it still waits");
+        // Its answer is taken, and as it said online the server is told once
+        // more when it ends.
+        eventually(async || loom.hidden.borrow().contains("$gone")).await;
+        eventually(async || told().await == ["offline", "offline"]).await;
+        eventually(async || presence_seen(&server).await.len() == 2).await;
+        assert_eq!(presence_seen(&server).await[1].1, "offline");
+        loom.set_ghost_presence(false).await.unwrap();
+        eventually(async || told().await == ["offline", "offline", "online"]).await;
+        loom.stop().await;
+    }
+
+    /// Every answer is taken, whenever the presence changes: here again and
+    /// again while answers come.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn an_answer_that_comes_with_a_presence_change_is_kept() {
+        use serde_json::json;
+        use std::time::Duration;
+        use wiremock::{Mock, Request, ResponseTemplate, matchers::path_regex};
+        for shared in [true, false] {
+            let server = own_server().await;
+            let loom = if shared {
+                tab(&server).await
+            } else {
+                let client = server.client_builder().build().await;
+                super::LoomClient::new(client, std::env::temp_dir())
+            };
+            // Each answer hides one more message, after the token it is
+            // asked from, as a server's does.
+            Mock::given(path_regex("/sync$"))
+                .respond_with(|r: &Request| {
+                    let query = |key: &str| {
+                        let mut all = r.url.query_pairs();
+                        all.find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+                    };
+                    let next = query("since").map_or(0, |s| s.parse::<u32>().unwrap()) + 1;
+                    let event = json!({"type": super::LoomClient::HIDDEN,
+                        "content": {"events": [format!("${next}")]}});
+                    let wait = if query("timeout").unwrap() == "0" {
+                        0
+                    } else {
+                        205
+                    };
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(wait))
+                        .set_body_json(json!({"next_batch": next.to_string(),
+                            "account_data": {"events": [event]}}))
+                })
+                .mount(server.server())
+                .await;
+            loom.observe_sync(|_| true).await.unwrap();
+            for step in 0..24u64 {
+                loom.set_ghost_presence(step % 2 == 0).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(180 + step * 5)).await;
+            }
+            let hidden = loom.hidden.borrow().clone();
+            loom.stop().await;
+            assert!(hidden.len() > 5, "{hidden:?}");
+            for n in 1..=hidden.len() {
+                assert!(hidden.contains(&format!("${n}")), "{n} of {hidden:?}");
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    async fn eventually(done: impl AsyncFn() -> bool) {
+        let wait = async {
+            while !done().await {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let done = tokio::time::timeout(std::time::Duration::from_secs(10), wait).await;
+        done.expect("it never came to that");
     }
 
     /// A push that starts Loom in the background is not somebody using it,
