@@ -600,23 +600,16 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Turns an invite down: leaves the room, then forgets it so the server
-    /// stops listing it. A forget that fails leaves a declined invite, which
-    /// is still declined.
+    /// Turns an invite down: leaves the room it is to, and only that room,
+    /// then forgets it. See [`LoomClient::withdraw`]. A room this account
+    /// has joined meanwhile, on another device say, is not left.
     pub async fn decline_invite(&self, room_id: &str) -> Result<()> {
         let room = self.room(room_id)?;
-        room.leave().await.sdk()?;
-        let _ = room.forget().await;
-        self.room_changed(&room);
-        Ok(())
-    }
-
-    /// Has the room list read this room again.
-    fn room_changed(&self, room: &matrix_sdk::Room) {
-        let _ = self.changes.send(crate::Stale {
-            all: false,
-            rooms: [room.room_id().to_owned()].into(),
-        });
+        ensure!(
+            room.state() == matrix_sdk::RoomState::Invited,
+            "You have no open invite to this chat"
+        );
+        self.withdraw(&room).await
     }
 
     pub async fn set_low_priority(&self, room_id: &str, on: bool) -> Result<()> {

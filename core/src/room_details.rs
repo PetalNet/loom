@@ -6,11 +6,15 @@
 //! followed anywhere: leaving a room leaves that room and no other.
 use crate::{LoomClient, SdkResult, Stale};
 use anyhow::{Context, Result, ensure};
-use matrix_sdk::ruma::{
-    UserId,
-    api::client::membership::leave_room,
-    events::{StateEventType, room::power_levels::RoomPowerLevels},
+use matrix_sdk::{
+    Room, RoomState,
+    ruma::{
+        UserId,
+        api::{client::membership::leave_room, error::ErrorKind},
+        events::{StateEventType, room::power_levels::RoomPowerLevels},
+    },
 };
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 
 /// The longest topic the details page is given, in characters. A topic is
 /// free text from whoever may set it and can run to the event size limit.
@@ -145,7 +149,7 @@ impl LoomClient {
     pub async fn room_details(&self, room_id: &str) -> Result<RoomDetails> {
         let room = self.room(room_id)?;
         let topic = room.topic().as_deref().and_then(clean_topic);
-        let joined = room.state() == matrix_sdk::RoomState::Joined;
+        let joined = room.state() == RoomState::Joined;
         let (can_rename, can_set_avatar, can_invite) = match room.power_levels().await {
             Ok(levels) if joined => permissions(&levels, room.own_user_id()),
             _ => (false, false, false),
@@ -188,7 +192,7 @@ impl LoomClient {
         let user = invitee(user_id)?;
         let room = self.room(room_id)?;
         ensure!(
-            room.state() == matrix_sdk::RoomState::Joined,
+            room.state() == RoomState::Joined,
             "You are not in this chat"
         );
         ensure!(room.own_user_id() != user, "You are already in this chat");
@@ -210,29 +214,72 @@ impl LoomClient {
     pub async fn leave_room(&self, room_id: &str) -> Result<()> {
         let room = self.room(room_id)?;
         ensure!(
-            room.state() == matrix_sdk::RoomState::Joined,
+            room.state() == RoomState::Joined,
             "You are not in this chat"
         );
-        self.client
-            .send(leave_room::v3::Request::new(room.room_id().to_owned()))
-            .await
-            .sdk()?;
+        self.send_leave(&room).await.sdk()?;
         // The room list drops the chat when sync reports the leave, which
         // the server sends at once. A slow sync only delays that.
         let mut info = room.subscribe_info();
         let left = async {
-            while room.state() == matrix_sdk::RoomState::Joined {
+            while room.state() == RoomState::Joined {
                 if info.next().await.is_none() {
                     break;
                 }
             }
         };
         let _ = matrix_sdk_common::timeout::timeout(left, LEFT_WAIT).await;
+        self.room_changed(&room);
+        Ok(())
+    }
+
+    /// Asks the server to take this account out of `room` and no other: the
+    /// one request every way out of a room is made with.
+    async fn send_leave(&self, room: &Room) -> matrix_sdk::HttpResult<()> {
+        let leave = leave_room::v3::Request::new(room.room_id().to_owned());
+        self.client.send(leave).await.map(drop)
+    }
+
+    /// Takes back this account's part in a room it is not in yet: declines
+    /// an invite, or withdraws a request to join. Leaves that room and no
+    /// other, as [`Self::leave_room`] does, then forgets it so the server
+    /// stops listing it. A forget that fails is still a room left.
+    ///
+    /// A server that refuses because there is nothing left to leave (the
+    /// invite was taken back, say) counts as left; any other failure is
+    /// returned, and the room stays as it was.
+    pub(crate) async fn withdraw(&self, room: &Room) -> Result<()> {
+        ensure!(
+            matches!(room.state(), RoomState::Invited | RoomState::Knocked),
+            "You have no open invite to this chat"
+        );
+        if let Err(e) = self.send_leave(room).await
+            && !matches!(e.client_api_error_kind(), Some(ErrorKind::Forbidden))
+        {
+            return Err(e).sdk();
+        }
+        // The SDK forgets only a room it knows to be left. Waiting for sync
+        // to say so could be for ever: once this is forgotten, also by
+        // another device, the server need not mention the room again.
+        room.update_and_save_room_info(|mut info| {
+            info.mark_as_left();
+            info.mark_state_partially_synced();
+            info.mark_members_missing();
+            (info, RoomInfoNotableUpdateReasons::MEMBERSHIP)
+        })
+        .await?;
+        self.room_changed(room);
+        let _ = matrix_sdk_common::timeout::timeout(room.forget(), crate::GOODBYE).await;
+        self.room_changed(room);
+        Ok(())
+    }
+
+    /// Has the room list read this room again.
+    pub(crate) fn room_changed(&self, room: &Room) {
         let _ = self.changes.send(Stale {
             all: false,
             rooms: [room.room_id().to_owned()].into(),
         });
-        Ok(())
     }
 }
 
@@ -621,5 +668,158 @@ pub(crate) mod tests {
         assert_eq!(state("!family:loom.test"), RoomState::Joined);
         // A room already left has nothing to leave.
         assert!(loom.leave_room(ROOM).await.is_err());
+    }
+
+    /// Invites (or, with `kind` "knock", asks to join) `!party:else.test`
+    /// by a stripped state that names `predecessor` as the room before it,
+    /// for an account that is in `!family:loom.test`.
+    async fn with_an_open(
+        kind: &str,
+        predecessor: &str,
+    ) -> (MatrixMockServer, matrix_sdk::Client, LoomClient) {
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let events = json!({"events": [
+            {"type": "m.room.create", "state_key": "", "sender": "@mallory:else.test",
+             "content": {"room_version": "10", "creator": "@mallory:else.test",
+                "predecessor": {"room_id": predecessor, "event_id": "$last"}}},
+            {"type": "m.room.member", "state_key": me, "sender": "@mallory:else.test",
+             "content": {"membership": kind}},
+        ]});
+        sync(
+            &server,
+            &client,
+            json!({
+                "join": {"!family:loom.test": {"state": {"events": [
+                    {"type": "m.room.member", "state_key": me, "sender": me,
+                     "event_id": "$join", "origin_server_ts": 1,
+                     "content": {"membership": "join"}}]}}},
+                kind: {PARTY: {format!("{kind}_state"): events}},
+            }),
+        )
+        .await;
+        assert!(
+            client
+                .get_room(party())
+                .unwrap()
+                .predecessor_room()
+                .is_some()
+        );
+        (server, client, loom)
+    }
+
+    const PARTY: &str = "!party:else.test";
+
+    fn party() -> &'static matrix_sdk::ruma::RoomId {
+        PARTY.try_into().unwrap()
+    }
+
+    /// Answers `/{call}` for every room with `code`.
+    async fn answers(server: &MatrixMockServer, call: &str, code: u16) {
+        let body = match code {
+            200 => json!({}),
+            403 => json!({"errcode": "M_FORBIDDEN", "error": "not in the room"}),
+            _ => json!({"errcode": "M_UNKNOWN", "error": "no"}),
+        };
+        Mock::given(method("POST"))
+            .and(path_regex(format!(r".*/rooms/[^/]+/{call}$")))
+            .respond_with(ResponseTemplate::new(code).set_body_json(body))
+            .mount(server.server())
+            .await;
+    }
+
+    /// The rooms the server was asked to `/{call}`, by request path.
+    async fn asked(server: &MatrixMockServer, call: &str) -> Vec<String> {
+        let all = server.server().received_requests().await.unwrap();
+        all.iter()
+            .map(|r| r.url.path().replace("%21", "!").replace("%3A", ":"))
+            .filter(|p| p.ends_with(&format!("/{call}")))
+            .collect()
+    }
+
+    /// What an invite says of the room before it is the inviter's claim.
+    /// Declining must not leave the room they named, nor go round for ever
+    /// when they named the invite's own.
+    #[tokio::test]
+    async fn declining_leaves_only_the_invite_whatever_its_create_event_names() {
+        for predecessor in ["!family:loom.test", PARTY] {
+            let (server, client, loom) = with_an_open("invite", predecessor).await;
+            answers(&server, "leave", 200).await;
+            answers(&server, "forget", 200).await;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                loom.decline_invite(PARTY),
+            )
+            .await
+            .expect("declining came to an end")
+            .unwrap();
+            for call in ["leave", "forget"] {
+                let asked = asked(&server, call).await;
+                assert_eq!(asked.len(), 1, "{asked:?}");
+                assert!(asked[0].contains(PARTY), "{asked:?}");
+            }
+            assert!(client.invited_rooms().is_empty());
+            let family = client.get_room("!family:loom.test".try_into().unwrap());
+            assert_eq!(family.unwrap().state(), RoomState::Joined);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_whose_forget_fails_or_that_was_taken_back_is_declined() {
+        for (leave, forget) in [(200, 400), (403, 200)] {
+            let (server, client, loom) = with_an_open("invite", PARTY).await;
+            answers(&server, "leave", leave).await;
+            answers(&server, "forget", forget).await;
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            loom.subscribe_rooms_until(Default::default(), move |rooms| tx.send(rooms).is_ok())
+                .await
+                .unwrap();
+            let listed = |rooms: Vec<crate::RoomSummary>| rooms.iter().any(|r| r.id == PARTY);
+            let wait = std::time::Duration::from_secs(10);
+            let first = tokio::time::timeout(wait, rx.recv()).await.unwrap();
+            assert!(listed(first.unwrap()));
+            loom.decline_invite(PARTY).await.unwrap();
+            assert!(client.invited_rooms().is_empty());
+            // Gone from the list without a sync to say so.
+            tokio::time::timeout(wait, async { while listed(rx.recv().await.unwrap()) {} })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invite_the_server_would_not_decline_stays() {
+        let (server, client, loom) = with_an_open("invite", PARTY).await;
+        answers(&server, "leave", 400).await;
+        answers(&server, "forget", 200).await;
+        assert!(loom.decline_invite(PARTY).await.is_err());
+        assert_eq!(
+            client.get_room(party()).unwrap().state(),
+            RoomState::Invited
+        );
+        assert!(asked(&server, "forget").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_an_open_invite_is_declined_and_a_knock_is_withdrawn_the_same_way() {
+        let (server, client, loom) = with_an_open("knock", "!family:loom.test").await;
+        answers(&server, "leave", 200).await;
+        answers(&server, "forget", 200).await;
+        // A room this account is in is never left by declining, and neither
+        // is one it only asked to join.
+        for not_an_invite in ["!family:loom.test", PARTY] {
+            assert!(loom.decline_invite(not_an_invite).await.is_err());
+        }
+        assert!(asked(&server, "leave").await.is_empty());
+        let knocked = client.get_room(party()).unwrap();
+        assert_eq!(knocked.state(), RoomState::Knocked);
+        loom.withdraw(&knocked).await.unwrap();
+        let left = asked(&server, "leave").await;
+        assert!(left.len() == 1 && left[0].contains(PARTY), "{left:?}");
+        assert!(client.get_room(party()).is_none());
+        let family = client.get_room("!family:loom.test".try_into().unwrap());
+        assert_eq!(family.unwrap().state(), RoomState::Joined);
     }
 }
