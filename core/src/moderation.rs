@@ -1180,7 +1180,7 @@ mod tests {
 
     #[tokio::test]
     async fn someone_asking_to_join_is_listed_with_their_id_and_reason() {
-        let (_, _, loom) = room(100, vec![knock(FERN)]).await;
+        let (_server, _, loom) = room(100, vec![knock(FERN)]).await;
         let people = loom.moderated_people(ROOM).await.unwrap();
         let fern = person(&people, FERN);
         assert_eq!(fern.membership, "knock");
@@ -1205,7 +1205,7 @@ mod tests {
     async fn someone_asking_to_join_cannot_pose_as_another_id() {
         let mut posing = knock(FERN);
         posing["content"]["displayname"] = json!("@ada:loom.test");
-        let (_, _, loom) = room(100, vec![posing]).await;
+        let (_server, _, loom) = room(100, vec![posing]).await;
         let people = loom.moderated_people(ROOM).await.unwrap();
         assert_eq!(person(&people, FERN).name, FERN);
     }
@@ -1497,7 +1497,7 @@ mod tests {
     async fn a_child_listing_without_servers_is_a_removed_one() {
         // An `m.space.child` with no `via` is how a space drops a room.
         let dropped = state("m.space.child", ROOM, json!({}));
-        let (_, _, loom) = rooms(
+        let (_server, _, loom) = rooms(
             100,
             vec![claim(BRAM, "!club:loom.test")],
             vec![("!club:loom.test", space("Club", vec![dropped]))],
@@ -1538,7 +1538,7 @@ mod tests {
     #[tokio::test]
     async fn stepping_down_alone_is_marked_as_final() {
         // Ada is at this account's level: she could give the role back.
-        let (_, client, loom) = room(100, vec![]).await;
+        let (_server, client, loom) = room(100, vec![]).await;
         let me = client.user_id().unwrap().to_string();
         let people = loom.moderated_people(ROOM).await.unwrap();
         let mine = person(&people, &me);
@@ -1548,7 +1548,7 @@ mod tests {
 
         // Here nobody is: Ada left, and Bram is below.
         let left = state_by(BRAM, "m.room.member", ADA, json!({"membership": "leave"}));
-        let (_, client, loom) = room(100, vec![left]).await;
+        let (_server, client, loom) = room(100, vec![left]).await;
         let me = client.user_id().unwrap().to_string();
         let people = loom.moderated_people(ROOM).await.unwrap();
         let mine = person(&people, &me);
@@ -1749,7 +1749,7 @@ mod tests {
             "net.example.chat",
             json!({"protocol": {"id": "examplechat"}, "bridgebot": ADA}),
         );
-        let (_, _, loom) = room(100, vec![bridge]).await;
+        let (_server, _, loom) = room(100, vec![bridge]).await;
         assert!(loom.room_powers(ROOM).await.unwrap().native);
 
         // Whoever makes a room picks its ID.
@@ -1759,7 +1759,7 @@ mod tests {
             "",
             json!({"room_version": "11", "creator": ADA}),
         );
-        let (_, _, loom) = rooms(100, vec![], vec![(SHAPED, other_room(vec![made]))]).await;
+        let (_server, _, loom) = rooms(100, vec![], vec![(SHAPED, other_room(vec![made]))]).await;
         assert!(loom.room_powers(SHAPED).await.unwrap().native);
     }
 
@@ -1793,7 +1793,7 @@ mod tests {
             "net.example.chat",
             json!({"protocol": {"id": "examplechat"}, "bridgebot": "@chatbot:far.test"}),
         );
-        let (_, _, loom) = room(0, vec![bridge]).await;
+        let (_server, _, loom) = room(0, vec![bridge]).await;
         assert!(loom.room_powers(ROOM).await.unwrap().native);
     }
 
@@ -1903,7 +1903,7 @@ mod tests {
             .await;
         loom.set_room_alias(ROOM, Some("den")).await.unwrap();
         let sent = sent(&bodies);
-        let (_, named) = sent
+        let (_server, named) = sent
             .iter()
             .find(|(path, _)| path.contains("/state/m.room.canonical_alias"))
             .unwrap();
@@ -1960,7 +1960,7 @@ mod tests {
                 "avatar_url": "https://tracker.example/eve.png",
             }),
         );
-        let (_, _, loom) = room(0, vec![eve]).await;
+        let (_server, _, loom) = room(0, vec![eve]).await;
         let people = loom.moderated_people(ROOM).await.unwrap();
         assert_eq!(person(&people, "@eve:loom.test").avatar, None);
     }
@@ -2025,7 +2025,7 @@ mod tests {
             member(CLEO, "Cleo", "join"),
             member(&me, "Me", "join"),
         ];
-        let (_, loom) = synced(server, client, events, vec![]).await;
+        let (_server, loom) = synced(server, client, events, vec![]).await;
         let people = loom.moderated_people(ROOM).await.unwrap();
         assert_eq!(person(&people, &me).role, "admin");
         assert_eq!(person(&people, CLEO).role, "member");
