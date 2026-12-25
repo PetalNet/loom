@@ -30,6 +30,23 @@ const _askAgainAfter = [
   Duration(seconds: 60),
 ];
 
+/// The pictures [_tellUndecodable] has told of.
+final _undecodable = <String>{};
+
+/// Says in the device's log that the bytes of a picture arrived and are no
+/// picture this device can show, so that a letter in its place can be told
+/// from one still loading (#118). Only the kind of failure: the error and
+/// [source] name the picture. Once for each, as a picture that cannot be
+/// decoded says so on every build.
+void _tellUndecodable(String source, Object error) {
+  if (_undecodable.length >= 512) _undecodable.clear();
+  if (!_undecodable.add(source)) return;
+  debugPrint(
+    "[loom] picture could not be decoded: "
+    "${error is PictureTooLarge ? "too large" : "unreadable format"}",
+  );
+}
+
 /// A Matrix avatar in a circle: [fallback] (the initial) until the 96 px
 /// crop thumbnail arrives, then a short cross-fade to the photo.
 ///
@@ -112,6 +129,12 @@ class MatrixPhoto extends HookConsumerWidget {
       asked.value = (key, 0);
       ref.invalidate(again);
     });
+
+    Widget undecodable(BuildContext _, Object error, StackTrace? _) {
+      _tellUndecodable(src!, error);
+      return fallback;
+    }
+
     // The best smaller version already in memory, largest first.
     ({Uint8List bytes, int side})? standIn() {
       if (bytes != null || src == null || contactPhotoField(src) != null) {
@@ -158,7 +181,7 @@ class MatrixPhoto extends HookConsumerWidget {
             height: size,
             fit: BoxFit.cover,
             gaplessPlayback: true,
-            errorBuilder: (_, _, _) => fallback,
+            errorBuilder: undecodable,
           );
     if (cached) return photo!;
     final Duration fade = c.motion == Duration.zero
@@ -177,7 +200,7 @@ class MatrixPhoto extends HookConsumerWidget {
                   height: size,
                   fit: BoxFit.cover,
                   gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => fallback,
+                  errorBuilder: undecodable,
                 ),
                 AnimatedOpacity(
                   opacity: photo == null ? 0 : 1,

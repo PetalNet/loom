@@ -37,16 +37,31 @@ pub fn left_out(meta: &tracing::Metadata<'_>) -> bool {
 /// address, so a request that fails carries it into the HTTP client's logs
 /// and errors.
 pub fn without_keywords(text: &str) -> String {
-    const RULES: &str = "/pushrules/global/content/";
+    cut_after(text, "/pushrules/global/content/", "/")
+}
+
+/// `text` without the pictures and files it names. One that failed to load
+/// is named by its address in the HTTP client's logs, server and all (#118).
+fn without_media(text: &str) -> String {
+    let text = cut_after(text, "/media/thumbnail/", "");
+    let text = cut_after(&text, "/media/download/", "");
+    let text = cut_after(&text, "/media/v3/thumbnail/", "");
+    cut_after(&text, "/media/v3/download/", "")
+}
+
+/// `text` with "…" for what follows each `place` in an address, up to one of
+/// `ends` or anything an address never holds unescaped.
+fn cut_after(text: &str, place: &str, ends: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(RULES) {
-        let (before, word) = rest.split_at(at + RULES.len());
+    while let Some(at) = rest.find(place) {
+        let (before, word) = rest.split_at(at + place.len());
         out.push_str(before);
         out.push('…');
-        // What an address never holds unescaped ends the word.
         let end = word
-            .find(|c: char| c.is_whitespace() || c.is_control() || "/?#\"`<>{}\\".contains(c))
+            .find(|c: char| {
+                c.is_whitespace() || c.is_control() || "?#\"`<>{}\\".contains(c) || ends.contains(c)
+            })
             .unwrap_or(word.len());
         rest = &word[end..];
     }
@@ -54,20 +69,86 @@ pub fn without_keywords(text: &str) -> String {
     out
 }
 
-/// Formats a log line's message, fields and spans [`without_keywords`].
+/// Formats a log line's message, fields and spans [`without_keywords`] and
+/// [`without_media`].
 pub struct Fields;
 
 impl<'w> FormatFields<'w> for Fields {
     fn format_fields<R: RecordFields>(&self, mut writer: Writer<'w>, fields: R) -> fmt::Result {
         let mut text = String::new();
         DefaultFields::new().format_fields(Writer::new(&mut text), fields)?;
-        writer.write_str(&without_keywords(&text))
+        writer.write_str(&without_media(&without_keywords(&text)))
+    }
+}
+
+/// The log as the app writes it: what is left out is left out here too.
+#[cfg(all(test, not(target_family = "wasm")))]
+#[derive(Clone, Default)]
+pub(crate) struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+#[cfg(all(test, not(target_family = "wasm")))]
+impl Written {
+    /// Keeps what this thread logs that passes `filter`, until the guard is
+    /// dropped.
+    pub(crate) fn here(filter: &str) -> (Self, tracing::subscriber::DefaultGuard) {
+        use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
+        let log = Self::default();
+        let writer = log.clone();
+        let guard = tracing::subscriber::set_default(
+            tracing_subscriber::registry()
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_ansi(false)
+                        .fmt_fields(Fields)
+                        .with_writer(move || writer.clone())
+                        .with_filter(filter_fn(|m| !left_out(m))),
+                )
+                .with(EnvFilter::new(filter)),
+        );
+        // Another test may have asked first, when nobody wanted the line.
+        tracing::callsite::rebuild_interest_cache();
+        (log, guard)
+    }
+
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+impl std::io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::without_keywords;
+    use super::{without_keywords, without_media};
+
+    #[test]
+    fn an_address_does_not_tell_which_picture_it_is() {
+        for (text, want) in [
+            (
+                "url: \"https://loom.test/_matrix/client/v1/media/thumbnail/far.test/face?width=96\" }",
+                "url: \"https://loom.test/_matrix/client/v1/media/thumbnail/…?width=96\" }",
+            ),
+            (
+                "GET https://loom.test/_matrix/media/v3/download/far.test/face failed",
+                "GET https://loom.test/_matrix/media/v3/download/… failed",
+            ),
+            (
+                "https://loom.test/_matrix/client/v1/media/config stays",
+                "https://loom.test/_matrix/client/v1/media/config stays",
+            ),
+        ] {
+            assert_eq!(without_media(text), want);
+        }
+    }
 
     #[test]
     fn keywords_leave_an_address_and_the_rest_stays() {

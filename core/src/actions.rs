@@ -1123,6 +1123,9 @@ impl LoomClient {
     /// gives way to the whole file, so a picture the server cannot resize
     /// still shows (#118). Anyone can set any file as their photo, so the
     /// whole file is taken only within bounds: see [`Self::whole_file`].
+    ///
+    /// A picture asked for small that does not load is told in the log
+    /// ([`Self::tell_picture`]).
     pub async fn media_bytes(
         &self,
         source: &str,
@@ -1138,9 +1141,49 @@ impl LoomClient {
         thumbnail: Option<(u32, u32)>,
         patience: Duration,
     ) -> Result<Vec<u8>> {
+        let loaded = self.load_media(source, thumbnail, patience).await;
+        if let Some((w, h)) = thumbnail {
+            self.tell_picture(format!("{source} {w}x{h}"), loaded.as_ref().err());
+        }
+        loaded.map_err(|e| e.error)
+    }
+
+    /// Writes one line on why a picture did not load: on a phone it is all
+    /// there is to tell why someone is still a letter (#118). The line gives
+    /// only the reason, so it can be sent along with a report: never the
+    /// error, which can hold the picture's address or the server's words.
+    ///
+    /// The app asks again for a picture that failed. The same reason for the
+    /// same `picture` is told once, until it has loaded.
+    fn tell_picture(&self, picture: String, failed: Option<&MediaFailure>) {
+        const REMEMBERED: usize = 512;
+        let Ok(mut told) = self.unloaded.lock() else {
+            return;
+        };
+        let Some(failed) = failed else {
+            told.retain(|(known, _)| *known != picture);
+            return;
+        };
+        let reason = match &failed.thumbnail {
+            Some(first) => format!("{} (thumbnail: {first})", failed.why),
+            None => failed.why.to_string(),
+        };
+        if told.len() >= REMEMBERED {
+            told.clear();
+        }
+        if told.insert((picture, reason.clone())) {
+            tracing::warn!("picture did not load: {reason}");
+        }
+    }
+
+    async fn load_media(
+        &self,
+        source: &str,
+        thumbnail: Option<(u32, u32)>,
+        patience: Duration,
+    ) -> Result<Vec<u8>, MediaFailure> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
         use matrix_sdk::ruma::api::client::media::get_content_thumbnail::v3::Method;
-        use matrix_sdk::ruma::api::error::ErrorKind;
         use matrix_sdk::ruma::events::room::MediaSource;
         use matrix_sdk_common::timeout::timeout;
         let source: MediaSource = serde_json::from_str(source).context("media source")?;
@@ -1150,7 +1193,10 @@ impl LoomClient {
             format: MediaFormat::File,
         };
         let (MediaSource::Plain(_), Some((w, h))) = (&source, thumbnail) else {
-            return media.get_media_content(&file, true).await.sdk();
+            return media
+                .get_media_content(&file, true)
+                .await
+                .map_err(|e| Why::of(&e).with(e));
         };
         // Square avatars fill their circle at the size asked; photos in a
         // chat keep their shape.
@@ -1167,34 +1213,30 @@ impl LoomClient {
         // error for ever: on a phone whose connection stalled, a thumbnail
         // would otherwise never arrive and never fail, and its picture
         // would stay a letter while holding one of the app's load slots.
-        match timeout(media.get_media_content(&small, true), patience).await {
+        let refused = match timeout(media.get_media_content(&small, true), patience).await {
             Ok(Ok(bytes)) if !bytes.is_empty() => return Ok(bytes),
-            Ok(Ok(_)) => tracing::warn!("empty thumbnail; loading the whole file"),
-            Ok(Err(e)) => match e.as_client_api_error() {
-                Some(api)
-                    if thumbnail_refused(api.status_code)
-                        && !matches!(api.error_kind(), Some(ErrorKind::TooLarge)) =>
-                {
-                    tracing::warn!(
-                        "thumbnail refused ({}); loading the whole file",
-                        api.status_code
-                    );
+            Ok(Ok(_)) => Why::Empty,
+            Ok(Err(e)) => match Why::of(&e) {
+                Why::TooLarge => {
+                    return Err(Why::TooLarge.with(anyhow::anyhow!(
+                        "media: too large for the server, {NOTHING_IN_PLACE}"
+                    )));
                 }
-                Some(api)
-                    if api.status_code == reqwest::StatusCode::PAYLOAD_TOO_LARGE
-                        || matches!(api.error_kind(), Some(ErrorKind::TooLarge)) =>
-                {
-                    anyhow::bail!("media: too large for the server, {NOTHING_IN_PLACE}")
-                }
-                _ => return Err(e).sdk(),
+                Why::Status(status) if thumbnail_refused(status) => Why::Status(status),
+                why => return Err(why.with(e)),
             },
-            Err(_) => tracing::warn!("thumbnail timed out; loading the whole file"),
-        }
+            Err(_) => Why::TimedOut,
+        };
+        tracing::debug!("no thumbnail ({refused}); loading the whole file");
         // Asked for as something small: it may not wait for ever either.
-        match timeout(self.whole_file(&file), patience * 3).await {
-            Ok(bytes) => bytes,
-            Err(_) => anyhow::bail!("media load timed out"),
-        }
+        let whole = match timeout(self.whole_file(&file), patience * 3).await {
+            Ok(whole) => whole,
+            Err(_) => Err(Why::TimedOut.with(anyhow::anyhow!("media load timed out"))),
+        };
+        whole.map_err(|e| MediaFailure {
+            thumbnail: Some(refused),
+            ..e
+        })
     }
 
     /// The whole of an unencrypted file, in place of a thumbnail the server
@@ -1209,11 +1251,11 @@ impl LoomClient {
     async fn whole_file(
         &self,
         file: &matrix_sdk::media::MediaRequestParameters,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Vec<u8>, MediaFailure> {
         use matrix_sdk::ruma::events::room::MediaSource;
         use matrix_sdk_base::media::store::IgnoreMediaRetentionPolicy;
         let MediaSource::Plain(uri) = &file.source else {
-            anyhow::bail!("media: not a plain file");
+            return Err(anyhow::anyhow!("media: not a plain file").into());
         };
         let client = self.client();
         let kept = client
@@ -1250,24 +1292,29 @@ impl LoomClient {
             }
             let response = request.send().await.map_err(|e| {
                 // Without the URL, which names the file.
-                anyhow::anyhow!("media: {}", e.without_url())
+                Why::of_request(&e).with(anyhow::anyhow!("media: {}", e.without_url()))
             })?;
             let status = response.status();
             let missing = matches!(status.as_u16(), 404 | 405);
             if missing && path[1] == "client" {
                 continue;
             }
-            anyhow::ensure!(status.is_success(), "media: the server answered {status}");
+            if !status.is_success() {
+                let error = anyhow::anyhow!("media: the server answered {status}");
+                return Err(Why::Status(status).with(error));
+            }
             bytes = Some(read_within(response, WHOLE_FILE_BYTES).await.map_err(|e| {
                 if e.to_string() == TOO_LARGE {
-                    anyhow::anyhow!("media: too large, {NOTHING_IN_PLACE}")
+                    Why::TooLarge.with(anyhow::anyhow!("media: too large, {NOTHING_IN_PLACE}"))
                 } else {
-                    anyhow::anyhow!("media: {e}")
+                    Why::Network.with(anyhow::anyhow!("media: {e}"))
                 }
             })?);
             break;
         }
-        let bytes = bytes.context("media: not found")?;
+        let bytes = bytes.ok_or_else(|| {
+            Why::Status(reqwest::StatusCode::NOT_FOUND).with(anyhow::anyhow!("media: not found"))
+        })?;
         check_whole_file(&bytes)?;
         // Kept as the SDK keeps a download, for the next ask and the viewer.
         if let Ok(store) = client.media_store().lock().await {
@@ -2581,6 +2628,92 @@ const NOTHING_IN_PLACE: &str = "with nothing to load in place of a thumbnail";
 
 const TOO_LARGE: &str = "the server's answer is too large";
 
+/// Why media did not load, as far as the log may tell: nothing here names a
+/// file, a server or a person.
+#[derive(Clone, Copy, Debug)]
+enum Why {
+    Status(reqwest::StatusCode),
+    TooLarge,
+    Unreadable,
+    Empty,
+    TimedOut,
+    Network,
+    Other,
+}
+
+impl std::fmt::Display for Why {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Status(status) => return write!(f, "HTTP {}", status.as_u16()),
+            Self::TooLarge => "too large",
+            Self::Unreadable => "unreadable format",
+            Self::Empty => "empty",
+            Self::TimedOut => "timed out",
+            Self::Network => "network",
+            Self::Other => "other",
+        })
+    }
+}
+
+impl Why {
+    fn of(error: &matrix_sdk::Error) -> Self {
+        use matrix_sdk::{Error, HttpError, ruma::api::error::ErrorKind};
+        if let Some(api) = error.as_client_api_error() {
+            let too_large = api.status_code == reqwest::StatusCode::PAYLOAD_TOO_LARGE
+                || matches!(api.error_kind(), Some(ErrorKind::TooLarge));
+            return if too_large {
+                Self::TooLarge
+            } else {
+                Self::Status(api.status_code)
+            };
+        }
+        match error {
+            Error::Http(http) => match &**http {
+                HttpError::Reqwest(e) => Self::of_request(e),
+                _ => Self::Other,
+            },
+            _ => Self::Other,
+        }
+    }
+
+    fn of_request(error: &reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::TimedOut
+        } else {
+            Self::Network
+        }
+    }
+
+    /// `error` as it is, with this as its reason: the app reads its text
+    /// (`lacksThumbnail` in `media.dart`).
+    fn with<E>(self, error: E) -> MediaFailure
+    where
+        std::result::Result<(), E>: SdkResult<()>,
+    {
+        let error = Err::<(), E>(error).sdk().unwrap_err();
+        MediaFailure {
+            why: self,
+            thumbnail: None,
+            error,
+        }
+    }
+}
+
+/// Media that did not load.
+#[derive(Debug)]
+struct MediaFailure {
+    why: Why,
+    /// Why there was no thumbnail, where the whole file was tried after it.
+    thumbnail: Option<Why>,
+    error: anyhow::Error,
+}
+
+impl From<anyhow::Error> for MediaFailure {
+    fn from(error: anyhow::Error) -> Self {
+        Why::Other.with(error)
+    }
+}
+
 /// A response's body, read only as far as `most` bytes, counted as they
 /// arrive: a length the server gives is that of the compressed body, which
 /// can unpack to any size.
@@ -2602,18 +2735,20 @@ pub(crate) async fn read_within(response: reqwest::Response, most: usize) -> Res
 /// Refuses what is not a picture of a size worth decoding in place of a
 /// thumbnail. A format this cannot measure is refused too: its size would
 /// only be known once a decoder had allocated for it.
-fn check_whole_file(bytes: &[u8]) -> Result<()> {
-    anyhow::ensure!(
-        bytes.len() <= WHOLE_FILE_BYTES,
-        "media: too large, {NOTHING_IN_PLACE}"
-    );
+fn check_whole_file(bytes: &[u8]) -> Result<(), MediaFailure> {
+    let too_large = || Why::TooLarge.with(anyhow::anyhow!("media: too large, {NOTHING_IN_PLACE}"));
+    if bytes.len() > WHOLE_FILE_BYTES {
+        return Err(too_large());
+    }
     let Some((width, height)) = image_size(bytes) else {
-        anyhow::bail!("media: not a picture whose size can be read, {NOTHING_IN_PLACE}");
+        return Err(Why::Unreadable.with(anyhow::anyhow!(
+            "media: not a picture whose size can be read, {NOTHING_IN_PLACE}"
+        )));
     };
-    anyhow::ensure!(
-        (1..=WHOLE_FILE_SIDE).contains(&width) && (1..=WHOLE_FILE_SIDE).contains(&height),
-        "media: too large, {NOTHING_IN_PLACE}"
-    );
+    let side = 1..=WHOLE_FILE_SIDE;
+    if !side.contains(&width) || !side.contains(&height) {
+        return Err(too_large());
+    }
     Ok(())
 }
 
@@ -2822,6 +2957,149 @@ mod read_tests {
             })))
             .mount()
             .await;
+    }
+
+    /// A picture that stays a letter says in the log why, once, and never
+    /// whose it is (#118). The log is the one Android keeps: the same filter
+    /// and the same lines left out.
+    #[tokio::test]
+    async fn a_picture_that_does_not_load_is_logged_with_its_reason_alone() {
+        use matrix_sdk::ruma::media::Method;
+        use std::time::Duration;
+        let refused = || {
+            ResponseTemplate::new(400).set_body_json(json!({
+                "errcode": "M_UNKNOWN", "error": "Cannot generate thumbnails for this media",
+            }))
+        };
+        let forbidden = ResponseTemplate::new(403).set_body_json(json!({
+            "errcode": "M_FORBIDDEN", "error": "No",
+        }));
+        let whole = |bytes: Vec<u8>| ResponseTemplate::new(200).set_body_raw(bytes, "image/png");
+        let slow = || ResponseTemplate::new(200).set_delay(Duration::from_secs(30));
+        // (the thumbnail's answer, the whole file's, what the log says)
+        let cases = [
+            (
+                refused(),
+                ResponseTemplate::new(404),
+                "HTTP 404 (thumbnail: HTTP 400)",
+            ),
+            (forbidden, whole(png(64, 64, 0)), "HTTP 403"),
+            (
+                ResponseTemplate::new(413),
+                whole(png(64, 64, 0)),
+                "too large",
+            ),
+            (
+                refused(),
+                whole(png(64, 64, super::WHOLE_FILE_BYTES)),
+                "too large (thumbnail: HTTP 400)",
+            ),
+            (
+                refused(),
+                whole(b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec()),
+                "unreadable format (thumbnail: HTTP 400)",
+            ),
+            (slow(), slow(), "timed out (thumbnail: timed out)"),
+        ];
+        for (thumbnail, file, reason) in cases {
+            let (server, loom) = media_client().await;
+            server
+                .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+                .respond_with(thumbnail)
+                .mount()
+                .await;
+            server
+                .mock_authed_media_download()
+                .respond_with(file)
+                .mount()
+                .await;
+            let (log, _guard) = crate::log_text::Written::here("loom_core=info,warn");
+            // The app asks again a few times: that is still one line.
+            for _ in 0..3 {
+                let patience = Duration::from_millis(if reason.starts_with("timed") {
+                    50
+                } else {
+                    5_000
+                });
+                loom.media_bytes_within(FACE, Some((96, 96)), patience)
+                    .await
+                    .unwrap_err();
+            }
+            private_log_with(&log.text(), &loom, reason);
+        }
+    }
+
+    /// Checks that the one line about a picture gives `reason`, and that
+    /// nothing in the whole log tells which picture it was, or whose.
+    fn private_log_with(log: &str, loom: &crate::LoomClient, reason: &str) {
+        let lines: Vec<_> = log
+            .lines()
+            .filter(|l| l.contains("picture did not load"))
+            .collect();
+        assert_eq!(lines.len(), 1, "{reason}: {log}");
+        assert!(
+            lines[0].ends_with(&format!("picture did not load: {reason}")),
+            "{reason}: {log}"
+        );
+        assert!(lines[0].contains("WARN loom_core"), "{log}");
+        let token = loom.client().access_token().unwrap();
+        for private in ["mxc", "face", "loom.test", &loom.user_id(), &token] {
+            assert!(!log.contains(private), "{private} is in {log}");
+        }
+    }
+
+    /// Without a connection the SDK logs the whole address it asked for, so
+    /// that is cut out of its line too.
+    #[tokio::test]
+    async fn a_picture_the_network_dropped_is_logged_without_its_address() {
+        let (server, loom) = media_client().await;
+        Mock::given(path_regex("/media/"))
+            .respond_with_err(|_: &wiremock::Request| {
+                std::io::Error::from(std::io::ErrorKind::ConnectionReset)
+            })
+            .mount(server.server())
+            .await;
+        let (log, _guard) = crate::log_text::Written::here("loom_core=info,warn");
+        loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+        private_log_with(&log.text(), &loom, "network");
+    }
+
+    /// Once a picture has loaded, its next failure is news again.
+    #[tokio::test]
+    async fn a_picture_that_loaded_and_fails_again_is_logged_again() {
+        let (server, loom) = media_client().await;
+        refuse_thumbnail(&server).await;
+        let (log, _guard) = crate::log_text::Written::here("loom_core=info,warn");
+        let told = || log.text().matches("picture did not load").count();
+        let failing = || {
+            Mock::given(path_regex("/media/download/"))
+                .respond_with(ResponseTemplate::new(404))
+                .mount_as_scoped(server.server())
+        };
+        let gone = failing().await;
+        loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+        loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+        assert_eq!(told(), 1);
+        drop(gone);
+        let back = server
+            .mock_authed_media_download()
+            .ok_bytes(png(64, 64, 0))
+            .mount_as_scoped()
+            .await;
+        loom.media_bytes(FACE, Some((96, 96))).await.unwrap();
+        assert_eq!(told(), 1, "a picture that shows is no failure");
+        drop(back);
+        loom.client()
+            .media_store()
+            .lock()
+            .await
+            .unwrap()
+            .remove_media_content_for_uri("mxc://loom.test/face".into())
+            .await
+            .unwrap();
+        let _gone = failing().await;
+        loom.media_bytes(FACE, Some((96, 96))).await.unwrap_err();
+        assert_eq!(told(), 2);
     }
 
     /// "Too large" is the server's answer about the file itself: asking for
@@ -6064,19 +6342,6 @@ mod alert_rule_tests {
     /// it, and so does the error.
     #[tokio::test]
     async fn a_keyword_that_did_not_save_is_not_logged_or_told() {
-        use std::sync::{Arc, Mutex};
-        use tracing_subscriber::{EnvFilter, filter::filter_fn, prelude::*};
-        #[derive(Clone, Default)]
-        struct Log(Arc<Mutex<Vec<u8>>>);
-        impl std::io::Write for Log {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
         // The server takes one word, and drops every connection after that.
         let server = MatrixMockServer::new().await;
         Mock::given(method("PUT"))
@@ -6092,19 +6357,7 @@ mod alert_rule_tests {
             .await;
         let client = server.client_builder().build().await;
         let loom = crate::LoomClient::new(client, std::env::temp_dir());
-        let log = Log::default();
-        let writer = log.clone();
-        let _guard = tracing::subscriber::set_default(
-            tracing_subscriber::registry()
-                .with(
-                    tracing_subscriber::fmt::layer()
-                        .with_ansi(false)
-                        .fmt_fields(crate::log_text::Fields)
-                        .with_writer(move || writer.clone())
-                        .with_filter(filter_fn(|m| !crate::log_text::left_out(m))),
-                )
-                .with(EnvFilter::new("warn,loom_core=debug,matrix_sdk=debug")),
-        );
+        let (log, _guard) = crate::log_text::Written::here("warn,loom_core=debug,matrix_sdk=debug");
         loom.add_alert_keyword("zebraglaze").await.unwrap();
         for failed in [
             loom.add_alert_keyword("zebrakiln").await,
@@ -6113,7 +6366,7 @@ mod alert_rule_tests {
             let failed = failed.unwrap_err();
             assert!(!format!("{failed:?} {failed:#}").contains("zebra"));
         }
-        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let log = log.text();
         assert!(log.contains("/pushrules/global/content/…"), "{log}");
         assert!(!log.contains("zebra"), "{log}");
     }

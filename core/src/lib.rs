@@ -792,6 +792,9 @@ pub struct LoomClient {
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
     notice_handler: tokio::sync::OnceCell<()>,
+    /// The pictures that did not load, each with what the log said of it.
+    /// See `tell_picture` in `actions.rs`.
+    pub(crate) unloaded: Mutex<std::collections::HashSet<(String, String)>>,
     /// The newest verification request another of this account's devices
     /// sent us, by flow ID.
     pub(crate) incoming_verification: Arc<Mutex<Option<String>>>,
@@ -1408,6 +1411,7 @@ impl LoomClient {
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
+            unloaded: Default::default(),
             tokens: Default::default(),
             store: None,
         };

@@ -1,8 +1,8 @@
 import "dart:async";
 import "dart:convert";
-import "dart:typed_data";
 
 import "package:checks/checks.dart";
+import "package:flutter/foundation.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/photo.dart";
@@ -295,6 +295,37 @@ void main() {
     check(session.cancellations).deepEquals(["photo0"]);
     container.dispose();
   });
+
+  // #118: the bytes of a photo came and the app could not draw them, which
+  // on a phone looked the same as a photo that never came.
+  testWidgets("a photo that cannot be decoded says so in the log, once", (
+    t,
+  ) async {
+    final session = _Junk();
+    final lines = <String>[];
+    final DebugPrintCallback print = debugPrint;
+    debugPrint = (line, {wrapWidth}) => lines.add(line ?? "");
+    try {
+      Widget app(String letter) => MaterialApp(
+        home: MatrixPhoto(source: "junk", size: 28, fallback: Text(letter)),
+      );
+      await _pump(t, session, app("A"));
+      await t.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await t.pumpAndSettle();
+      for (final letter in ["B", "C", "D"]) {
+        await _pump(t, session, app(letter));
+        await t.pumpAndSettle();
+      }
+      check(find.text("D").evaluate()).length.equals(1);
+    } finally {
+      debugPrint = print;
+    }
+    check(lines.where((line) => line.contains("could not be decoded")))
+        .deepEquals(["[loom] picture could not be decoded: unreadable format"]);
+    check(lines.where((line) => line.contains("junk"))).isEmpty();
+  });
 }
 
 final List<int> _pixel = base64Decode(
@@ -395,4 +426,14 @@ class _Counting extends MockLoom {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     );
   }
+}
+
+class _Junk extends MockLoom {
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async => utf8.encode("this is no picture");
 }
