@@ -34,6 +34,9 @@ void main() {
   /// The phone's encrypted store, by the owner, room and use of each draft.
   late Map<String, Uint8List> storage;
 
+  /// What was moved out of the way there.
+  late Map<String, Uint8List> aside;
+
   /// Whether the store turns a write away.
   late bool Function(String key) full;
   late List<Wire> rows;
@@ -89,6 +92,7 @@ void main() {
   setUp(() {
     scope = "a" * 32;
     storage = {};
+    aside = {};
     full = (_) => false;
     rows = [
       {
@@ -109,6 +113,11 @@ void main() {
     final handlers = <String, Future<Object?> Function(MethodCall)>{
       "media_drafts": (call) async {
         if (call.method == "load") return storage[call.arguments];
+        if (call.method == "setAside") {
+          final key = call.arguments as String;
+          if (storage.remove(key) case final draft?) aside[key] = draft;
+          return null;
+        }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
         if (value == null) {
           storage.remove(key);
@@ -120,7 +129,9 @@ void main() {
       },
       "local_imessage": (call) async {
         if (call.method == "signOut") {
-          storage.removeWhere((key, _) => key.contains(local));
+          for (final drafts in [storage, aside]) {
+            drafts.removeWhere((key, _) => key.contains(local));
+          }
           return true;
         }
         if (call.method != "request") return false;
@@ -535,7 +546,7 @@ void main() {
     check(asked).deepEquals(["One"]);
   });
 
-  test("an unreadable list is left alone, and sending goes on", () async {
+  test("an unreadable list is kept apart, and sending goes on", () async {
     OpenBubblesNetwork network = await start();
     silent = true;
     unawaited(network.send(route, "One"));
@@ -545,9 +556,61 @@ void main() {
     silent = false;
     network = await start();
     await network.recoverUnsent(route);
+    await saved();
+    // Nothing is new yet, so it stays.
+    check(storage[key]).isNotNull().deepEquals([0]);
     check(await network.send(route, "Two")).isTrue();
     await saved();
+    check(aside[key]).isNotNull().deepEquals([0]);
+    // What is sent from here on is safe again.
+    silent = true;
+    unawaited(network.send(route, "Three"));
+    unawaited(network.send(route, "Four"));
+    await saved();
+    network = await start();
+    await network.recoverUnsent(route);
+    check(await text()).equals(("Four", null));
+  });
+
+  test("an unreadable list of chats makes way for a new one", () async {
+    OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    await saved();
+    final String key = copies().singleWhere((k) => k.contains(":rooms"));
+    storage[key] = Uint8List.fromList([0]);
+    network = await start();
+    await saved();
     check(storage[key]).isNotNull().deepEquals([0]);
+    unawaited(network.send(other, "Hello"));
+    unawaited(network.send(other, "Again"));
+    await saved();
+    check(aside[key]).isNotNull().deepEquals([0]);
+    network = await start();
+    await saved();
+    check(network.chats[other]).isNotNull();
+    check(await text(other)).equals(("Again", null));
+  });
+
+  test("a draft that can never be read holds nothing back", () async {
+    OpenBubblesNetwork network = await start();
+    await saveAppleDraft(room, "Old", null);
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(network.send(route, "Two"));
+    unawaited(network.send(other, "Hello"));
+    await saved();
+    final String key = storage.keys.singleWhere(
+      (k) => k.contains(appleTextDrafts),
+    );
+    storage[key] = Uint8List.fromList([0]);
+    network = await start();
+    await network.recoverUnsent(route);
+    check(await text()).equals(("Two", null));
+    check(aside.keys).deepEquals([key]);
+    // It goes with the rest of the login.
+    await network.signOut();
+    check(aside).isEmpty();
   });
 
   test("signing out of iMessage leaves nothing saved", () async {

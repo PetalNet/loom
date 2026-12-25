@@ -45,6 +45,10 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
                             save(args[0] as String, args[1] as ByteArray?)
                             result.success(null)
                         }
+                        "setAside" -> {
+                            setAside(call.arguments as String)
+                            result.success(null)
+                        }
                         else -> result.notImplemented()
                     }
                 }
@@ -54,11 +58,13 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    private fun file(scope: String): AtomicFile {
-        val digest = MessageDigest.getInstance("SHA-256").digest(scope.toByteArray())
-        val name = digest.joinToString("") { "%02x".format(it) }
+    /** Where a draft is, or with [aside] where one goes that can't be read. That
+     * is named like any other draft, so every sign-out that erases those erases it. */
+    private fun file(scope: String, aside: Boolean = false): AtomicFile {
+        val name = if (aside) "$scope aside" else scope
+        val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray())
         val prefix = if (isAppleDraft(scope)) "imessage-draft-" else "draft-"
-        return AtomicFile(File(directory, prefix + name))
+        return AtomicFile(File(directory, prefix + digest.joinToString("") { "%02x".format(it) }))
     }
 
     private fun key(scope: String, create: Boolean): SecretKey {
@@ -97,6 +103,15 @@ class MediaDraftStore(context: Context, messenger: BinaryMessenger) {
         } catch (e: Exception) {
             target.failWrite(out)
             throw e
+        }
+    }
+
+    /** Moves a draft out of the way as it is, over the last one moved. */
+    private fun setAside(scope: String) {
+        val path = file(scope).baseFile.path
+        // Old phones keep the draft itself in .bak while it is being replaced.
+        for (from in listOf(File(path), File("$path.bak"))) {
+            check(from.renameTo(file(scope, aside = true).baseFile) || !from.exists())
         }
     }
 

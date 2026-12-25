@@ -70,8 +70,8 @@ class _Room {
   final now = <UnsentItem>[];
   bool opened = false;
 
-  /// What is saved can't be read. It is left as it is, and nothing new is
-  /// saved over it.
+  /// What is saved can't be read. It is left as it is until there is
+  /// something new to save.
   bool unreadable = false;
   int version = 0;
   int written = 0;
@@ -266,25 +266,26 @@ class UnsentItems {
   Future<Map<String, (UnsentChat, int)>> _open(DraftAccess drafts) async {
     if (_index case final index?) return index;
     try {
-      final DraftItem? saved = (await drafts.load(_user, _listed)).firstOrNull;
-      return _index = {
-        if (saved != null)
-          for (final MapEntry(:key, :value) in (jsonDecode(
-            utf8.decode(saved.bytes),
-          ) as Map<String, Object?>).entries)
-            if (value case [
-              final String scope,
-              final String sender,
-              final String peer,
-              final int time,
-            ])
-              key: ((scope: scope, sender: sender, peer: peer), time),
-      };
+      return _index = _chats(await drafts.load(_user, _listed));
     } on Object {
       _indexUnreadable = true;
       return _index = {};
     }
   }
+
+  static Map<String, (UnsentChat, int)> _chats(List<DraftItem> saved) => {
+    if (saved.firstOrNull case final list?)
+      for (final MapEntry(:key, :value) in (jsonDecode(
+        utf8.decode(list.bytes),
+      ) as Map<String, Object?>).entries)
+        if (value case [
+          final String scope,
+          final String sender,
+          final String peer,
+          final int time,
+        ])
+          key: ((scope: scope, sender: sender, peer: peer), time),
+  };
 
   /// Without it a chat may not be listed after a restart, but nothing saved
   /// is lost, so failing to write it holds nothing up.
@@ -292,16 +293,22 @@ class UnsentItems {
     DraftAccess drafts,
     Map<String, (UnsentChat, int)> index,
   ) async {
-    if (_indexUnreadable) return;
     try {
+      final Map<String, (UnsentChat, int)> all = _indexUnreadable
+          ? {
+              ..._chats(await drafts.load(_user, _listed, orAside: true)),
+              ...index,
+            }
+          : index;
       await drafts.save(_user, _listed, [
-        if (index.isNotEmpty)
+        if (all.isNotEmpty)
           _json({
-            for (final MapEntry(:key, value: (chat, time)) in index.entries)
+            for (final MapEntry(:key, value: (chat, time)) in all.entries)
               key: [chat.scope, chat.sender, chat.peer, time],
           }),
       ]);
-      _index = index;
+      _indexUnreadable = false;
+      _index = all;
     } on Object {
       // The next change writes it again.
     }
@@ -335,6 +342,16 @@ class UnsentItems {
         room.unreadable = true;
       }
       if (room.before.isNotEmpty) await _putBack(drafts, id, room);
+    } else if (room.unreadable && room.now.isNotEmpty) {
+      try {
+        // The chat can be open by now, so its draft is left alone. What is
+        // found here goes into it on the next start.
+        room
+          ..before = _list(await drafts.load(_user, id, orAside: true))
+          ..unreadable = false;
+      } on Object {
+        // Left as it is.
+      }
     }
     if (room.unreadable || room.written == room.version) return;
     final int version = room.version;
@@ -366,9 +383,15 @@ class UnsentItems {
   /// in between, the draft holds something twice rather than not at all.
   Future<void> _putBack(DraftAccess drafts, String id, _Room room) async {
     try {
-      final List<DraftItem> staged = await drafts.load(localApple, id);
+      // A draft nothing goes into needn't make way.
+      final bool joins = room.before.any((item) => !item._handed);
+      final List<DraftItem> staged = await drafts.load(
+        localApple,
+        id,
+        orAside: joins,
+      );
       final AppleDraft draft = readAppleDraft(
-        await drafts.load(appleTextDrafts, id),
+        await drafts.load(appleTextDrafts, id, orAside: joins),
       );
       final taken = <UnsentItem>[];
       final files = <DraftItem>[];
@@ -381,7 +404,11 @@ class UnsentItems {
       for (final UnsentItem item in room.before.where((i) => !i._handed)) {
         final DraftItem? file = item.file == null
             ? null
-            : (await drafts.load(_user, "$id:${item.id}")).firstOrNull;
+            : (await drafts.load(
+                _user,
+                "$id:${item.id}",
+                orAside: true,
+              )).firstOrNull;
         if (file != null) {
           left -= file.bytes.length;
           // The rest keeps its order, and waits for the next start.

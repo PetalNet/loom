@@ -38,12 +38,26 @@ void main() {
     voiceBars: Uint8List.fromList([64, 255, 128]),
   );
   var fail = false;
+
+  /// How many reads are still to fail, and what was moved out of the way.
+  var failing = 0;
+  final aside = <String, Uint8List>{};
   setUp(() {
     storage.clear();
     fail = false;
+    failing = 0;
+    aside.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
-          if (call.method == "load") return storage[call.arguments];
+          if (call.method == "load") {
+            if (failing-- > 0) throw PlatformException(code: "unavailable");
+            return storage[call.arguments];
+          }
+          if (call.method == "setAside") {
+            final key = call.arguments as String;
+            aside[key] = storage.remove(key)!;
+            return null;
+          }
           if (fail) throw PlatformException(code: "write_failed");
           final args = call.arguments as List<Object?>;
           final key = args.first! as String;
@@ -114,6 +128,31 @@ void main() {
     await MediaDrafts.save(user, room, [voice]);
     storage[storage.keys.single] = Uint8List.fromList([0]);
     await check(MediaDrafts.load(user, room)).throws<FormatException>();
+  });
+
+  test("one failed read sets no draft aside", () async {
+    await MediaDrafts.save(user, room, [voice]);
+    failing = 1;
+    await check(MediaDrafts.load(user, room)).throws<PlatformException>();
+    failing = 1;
+    check((await MediaDrafts.load(user, room, orAside: true)).single.voiceMs)
+        .equals(1200);
+    failing = 2;
+    check(await MediaDrafts.load(user, room, orAside: true)).isEmpty();
+    check(storage).isEmpty();
+    check(aside).length.equals(1);
+  });
+
+  test("a file joins a draft that can never be read by replacing it", () async {
+    await MediaDrafts.save(user, room, [voice]);
+    final String key = storage.keys.single;
+    storage[key] = Uint8List.fromList([0]);
+    await StagedDrafts.add(user, room, [
+      (file: XFile.fromData(image.bytes, path: "b.png"), caption: "garden"),
+    ], null);
+    check((await StagedDrafts.load(user, room)).items.single.caption)
+        .equals("garden");
+    check(aside[key]).isNotNull().deepEquals([0]);
   });
 
   test("a voice draft saved before waveforms were kept still opens", () async {

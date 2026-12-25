@@ -653,7 +653,11 @@ void main() {
 
     /// Whether the phone has no room for a draft's words.
     late bool full;
+
+    /// Drafts moved out of the way.
+    late Map<String, Uint8List> aside;
     setUp(() {
+      aside = {};
       full = false;
       kept = {};
       reading = null;
@@ -679,6 +683,11 @@ void main() {
             throw PlatformException(code: "draft_unavailable");
           }
           return kept[key];
+        }
+        if (call.method == "setAside") {
+          final key = call.arguments! as String;
+          if (kept.remove(key) case final draft?) aside[key] = draft;
+          return null;
         }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
         if (full && value != null && "$key".contains(appleTextDrafts)) {
@@ -966,8 +975,6 @@ void main() {
       broken = localApple;
       await run(t);
       check(composer(t).staged()).isEmpty();
-      composer(t).addPhotos([pdf("b.pdf")]);
-      await t.pumpAndSettle();
       await t.pumpWidget(const SizedBox());
       await t.pumpAndSettle();
       broken = null;
@@ -990,6 +997,81 @@ void main() {
       await run(t);
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals(both);
+      check(aside).isEmpty();
+    });
+
+    /// Damages every saved draft of [use], as losing its key does.
+    void damage(String use) {
+      for (final String key in kept.keys.toList()) {
+        if ((jsonDecode(key) as List<Object?>)[1] == use) {
+          kept[key] = Uint8List.fromList([0]);
+        }
+      }
+    }
+
+    testWidgets("that can never be read makes way for what is typed", (
+      t,
+    ) async {
+      await run(t);
+      await t.enterText(find.byType(EditableText), "Before");
+      await t.pump(const Duration(seconds: 1));
+      damage(appleTextDrafts);
+      await run(t);
+      check(find.text("Could not restore this draft.")).findsOne();
+      await t.enterText(find.byType(EditableText), "After");
+      await t.pump(const Duration(seconds: 1));
+      // The first try of the two still leaves it where it is.
+      check(aside).isEmpty();
+      await t.pump(const Duration(seconds: 3));
+      await t.pump(const Duration(seconds: 1));
+      check(aside.values).single.deepEquals([0]);
+      check(find.text("Could not restore this draft.")).findsNothing();
+      await run(t);
+      check(bar(t)).equals("After");
+    });
+
+    testWidgets("that can never be read makes way when the chat is left", (
+      t,
+    ) async {
+      await run(t);
+      await t.enterText(find.byType(EditableText), "Before");
+      await t.pump(const Duration(seconds: 1));
+      damage(appleTextDrafts);
+      await run(t);
+      await t.enterText(find.byType(EditableText), "After");
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 1));
+      await run(t);
+      check(bar(t)).equals("After");
+      check(aside).length.equals(1);
+    });
+
+    testWidgets("with files that can never be read makes way for others", (
+      t,
+    ) async {
+      @Dependencies([Composer])
+      List<String> names() => [
+        for (final f in composer(t).staged()) f.file.name,
+      ];
+      await run(t);
+      composer(t).addPhotos([pdf("a.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      damage(localApple);
+      await run(t);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pump();
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 1));
+      await run(t);
+      check(names()).deepEquals(["b.pdf"]);
+      damage(localApple);
+      await run(t);
+      composer(t).addPhotos([pdf("c.pdf")]);
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await run(t);
+      check(names()).deepEquals(["c.pdf"]);
     });
   });
 

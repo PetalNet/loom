@@ -51,7 +51,8 @@ final class StagedDrafts {
     StagedDrafts._(items, voiceMs, voiceBars)._read,
   );
 
-  /// Adds [items] to what the draft holds, with nothing saved in between.
+  /// Adds [items] to what the draft holds, with nothing saved in between. What
+  /// can't be read is set aside, so these are not lost with it.
   static Future<void> add(
     String user,
     String room,
@@ -60,12 +61,13 @@ final class StagedDrafts {
     List<double>? voiceBars,
   ]) {
     final more = StagedDrafts._(items, voiceMs, voiceBars);
-    return MediaDrafts.together(
-      (drafts) async => await drafts.save(user, room, [
-        ...await drafts.load(user, room),
-        ...await more._read(),
-      ]),
-    );
+    return MediaDrafts.together((drafts) async {
+      final List<DraftItem> added = await more._read();
+      await drafts.save(user, room, [
+        ...await drafts.load(user, room, orAside: true),
+        ...added,
+      ]);
+    });
   }
 
   Future<List<DraftItem>> _read() async {
@@ -108,8 +110,16 @@ final class StagedDrafts {
     return result;
   }
 
-  static Future<StagedMedia> load(String user, String room) async {
-    final List<DraftItem> saved = await MediaDrafts.load(user, room);
+  static Future<StagedMedia> load(
+    String user,
+    String room, {
+    bool orAside = false,
+  }) async {
+    final List<DraftItem> saved = await MediaDrafts.load(
+      user,
+      room,
+      orAside: orAside,
+    );
     final int? voiceMs = saved.length == 1
         ? _voice(saved.single.mime, saved.single.voiceMs)
         : null;

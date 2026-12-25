@@ -49,7 +49,14 @@ abstract class ChatAdapter {
   Widget? visibility(String room);
   VoidCallback listenConnection(Ref ref, ValueChanged<Link> report);
   Future<bool> older(String room);
-  FutureOr<ChatDraft> load(RoomDrafts cache, String room);
+
+  /// The saved draft of [room]. One that can't be read fails, or with
+  /// [orAside], after another try, is set aside to make way for a new one.
+  FutureOr<ChatDraft> load(
+    RoomDrafts cache,
+    String room, {
+    bool orAside = false,
+  });
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
 
   /// A draft kept beyond this device that should replace what [load] gave,

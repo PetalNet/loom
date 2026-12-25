@@ -75,14 +75,18 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   @override
   Future<bool> older(String room) async => true;
   @override
-  Future<ChatDraft> load(RoomDrafts cache, String room) async {
+  Future<ChatDraft> load(
+    RoomDrafts cache,
+    String room, {
+    bool orAside = false,
+  }) async {
     // First what the app was last closed on, so the draft holds it. Both take
     // their place now: nothing saved from here on comes between them.
     final apple.Direct? route = _direct(room);
     final Future<void> recovering = route == null
         ? Future.value()
         : network.recoverUnsent(route);
-    final Future<AppleDraft> loading = loadAppleDraft(room);
+    final Future<AppleDraft> loading = loadAppleDraft(room, orAside: orAside);
     await recovering;
     final AppleDraft saved = await loading;
     final apple.Direct? direct = _direct(room);

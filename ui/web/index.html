@@ -195,6 +195,21 @@
         return {db, key, id, additionalData};
       };
       return {
+        // Moves a draft that can't be read out of the way as it is, over the
+        // last one moved.
+        async setAside(scope) {
+          const {db, id} = await context(scope);
+          const {id: aside} = await context(scope + ' aside');
+          await transaction(db, 'readwrite', s => {
+            const row = s.get(id);
+            row.onsuccess = () => {
+              if (!row.result) return;
+              s.put(row.result, aside);
+              s.delete(id);
+            };
+            return row;
+          });
+        },
         async count() {
           const {db} = await context('');
           return Math.max(0, await transaction(db, 'readonly', s => s.count()) - 1);

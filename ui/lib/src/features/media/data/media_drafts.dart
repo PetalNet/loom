@@ -141,8 +141,11 @@ final class MediaDrafts {
   static Future<T> together<T>(Future<T> Function(DraftAccess drafts) action) =>
       _queue._run(() => action(const DraftAccess._()));
 
-  static Future<List<DraftItem>> load(String user, String room) =>
-      together((drafts) => drafts.load(user, room));
+  static Future<List<DraftItem>> load(
+    String user,
+    String room, {
+    bool orAside = false,
+  }) => together((drafts) => drafts.load(user, room, orAside: orAside));
 
   static Future<void> save(String user, String room, List<DraftItem> items) {
     final snapshot = List<DraftItem>.of(items);
@@ -161,8 +164,33 @@ final class MediaDrafts {
 final class DraftAccess {
   const new _();
 
-  Future<List<DraftItem>> load(String user, String room) async {
-    final Uint8List? data = await storage.readDraft(_scope(user, room));
+  /// What is saved. With [orAside], for when there is something to save in its
+  /// place, a draft that can't be read is tried once more and then moved out
+  /// of the way, as it would otherwise stop the chat saving drafts for good.
+  /// Nothing reads it there, and it goes with the others on sign-out.
+  Future<List<DraftItem>> load(
+    String user,
+    String room, {
+    bool orAside = false,
+  }) async {
+    final String scope = _scope(user, room);
+    if (!orAside) return await _read(scope);
+    try {
+      return await _read(scope);
+    } on Object {
+      // The phone's keystore can be busy for a moment.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    try {
+      return await _read(scope);
+    } on Object {
+      await storage.setDraftAside(scope);
+      return [];
+    }
+  }
+
+  static Future<List<DraftItem>> _read(String scope) async {
+    final Uint8List? data = await storage.readDraft(scope);
     if (data == null) return [];
     return data.length < _small ? _decode(data) : await compute(_decode, data);
   }

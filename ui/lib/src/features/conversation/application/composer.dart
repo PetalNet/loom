@@ -178,14 +178,14 @@ class Composer extends _$Composer {
       onHide: () {
         _typing.stop();
         if ((_draftTimer?.isActive ?? false) || _draftFailed || _mediaFailed) {
-          saveDraft();
+          saveDraft(last: true);
         }
         _syncDrafts();
       },
     );
     final void Function() stopPageListener = onPageExit(() {
       _typing.stop();
-      saveDraft();
+      saveDraft(last: true);
     });
     ref.onDispose(() {
       _typing.stop();
@@ -281,8 +281,11 @@ class Composer extends _$Composer {
   /// nowhere else (#447).
   bool _loadingDraft = false;
 
-  /// Reading it failed. It is read again once there is something to save.
+  /// Reading it failed, [_draftTries] times since the room was opened. It is
+  /// read again once there is something to save, and set aside for that if it
+  /// can't be read then either: the bar could never save anything otherwise.
   bool _draftFailed = false;
+  int _draftTries = 0;
   static const _unreadDraft = "Could not restore this draft.";
 
   /// Failed sends that came back while files were being sent. The bar is set
@@ -357,18 +360,31 @@ class Composer extends _$Composer {
     }
   }
 
-  void saveDraft() {
+  /// Has an unreadable draft, tried [tries] times, read again while the bar
+  /// has something to save, so that needn't wait for more typing.
+  void _readAgain(int tries) {
+    if (tries > 2 ||
+        (_draftTimer?.isActive ?? false) ||
+        !(_says(_words) || _now.hasMedia || _returned.isNotEmpty)) {
+      return;
+    }
+    _draftTimer = Timer(const Duration(seconds: 2), saveDraft);
+  }
+
+  /// Saves what the bar holds. A draft that couldn't be read is set aside for
+  /// it on the second try, or at once if this may be the [last] chance.
+  void saveDraft({bool last = false}) {
     _draftTimer?.cancel();
     if (_now.editing != null || _now.uploading) return;
     final String room = _route.roomId;
     if (_cannotSend(room)) return;
-    _saveWords();
+    _saveWords(last: last);
     if (!_loadingDraft) {
       _unsynced.add(room);
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 2), _syncDrafts);
     }
-    unawaited(_storeMedia());
+    unawaited(_storeMedia(last: last));
   }
 
   static bool _says(ChatDraft draft) =>
@@ -386,7 +402,7 @@ class Composer extends _$Composer {
   }
 
   /// Saves [_words], or first reads the draft they would replace.
-  void _saveWords() {
+  void _saveWords({bool last = false}) {
     final String room = _route.roomId;
     final ChatDraft words = _words;
     if (!_loadingDraft) {
@@ -400,7 +416,11 @@ class Composer extends _$Composer {
       unawaited(
         _finishRestore(
           room,
-          Future.sync(() => _chat(room).load(_drafts, room)),
+          Future.sync(
+            () =>
+                _chat(room)
+                    .load(_drafts, room, orAside: last || _draftTries > 1),
+          ),
           ticket,
         ),
       );
@@ -484,7 +504,8 @@ class Composer extends _$Composer {
     } on Object {
       if (!here()) return;
       _draftFailed = true;
-      return report(_unreadDraft);
+      report(_unreadDraft);
+      return _readAgain(++_draftTries);
     }
     if (!here()) return;
     _loadingDraft = false;
@@ -507,6 +528,7 @@ class Composer extends _$Composer {
   Event? _loadDraft() {
     final String room = _route.roomId;
     _loadingDraft = _draftFailed = false;
+    _draftTries = 0;
     // What the last bar still owed stays with its network.
     _owed = [];
     final Event? pending = ref.read(pendingRepliesProvider).remove(room);
@@ -567,6 +589,7 @@ class Composer extends _$Composer {
   /// The same as [_loadingDraft], for the files.
   bool _loadingMedia = false;
   bool _mediaFailed = false;
+  int _mediaTries = 0;
   static const _unreadMedia = "Could not restore attachments.";
   int _generation = 0;
   String get _draftOwner => _chat(_route.roomId).draftOwner;
@@ -578,15 +601,21 @@ class Composer extends _$Composer {
       (file: file, caption: i == 0 ? _draft.text : _captions[file] ?? ""),
   ];
 
-  Future<void> _restoreMedia() async {
+  /// Stages what the room's draft holds, or tries that [again].
+  Future<void> _restoreMedia({bool again = false, bool last = false}) async {
     _loadingMedia = _mediaFailed = false;
+    if (!again) _mediaTries = 0;
     if (!_persistMedia || _readOnly) return;
     final int version = ++_generation;
     final String room = _route.roomId;
     final String text = _draft.text;
     _loadingMedia = true;
     try {
-      final StagedMedia saved = await StagedDrafts.load(_draftOwner, room);
+      final StagedMedia saved = await StagedDrafts.load(
+        _draftOwner,
+        room,
+        orAside: last || _mediaTries > 1,
+      );
       if (!ref.mounted || version != _generation) return;
       _loadingMedia = false;
       if (_now.error == _unreadMedia) report(null);
@@ -626,6 +655,7 @@ class Composer extends _$Composer {
       if (ref.mounted && version == _generation) {
         _mediaFailed = true;
         report(_unreadMedia);
+        _readAgain(++_mediaTries);
       }
     }
   }
@@ -634,11 +664,13 @@ class Composer extends _$Composer {
   List<ReviewPick>? _sending;
 
   /// Saves the bar's files, and those waiting for the bar with them.
-  Future<void> _storeMedia() async {
+  Future<void> _storeMedia({bool last = false}) async {
     final bool holds = _now.hasMedia || _returned.isNotEmpty;
     if (!_persistMedia || (!_storedMedia && !holds)) return;
     if (_loadingMedia) {
-      if (_mediaFailed && holds) await _restoreMedia();
+      if (_mediaFailed && holds) {
+        await _restoreMedia(again: true, last: last);
+      }
       return;
     }
     final int version = ++_generation;
@@ -1230,7 +1262,8 @@ class Composer extends _$Composer {
     }
   }
 
-  /// Puts what was typed in [room] under the draft it never got to join.
+  /// Puts what was typed in [room] under the draft it never got to join, or
+  /// in its place if that can't be read.
   Future<void> _addText(
     String room,
     String text,
@@ -1238,7 +1271,8 @@ class Composer extends _$Composer {
     List<String> owed,
   ) async {
     try {
-      final ChatDraft saved = await _chat(room).load(_drafts, room);
+      final ChatDraft saved = await _chat(room)
+          .load(_drafts, room, orAside: true);
       await _saveText(
         room,
         [saved.text, text].where((t) => t.trim().isNotEmpty).join("\n"),
