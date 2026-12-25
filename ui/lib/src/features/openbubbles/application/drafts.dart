@@ -29,10 +29,8 @@ List<DraftItem> writeAppleDraft(String text, String? reply) => [
     ),
 ];
 
-Future<AppleDraft> loadAppleDraft(String room, {bool orAside = false}) async =>
-    readAppleDraft(
-      await MediaDrafts.load(appleTextDrafts, room, orAside: orAside),
-    );
+Future<AppleDraft> loadAppleDraft(String room) async =>
+    readAppleDraft(await MediaDrafts.load(appleTextDrafts, room));
 
 Future<void> saveAppleDraft(String room, String text, String? reply) =>
     MediaDrafts.save(appleTextDrafts, room, writeAppleDraft(text, reply));

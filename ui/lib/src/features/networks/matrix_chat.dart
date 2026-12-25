@@ -71,8 +71,7 @@ final class MatrixChatAdapter extends ChatAdapter {
   Future<bool> older(String room) =>
       session.paginateBack(roomId: room, count: 30);
   @override
-  ChatDraft load(RoomDrafts cache, String room, {bool orAside = false}) =>
-      cache.read(room);
+  ChatDraft load(RoomDrafts cache, String room) => cache.read(room);
 
   // The account's copy waits on the session, which on a cold start is still
   // restoring long after the chat has opened from the cache.

@@ -49,14 +49,7 @@ abstract class ChatAdapter {
   Widget? visibility(String room);
   VoidCallback listenConnection(Ref ref, ValueChanged<Link> report);
   Future<bool> older(String room);
-
-  /// The saved draft of [room]. One that can't be read fails, or with
-  /// [orAside], after another try, is set aside to make way for a new one.
-  FutureOr<ChatDraft> load(
-    RoomDrafts cache,
-    String room, {
-    bool orAside = false,
-  });
+  FutureOr<ChatDraft> load(RoomDrafts cache, String room);
   Future<void> save(RoomDrafts cache, String room, ChatDraft draft);
 
   /// A draft kept beyond this device that should replace what [load] gave,
@@ -144,6 +137,9 @@ abstract class ChatAdapter {
   /// The saved draft of [room] holds the [plain] text of a [send] that failed.
   /// A network that kept a copy of it until then lets go of it.
   void handedBack(String room, String plain) {}
+
+  /// The same for a [file] of [media].
+  void handedBackFile(String room, ChatAttachment file) {}
   Future<String?> location(String room, String body, String geo);
   String? mediaIssue(String room, Event? reply);
 

@@ -52,8 +52,8 @@ final class StagedDrafts {
   );
 
   /// Adds [items] to what the draft holds, with nothing saved in between. What
-  /// can't be read is set aside, so these are not lost with it.
-  static Future<void> add(
+  /// is damaged is kept apart. Returns how many the draft then holds.
+  static Future<int> add(
     String user,
     String room,
     List<DraftPick> items,
@@ -62,15 +62,40 @@ final class StagedDrafts {
   ]) {
     final more = StagedDrafts._(items, voiceMs, voiceBars);
     return MediaDrafts.together((drafts) async {
-      final List<DraftItem> added = await more._read();
-      await drafts.save(user, room, [
-        ...await drafts.load(user, room, orAside: true),
-        ...added,
-      ]);
+      final all = <DraftItem>[
+        ...await drafts.readable(user, room),
+        ...await more._read(),
+      ];
+      await drafts.save(user, room, all);
+      return all.length;
     });
   }
 
+  /// Keeps only the items [keep] picks out of however many are saved.
+  static Future<void> keepOnly(
+    String user,
+    String room,
+    bool Function(int i) Function(int count) keep,
+  ) => MediaDrafts.together((drafts) async {
+    final List<DraftItem> saved = await drafts.readable(user, room);
+    final bool Function(int) kept = keep(saved.length);
+    final left = <DraftItem>[
+      for (final (i, item) in saved.indexed)
+        if (kept(i)) item,
+    ];
+    if (left.length < saved.length) await drafts.save(user, room, left);
+  });
+
   Future<List<DraftItem>> _read() async {
+    try {
+      return await _open();
+    } on Exception {
+      // The file itself is gone, which no later try can mend.
+      throw StateError("Attachment can't be read");
+    }
+  }
+
+  Future<List<DraftItem>> _open() async {
     // Check the whole batch before reading any bytes. Oversized attachments
     // remain sendable; only persistence is refused.
     int remaining = draftByteLimit;
@@ -110,16 +135,8 @@ final class StagedDrafts {
     return result;
   }
 
-  static Future<StagedMedia> load(
-    String user,
-    String room, {
-    bool orAside = false,
-  }) async {
-    final List<DraftItem> saved = await MediaDrafts.load(
-      user,
-      room,
-      orAside: orAside,
-    );
+  static Future<StagedMedia> load(String user, String room) async {
+    final List<DraftItem> saved = await MediaDrafts.load(user, room);
     final int? voiceMs = saved.length == 1
         ? _voice(saved.single.mime, saved.single.voiceMs)
         : null;

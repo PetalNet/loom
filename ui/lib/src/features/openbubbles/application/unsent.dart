@@ -70,8 +70,7 @@ class _Room {
   final now = <UnsentItem>[];
   bool opened = false;
 
-  /// What is saved can't be read. It is left as it is until there is
-  /// something new to save.
+  /// What is saved can't be read for now. Nothing new is saved over it.
   bool unreadable = false;
   int version = 0;
   int written = 0;
@@ -266,7 +265,7 @@ class UnsentItems {
   Future<Map<String, (UnsentChat, int)>> _open(DraftAccess drafts) async {
     if (_index case final index?) return index;
     try {
-      return _index = _chats(await drafts.load(_user, _listed));
+      return _index = _chats(await drafts.readable(_user, _listed));
     } on Object {
       _indexUnreadable = true;
       return _index = {};
@@ -295,10 +294,7 @@ class UnsentItems {
   ) async {
     try {
       final Map<String, (UnsentChat, int)> all = _indexUnreadable
-          ? {
-              ..._chats(await drafts.load(_user, _listed, orAside: true)),
-              ...index,
-            }
+          ? {..._chats(await drafts.readable(_user, _listed)), ...index}
           : index;
       await drafts.save(_user, _listed, [
         if (all.isNotEmpty)
@@ -337,7 +333,7 @@ class UnsentItems {
     if (!room.opened) {
       room.opened = true;
       try {
-        room.before = _list(await drafts.load(_user, id));
+        room.before = _list(await drafts.readable(_user, id));
       } on Object {
         room.unreadable = true;
       }
@@ -347,10 +343,10 @@ class UnsentItems {
         // The chat can be open by now, so its draft is left alone. What is
         // found here goes into it on the next start.
         room
-          ..before = _list(await drafts.load(_user, id, orAside: true))
+          ..before = _list(await drafts.readable(_user, id))
           ..unreadable = false;
       } on Object {
-        // Left as it is.
+        // Nothing is saved over it. The next change tries again.
       }
     }
     if (room.unreadable || room.written == room.version) return;
@@ -383,15 +379,9 @@ class UnsentItems {
   /// in between, the draft holds something twice rather than not at all.
   Future<void> _putBack(DraftAccess drafts, String id, _Room room) async {
     try {
-      // A draft nothing goes into needn't make way.
-      final bool joins = room.before.any((item) => !item._handed);
-      final List<DraftItem> staged = await drafts.load(
-        localApple,
-        id,
-        orAside: joins,
-      );
+      final List<DraftItem> staged = await drafts.readable(localApple, id);
       final AppleDraft draft = readAppleDraft(
-        await drafts.load(appleTextDrafts, id, orAside: joins),
+        await drafts.readable(appleTextDrafts, id),
       );
       final taken = <UnsentItem>[];
       final files = <DraftItem>[];
@@ -404,11 +394,7 @@ class UnsentItems {
       for (final UnsentItem item in room.before.where((i) => !i._handed)) {
         final DraftItem? file = item.file == null
             ? null
-            : (await drafts.load(
-                _user,
-                "$id:${item.id}",
-                orAside: true,
-              )).firstOrNull;
+            : (await drafts.readable(_user, "$id:${item.id}")).firstOrNull;
         if (file != null) {
           left -= file.bytes.length;
           // The rest keeps its order, and waits for the next start.

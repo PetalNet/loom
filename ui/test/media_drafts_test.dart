@@ -43,6 +43,7 @@ void main() {
   var failing = 0;
   final aside = <String, Uint8List>{};
   setUp(() {
+    MediaDrafts.reset();
     storage.clear();
     fail = false;
     failing = 0;
@@ -50,18 +51,16 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           if (call.method == "load") {
-            if (failing-- > 0) throw PlatformException(code: "unavailable");
+            if (failing-- > 0) {
+              throw PlatformException(code: "draft_unavailable");
+            }
             return storage[call.arguments];
-          }
-          if (call.method == "setAside") {
-            final key = call.arguments as String;
-            aside[key] = storage.remove(key)!;
-            return null;
           }
           if (fail) throw PlatformException(code: "write_failed");
           final args = call.arguments as List<Object?>;
           final key = args.first! as String;
           final bytes = args.last as Uint8List?;
+          if (call.method == "replace") aside[key] = storage[key]!;
           if (bytes == null) {
             storage.remove(key);
           } else {
@@ -130,17 +129,32 @@ void main() {
     await check(MediaDrafts.load(user, room)).throws<FormatException>();
   });
 
-  test("one failed read sets no draft aside", () async {
+  test("only a damaged draft gives way", () async {
     await MediaDrafts.save(user, room, [voice]);
-    failing = 1;
-    await check(MediaDrafts.load(user, room)).throws<PlatformException>();
-    failing = 1;
-    check((await MediaDrafts.load(user, room, orAside: true)).single.voiceMs)
-        .equals(1200);
-    failing = 2;
-    check(await MediaDrafts.load(user, room, orAside: true)).isEmpty();
+    final String key = storage.keys.single;
+    failing = 3;
+    for (var i = 0; i < 2; i++) {
+      await check(MediaDrafts.load(user, room)).throws<PlatformException>();
+    }
+    await check(StagedDrafts.add(user, room, [], null))
+        .throws<PlatformException>();
+    check(aside).isEmpty();
+    check((await MediaDrafts.load(user, room)).single.voiceMs).equals(1200);
+
+    storage[key] = Uint8List.fromList([0]);
+    await check(MediaDrafts.load(user, room)).throws<DamagedDraft>();
+    // An empty bar has nothing to put in its place.
+    await MediaDrafts.save(user, room, []);
+    check(storage[key]).isNotNull().deepEquals([0]);
+    fail = true;
+    await check(MediaDrafts.save(user, room, [image]))
+        .throws<PlatformException>();
+    check(storage[key]).isNotNull().deepEquals([0]);
+    fail = false;
+    await MediaDrafts.save(user, room, [image]);
+    check(aside[key]).isNotNull().deepEquals([0]);
+    await MediaDrafts.save(user, room, []);
     check(storage).isEmpty();
-    check(aside).length.equals(1);
   });
 
   test("a file joins a draft that can never be read by replacing it", () async {

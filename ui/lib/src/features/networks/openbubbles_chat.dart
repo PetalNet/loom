@@ -75,18 +75,14 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   @override
   Future<bool> older(String room) async => true;
   @override
-  Future<ChatDraft> load(
-    RoomDrafts cache,
-    String room, {
-    bool orAside = false,
-  }) async {
+  Future<ChatDraft> load(RoomDrafts cache, String room) async {
     // First what the app was last closed on, so the draft holds it. Both take
     // their place now: nothing saved from here on comes between them.
     final apple.Direct? route = _direct(room);
     final Future<void> recovering = route == null
         ? Future.value()
         : network.recoverUnsent(route);
-    final Future<AppleDraft> loading = loadAppleDraft(room, orAside: orAside);
+    final Future<AppleDraft> loading = loadAppleDraft(room);
     await recovering;
     final AppleDraft saved = await loading;
     final apple.Direct? direct = _direct(room);
@@ -206,6 +202,9 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   ) => _send(room, plain, reply);
   @override
   void handedBack(String room, String plain) => network.handedBack(room, plain);
+  @override
+  void handedBackFile(String room, ChatAttachment file) =>
+      network.handedBack(room, file.caption, file: file.bytes);
   @override
   Future<String?> location(String room, String body, String geo) async {
     final text = "$body\n$geo";

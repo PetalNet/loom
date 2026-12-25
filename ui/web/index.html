@@ -195,21 +195,6 @@
         return {db, key, id, additionalData};
       };
       return {
-        // Moves a draft that can't be read out of the way as it is, over the
-        // last one moved.
-        async setAside(scope) {
-          const {db, id} = await context(scope);
-          const {id: aside} = await context(scope + ' aside');
-          await transaction(db, 'readwrite', s => {
-            const row = s.get(id);
-            row.onsuccess = () => {
-              if (!row.result) return;
-              s.put(row.result, aside);
-              s.delete(id);
-            };
-            return row;
-          });
-        },
         async count() {
           const {db} = await context('');
           return Math.max(0, await transaction(db, 'readonly', s => s.count()) - 1);
@@ -220,7 +205,9 @@
           db.close();
           pending = null;
         },
-        async write(scope, data) {
+        // With [apart], the draft this replaces is damaged and is kept apart
+        // unless one is already. All in one transaction.
+        async write(scope, data, apart) {
           const {db, key, id, additionalData} = await context(scope);
           if (data == null) {
             await transaction(db, 'readwrite', s => s.delete(id));
@@ -228,14 +215,38 @@
           }
           const iv = crypto.getRandomValues(new Uint8Array(12));
           const body = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData}, key, data);
-          await transaction(db, 'readwrite', s => s.put({iv, body}, id));
+          const {id: aside} = await context(scope + ' aside');
+          await transaction(db, 'readwrite', s => {
+            if (!apart) return s.put({iv, body}, id);
+            const old = s.get(id);
+            old.onsuccess = () => {
+              if (old.result) {
+                // An error here is one kept already. The rest goes on.
+                s.add(old.result, aside).onerror = event => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                };
+              }
+              s.put({iv, body}, id);
+            };
+            return old;
+          });
         },
+        // False for a draft that can never be read again. Failing to get at
+        // it throws instead.
         async read(scope) {
           const {db, key, id, additionalData} = await context(scope);
           const row = await transaction(db, 'readonly', s => s.get(id));
           if (!row) return null;
-          return new Uint8Array(await crypto.subtle.decrypt(
-            {name:'AES-GCM', iv:row.iv, additionalData}, key, row.body));
+          if (!(row.iv instanceof Uint8Array && row.body instanceof ArrayBuffer)) return false;
+          try {
+            return new Uint8Array(await crypto.subtle.decrypt(
+              {name:'AES-GCM', iv:row.iv, additionalData}, key, row.body));
+          } catch (error) {
+            // What a wrong key and changed data give.
+            if (error.name === 'OperationError') return false;
+            throw error;
+          }
         }
       };
     })();

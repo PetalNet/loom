@@ -684,14 +684,12 @@ void main() {
           }
           return kept[key];
         }
-        if (call.method == "setAside") {
-          final key = call.arguments! as String;
-          if (kept.remove(key) case final draft?) aside[key] = draft;
-          return null;
-        }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
         if (full && value != null && "$key".contains(appleTextDrafts)) {
           throw PlatformException(code: "full");
+        }
+        if (call.method == "replace") {
+          aside.putIfAbsent(key! as String, () => kept[key]!);
         }
         value == null
             ? kept.remove(key)
@@ -806,9 +804,12 @@ void main() {
 
     /// Sends a file that isn't read until the answer is completed.
     @Dependencies([Composer])
-    Future<Completer<void>> upload(WidgetTester t) async {
+    Future<Completer<void>> upload(
+      WidgetTester t, [
+      String name = "a.pdf",
+    ]) async {
       final ready = Completer<void>();
-      composer(t).addPhotos([_SlowFile(ready.future, "a.pdf")]);
+      composer(t).addPhotos([_SlowFile(ready.future, name)]);
       await t.enterText(find.byType(EditableText), "The lease");
       await t.pump(const Duration(seconds: 1));
       await t.tap(find.byTooltip("Send message"));
@@ -975,6 +976,8 @@ void main() {
       broken = localApple;
       await run(t);
       check(composer(t).staged()).isEmpty();
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pumpAndSettle();
       await t.pumpWidget(const SizedBox());
       await t.pumpAndSettle();
       broken = null;
@@ -1020,12 +1023,7 @@ void main() {
       check(find.text("Could not restore this draft.")).findsOne();
       await t.enterText(find.byType(EditableText), "After");
       await t.pump(const Duration(seconds: 1));
-      // The first try of the two still leaves it where it is.
-      check(aside).isEmpty();
-      await t.pump(const Duration(seconds: 3));
-      await t.pump(const Duration(seconds: 1));
       check(aside.values).single.deepEquals([0]);
-      check(find.text("Could not restore this draft.")).findsNothing();
       await run(t);
       check(bar(t)).equals("After");
     });
@@ -1075,7 +1073,10 @@ void main() {
     });
 
     /// Leaves the chat, does [meanwhile], and opens it again in the same run.
-    Future<void> reopen(WidgetTester t, [void Function()? meanwhile]) async {
+    Future<void> reopen(
+      WidgetTester t, [
+      FutureOr<void> Function()? meanwhile,
+    ]) async {
       final Conversation page = t.widget(find.byType(Conversation));
       final NavigatorState navigator = t.state(find.byType(Navigator).first);
       // The inbox stays under the chat, and goes on following the rooms.
@@ -1092,12 +1093,281 @@ void main() {
       await t.pumpAndSettle();
       await t.pump(const Duration(seconds: 1));
       check(find.byType(Conversation)).findsNothing();
-      meanwhile?.call();
+      await meanwhile?.call();
       navigator.pushReplacement(MaterialPageRoute<void>(builder: (_) => page));
       await t.pumpAndSettle();
       await t.pump(const Duration(seconds: 1));
       inbox.close();
     }
+
+    /// Opens the chat a second time over itself, and returns what closes it.
+    Future<Future<void> Function()> over(WidgetTester t) async {
+      final Conversation page = t.widget(find.byType(Conversation));
+      final NavigatorState navigator = t.state(find.byType(Navigator).first);
+      final route = MaterialPageRoute<void>(builder: (_) => page);
+      navigator.push(route).ignore();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      return () async {
+        navigator.pop();
+        await t.pumpAndSettle();
+        await t.pump(const Duration(seconds: 1));
+      };
+    }
+
+    testWidgets("outlives a brief failure as the chat is left", (t) async {
+      await run(t);
+      await t.enterText(find.byType(EditableText), "Before");
+      await t.pump(const Duration(seconds: 1));
+      broken = appleTextDrafts;
+      await run(t);
+      await t.enterText(find.byType(EditableText), "After");
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await reopen(t, () => broken = null);
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      check(aside).isEmpty();
+      check(bar(t)).equals("Before\nAfter");
+      await run(t);
+      check(bar(t)).equals("Before\nAfter");
+    });
+
+    testWidgets("with files outlives a brief failure as the chat is left", (
+      t,
+    ) async {
+      await run(t);
+      composer(t).addPhotos([pdf("a.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      broken = localApple;
+      await run(t);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      await reopen(t, () => broken = null);
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      check(aside).isEmpty();
+      check(composer(t).staged().map((f) => f.file.name))
+          .deepEquals(["a.pdf", "b.pdf"]);
+    });
+
+    testWidgets("typed as saving fails is saved once the phone can", (t) async {
+      await run(t);
+      await t.enterText(find.byType(EditableText), "After");
+      full = true;
+      await reopen(t, () => full = false);
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      check(bar(t)).equals("After");
+    });
+
+    testWidgets("leaves out files a closed bar is still sending", (t) async {
+      final _Chat chat = await run(t);
+      final Completer<void> ready = await upload(t);
+      await reopen(t);
+      check(composer(t).staged()).isEmpty();
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      // Closed on it, the app has them both.
+      final Map<String, Uint8List> midway = Map.of(kept);
+      await reopen(t);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["b.pdf"]);
+      ready.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(sent(chat)).deepEquals(["a.pdf"]);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["b.pdf"]);
+      await reopen(t);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["b.pdf"]);
+      await run(t);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["b.pdf"]);
+      kept = midway;
+      await run(t);
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals([("a.pdf", "The lease"), ("b.pdf", "")]);
+    });
+
+    testWidgets("gets a file that can't go out back once", (t) async {
+      final _Chat chat = await run(t);
+      final Completer<void> ready = await upload(t);
+      await reopen(t);
+      check(composer(t).staged()).isEmpty();
+      chat.code = "offline";
+      ready.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals([("a.pdf", "The lease")]);
+      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      await reopen(t);
+      check(composer(t).staged()).length.equals(1);
+      await run(t);
+      check(composer(t).staged()).length.equals(1);
+    });
+
+    testWidgets("comes back once when its file can't be read to send", (
+      t,
+    ) async {
+      await run(t);
+      final Completer<void> ready = await upload(t);
+      await reopen(t);
+      ready.completeError(StateError("gone"));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(composer(t).staged()).length.equals(1);
+      await reopen(t);
+      check(composer(t).staged()).length.equals(1);
+    });
+
+    testWidgets("keeps a returned file's copy until the draft has it", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await attach(t, ["a.pdf"], "The lease");
+      await reopen(t, () => broken = localApple);
+      chat.code = "offline";
+      gate.complete();
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      check(copies()).isNotEmpty();
+      broken = null;
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      check(copies()).isEmpty();
+      check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+          .deepEquals([("a.pdf", "The lease")]);
+      await run(t);
+      check(composer(t).staged()).length.equals(1);
+    });
+
+    testWidgets("in a second bar on the chat goes to the first as it closes", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      // Sent underneath, and returned while the other is open.
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      Future<void> Function() back = await over(t);
+      chat.code = "offline";
+      gate.complete();
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(bar(t)).equals("First thought");
+      await back();
+      check(bar(t)).equals("First thought");
+      // Emptied in the other, it is empty in both.
+      back = await over(t);
+      await t.enterText(find.byType(EditableText), "");
+      composer(t).addPhotos([pdf("a.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      await back();
+      check(bar(t)).equals("");
+      check(composer(t).staged()).length.equals(1);
+      await run(t);
+      check(bar(t)).equals("");
+      check(composer(t).staged()).length.equals(1);
+    });
+
+    testWidgets("keeps files picked before a closed bar's were sent", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final Completer<void> ready = await upload(t);
+      await reopen(t);
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      await reopen(t, ready.complete);
+      check(sent(chat)).deepEquals(["a.pdf"]);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["b.pdf"]);
+      // Closed as the file goes out, with none open to say so.
+      final Completer<void> again = await upload(t, "c.pdf");
+      await reopen(t);
+      composer(t).addPhotos([pdf("d.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      await reopen(t, () async {
+        again.complete();
+        await t.pump(const Duration(seconds: 1));
+        await t.pump(const Duration(seconds: 1));
+        check(sent(chat)).deepEquals(["a.pdf", "b.pdf", "c.pdf"]);
+      });
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["d.pdf"]);
+    });
+
+    testWidgets("returned to a chat that is closed outlives other files sent", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await attach(t, ["a.pdf"], "The lease");
+      final Completer<void> ready = await upload(t, "b.pdf");
+      await reopen(t, () async {
+        chat.code = "offline";
+        gate.complete();
+        await t.pump(const Duration(seconds: 1));
+        chat.code = null;
+        ready.complete();
+        await t.pump(const Duration(seconds: 1));
+        await t.pump(const Duration(seconds: 1));
+      });
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["a.pdf"]);
+      await run(t);
+      check(composer(t).staged().map((f) => f.file.name)).deepEquals(["a.pdf"]);
+    });
+
+    testWidgets("returned while the phone can't save joins what was typed", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      final gate = Completer<void>();
+      chat.hold = gate.future;
+      await write(t, "First thought");
+      await t.enterText(find.byType(EditableText), "Later");
+      full = true;
+      await reopen(t, () {
+        chat.code = "offline";
+        gate.complete();
+        full = false;
+      });
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      check(bar(t)).equals("First thought\nLater");
+      await run(t);
+      check(bar(t)).equals("First thought\nLater");
+    });
+
+    testWidgets("goes to the bar on top when one under it can't send", (
+      t,
+    ) async {
+      await run(t);
+      final Completer<void> ready = await upload(t);
+      final Future<void> Function() back = await over(t);
+      check(composer(t).staged()).isEmpty();
+      composer(t).addPhotos([pdf("b.pdf")]);
+      await t.pump(const Duration(seconds: 1));
+      final Map<String, Uint8List> midway = Map.of(kept);
+      ready.completeError(StateError("gone"));
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 1));
+      check(composer(t).staged().map((f) => f.file.name))
+          .deepEquals(["b.pdf", "a.pdf"]);
+      await back();
+      check(composer(t).staged().map((f) => f.file.name))
+          .deepEquals(["b.pdf", "a.pdf"]);
+      kept = midway;
+      await run(t);
+      check(composer(t).staged().map((f) => f.file.name))
+          .deepEquals(["a.pdf", "b.pdf"]);
+    });
 
     testWidgets("reaches the chat opened again since it was sent", (t) async {
       final _Chat chat = await run(t);

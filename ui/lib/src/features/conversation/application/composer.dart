@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:math" show min;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:file_selector/file_selector.dart" show openFiles;
@@ -10,6 +11,7 @@ import "package:flutter/widgets.dart"
     show AppLifecycleListener, FocusNode, TextEditingController, WidgetsBinding;
 import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:image_picker/image_picker.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
@@ -19,6 +21,7 @@ import "../../composer/application/room_drafts.dart";
 import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
 import "../../ghost/ghost_store.dart";
+import "../../media/data/media_drafts.dart" show DamagedDraft;
 import "../../media/data/staged_drafts.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/review.dart" show ReviewPick;
@@ -98,42 +101,137 @@ abstract class ComposerState with _$ComposerState {
 /// one: its send failed, or it was in a draft that took a while to read.
 typedef _Returned = ({ReviewPick pick, VoiceDraft? voice, bool failed});
 
-/// The message bars open now, for a failed send to find its chat's whichever
-/// bar it was sent from, and what they share about the rooms (#447).
+/// What the message bars of one login share about the rooms, so that a chat
+/// opened again knows what the bar before it left under way (#447).
 class _Bars {
+  /// The bars on screen, the last opened last.
   final open = <Composer>[];
+
+  /// The bars sending files, which go on when their chat is closed.
+  final sending = <Composer>{};
 
   /// The failed sends stacked at the top of each room's bar, to tell them from
   /// what was typed there since.
   final handedBack = <String, String>{};
 
-  /// What is still being added to a room's saved draft. A bar that opens on
-  /// the room reads the draft after it, or it would save over it.
+  /// The last save of a room's words or files. One that failed is not tried
+  /// again after a later one.
+  final saves = <String, Object>{};
+
   final _adding = <String, Future<void>>{};
+  final _waits = <Timer, Completer<void>>{};
+  bool _closed = false;
 
-  Composer? at(String room) =>
-      open.where((bar) => bar._route.roomId == room).lastOrNull;
+  Composer? at(String room, {Composer? but}) => open
+      .where((bar) => bar._route.roomId == room && !identical(bar, but))
+      .lastOrNull;
 
-  Future<void>? adding(String room) => _adding[room];
+  /// What is still being added to the saved draft [key] is for. A bar that
+  /// opens on it reads the draft after it, or it would save over it.
+  Future<void>? adding(String key) => _adding[key];
 
-  /// One at a time: each reads the saved draft the one before it wrote.
-  Future<void> add(String room, Future<void> Function() write) async {
-    final Future<void>? before = _adding[room];
+  /// Adds to a saved draft once its bar is gone, one at a time: each reads
+  /// what the one before it wrote. While the phone can't get at its drafts,
+  /// what is to be added waits here and is tried again.
+  Future<void> add(String key, Future<void> Function() write) async {
+    final Future<void>? before = _adding[key];
     final done = Completer<void>();
-    _adding[room] = done.future;
-    await before;
-    try {
-      await write();
-    } finally {
-      if (identical(_adding[room], done.future)) {
-        unawaited(_adding.remove(room));
+    _adding[key] = done.future;
+    if (before != null) await before;
+    await untilDone(write);
+    if (identical(_adding[key], done.future)) unawaited(_adding.remove(key));
+    done.complete();
+  }
+
+  /// Tries [write] until it works, or never can.
+  Future<void> untilDone(Future<void> Function() write) async {
+    for (var wait = 2; ; wait = min(wait * 2, 60)) {
+      try {
+        await write();
+        break;
+      } on Object catch (e) {
+        // Files too large to save, or gone, stay so.
+        if (_closed || e is StateError) break;
+        final again = Completer<void>();
+        final timer = Timer(Duration(seconds: wait), again.complete);
+        _waits[timer] = again;
+        await again.future;
+        _waits.remove(timer);
+        if (_closed) break;
       }
-      done.complete();
     }
+  }
+
+  void close() {
+    _closed = true;
+    for (final MapEntry(key: timer, value: again) in _waits.entries.toList()) {
+      timer.cancel();
+      if (!again.isCompleted) again.complete();
+    }
+  }
+
+  // The files of a room's saved draft, in order, and which of them are on
+  // their way: those are saved too, in case the app is closed on them, but are
+  // not for a bar to stage. A mark stands for a file without holding its bytes.
+  final _marks = Expando<Object>();
+  final _saved = <String, List<Object>>{};
+  final _going = <String, Set<Object>>{};
+
+  Object _mark(XFile file) => _marks[file] ??= Object();
+
+  void going(String room, Iterable<ReviewPick> files) =>
+      (_going[room] ??= {}).addAll(marks(files));
+
+  /// The saved copies of [files] are the room's draft again.
+  void stays(String room, Iterable<ReviewPick> files) =>
+      _going[room]?.removeAll(marks(files));
+
+  /// [files] are in a bar's hands now, and their saved copies count for
+  /// nothing.
+  void taken(String room, Iterable<ReviewPick> files) {
+    going(room, files);
+    for (final file in files) {
+      _marks[file.file] = Object();
+    }
+  }
+
+  List<Object> marks(Iterable<ReviewPick> files) => [
+    for (final file in files) _mark(file.file),
+  ];
+
+  /// The draft now holds the files with these [marks] and nothing else, or
+  /// [total] with those before them.
+  void stored(String room, List<Object> marks, {int? total}) {
+    final int before = (total ?? marks.length) - marks.length;
+    final List<Object> old = _saved[room] ?? const [];
+    _saved[room] = [
+      for (var i = 0; i < before; i++)
+        if (i < old.length) old[i] else Object(),
+      ...marks,
+    ];
+  }
+
+  /// The marks of the room's [count] saved files, if they are known.
+  List<Object>? savedMarks(String room, int count) => switch (_saved[room]) {
+    final List<Object> saved when saved.length == count => saved,
+    _ => null,
+  };
+
+  /// Which of the room's [count] saved files are on their way.
+  bool Function(int) goingOf(String room, int count) {
+    final List<Object>? saved = savedMarks(room, count);
+    final Set<Object> going = _going[room] ?? const {};
+    return (i) => saved != null && going.contains(saved[i]);
   }
 }
 
-final Provider<_Bars> _barsProvider = Provider((_) => _Bars());
+final ProviderFamily<_Bars, LoomSession> _barsProvider = Provider.autoDispose
+    .family<_Bars, LoomSession>((ref, session) {
+      ref.retainSession(session);
+      final bars = _Bars();
+      ref.onDispose(bars.close);
+      return bars;
+    });
 
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.
@@ -207,7 +305,7 @@ class Composer extends _$Composer {
       ..listen(typingPreferenceProvider, (_, enabled) {
         if (!enabled) _typing.stop();
       });
-    _bars = ref.read(_barsProvider)..open.add(this);
+    _bars = ref.watch(_barsProvider(_session));
     final Event? reply = _loadDraft();
     _controls.text.follow();
     _draft.addListener(queueDraft);
@@ -217,14 +315,14 @@ class Composer extends _$Composer {
       onHide: () {
         _typing.stop();
         if ((_draftTimer?.isActive ?? false) || _draftFailed || _mediaFailed) {
-          saveDraft(last: true);
+          saveDraft();
         }
         _syncDrafts();
       },
     );
     final void Function() stopPageListener = onPageExit(() {
       _typing.stop();
-      saveDraft(last: true);
+      saveDraft();
     });
     ref.onDispose(() {
       _typing.stop();
@@ -321,11 +419,9 @@ class Composer extends _$Composer {
   /// nowhere else (#447).
   bool _loadingDraft = false;
 
-  /// Reading it failed, [_draftTries] times since the room was opened. It is
-  /// read again once there is something to save, and set aside for that if it
-  /// can't be read then either: the bar could never save anything otherwise.
+  /// Reading it failed for now. It is read again while there is something to
+  /// save.
   bool _draftFailed = false;
-  int _draftTries = 0;
   static const _unreadDraft = "Could not restore this draft.";
 
   /// Failed sends that came back while files were being sent. The bar is set
@@ -400,31 +496,28 @@ class Composer extends _$Composer {
     }
   }
 
-  /// Has an unreadable draft, tried [tries] times, read again while the bar
-  /// has something to save, so that needn't wait for more typing.
-  void _readAgain(int tries) {
-    if (tries > 2 ||
-        (_draftTimer?.isActive ?? false) ||
+  /// Has a draft that couldn't be read tried again while the bar has something
+  /// to save, so that needn't wait for more typing.
+  void _readAgain() {
+    if ((_draftTimer?.isActive ?? false) ||
         !(_says(_words) || _now.hasMedia || _returned.isNotEmpty)) {
       return;
     }
     _draftTimer = Timer(const Duration(seconds: 2), saveDraft);
   }
 
-  /// Saves what the bar holds. A draft that couldn't be read is set aside for
-  /// it on the second try, or at once if this may be the [last] chance.
-  void saveDraft({bool last = false}) {
+  void saveDraft() {
     _draftTimer?.cancel();
-    if (_now.editing != null || _now.uploading) return;
+    if (_now.editing != null || _now.uploading || _outdated) return;
     final String room = _route.roomId;
     if (_cannotSend(room)) return;
-    _saveWords(last: last);
+    _saveWords();
     if (!_loadingDraft) {
       _unsynced.add(room);
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 2), _syncDrafts);
     }
-    unawaited(_storeMedia(last: last));
+    unawaited(_storeMedia());
   }
 
   static bool _says(ChatDraft draft) =>
@@ -442,61 +535,169 @@ class Composer extends _$Composer {
   }
 
   /// Saves [_words], or first reads the draft they would replace.
-  void _saveWords({bool last = false}) {
+  void _saveWords() {
     final String room = _route.roomId;
     final ChatDraft words = _words;
     if (!_loadingDraft) {
       // Files have the bar's words with them, which [_storeMedia] saves.
       final bool apart =
           _now.hasMedia && _now.editing == null && _sending == null;
-      unawaited(_saveText(room, words.text, words.reply, apart ? null : _owed));
+      _textSave = _saveText(
+        room,
+        words.text,
+        words.reply,
+        apart ? null : _owed,
+      );
     } else if (_draftFailed && _says(words)) {
       _draftFailed = false;
       final Object ticket = _draftTickets[room] = Object();
       unawaited(
         _finishRestore(
           room,
-          Future.sync(
-            () =>
-                _chat(room)
-                    .load(_drafts, room, orAside: last || _draftTries > 1),
-          ),
+          Future.sync(() => _chat(room).load(_drafts, room)),
           ticket,
         ),
       );
     }
   }
 
+  /// While another bar is open over this one on the same room: what this one
+  /// held as that opened. Until it changes, the other has the newer draft.
+  Object? _covered;
+  bool get _outdated => _covered != null && _covered == _content;
+
+  Object get _content => (
+    _draft.text,
+    _now.reply,
+    _now.picks,
+    _now.voice,
+    _now.editing,
+    _now.uploading,
+    _returned.length,
+  );
+
+  /// Makes this the room's newest bar, before it reads the draft.
+  void _cover() {
+    _covered = null;
+    final String room = _route.roomId;
+    _bars.open.remove(this);
+    for (final Composer bar in _bars.open) {
+      if (bar._route.roomId != room) continue;
+      if (bar._draftTimer?.isActive ?? false) bar.saveDraft();
+      bar._covered ??= bar._content;
+    }
+    _bars.open.add(this);
+  }
+
   /// Saves the bar as its room is left. What is in it joins a draft that is
   /// still to be read, as it would have in the bar.
   void _leave() {
+    _draftTimer?.cancel();
+    if (_outdated) return;
     // Joining it below reads it again, so saving needn't.
     _draftFailed = _mediaFailed = false;
     saveDraft();
     final String room = _route.roomId;
+    // What comes back from here on is added after these, however long they
+    // take, or they would replace it.
+    if (_textSave case final save?) unawaited(_bars.add(room, () => save));
+    if (_filesSave case final save?) {
+      unawaited(_bars.add(_filesOf(room), () => save));
+    }
+    _textSave = _filesSave = null;
     if (!_cannotSend(room)) {
       final ChatDraft words = _words;
-      if (_loadingDraft && _says(words)) {
-        final List<String> owed = _owed;
-        unawaited(
-          _bars.add(room, () => _addText(room, words.text, words.reply, owed)),
-        );
+      // Those being sent are still to be handed over, or handed back.
+      final List<_Returned> files = _sending == null
+          ? _holding
+          : [..._returned];
+      final List<String> owed = _loadingDraft ? _owed : [];
+      final List<VoidCallback> copies = _loadingMedia ? _copies : [];
+      final bool read = !_loadingDraft;
+      final bool restored = !_loadingMedia || !_persistMedia;
+      void keep() {
+        if (!read && _says(words)) {
+          unawaited(
+            _bars.add(
+              room,
+              () => _join(
+                room,
+                (saved) => _lines([saved, words.text]),
+                words.reply,
+                owed,
+              ),
+            ),
+          );
+        }
+        if (!restored) _keep(room, files, copies);
       }
-      if (_loadingMedia) {
-        final VoiceDraft? voice = _now.voice;
-        _keep(room, [
-          // Those being sent are still to be handed over, or handed back.
-          if (_sending == null)
-            for (final pick in staged())
-              (pick: pick, voice: voice, failed: false),
-          ..._returned,
-        ]);
-        _returned.clear();
+
+      if (_bars.at(room, but: this) == null) {
+        keep();
+      } else {
+        // Providers can't change while a chat closes.
+        scheduleMicrotask(() {
+          final Composer? bar = _bars.at(room, but: this);
+          if (bar == null) return keep();
+          bar
+            .._owed.addAll(owed)
+            .._copies.addAll(copies)
+            .._takeOver(words, files, whole: read && restored);
+        });
       }
     }
-    // They are saved with what is staged, and with every file still to go out
-    // of a batch being sent.
-    if (_sending == null) _returned.clear();
+    // They are saved, or handed on above.
+    _returned.clear();
+  }
+
+  static String _lines(List<String> texts) =>
+      texts.where((text) => text.trim().isNotEmpty).join("\n");
+
+  /// Whether [text] is in the field, on lines of its own.
+  bool _has(String text) =>
+      text.isEmpty || "\n${_draft.text}\n".contains("\n$text\n");
+
+  /// Takes the [words] and [files] of a newer bar on this room as it closes.
+  /// They replace what this one holds if they are the [whole] draft and this
+  /// one wasn't used since, or else are added.
+  void _takeOver(
+    ChatDraft words,
+    List<_Returned> files, {
+    required bool whole,
+  }) {
+    final bool replace =
+        whole && _outdated && !_now.busy && _now.editing == null;
+    _covered = null;
+    if (!replace) {
+      if (!_has(words.text)) _takeText(words.text, words.reply);
+      // Both can have some of the same files, from the same draft.
+      final List<String> names = [
+        for (final file in _holding) file.pick.file.name,
+      ];
+      _returned.addAll(
+        files.where((file) => !names.remove(file.pick.file.name)),
+      );
+      _takeBack();
+      if (_returned.isNotEmpty) unawaited(_storeMedia());
+      return saveDraft();
+    }
+    // This has all there is, so nothing is left to read.
+    _loadingDraft = _draftFailed = false;
+    _draftTickets[_route.roomId] = Object();
+    _generation++;
+    _loadingMedia = _mediaFailed = false;
+    _storedMedia = true;
+    _returned.clear();
+    _set(_now.copyWith(voice: null, reply: words.reply));
+    if (files case [(:final pick, :final voice?, failed: _)]) {
+      stage([]);
+      _set(_now.copyWith(voice: voice));
+      _draft.text = pick.caption;
+    } else {
+      stage([for (final file in files) file.pick]);
+      if (files.isEmpty) _draft.text = words.text;
+    }
+    saveDraft();
   }
 
   void _syncDrafts() {
@@ -513,6 +714,10 @@ class Composer extends _$Composer {
     _draftTimer = Timer(const Duration(milliseconds: 300), saveDraft);
   }
 
+  /// The last saves of the room's words and files, for as long as it takes.
+  Future<void>? _textSave;
+  Future<void>? _filesSave;
+
   /// Saves [text] as the room's draft, with what it is [owed] in it.
   Future<void> _saveText(
     String room,
@@ -521,12 +726,24 @@ class Composer extends _$Composer {
     List<String>? owed,
   ]) async {
     final held = <String>[...?owed];
-    try {
+    final Object turn = _bars.saves[room] = Object();
+    Future<void> save() async {
+      if (!identical(_bars.saves[room], turn)) return;
       await _chat(room).save(_drafts, room, (text: text, reply: reply));
       if (owed != null) _settle(room, owed, held);
+    }
+
+    try {
+      await save();
     } on Object {
       if (ref.mounted && _route.roomId == room) {
         report("Could not save this draft.");
+      } else if (_bars.at(room) case final bar?) {
+        // Opened before this failed, so it read the draft from before.
+        if (!bar._has(text)) bar._takeText(text, reply);
+      } else {
+        // The bar is gone, so nothing else will try again.
+        await _bars.untilDone(save);
       }
     }
   }
@@ -538,18 +755,21 @@ class Composer extends _$Composer {
   ) async {
     bool here() =>
         ref.mounted && _route.roomId == room && _draftTickets[room] == ticket;
-    final ChatDraft saved;
+    ChatDraft saved = (text: "", reply: null);
     try {
       saved = await loading;
+      if (here() && _now.error == _unreadDraft) report(null);
+    } on DamagedDraft {
+      // It never can be, so what is saved next goes in its place.
+      if (here()) report(_unreadDraft);
     } on Object {
       if (!here()) return;
       _draftFailed = true;
       report(_unreadDraft);
-      return _readAgain(++_draftTries);
+      return _readAgain();
     }
     if (!here()) return;
     _loadingDraft = false;
-    if (_now.error == _unreadDraft) report(null);
     if (_draft.text.isEmpty && _now.editing == null && !_now.hasMedia) {
       _draft.text = saved.text;
       _set(_now.copyWith(reply: _now.reply ?? saved.reply));
@@ -566,11 +786,12 @@ class Composer extends _$Composer {
   /// Puts this room's saved draft in the field and returns its reply. What
   /// takes longer to read follows.
   Event? _loadDraft() {
+    _cover();
     final String room = _route.roomId;
     _loadingDraft = _draftFailed = false;
-    _draftTries = 0;
     // What the last bar still owed stays with its network.
     _owed = [];
+    _copies = [];
     final Event? pending = ref.read(pendingRepliesProvider).remove(room);
     final ChatAdapter adapter = _chat(room);
     if (_cannotSend(room)) {
@@ -631,7 +852,6 @@ class Composer extends _$Composer {
   /// The same as [_loadingDraft], for the files.
   bool _loadingMedia = false;
   bool _mediaFailed = false;
-  int _mediaTries = 0;
   static const _unreadMedia = "Could not restore attachments.";
   int _generation = 0;
   String get _draftOwner => _chat(_route.roomId).draftOwner;
@@ -643,38 +863,60 @@ class Composer extends _$Composer {
       (file: file, caption: i == 0 ? _draft.text : _captions[file] ?? ""),
   ];
 
-  /// Stages what the room's draft holds, or tries that [again].
-  Future<void> _restoreMedia({bool again = false, bool last = false}) async {
+  /// Where [_bars] keeps what is being added to a room's files.
+  static String _filesOf(String room) => "files $room";
+
+  /// Stages what the room's draft holds, but for what a bar closed since is
+  /// still sending.
+  Future<void> _restoreMedia() async {
     _loadingMedia = _mediaFailed = false;
-    if (!again) _mediaTries = 0;
     if (!_persistMedia || _readOnly) return;
     final int version = ++_generation;
     final String room = _route.roomId;
     final String text = _draft.text;
     _loadingMedia = true;
     try {
-      final StagedMedia saved = await StagedDrafts.load(
-        _draftOwner,
-        room,
-        orAside: last || _mediaTries > 1,
-      );
+      StagedMedia saved = (items: const [], voiceMs: null, voiceBars: null);
+      try {
+        if (_bars.adding(_filesOf(room)) case final adding?) await adding;
+        saved = await StagedDrafts.load(_draftOwner, room);
+        if (ref.mounted &&
+            version == _generation &&
+            _now.error == _unreadMedia) {
+          report(null);
+        }
+      } on DamagedDraft {
+        // They never can be, so what is saved next goes in their place.
+        if (ref.mounted && version == _generation) report(_unreadMedia);
+      }
       if (!ref.mounted || version != _generation) return;
+      final bool Function(int) going = _bars.goingOf(room, saved.items.length);
+      final List<ReviewPick> items = [
+        for (final (i, item) in saved.items.indexed)
+          if (!going(i)) item,
+      ];
+      // Known from here on, in case they are sent.
+      if (items.length == saved.items.length) {
+        _bars.stored(room, _bars.marks(items));
+      }
       _loadingMedia = false;
-      if (_now.error == _unreadMedia) report(null);
+      if (saved.items.isNotEmpty) _storedMedia = true;
       final VoiceDraft? voice = switch (saved.voiceMs) {
-        final int ms => VoiceDraft(
-          file: saved.items.single.file,
+        final int ms when items.isNotEmpty => VoiceDraft(
+          file: items.single.file,
           durationMs: ms,
           bars: saved.voiceBars,
         ),
-        null => null,
+        _ => null,
       };
-      if (saved.items.isEmpty) {
-        // What was picked meanwhile is still to be saved.
-        if (_now.hasMedia || _returned.isNotEmpty) saveDraft();
+      if (items.isEmpty) {
+        _takeBack();
+        // What was picked meanwhile is still to be saved, as is what was sent.
+        if (_now.hasMedia || _returned.isNotEmpty || saved.items.isNotEmpty) {
+          saveDraft();
+        }
         return;
       }
-      _storedMedia = true;
       if (_now.hasMedia ||
           _now.editing != null ||
           _now.recording ||
@@ -682,22 +924,23 @@ class Composer extends _$Composer {
           _draft.text != text) {
         // The bar was used meanwhile, so they join what it holds.
         _returned.insertAll(0, [
-          for (final pick in saved.items)
-            (pick: pick, voice: voice, failed: false),
+          for (final pick in items) (pick: pick, voice: voice, failed: false),
         ]);
         _takeBack();
-        if (_returned.isNotEmpty) unawaited(_storeMedia());
       } else if (voice != null) {
         _set(_now.copyWith(voice: voice));
-        _draft.text = saved.items.single.caption;
+        _draft.text = items.single.caption;
       } else {
-        stage(saved.items);
+        stage(items);
+      }
+      if (_returned.isNotEmpty || items.length < saved.items.length) {
+        unawaited(_storeMedia());
       }
     } on Object {
       if (ref.mounted && version == _generation) {
         _mediaFailed = true;
         report(_unreadMedia);
-        _readAgain(++_mediaTries);
+        _readAgain();
       }
     }
   }
@@ -705,49 +948,100 @@ class Composer extends _$Composer {
   /// The files being sent that are still to be handed over.
   List<ReviewPick>? _sending;
 
-  /// Saves the bar's files, and those waiting for the bar with them.
-  Future<void> _storeMedia({bool last = false}) async {
-    final bool holds = _now.hasMedia || _returned.isNotEmpty;
-    if (!_persistMedia || (!_storedMedia && !holds)) return;
+  /// The network's own copies of the files that came back, let go of once
+  /// those are saved with the draft (#447).
+  List<VoidCallback> _copies = [];
+
+  /// Every file this bar has: staged or still to go out, then those waiting
+  /// for it.
+  List<_Returned> get _holding => [
+    for (final pick in _sending ?? staged())
+      (pick: pick, voice: _now.voice, failed: false),
+    ..._returned,
+  ];
+
+  /// The files of [room]'s draft that other bars are still sending.
+  List<_Returned> _elsewhere(String room) => [
+    for (final bar in _bars.sending)
+      if (!identical(bar, this) &&
+          !bar._loadingMedia &&
+          bar._route.roomId == room)
+        for (final pick in bar._sending ?? const <ReviewPick>[])
+          (pick: pick, voice: bar._now.voice, failed: false),
+  ];
+
+  /// Saves the bar's files, with those another bar is still sending.
+  Future<void> _storeMedia() async {
+    final String room = _route.roomId;
+    final List<_Returned> files = [..._elsewhere(room), ..._holding];
+    if (!_persistMedia || (!_storedMedia && files.isEmpty)) return;
     if (_loadingMedia) {
-      if (_mediaFailed && holds) {
-        await _restoreMedia(again: true, last: last);
-      }
+      if (_mediaFailed && files.isNotEmpty) await _restoreMedia();
       return;
     }
     final int version = ++_generation;
-    _storedMedia = holds;
-    final String room = _route.roomId;
+    _storedMedia = files.isNotEmpty;
     final List<String> owed = _owed;
     final held = <String>[if (_now.hasMedia && _sending == null) ...owed];
-    try {
-      await _saveStaged(_draftOwner, room, _sending ?? staged(), _now.voice);
+    final List<VoidCallback> copies = _copies;
+    final given = <VoidCallback>[...copies];
+    final Object turn = _bars.saves[_filesOf(room)] = Object();
+    final String owner = _draftOwner;
+    final List<ReviewPick> picks = [for (final file in files) file.pick];
+    // One recording by itself comes back as one.
+    final VoiceDraft? voice = files.singleOrNull?.voice;
+    final List<Object> marks = _bars.marks(picks);
+    Future<void> save() async {
+      if (!identical(_bars.saves[_filesOf(room)], turn)) return;
+      await StagedDrafts.save(
+        owner,
+        room,
+        picks,
+        voice?.durationMs,
+        voice?.bars,
+      );
+      _bars.stored(room, marks);
       _settle(room, owed, held);
-    } on Object {
-      if (ref.mounted && version == _generation) {
-        _storedMedia = true;
-        report(
-          "Could not save this draft. Keep the chat open. The limit is 32 MB.",
-        );
+      for (final copy in given) {
+        if (copies.remove(copy)) copy();
       }
     }
+
+    Future<void> attempt() async {
+      try {
+        await save();
+      } on Object {
+        if (!ref.mounted || _route.roomId != room) {
+          // The bar is gone, so nothing else will try again.
+          await _bars.untilDone(save);
+        } else if (version == _generation) {
+          _storedMedia = true;
+          report(
+            "Could not save this draft. Keep the chat open. The limit is 32 MB.",
+          );
+        }
+      }
+    }
+
+    await (_filesSave = attempt());
   }
 
-  Future<void> _saveStaged(
-    String owner,
-    String room,
-    List<ReviewPick> items, [
-    VoiceDraft? voice,
-  ]) {
-    // One recording by itself comes back as one.
-    final VoiceDraft? only =
-        voice ?? (items.isEmpty ? _returned.singleOrNull?.voice : null);
-    return StagedDrafts.save(
-      owner,
-      room,
-      [...items, for (final file in _returned) file.pick],
-      only?.durationMs,
-      only?.bars,
+  /// Takes a file that was sent out of the [room]'s saved draft, whose bar is
+  /// gone. The rest may have come from another bar since.
+  void _drop(String room, ReviewPick sent) {
+    if (!_persistMedia) return;
+    final Object mark = _bars.marks([sent]).single;
+    final String owner = _chat(room).draftOwner;
+    unawaited(
+      _bars.add(_filesOf(room), () async {
+        List<Object>? left;
+        await StagedDrafts.keepOnly(owner, room, (count) {
+          final List<Object>? saved = _bars.savedMarks(room, count);
+          left = saved?.where((other) => other != mark).toList();
+          return (i) => saved?[i] != mark;
+        });
+        if (left case final left?) _bars.stored(room, left);
+      }),
     );
   }
 
@@ -1243,7 +1537,14 @@ class Composer extends _$Composer {
     if (_bars.at(room) case final bar?) {
       bar._takeText(text, reply);
     } else {
-      unawaited(_bars.add(room, () => _restoreFailed(room, text, reply)));
+      unawaited(
+        _bars.add(
+          room,
+          () => _join(room, (saved) => _rejoin(room, text, saved).$1, reply, [
+            text,
+          ]),
+        ),
+      );
     }
   }
 
@@ -1292,40 +1593,25 @@ class Composer extends _$Composer {
     }
   }
 
-  Future<void> _restoreFailed(String room, String text, Event? reply) async {
-    try {
-      final ChatDraft existing = await _chat(room).load(_drafts, room);
-      await _saveText(
-        room,
-        _rejoin(room, text, existing.text).$1,
-        existing.reply ?? reply,
-        [text],
-      );
-    } on Object {
-      if (ref.mounted) report("Could not recover the failed draft.");
-    }
-  }
-
-  /// Puts what was typed in [room] under the draft it never got to join, or
-  /// in its place if that can't be read.
-  Future<void> _addText(
+  /// Saves the room's draft again with [words] made of it, and what it is
+  /// [owed] in it.
+  Future<void> _join(
     String room,
-    String text,
+    String Function(String saved) words,
     Event? reply,
     List<String> owed,
   ) async {
+    ChatDraft saved = (text: "", reply: null);
     try {
-      final ChatDraft saved = await _chat(room)
-          .load(_drafts, room, orAside: true);
-      await _saveText(
-        room,
-        [saved.text, text].where((t) => t.trim().isNotEmpty).join("\n"),
-        saved.reply ?? reply,
-        owed,
-      );
-    } on Object {
-      // What was saved is as it was.
+      saved = await _chat(room).load(_drafts, room);
+    } on DamagedDraft {
+      // This goes in its place.
     }
+    await _chat(room).save(_drafts, room, (
+      text: words(saved.text),
+      reply: saved.reply ?? reply,
+    ));
+    _settle(room, owed, [...owed]);
   }
 
   /// Files that came while the bar had no room for them. They are saved with
@@ -1338,6 +1624,7 @@ class Composer extends _$Composer {
     Endpoint target,
     Future<String?> answer,
     _Returned file,
+    VoidCallback copy,
   ) async {
     String? issue;
     try {
@@ -1345,23 +1632,27 @@ class Composer extends _$Composer {
     } on Object {
       issue = "Attachment not sent.";
     }
-    if (issue != null) _handBack(target, [file], issue);
+    if (issue != null) _handBack(target, [file], issue, [copy]);
   }
 
   /// Gives [files] to the message bar open on [target], which may be a later
-  /// one than they were sent from, or else to its saved draft.
-  void _handBack(Endpoint target, List<_Returned> files, String issue) {
-    final Composer? bar =
-        _bars.at(target.roomId) ??
-        // Closed, but still to save the files it goes on sending.
-        (_route == target && _sending != null && !_loadingMedia ? this : null);
-    if (bar == null) return _keep(target.roomId, files);
+  /// one than they were sent from, or else to its saved draft. Once they are
+  /// saved there, the network's [copies] can go.
+  void _handBack(
+    Endpoint target,
+    List<_Returned> files,
+    String issue, [
+    List<VoidCallback> copies = const [],
+  ]) {
+    _bars.taken(target.roomId, files.map((file) => file.pick));
+    final Composer? bar = _bars.at(target.roomId);
+    if (bar == null) return _keep(target.roomId, files, copies);
     bar
       .._returned.addAll(files)
+      .._copies.addAll(copies)
       ..report(issue)
       .._takeBack();
-    // The network lets go of its own copy after this, so a file that has to
-    // wait for the bar is saved now (#447).
+    // A file that has to wait for the bar is saved now.
     if (bar._returned.isNotEmpty) unawaited(bar._storeMedia());
   }
 
@@ -1406,18 +1697,26 @@ class Composer extends _$Composer {
   }
 
   /// Adds [files] to what the [room]'s draft holds, for when it is opened.
-  void _keep(String room, List<_Returned> files) {
+  /// The network's [copies] of them can go then.
+  void _keep(String room, List<_Returned> files, List<VoidCallback> copies) {
     if (!_persistMedia || files.isEmpty) return;
     final VoiceDraft? voice = files.singleOrNull?.voice;
+    final List<ReviewPick> picks = [for (final file in files) file.pick];
+    final List<Object> marks = _bars.marks(picks);
+    final String owner = _chat(room).draftOwner;
     unawaited(
-      StagedDrafts.add(
-        _chat(room).draftOwner,
-        room,
-        [for (final file in files) file.pick],
-        voice?.durationMs,
-        voice?.bars,
-      ).catchError((Object _) {
-        if (ref.mounted) report("Could not recover the failed attachment.");
+      _bars.add(_filesOf(room), () async {
+        final int total = await StagedDrafts.add(
+          owner,
+          room,
+          picks,
+          voice?.durationMs,
+          voice?.bars,
+        );
+        _bars.stored(room, marks, total: total);
+        for (final copy in copies) {
+          copy();
+        }
       }),
     );
   }
@@ -1453,6 +1752,9 @@ class Composer extends _$Composer {
     final remaining = [...batch];
     saveDraft();
     _sending = remaining;
+    _bars
+      ..sending.add(this)
+      ..going(target.roomId, batch);
     _set(
       _now.copyWith(
         uploading: true,
@@ -1496,7 +1798,7 @@ class Composer extends _$Composer {
               pick: item,
               voice: audio,
               failed: true,
-            )),
+            ), () => adapter.handedBackFile(target.roomId, file)),
           );
           WidgetsBinding.instance.addPostFrameCallback(
             (_) => _followSent(target),
@@ -1511,11 +1813,12 @@ class Composer extends _$Composer {
           if (ref.mounted) _set(_now.copyWith(reply: null));
         }
         // A draft still being read holds none of these.
-        if (_persistMedia && !_loadingMedia) {
-          try {
-            await _saveStaged(adapter.draftOwner, target.roomId, remaining);
-          } on Object {
-            report("Could not update saved attachments.");
+        if (!_loadingMedia) {
+          final Composer? open = _bars.at(target.roomId);
+          if (open == null || open._loadingMedia) {
+            _drop(target.roomId, item);
+          } else {
+            unawaited(open._storeMedia());
           }
         }
       } on Object catch (e, stack) {
@@ -1526,16 +1829,30 @@ class Composer extends _$Composer {
       }
     }
     _sending = null;
-    if (!ref.mounted) {
-      // What was saved could not be read, so these are not with it yet.
-      if (_loadingMedia && remaining.isNotEmpty) {
+    _bars.sending.remove(this);
+    final Composer? newest = _bars.at(target.roomId);
+    if (!identical(newest, this)) {
+      // They are in the saved draft, unless that could not be read yet, and
+      // an open bar has left them out.
+      if (!_loadingMedia && newest == null) {
+        _bars.stays(target.roomId, remaining);
+      } else if (remaining.isNotEmpty) {
         _handBack(target, [
           for (final pick in remaining)
             (pick: pick, voice: audio, failed: true),
-        ], "Attachment not sent.");
+        ], _now.error ?? "Attachment not sent.");
+      }
+      if (ref.mounted) {
+        // Under a newer bar, which has all of the draft now.
+        _returned.clear();
+        _held = null;
+        _set(_now.copyWith(uploading: false, voice: null));
+        stage([]);
+        _covered = _content;
       }
       return;
     }
+    _bars.stays(target.roomId, remaining);
     final bool retry = remaining.isNotEmpty && _now.error == null;
     _set(
       _now.copyWith(

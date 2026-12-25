@@ -25,8 +25,10 @@ the chat's draft once iMessage is connected again, and one it had without
 answering is shown as unconfirmed. The chat is listed even if the worker has no
 message there yet. Neither is sent again by itself.
 
-A saved draft that still can't be read after another try is set aside once
-there is something new to save in its place. Loom does not read it again, and
+While the phone can't open its drafts, nothing is saved over them: what is
+typed meanwhile waits in memory and joins the draft once it can be read. Only a
+draft that is damaged for good, or whose key is gone, gives way to a new one.
+The first such draft of a chat is kept apart. Loom does not read it again, and
 signing out erases it with the other drafts.
 
 ## Signing out

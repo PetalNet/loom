@@ -106,6 +106,9 @@ bool canChange(Wire row, {required bool unsend}) {
       elapsed < Duration(minutes: unsend ? 2 : 15).inMilliseconds;
 }
 
+/// A message the worker never took, and its file if it is one.
+typedef _Refused = ({String id, String text, Uint8List? file, bool bare});
+
 /// This owner never passes Apple handles, chat IDs or messages to LoomSession.
 /// Only an explicit connection starts the private worker.
 class OpenBubblesNetwork extends ChangeNotifier {
@@ -762,32 +765,34 @@ class OpenBubblesNetwork extends ChangeNotifier {
     }
     if (sent) {
       _unsent?.remove(room, id, sent: true);
-    } else if (_unsent case final unsent?) {
-      final bool bare = _bare(route);
-      if (file == null) {
-        (_refused[room] ??= []).add((id: id, text: saved.text, bare: bare));
-      } else {
-        // The caller queues it with the chat's draft on this answer. The
-        // drafts are written in order, so the copy goes only after that.
-        Timer.run(() => unsent.remove(room, id, sent: false, bare: bare));
-      }
+    } else if (_unsent != null) {
+      (_refused[room] ??= []).add((
+        id: id,
+        text: saved.text,
+        file: file?.bytes,
+        bare: _bare(route),
+      ));
     }
     return sent;
   }
 
-  /// The texts [send] answered false for, by room, whose saved copy stays
-  /// until [handedBack] says they are somewhere else.
-  final _refused = <String, List<({String id, String text, bool bare})>>{};
+  /// What [send] and [sendMedia] answered false for, by room, whose saved copy
+  /// stays until [handedBack] says it is somewhere else.
+  final _refused = <String, List<_Refused>>{};
 
-  /// The saved draft of [room] holds a [text] that could not be sent, so the
-  /// copy of it can go. Without this it goes back into the draft on the next
-  /// start (#447).
-  void handedBack(String room, String text) {
-    final List<({String id, String text, bool bare})>? texts = _refused[room];
-    final int i = texts?.indexWhere((item) => item.text == text) ?? -1;
+  /// The saved draft of [room] holds a [text], or a [file] by its bytes, that
+  /// could not be sent, so the copy of it can go. Without this it goes back
+  /// into the draft on the next start (#447).
+  void handedBack(String room, String text, {Uint8List? file}) {
+    final List<_Refused>? items = _refused[room];
+    final int i =
+        items?.indexWhere(
+          (item) => identical(item.file, file) && item.text == text,
+        ) ??
+        -1;
     if (i < 0) return;
-    final ({bool bare, String id, String text}) item = texts!.removeAt(i);
-    if (texts.isEmpty) _refused.remove(room);
+    final _Refused item = items!.removeAt(i);
+    if (items.isEmpty) _refused.remove(room);
     _unsent?.remove(room, item.id, sent: false, bare: item.bare);
   }
 

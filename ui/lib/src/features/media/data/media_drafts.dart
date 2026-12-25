@@ -3,9 +3,12 @@ import "dart:convert";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 
+import "damaged_draft.dart";
 import "media_drafts_native.dart"
     if (dart.library.js_interop) "media_drafts_web.dart"
     as storage;
+
+export "damaged_draft.dart";
 
 typedef DraftItem = ({
   String name,
@@ -89,10 +92,12 @@ List<DraftItem> _decode(Uint8List data) {
         when items.length <= draftItemLimit) {
       return items.map(_item).toList();
     }
-  } on Object {
+  } on Object catch (e) {
+    // That says nothing about the draft.
+    if (e is OutOfMemoryError) rethrow;
     // Never expose message data through a codec error.
   }
-  throw const FormatException("Cannot open saved media draft");
+  throw const DamagedDraft();
 }
 
 /// Ordered across save/load/clear, including time spent encoding and sealing.
@@ -115,7 +120,11 @@ final class MediaDrafts {
   static void reset() {
     _queue._tail = Future.value();
     _appleErased = false;
+    _damaged.clear();
   }
+
+  /// The drafts found damaged, until something is saved in their place.
+  static final _damaged = <String>{};
 
   /// Whether iMessage was signed out of this phone and not set up since.
   static bool _appleErased = false;
@@ -128,24 +137,25 @@ final class MediaDrafts {
       _queue._run(() async {
         await erase();
         _appleErased = true;
+        _damaged.clear();
       });
 
   /// An iMessage login is on this phone again, so its drafts are kept.
   static void keepApple() => _appleErased = false;
 
   static Future<int> count() => _queue._run(storage.countDrafts);
-  static Future<void> discardAll() => _queue._run(storage.discardDrafts);
+  static Future<void> discardAll() => _queue._run(() async {
+    await storage.discardDrafts();
+    _damaged.clear();
+  });
 
   /// Several reads and writes with no other draft operation between them. The
   /// place in the queue is taken as this is called.
   static Future<T> together<T>(Future<T> Function(DraftAccess drafts) action) =>
       _queue._run(() => action(const DraftAccess._()));
 
-  static Future<List<DraftItem>> load(
-    String user,
-    String room, {
-    bool orAside = false,
-  }) => together((drafts) => drafts.load(user, room, orAside: orAside));
+  static Future<List<DraftItem>> load(String user, String room) =>
+      together((drafts) => drafts.load(user, room));
 
   static Future<void> save(String user, String room, List<DraftItem> items) {
     final snapshot = List<DraftItem>.of(items);
@@ -164,40 +174,40 @@ final class MediaDrafts {
 final class DraftAccess {
   const new _();
 
-  /// What is saved. With [orAside], for when there is something to save in its
-  /// place, a draft that can't be read is tried once more and then moved out
-  /// of the way, as it would otherwise stop the chat saving drafts for good.
-  /// Nothing reads it there, and it goes with the others on sign-out.
-  Future<List<DraftItem>> load(
-    String user,
-    String room, {
-    bool orAside = false,
-  }) async {
+  /// What is saved. Fails with [DamagedDraft] if that can never be read, which
+  /// the next [save] then keeps apart; any other failure may pass.
+  Future<List<DraftItem>> load(String user, String room) async {
     final String scope = _scope(user, room);
-    if (!orAside) return await _read(scope);
     try {
-      return await _read(scope);
-    } on Object {
-      // The phone's keystore can be busy for a moment.
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    }
-    try {
-      return await _read(scope);
-    } on Object {
-      await storage.setDraftAside(scope);
-      return [];
+      final Uint8List? data = await storage.readDraft(scope);
+      final List<DraftItem> items = data == null
+          ? []
+          : data.length < _small
+          ? _decode(data)
+          : await compute(_decode, data);
+      MediaDrafts._damaged.remove(scope);
+      return items;
+    } on DamagedDraft {
+      MediaDrafts._damaged.add(scope);
+      rethrow;
     }
   }
 
-  static Future<List<DraftItem>> _read(String scope) async {
-    final Uint8List? data = await storage.readDraft(scope);
-    if (data == null) return [];
-    return data.length < _small ? _decode(data) : await compute(_decode, data);
+  /// Like [load], but a damaged draft holds nothing.
+  Future<List<DraftItem>> readable(String user, String room) async {
+    try {
+      return await load(user, room);
+    } on DamagedDraft {
+      return [];
+    }
   }
 
   Future<void> save(String user, String room, List<DraftItem> items) async {
     final String scope = _scope(user, room);
     if (MediaDrafts._appleErased && user.startsWith("local:imessage")) return;
+    // Having nothing to save is no reason to lose the damaged one.
+    final bool apart = MediaDrafts._damaged.contains(scope);
+    if (apart && items.isEmpty) return;
     final int size = items.fold(
       0,
       (n, item) => n + item.bytes.length + item.caption.length,
@@ -209,6 +219,8 @@ final class DraftAccess {
           : size < _small
           ? _encode(items)
           : await compute(_encode, items),
+      apart: apart,
     );
+    MediaDrafts._damaged.remove(scope);
   }
 }

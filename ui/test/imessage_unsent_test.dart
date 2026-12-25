@@ -39,6 +39,9 @@ void main() {
 
   /// Whether the store turns a write away.
   late bool Function(String key) full;
+
+  /// Whether the phone can't get at a saved draft for now.
+  late bool Function(String key) broken;
   late List<Wire> rows;
   late List<String> asked;
 
@@ -94,6 +97,7 @@ void main() {
     storage = {};
     aside = {};
     full = (_) => false;
+    broken = (_) => false;
     rows = [
       {
         "id": "theirs",
@@ -112,17 +116,20 @@ void main() {
     code = null;
     final handlers = <String, Future<Object?> Function(MethodCall)>{
       "media_drafts": (call) async {
-        if (call.method == "load") return storage[call.arguments];
-        if (call.method == "setAside") {
-          final key = call.arguments as String;
-          if (storage.remove(key) case final draft?) aside[key] = draft;
-          return null;
+        if (call.method == "load") {
+          if (broken("${call.arguments}")) {
+            throw PlatformException(code: "draft_unavailable");
+          }
+          return storage[call.arguments];
         }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
         if (value == null) {
           storage.remove(key);
         } else {
           if (full(key! as String)) throw PlatformException(code: "full");
+          if (call.method == "replace") {
+            aside.putIfAbsent(key as String, () => storage[key]!);
+          }
           storage[key as String] = value as Uint8List;
         }
         return null;
@@ -570,6 +577,32 @@ void main() {
     network = await start();
     await network.recoverUnsent(route);
     check(await text()).equals(("Four", null));
+  });
+
+  test("a list the phone can't read for a moment is kept", () async {
+    OpenBubblesNetwork network = await start();
+    silent = true;
+    unawaited(network.send(route, "One"));
+    unawaited(network.send(route, "Two"));
+    unawaited(network.send(other, "Hello"));
+    await saved();
+    broken = (key) => key.contains(":unsent");
+    network = await start();
+    await network.recoverUnsent(route);
+    unawaited(network.send(route, "Three"));
+    unawaited(network.send(route, "Four"));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await saved();
+    check(aside).isEmpty();
+    broken = (_) => false;
+    unawaited(network.send(route, "Five"));
+    await saved();
+    network = await start();
+    await network.recoverUnsent(route);
+    check(await text()).equals(("Two\nFour\nFive", null));
+    await network.recoverUnsent(other);
+    check(await text(other)).equals(("Hello", null));
+    check(aside).isEmpty();
   });
 
   test("an unreadable list of chats makes way for a new one", () async {
