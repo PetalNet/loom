@@ -90,6 +90,9 @@ abstract class ComposerState with _$ComposerState {
   bool get busy => uploading || recording || capturing;
 }
 
+/// A file whose send failed, and the recording it was if it was one.
+typedef _Returned = ({ReviewPick pick, VoiceDraft? voice});
+
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending.
 @Riverpod(
@@ -170,6 +173,7 @@ class Composer extends _$Composer {
       _draft.removeListener(queueDraft);
       _controls.text.field.removeListener(_stopTypingOffField);
       saveDraft();
+      _keepReturned();
       _syncDrafts();
       stopPageListener();
     });
@@ -185,6 +189,7 @@ class Composer extends _$Composer {
   void _set(ComposerState next) {
     _now = next;
     if (ref.mounted) state = next;
+    if (_returned.isNotEmpty) scheduleMicrotask(_takeBack);
   }
 
   /// Shows [next], as a test's stand-in for the microphone or an upload.
@@ -766,6 +771,7 @@ class Composer extends _$Composer {
   void _activate(Endpoint next) {
     _touched++;
     saveDraft();
+    _keepReturned();
     _generation++;
     ref.read(pickedRouteProvider.notifier).pick(next);
     _route = next;
@@ -991,6 +997,97 @@ class Composer extends _$Composer {
     }
   }
 
+  /// Files whose send failed while the bar had no room for them.
+  final _returned = <_Returned>[];
+
+  /// Waits for the network's answer about a file already shown in the chat,
+  /// and hands the file back if it wasn't sent.
+  Future<void> _confirmFile(
+    Endpoint target,
+    Future<String?> answer,
+    _Returned file,
+  ) async {
+    String? issue;
+    try {
+      issue = await answer;
+    } on Object {
+      issue = "Attachment not sent.";
+    }
+    if (issue == null) return;
+    if (ref.mounted && _route == target) {
+      _returned.add(file);
+      report(issue);
+    } else {
+      _keep(target.roomId, [file]);
+    }
+  }
+
+  /// Stages what failed to send, after what is staged since. A recording, a
+  /// voice note or an edit has the bar to itself, so the files wait for it.
+  void _takeBack() {
+    if (_returned.isEmpty ||
+        !ref.mounted ||
+        _now.busy ||
+        _now.voice != null ||
+        _now.editing != null) {
+      return;
+    }
+    final List<_Returned> files = [..._returned];
+    _returned.clear();
+    if (_now.picks.isEmpty) {
+      // The field holds the first one's caption.
+      final String joined = [
+        files.first.pick.caption,
+        _draft.text,
+      ].where((text) => text.trim().isNotEmpty).join("\n");
+      _draft.value = TextEditingValue(
+        text: joined,
+        selection: TextSelection.collapsed(offset: joined.length),
+      );
+    }
+    if (files case [(pick: _, :final voice?)] when _now.picks.isEmpty) {
+      _set(_now.copyWith(voice: voice));
+    } else {
+      for (final file in files) {
+        _captions[file.pick.file] = file.pick.caption;
+      }
+      _set(
+        _now.copyWith(
+          picks: _now.picks.addAll(files.map((f) => f.pick.file)),
+          retry: true,
+        ),
+      );
+    }
+    saveDraft();
+  }
+
+  void _keepReturned() {
+    if (_returned.isEmpty) return;
+    _keep(_route.roomId, [..._returned]);
+    _returned.clear();
+  }
+
+  /// Adds [files] to what the [room]'s draft holds, for when it is opened.
+  void _keep(String room, List<_Returned> files) {
+    if (!_persistMedia) return;
+    final String owner = _chat(room).draftOwner;
+    _restoring = _restoring.then((_) async {
+      try {
+        final StagedMedia saved = await StagedDrafts.load(owner, room);
+        final VoiceDraft? voice = files.singleOrNull?.voice;
+        await StagedDrafts.save(
+          owner,
+          room,
+          [...saved.items, for (final file in files) file.pick],
+          saved.items.isEmpty ? voice?.durationMs : null,
+          voice?.bars,
+        );
+      } on Object {
+        if (ref.mounted) report("Could not recover the failed attachment.");
+      }
+    });
+  }
+
   /// Sends the picked photos (the caption rides on the first), or the file
   /// or voice draft, through the core's send queue. Bytes come from the
   /// XFile so this works with the web's blob URLs too. [confirmAudio] asks
@@ -1052,12 +1149,18 @@ class Composer extends _$Composer {
       try {
         final ChatAttachment file = await loads[i];
         reading = false;
-        final String? problem = await adapter.media(
+        final Future<String?> answer = adapter.media(
           target.roomId,
           file,
           quoted,
         );
-        if (problem != null) {
+        if (adapter.showsBeforeConfirmed) {
+          // It is in the chat and in line, so the bar is free again.
+          unawaited(_confirmFile(target, answer, (pick: item, voice: audio)));
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => _followSent(target),
+          );
+        } else if (await answer case final problem?) {
           report(problem);
           break;
         }

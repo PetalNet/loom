@@ -309,6 +309,8 @@ class OpenBubblesNetwork extends ChangeNotifier {
     if (!RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$").hasMatch(source)) {
       throw StateError("Invalid local attachment");
     }
+    if (_outgoing[source] case final bytes?) return bytes;
+    final String held = _workerSource[source] ?? source;
     final String ticket = _uuid();
     final clock = Stopwatch()..start();
     Future<Wire> request(String op, [int? offset]) async {
@@ -318,7 +320,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       }
       final Wire result = await _blob({
         "ticket": ticket,
-        "source": source,
+        "source": held,
         "op": op,
         "offset": ?offset,
       });
@@ -360,17 +362,23 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return data;
     } finally {
       try {
-        await _blob({
-          "ticket": ticket,
-          "source": source,
-          "op": "media_release",
-        });
+        await _blob({"ticket": ticket, "source": held, "op": "media_release"});
       } on Object {
         // Worker jobs also expire on their own.
       }
     }
   }
 
+  /// The bytes of files on their way, by the source their row shows them
+  /// from. The worker has a source for a file only once it has uploaded.
+  static final _outgoing = <String, Uint8List>{};
+
+  /// Where the worker keeps a file sent from here, by the source its row was
+  /// first shown with. The row keeps that one, so the photo on screen stays
+  /// instead of loading again.
+  static final _workerSource = <String, String>{};
+
+  /// Like [send], for a file.
   Future<bool> sendMedia(
     Direct route,
     Uint8List bytes, {
@@ -386,10 +394,55 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return false;
     }
     final String id = _uuid();
+    final filename = voice ? "voice.m4a" : name;
+    final source = "loom-imessage:${_uuid().replaceAll("-", "")}";
+    _outgoing[source] = bytes;
+    try {
+      return await _show(
+        route,
+        {
+          "id": id,
+          "text": caption.isEmpty ? filename : caption,
+          "media": {
+            "source": source,
+            "filename": filename,
+            "mimetype": mime,
+            "size": bytes.length,
+            "voice": voice,
+            if (caption.isNotEmpty) "caption": caption,
+          },
+        },
+        () async {
+          bool ready() => !_closed && _scope == scope && _validRoute(route);
+          if (!await _stage(id, scope, bytes, ready)) return false;
+          return await _requestWhenFree("sendMedia", {
+            "id": id,
+            "sender": route.sender,
+            "recipient": route.peer,
+            "name": filename,
+            "mime": mime,
+            "voice": voice,
+            "caption": caption,
+            "sha256": sha256.convert(bytes).toString(),
+          });
+        },
+      );
+    } finally {
+      _outgoing.remove(source);
+    }
+  }
+
+  /// Copies a file to the worker, which holds one at a time.
+  Future<bool> _stage(
+    String id,
+    String scope,
+    Uint8List bytes,
+    bool Function() ready,
+  ) async {
     const int chunk = 36 * 1024;
     try {
       for (var offset = 0; offset < bytes.length; offset += chunk) {
-        if (_closed || _scope != scope || !_validRoute(route)) return false;
+        if (!ready()) break;
         final int end = min(offset + chunk, bytes.length);
         final Wire result = await _blob({
           "op": "stage",
@@ -402,21 +455,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
           throw StateError("Staging failed");
         }
       }
-      if (_closed || _scope != scope || !_validRoute(route)) return false;
-      return await _inTurn("sendMedia", {
-        "id": id,
-        "sender": route.sender,
-        "recipient": route.peer,
-        "name": voice ? "voice.m4a" : name,
-        "mime": mime,
-        "voice": voice,
-        "caption": caption,
-        "sha256": sha256.convert(bytes).toString(),
-      });
     } on Object {
       error = "Couldn’t prepare the iMessage attachment.";
       return false;
     }
+    if (ready()) return true;
+    error = "Reconnect iMessage to send attachments.";
+    return false;
   }
 
   /// Shows the message in its chat at once, as still sending, then sends
@@ -432,58 +477,97 @@ class OpenBubblesNetwork extends ChangeNotifier {
       return false;
     }
     final String id = _uuid();
+    return await _show(
+      route,
+      {"id": id, "text": text, "replyTo": ?replyTo},
+      () => _requestWhenFree("send", {
+        "id": id,
+        "sender": route.sender,
+        "recipient": route.peer,
+        "text": text,
+        "replyTo": ?replyTo,
+      }),
+    );
+  }
+
+  /// Puts [message] in the chat as still sending while [send] waits its turn
+  /// and runs, and takes it out again if the worker never took it.
+  Future<bool> _show(
+    Direct route,
+    Wire message,
+    Future<bool> Function() send,
+  ) async {
+    final id = message["id"]! as String;
+    final int time = DateTime.now().millisecondsSinceEpoch;
     final Wire echo = {
-      "id": id,
+      ...message,
       "sender": route.sender,
       "recipient": route.peer,
-      "time": DateTime.now().millisecondsSinceEpoch,
-      "text": text,
+      "time": time,
       "mine": true,
       "status": "sending",
       "actionable": false,
-      "replyTo": ?replyTo,
     };
     (chats[route] ??= {})[id] = echo;
-    _tapped[id] = echo["time"]! as int;
-    if (_tapped.length > 512) _tapped.remove(_tapped.keys.first);
+    _sent[id] = (
+      time: time,
+      source: (message["media"] as Wire?)?["source"] as String?,
+    );
+    if (_sent.length > 512) _forget(_sent.keys.first);
     notifyListeners();
-    final bool sent = await _inTurn("send", {
-      "id": id,
-      "sender": route.sender,
-      "recipient": route.peer,
-      "text": text,
-      "replyTo": ?replyTo,
-    });
+    final bool sent = await _inTurn(send);
     if (!sent && identical(chats[route]?[id], echo)) {
       chats[route]!.remove(id);
-      _tapped.remove(id);
+      _forget(id);
       if (!_closed) notifyListeners();
     }
     return sent;
   }
 
-  /// When each message sent from here was tapped out. The worker stamps a
-  /// message as it is handed over, which for one that waited its turn is
-  /// later than a message tapped after it and still waiting. The chat is in
-  /// time order, so the row keeps the time it was shown with and never
-  /// trades places with its neighbours while the queue drains (#447).
-  final _tapped = <String, int>{};
+  /// When each message sent from here was tapped out, and the source its file
+  /// was shown from. The worker stamps a message as it is handed over, which
+  /// for one that waited its turn is later than a message tapped after it and
+  /// still waiting. The chat is in time order, so the row keeps the time it
+  /// was shown with and never trades places with its neighbours while the
+  /// queue drains (#447).
+  final _sent = <String, ({int time, String? source})>{};
+
+  void _forget(String id) => _workerSource.remove(_sent.remove(id)?.source);
+
+  /// The worker's [row] for a message sent from here, as it was first shown.
+  Wire _asShown(Wire row) {
+    final ({String? source, int time})? sent = _sent[row["id"]];
+    if (sent == null) return row;
+    final Object? media = row["media"];
+    if (sent.source case final source? when media is Wire) {
+      _workerSource[source] = media["source"]! as String;
+      return {
+        ...row,
+        "time": sent.time,
+        "media": {...media, "source": source},
+      };
+    }
+    return {...row, "time": sent.time};
+  }
 
   Future<void> _outbox = Future.value();
   Completer<void>? _idle;
 
-  /// Runs a send once the worker is free and every earlier send has had its
-  /// answer, so a message tapped out during a poll or right behind another
-  /// goes in order instead of being turned away (#447).
-  Future<bool> _inTurn(String type, Wire fields) {
-    final Future<bool> turn = _outbox.then((_) async {
-      while (busy && !_closed) {
-        await (_idle ??= Completer<void>()).future;
-      }
-      return await _request(type, fields);
-    });
+  /// Runs a send once every earlier send has had its answer, so a message
+  /// tapped out right behind another goes in order (#447).
+  Future<bool> _inTurn(Future<bool> Function() send) {
+    final Future<bool> turn = _outbox.then((_) => send());
     _outbox = turn.then<void>((_) {}, onError: (_) {});
     return turn;
+  }
+
+  /// Waits for the worker to be free, so a send during a poll is not turned
+  /// away (#447).
+  Future<bool> _requestWhenFree(String type, Wire fields) async {
+    while (busy && !_closed) {
+      await (_idle ??= Completer<void>()).future;
+    }
+    return await _request(type, fields);
   }
 
   Future<bool> changeMessage(
@@ -636,11 +720,9 @@ class OpenBubblesNetwork extends ChangeNotifier {
           sender: row[mine ? "sender" : "recipient"]! as String,
           peer: row[mine ? "recipient" : "sender"]! as String,
         );
-        final id = row["id"]! as String;
-        final int? tapped = mine ? _tapped[id] : null;
-        (chats[route] ??= {})[id] = tapped == null
-            ? row
-            : {...row, "time": tapped};
+        (chats[route] ??= {})[row["id"]! as String] = mine
+            ? _asShown(row)
+            : row;
       }
       if (type == "stop") chats.clear();
       if (connected) {

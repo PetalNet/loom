@@ -7,9 +7,15 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
+import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/timeline_divider.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -24,12 +30,23 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
+
+import "chat_scope.dart";
 
 const Direct route = (
   sender: "mailto:me@example.org",
   peer: "tel:+14155550123",
 );
 const channel = MethodChannel("dev.petalnet.loom/local_imessage");
+
+/// A session that keeps staged files on the device, as a signed-in one does.
+class _Stores extends MockLoom {
+  new() : super(now: DateTime.now().subtract(const Duration(days: 1)));
+
+  @override
+  bool get storesOnDevice => true;
+}
 
 class _Chat {
   final network = OpenBubblesNetwork();
@@ -58,6 +75,7 @@ class _Chat {
     WidgetTester t, {
     bool unified = false,
     bool archive = false,
+    MockLoom? stores,
   }) async {
     const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
     final TestDefaultBinaryMessenger messenger =
@@ -85,7 +103,11 @@ class _Chat {
       }.contains(request["type"])) {
         calls.add(request);
       }
-      if (request["type"] == "send") await hold;
+      if (request["op"] == "stage") {
+        final int length = base64Decode(request["data"]! as String).length;
+        return jsonEncode({"offset": (request["offset"]! as int) + length});
+      }
+      if (const {"send", "sendMedia"}.contains(request["type"])) await hold;
       if (request["type"] == "clearHistory" && code == null) rows.clear();
       return jsonEncode({
         "stage": "registered",
@@ -104,9 +126,9 @@ class _Chat {
       addTearDown(() => messenger.setMockMethodCallHandler(record, null));
       // Preview chats sit at fixed times of today; yesterday keeps them older
       // than this test's messages whatever hour or time zone it runs in.
-      final session = MockLoom(
-        now: DateTime.now().subtract(const Duration(days: 1)),
-      );
+      final MockLoom session =
+          stores ??
+          MockLoom(now: DateTime.now().subtract(const Duration(days: 1)));
       String room = localRoomId(route, scope);
       if (archive) {
         network.backup = Backup(
@@ -174,6 +196,7 @@ class _Chat {
   }
 }
 
+@Dependencies([Composer])
 void main() {
   testWidgets(
     "choosing a new recipient opens Loom before any message is sent",
@@ -360,6 +383,158 @@ void main() {
     check(chat.calls.last["type"]).equals("edit");
     check(chat.calls.last["text"]).equals("Revised");
     check(bar(t)).equals("First thought\nStill typing");
+  });
+
+  XFile pdf(String name) => XFile.fromData(
+    Uint8List(8),
+    path: name,
+    name: name,
+    mimeType: "application/pdf",
+  );
+
+  @Dependencies([Composer])
+  Composer composer(WidgetTester t) =>
+      chatContainer(t).read(composerProvider.notifier);
+
+  @Dependencies([Composer])
+  Future<void> attach(
+    WidgetTester t,
+    List<String> names,
+    String caption,
+  ) async {
+    composer(t).addPhotos(names.map(pdf).toList());
+    await t.pump();
+    await t.enterText(find.byType(EditableText), caption);
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+  }
+
+  List<Object?> sent(_Chat chat) => [
+    for (final c in chat.calls)
+      if (c["type"] == "send")
+        c["text"]
+      else if (c["type"] == "sendMedia")
+        c["name"],
+  ];
+
+  testWidgets("messages can follow a file that is still uploading", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await attach(t, ["a.pdf"], "The lease");
+    // It is in the chat, and the bar is free.
+    check(find.text("The lease")).findsOne();
+    check(find.byType(StagedPicks)).findsNothing();
+    check(find.byTooltip("Record voice").hitTestable()).findsOne();
+    await write(t, "Have a look");
+    await attach(t, ["b.pdf"], "And the keys");
+    check(find.text("Have a look")).findsOne();
+    check(sent(chat)).deepEquals(["a.pdf"]);
+    gate.complete();
+    await t.pumpAndSettle();
+    check(sent(chat)).deepEquals(["a.pdf", "Have a look", "b.pdf"]);
+    check(bar(t)).equals("");
+  });
+
+  testWidgets("files that fail return with what was typed since", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await attach(t, ["a.pdf", "b.pdf"], "The lease");
+    await t.enterText(find.byType(EditableText), "Still typing");
+    await t.pump();
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(chat.network.chats[route]!.keys).deepEquals(["one", "two"]);
+    check(composer(t).staged().map((f) => (f.file.name, f.caption)))
+        .deepEquals([("a.pdf", "The lease\nStill typing"), ("b.pdf", "")]);
+    check(find.text("Retry failed attachments")).findsOne();
+    chat.code = null;
+    await t.tap(find.text("Retry failed attachments"));
+    await t.pumpAndSettle();
+    check(sent(chat)).deepEquals(["a.pdf", "b.pdf", "a.pdf", "b.pdf"]);
+    check(composer(t).staged()).isEmpty();
+  });
+
+  testWidgets("a file that fails waits for a voice note to leave the bar", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await attach(t, ["a.pdf"], "The lease");
+    composer(t).show(
+      ComposerState(
+        voice: VoiceDraft(file: pdf("voice.m4a"), durationMs: 4000),
+      ),
+    );
+    await t.pump();
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(composer(t).staged().single.file.name).equals("voice.m4a");
+    await t.tap(find.byTooltip("Discard voice note"));
+    await t.pumpAndSettle();
+    check(composer(t).staged().single)
+        .has((f) => (f.file.name, f.caption), "file")
+        .equals(("a.pdf", "The lease"));
+  });
+
+  testWidgets("a file that fails once its chat is closed is kept for it", (
+    t,
+  ) async {
+    const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
+    final kept = <Object?, Object?>{};
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(drafts, (
+      call,
+    ) async {
+      if (call.method == "load") return kept[call.arguments];
+      final [Object? key, Object? value] = call.arguments as List<Object?>;
+      kept[key] = value;
+      return null;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        drafts,
+        null,
+      ),
+    );
+    // Drafts are packed on another isolate, which needs real time to pass.
+    MediaDrafts.reset();
+    final String room = localRoomId(route, "account-a");
+    Future<List<(String, String)>> saved() async {
+      List<(String, String)>? files;
+      unawaited(
+        StagedDrafts.load(localApple, room).then(
+          (draft) =>
+              files = [for (final f in draft.items) (f.file.name, f.caption)],
+        ),
+      );
+      for (var i = 0; i < 100 && files == null; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump();
+      }
+      return files!;
+    }
+
+    final chat = _Chat();
+    await chat.open(t, stores: _Stores());
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await attach(t, ["a.pdf"], "The lease");
+    await t.pumpWidget(const SizedBox());
+    check(await saved()).isEmpty();
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(await saved()).deepEquals([("a.pdf", "The lease")]);
   });
 
   testWidgets("restored history is never presented as an uncertain send", (
