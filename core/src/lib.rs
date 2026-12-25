@@ -4964,11 +4964,14 @@ async fn bridge_info(
             let account = c["com.beeper.bridge_name"]
                 .as_str()
                 .and_then(|k| accounts["bridges"].get(k));
-            // Only join an account when the receiver is unambiguous in our own bridge state.
+            // Only join an account when the receiver is unambiguous in our own bridge state,
+            // and that bridge itself says so.
             if let (Some(name), Some(states)) = (
                 c["com.beeper.bridge_name"].as_str(),
                 account.and_then(|a| a["remoteState"].as_object()),
-            ) {
+            ) && vouched
+                && sent_by_own(accounts, &e, name)
+            {
                 let ids: std::collections::BTreeSet<_> = states
                     .values()
                     .filter_map(|s| s["remote_id"].as_str())
@@ -5399,6 +5402,24 @@ fn own_bridge_bot(accounts: &serde_json::Value, bot: &str, claimed: Option<&str>
             .is_some_and(|network| name.strip_suffix("bot") == Some(network));
     }
     server == "beeper.local" && own_bridges(accounts, bot, claimed).next().is_some()
+}
+
+/// Whether the bridge this account calls `name` sent `event`, a bridge event
+/// this account's homeserver vouches for. A room is filed under one of its
+/// logins, with the name and settings chosen for it, by this alone: anyone
+/// who may write state can name the bridge and the login. Unlike
+/// [`from_own_bridge`] it does not ask for the bot's membership, which may
+/// not have been synced, as nothing the lock says rests on it.
+///
+/// Only a bridge in this account's `com.beeper.bridge_state` has logins to
+/// file under, so an account on any other homeserver, which has no such
+/// state, loses nothing here.
+fn sent_by_own(accounts: &serde_json::Value, event: &serde_json::Value, name: &str) -> bool {
+    bridge_bot(event).is_some_and(|bot| {
+        sent_by_bridge(event, bot)
+            && own_bridge_bot(accounts, bot, Some(name))
+            && own_bridges(accounts, bot, Some(name)).any(|(own, _)| own == name)
+    })
 }
 
 /// Whether one of this account's own bridges sent `event`, a bridge event
@@ -8530,6 +8551,132 @@ mod tests {
             (None, None),
             "a chat with more than the bot"
         );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// A room is filed under one of this account's logins, and takes its
+    /// chosen name and settings, only by an event that login's own bridge
+    /// sent: any member can name the bridge and the login.
+    async fn only_a_bridge_itself_files_a_room_under_its_login() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let accounts = json!({"bridges": {
+            "whatsapp": {"bridgeState": {"bridgeType": "whatsapp"}, "remoteState": {"1": {"remote_id": "1"}}},
+            // Its entry does not say who runs it. It is still this account's.
+            "sh-signal": {"bridgeState": {"bridgeType": "signal"}, "remoteState": {"2": {"remote_id": "2"}}},
+            "local-gvoice": {"remoteState": {"3": {"remote_id": "3"}}},
+        }});
+        let login = |name: &str, id: &str| Some(json!([name, id]).to_string());
+        let event = |sender: &str, name: &str, bot: Option<&str>| {
+            json!({"type": "m.bridge", "state_key": sender, "sender": sender, "origin_server_ts": 1,
+                "event_id": format!("${sender}{name}"), "content": {"protocol": {"id": "whatsapp"},
+                "com.beeper.bridge_name": name, "bridgebot": bot}})
+        };
+        let whatsapp = Some("@whatsappbot:beeper.local");
+        let cases = [
+            // A member names the bridge, with its bot, without, or with a
+            // bot of the same name beside them.
+            (
+                "!claim:x.test",
+                vec![event("@mallory:evil.test", "whatsapp", whatsapp)],
+                None,
+            ),
+            (
+                "!bare:x.test",
+                vec![event("@mallory:evil.test", "whatsapp", None)],
+                None,
+            ),
+            (
+                "!namesake:x.test",
+                vec![event(
+                    "@whatsappbot:evil.test",
+                    "whatsapp",
+                    Some("@whatsappbot:evil.test"),
+                )],
+                None,
+            ),
+            // Another of this account's bridges is not that one either.
+            (
+                "!other:x.test",
+                vec![event(
+                    "@sh-signalbot:beeper.local",
+                    "whatsapp",
+                    Some("@sh-signalbot:beeper.local"),
+                )],
+                None,
+            ),
+            // The bridge itself, by its bot or a contact. Its bot's own
+            // membership may not have been synced yet.
+            (
+                "!bot:x.test",
+                vec![event("@whatsappbot:beeper.local", "whatsapp", whatsapp)],
+                login("whatsapp", "1"),
+            ),
+            (
+                "!ghost:x.test",
+                vec![event("@whatsapp_22:beeper.local", "whatsapp", whatsapp)],
+                login("whatsapp", "1"),
+            ),
+            (
+                "!unsaid:x.test",
+                vec![event(
+                    "@sh-signalbot:beeper.local",
+                    "sh-signal",
+                    Some("@sh-signalbot:beeper.local"),
+                )],
+                login("sh-signal", "2"),
+            ),
+            (
+                "!device:x.test",
+                vec![event(
+                    "@gvoicebot:beeper.local",
+                    "local-gvoice",
+                    Some("@gvoicebot:beeper.local"),
+                )],
+                login("local-gvoice", "3"),
+            ),
+            // Nor does a member's claim undo what the bridge says.
+            (
+                "!both:x.test",
+                vec![
+                    event(
+                        "@mallory:evil.test",
+                        "sh-signal",
+                        Some("@sh-signalbot:beeper.local"),
+                    ),
+                    event("@whatsappbot:beeper.local", "whatsapp", whatsapp),
+                ],
+                login("whatsapp", "1"),
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, events, _) in &cases {
+            let mut events = events.clone();
+            events.push(
+                json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$me",
+                "origin_server_ts": 1, "content": {"membership": "join"}}),
+            );
+            rooms[*room] =
+                json!({"summary": {"m.joined_member_count": 3}, "state": {"events": events}});
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, _, account) in cases {
+            let room = client.get_room(&RoomId::parse(id).unwrap()).unwrap();
+            assert_eq!(
+                super::summarize(&room, &accounts).await.bridge_account,
+                account,
+                "{id}"
+            );
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]
