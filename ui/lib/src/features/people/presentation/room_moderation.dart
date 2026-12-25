@@ -10,7 +10,7 @@ import "../../../shared/untrusted_text.dart";
 import "../../session/domain/session.dart";
 
 /// Something a moderator does to one person in a Matrix room (#245).
-enum ModerationKind { role, kick, ban, unban }
+enum ModerationKind { role, kick, ban, unban, accept, decline }
 
 /// One moderation choice; `role` is the role a [ModerationKind.role] gives.
 typedef Moderation = ({ModerationKind kind, String? role});
@@ -81,13 +81,16 @@ String moderationFailure(Moderation action) => switch (action.kind) {
   ModerationKind.kick => "Not removed. Check your connection.",
   ModerationKind.ban => "Not banned. Check your connection.",
   ModerationKind.unban => "Still banned. Check your connection.",
+  ModerationKind.accept => "Not let in. Check your connection.",
+  ModerationKind.decline => "Not declined. Check your connection.",
 };
 
 /// Asks, naming the person's full Matrix ID (the membership's own, never
 /// only a name), then does [action] to [person]. Returns what to say on
 /// their row, or null when cancelled. The core checks the room's power
 /// levels again when it is asked, whatever this screen was built from.
-/// Throws when the room or the server refuses.
+/// [onSend] is called after the yes, as the change is sent. Throws when the
+/// room or the server refuses.
 Future<String?> moderate(
   BuildContext context, {
   required RoomModerator moderator,
@@ -95,6 +98,7 @@ Future<String?> moderate(
   required RoomPerson person,
   required String name,
   required Moderation action,
+  VoidCallback? onSend,
 }) async {
   final String id = person.userId;
   final String shown = askedName(name);
@@ -102,7 +106,9 @@ Future<String?> moderate(
   // field and only hands the text back.
   var why = "";
   final bool asksWhy =
-      action.kind == ModerationKind.kick || action.kind == ModerationKind.ban;
+      action.kind == ModerationKind.kick ||
+      action.kind == ModerationKind.ban ||
+      action.kind == ModerationKind.decline;
   final (
     String title,
     String button,
@@ -149,6 +155,22 @@ Future<String?> moderate(
       "They are not brought back, but can join or be invited again.",
       false,
     ),
+    (kind: ModerationKind.accept, role: _) => (
+      "Let $shown in?",
+      "Let in",
+      Symbols.person_add_rounded,
+      "They are invited, and can read what is sent from now on. If this "
+          "room shares its history, they can read earlier messages too.",
+      false,
+    ),
+    (kind: ModerationKind.decline, role: _) => (
+      "Decline $shown's request?",
+      "Decline",
+      Symbols.person_off_rounded,
+      "They don't join. They can ask again while this room lets people "
+          "ask.",
+      true,
+    ),
     (kind: ModerationKind.role, role: "admin") => (
       "Make $shown an admin?",
       "Make admin",
@@ -184,6 +206,7 @@ Future<String?> moderate(
     destructive: destructive,
   );
   if (!ok) return null;
+  onSend?.call();
   why = why.trim();
   switch (action.kind) {
     case ModerationKind.kick:
@@ -200,6 +223,16 @@ Future<String?> moderate(
         reason: why.isEmpty ? null : why,
       );
       return "Banned";
+    case ModerationKind.accept:
+      await moderator.acceptKnock(roomId: room, userId: id);
+      return "Invited";
+    case ModerationKind.decline:
+      await moderator.declineKnock(
+        roomId: room,
+        userId: id,
+        reason: why.isEmpty ? null : why,
+      );
+      return "Declined";
     case ModerationKind.unban:
       await moderator.unban(roomId: room, userId: id);
       return "Ban lifted";

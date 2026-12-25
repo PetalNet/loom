@@ -1,13 +1,16 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_spike/src/rust/api/loom.dart" show RoomSummary;
 import "package:loom_ui_shell/src/features/conversation/presentation/reaction_people.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
+import "package:loom_ui_shell/src/features/people/presentation/people_sheet.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 const _number = "@n5550100:example.org";
@@ -45,17 +48,128 @@ class _Numbered extends MockLoom {
   ]);
 }
 
-Widget _host(Future<void> Function(BuildContext c) open) => ProviderScope(
-  overrides: previewOverrides(MockLoom()),
-  child: MaterialApp(
-    home: Scaffold(
-      body: Builder(
-        builder: (c) =>
-            TextButton(onPressed: () => open(c), child: const Text("View")),
-      ),
-    ),
-  ),
+const _den = "!weekenders-matrix:example.org";
+const _fern = "@fern:far.example";
+const _joel = "@joel:example.org";
+
+RoomPerson _asks(
+  String id,
+  String name, {
+  String? reason,
+  bool accept = true,
+  bool decline = true,
+}) => RoomPerson(
+  userId: id,
+  name: name,
+  membership: "knock",
+  role: "member",
+  reason: reason,
+  roles: const [],
+  canKick: false,
+  canBan: false,
+  canUnban: false,
+  canAccept: accept,
+  canDecline: decline,
+  me: false,
+  onlyAdmin: false,
 );
+
+/// A Matrix room two people are in and others ask to join.
+class _Door extends MockLoom implements RoomModerator {
+  new(this.asking);
+
+  List<RoomPerson> asking;
+  final answers = <String>[];
+  bool refuse = false;
+
+  /// How often the list of people was read.
+  int reads = 0;
+  final _changes = StreamController<void>.broadcast();
+
+  /// The room as another client, or the people asking, left it.
+  void becomes(List<RoomPerson> now) {
+    asking = now;
+    _changes.add(null);
+  }
+
+  /// Held until completed, for an answer still on its way.
+  Completer<void>? held;
+
+  Future<void> _answer(String said) async {
+    await held?.future;
+    if (refuse) throw StateError("refused");
+    answers.add(said);
+  }
+
+  @override
+  RoomModerator get moderator => this;
+  @override
+  Stream<void> roomChanges({required String roomId}) async* {
+    yield null;
+    yield* _changes.stream;
+  }
+
+  @override
+  Future<RoomPowers> roomPowers({required String roomId}) async =>
+      const RoomPowers(
+        native: true,
+        joinRule: "knock",
+        joinRuleChoices: [],
+        restrictedSpaces: [],
+        historyVisibility: "shared",
+        canSetHistory: false,
+        canSetAlias: false,
+        canEdit: true,
+        canDeleteOwn: true,
+        canDeleteOthers: false,
+        canUnban: false,
+      );
+  @override
+  Future<List<Typer>> mentionCandidates({required String roomId}) async =>
+      const [
+        Typer(userId: "@ines:example.org", name: "Ines Okafor"),
+        Typer(userId: "@teo:example.org", name: "Teo Marsh"),
+      ];
+  @override
+  Future<List<RoomPerson>> moderatedPeople({required String roomId}) async {
+    reads++;
+    return asking;
+  }
+
+  @override
+  Future<void> acceptKnock({required String roomId, required String userId}) =>
+      _answer("accept $userId");
+  @override
+  Future<void> declineKnock({
+    required String roomId,
+    required String userId,
+    String? reason,
+  }) => _answer("decline $userId $reason");
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Opens the people of [session]'s room.
+Future<void> _openPeople(WidgetTester t, _Door session) async {
+  await t.pumpWidget(
+    _host((c) => showRoomPeople(c, room: _den, matrix: true), session: session),
+  );
+  await t.tap(find.text("View"));
+  await t.pumpAndSettle();
+}
+
+Widget _host(Future<void> Function(BuildContext c) open, {MockLoom? session}) =>
+    ProviderScope(
+      overrides: previewOverrides(session ?? MockLoom()),
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (c) =>
+                TextButton(onPressed: () => open(c), child: const Text("View")),
+          ),
+        ),
+      ),
+    );
 
 TapbackEntry _entry({required bool mine}) => (
   key: "❤️",
@@ -249,6 +363,195 @@ void main() {
     ).isTrue();
     check(find.byTooltip("Pin")).findsOne();
     await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets("requests to join are a group of their own, by full ID, and "
+      "not counted as people", (t) async {
+    await _openPeople(
+      t,
+      _Door([
+        // Whoever asks picks their own name and reason.
+        _asks(
+          _fern,
+          "Fern",
+          reason: "I walk \u202ethere\u200b too @ada:example.org",
+        ),
+        _asks(_joel, "Joel"),
+      ]),
+    );
+    // Two people are here, and the sheet opens on them.
+    check(find.text("2")).findsOne();
+    check(find.text("Ines Okafor")).findsOne();
+    check(find.text("Teo Marsh")).findsOne();
+    check(find.text("Fern")).findsNothing();
+    check(find.text("All 4")).findsNothing();
+
+    await t.tap(find.text("Requests 2"));
+    await t.pumpAndSettle();
+    check(find.text("Ines Okafor")).findsNothing();
+    check(find.text("Fern")).findsOne();
+    // The ID first and whole; the reason can't pass for one.
+    check(find.text("$_fern\nReason: I walk there too @ada:example.org"))
+        .findsOne();
+    check(find.text(_joel)).findsOne();
+    // Still the people, not the requests.
+    check(find.text("2")).findsOne();
+  });
+
+  testWidgets("letting someone in, and declining someone, asks first with "
+      "their full ID", (t) async {
+    final session = _Door([_asks(_fern, "Fern"), _asks(_joel, "Joel")]);
+    await _openPeople(t, session);
+    await t.tap(find.text("Requests 2"));
+    await t.pumpAndSettle();
+
+    await t.tap(find.byTooltip("Let in").first);
+    await t.pumpAndSettle();
+    check(find.text("Let Fern in?")).findsOne();
+    check(find.widgetWithText(SelectableText, _fern)).findsOne();
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(session.answers).isEmpty();
+
+    await t.tap(find.byTooltip("Let in").first);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Let in"));
+    await t.pumpAndSettle();
+    check(session.answers).deepEquals(["accept $_fern"]);
+    // Said on the row, which can't be answered twice.
+    check(find.text("$_fern\nInvited")).findsOne();
+    check(find.byTooltip("Let in")).findsOne();
+
+    await t.tap(find.byTooltip("Decline"));
+    await t.pumpAndSettle();
+    check(find.text("Decline Joel's request?")).findsOne();
+    check(find.widgetWithText(SelectableText, _joel)).findsOne();
+    await t.enterText(find.byType(TextField), "We are full");
+    await t.tap(find.text("Decline"));
+    await t.pumpAndSettle();
+    check(session.answers.last).equals("decline $_joel We are full");
+    check(find.text("$_joel\nDeclined")).findsOne();
+    check(find.byTooltip("Decline")).findsNothing();
+  });
+
+  testWidgets("each answer is there only with the power for it", (t) async {
+    await _openPeople(
+      t,
+      _Door([
+        _asks(_fern, "Fern", decline: false),
+        _asks(_joel, "Joel", accept: false),
+        _asks("@mara:far.example", "Mara", accept: false, decline: false),
+      ]),
+    );
+    await t.tap(find.text("Requests 3"));
+    await t.pumpAndSettle();
+    // Nothing greyed out either.
+    check(find.byTooltip("Let in")).findsOne();
+    check(find.byTooltip("Decline")).findsOne();
+    Finder within(String name, String tip) => find.descendant(
+      of: find.widgetWithText(ListTile, name),
+      matching: find.byTooltip(tip),
+    );
+    check(within("Fern", "Let in")).findsOne();
+    check(within("Joel", "Decline")).findsOne();
+  });
+
+  testWidgets("an answer that fails says so on the row and can be tried "
+      "again", (t) async {
+    final session = _Door([_asks(_fern, "Fern", reason: "Hello")])
+      ..refuse = true;
+    await _openPeople(t, session);
+    await t.tap(find.text("Requests 1"));
+    await t.pumpAndSettle();
+    for (final (tip, note) in [
+      ("Let in", "Not let in. Check your connection."),
+      ("Decline", "Not declined. Check your connection."),
+    ]) {
+      await t.tap(find.byTooltip(tip));
+      await t.pumpAndSettle();
+      await t.tap(find.text(tip));
+      await t.pumpAndSettle();
+      check(find.text("$_fern\n$note")).findsOne();
+      check(find.byTooltip(tip)).findsOne();
+      check(find.byType(SnackBar)).findsNothing();
+    }
+    session.refuse = false;
+    await t.tap(find.byTooltip("Let in"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Let in"));
+    await t.pumpAndSettle();
+    check(find.text("$_fern\nInvited")).findsOne();
+  });
+
+  testWidgets("a second tap while an answer is sent does nothing, and the "
+      "row keeps its shape", (t) async {
+    final session = _Door([_asks(_fern, "Fern")])..held = Completer();
+    await _openPeople(t, session);
+    await t.tap(find.text("Requests 1"));
+    await t.pumpAndSettle();
+    final Finder row = find.widgetWithText(ListTile, "Fern");
+    final Rect before = t.getRect(row);
+    final Offset button = t.getCenter(find.byTooltip("Let in"));
+    await t.tapAt(button);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Let in"));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    check(find.byType(CircularProgressIndicator)).findsOne();
+    check(t.getRect(row)).equals(before);
+    await t.tapAt(button);
+    await t.pump(const Duration(seconds: 1));
+    check(find.text("Let Fern in?")).findsNothing();
+    session.held!.complete();
+    await t.pumpAndSettle();
+    check(session.answers).deepEquals(["accept $_fern"]);
+  });
+
+  testWidgets("requests come and go while the sheet is open, and the last "
+      "one leaves the people", (t) async {
+    final session = _Door(const []);
+    await _openPeople(t, session);
+    check(find.textContaining("Requests")).findsNothing();
+    // The list is read when something changes, not over and over.
+    final int reads = session.reads;
+    check(reads).isLessOrEqual(2);
+    await t.pump(const Duration(seconds: 5));
+    check(session.reads).equals(reads);
+
+    // Someone asks, and the tabs open rather than popping in.
+    session.becomes([_asks(_fern, "Fern")]);
+    await t.pump();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 60));
+    final double partly = t.getSize(find.byType(PeopleSheet)).height;
+    await t.pumpAndSettle();
+    check(t.getSize(find.byType(PeopleSheet)).height).isGreaterThan(partly);
+    await t.tap(find.text("Requests 1"));
+    await t.pumpAndSettle();
+    check(find.text("Fern")).findsOne();
+
+    // Declined here: asking again later can be answered again.
+    await t.tap(find.byTooltip("Decline"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Decline"));
+    await t.pumpAndSettle();
+    session.becomes(const []);
+    await t.pumpAndSettle();
+    check(find.text("Fern")).findsNothing();
+    check(find.textContaining("Requests").hitTestable()).findsNothing();
+    check(find.text("Ines Okafor")).findsOne();
+    session.becomes([_asks(_fern, "Fern")]);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Requests 1"));
+    await t.pumpAndSettle();
+    check(find.text(_fern)).findsOne();
+    check(find.byTooltip("Let in")).findsOne();
+
+    // Answered from another client.
+    session.becomes(const []);
+    await t.pumpAndSettle();
+    check(find.text("Fern")).findsNothing();
+    check(find.text("Teo Marsh")).findsOne();
   });
 
   testWidgets("a tap on a reaction toggles it; holding it lists who reacted", (

@@ -37,15 +37,21 @@ roomPowersProvider = FutureProvider.autoDispose
       }
     });
 
-/// Everyone joined, invited or banned in a Matrix room, with their role and
-/// what this account may do to them. Empty where there is nothing to
-/// moderate: a bridged room, or the offline preview.
+/// Everyone joined, invited, asking to join or banned in a Matrix room, with
+/// their role and what this account may do to them. Empty where there is
+/// nothing to moderate: a bridged room, or the offline preview.
+///
+/// Read again whenever the room changes, from here or from another client;
+/// what was read before stays until then.
 final FutureProviderFamily<IList<RoomPerson>, (LoomSession, String)>
 moderatedPeopleProvider = FutureProvider.autoDispose
     .family<IList<RoomPerson>, (LoomSession, String)>((ref, key) async {
       final (session, room) = key;
       final RoomModerator? moderator = session.moderator;
       if (moderator == null) return const IListConst(<RoomPerson>[]);
+      // Before anything is waited for: with nobody listening meanwhile the
+      // changes would start over, and starting is told as one.
+      ref.listen(roomChangesProvider(key), (_, _) => ref.invalidateSelf());
       final RoomPowers? powers = await ref.watch(
         roomPowersProvider(key).future,
       );
@@ -64,6 +70,12 @@ bool hasRoomSettings(RoomPowers? powers) =>
         powers.canSetHistory ||
         powers.canSetAlias ||
         powers.canUnban);
+
+/// Whether people may ask to join a room that is Matrix's own.
+bool takesRequests(RoomPowers? powers) =>
+    powers != null &&
+    powers.native &&
+    (powers.joinRule == "knock" || powers.joinRule == "knock_restricted");
 
 /// A role's name as shown, or null for an ordinary member.
 String? roleLabel(String role) => switch (role) {

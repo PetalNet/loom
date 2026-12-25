@@ -203,7 +203,8 @@ impl LoomClient {
     /// Calls `on_change` once it is listening, then whenever the room's
     /// people, power levels, topic or encryption change, until it returns
     /// false or `stop` is cancelled: what [`Self::room_details`] and
-    /// [`Self::moderated_people`] say may have changed.
+    /// [`Self::moderated_people`] say may have changed. Someone asking to
+    /// join, giving up or being answered from elsewhere is such a change.
     pub async fn subscribe_room_changes_until(
         &self,
         room_id: &str,
@@ -787,6 +788,84 @@ pub(crate) mod tests {
         assert!(details.can_set_topic && !details.can_encrypt);
         assert!(loom.enable_encryption(ROOM).await.is_err());
         assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_room_reports_who_asks_to_join_and_what_changes_about_it() {
+        let (server, client, loom) = joined(vec![levels(ME, 50, 50, 50)]).await;
+        Mock::given(method("GET"))
+            .and(path_regex(r".*/members$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": []})))
+            .mount(server.server())
+            .await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = crate::SubscriptionStop::default();
+        loom.subscribe_room_changes_until(ROOM, stop.clone(), move || tx.send(()).is_ok())
+            .await
+            .unwrap();
+        let wait = std::time::Duration::from_secs(10);
+        let quiet = super::CHANGES_APART * 3;
+        // Once for listening.
+        tokio::time::timeout(wait, rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let fern = |membership: &str| {
+            json!({"type": "m.room.member", "state_key": "@fern:far.test",
+                "sender": "@fern:far.test", "content": {"membership": membership}})
+        };
+        let mut n = 0;
+        let mut says = async |room: &str, mut event: Value| {
+            n += 1;
+            event["event_id"] = json!(format!("$change{n}"));
+            event["origin_server_ts"] = json!(1000 + n);
+            if event.get("sender").is_none() {
+                event["sender"] = json!("@noor:loom.test");
+            }
+            sync(
+                &server,
+                &client,
+                json!({"join": {room: {"timeline": {"events": [event]}}}}),
+            )
+            .await;
+        };
+        let asking = async || {
+            loom.moderated_people(ROOM)
+                .await
+                .unwrap()
+                .iter()
+                .any(|p| p.membership == "knock")
+        };
+        for (event, listed) in [
+            (fern("knock"), true),
+            // Withdrawn, asked again, then let in from another client.
+            (fern("leave"), false),
+            (fern("knock"), true),
+            (fern("invite"), false),
+            (levels(ME, 0, 50, 50), false),
+            (topic("New"), false),
+            (encryption(), false),
+        ] {
+            says(ROOM, event.clone()).await;
+            let told = tokio::time::timeout(wait, rx.recv()).await;
+            assert!(matches!(told, Ok(Some(()))), "{event}");
+            assert_eq!(asking().await, listed, "{event}");
+            // One change may be told twice, never lost.
+            while tokio::time::timeout(quiet, rx.recv()).await.is_ok() {}
+        }
+        // A message, and someone asking to join another room, are not
+        // changes to this one.
+        says(
+            ROOM,
+            json!({"type": "m.room.message",
+                "content": {"msgtype": "m.text", "body": "hi"}}),
+        )
+        .await;
+        says("!other:loom.test", fern("knock")).await;
+        assert!(tokio::time::timeout(quiet, rx.recv()).await.is_err());
+        stop.cancel();
+        let ended = tokio::time::timeout(wait, rx.recv()).await;
+        assert!(matches!(ended, Ok(None)));
     }
 
     /// Whoever may name the room could make the name turn the words after

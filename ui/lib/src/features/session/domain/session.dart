@@ -72,8 +72,8 @@ abstract interface class RoomControl {
     required List<int> bytes,
   });
 
-  /// Emits when who is in the room, its power levels, its topic or its
-  /// encryption change: [roomDetails] and
+  /// Emits when who is in the room, who asks to join it, its power levels,
+  /// its topic or its encryption change: [roomDetails] and
   /// [RoomModerator.moderatedPeople] may answer differently. Also emits
   /// once as soon as it is listening.
   Stream<void> roomChanges({required String roomId});
@@ -186,15 +186,15 @@ abstract interface class RoomStarter {
 }
 
 /// Running a Matrix room (#245): who may join it and read its history, its
-/// address, people's roles, and removing or banning someone. What this
-/// account may do comes from the room's power levels, and the core checks
-/// them again before every change.
+/// address, people's roles, answering requests to join, and removing or
+/// banning someone. What this account may do comes from the room's power
+/// levels, and the core checks them again before every change.
 abstract interface class RoomModerator {
   /// What this account may do in [roomId], and the room's access settings.
   Future<RoomPowers> roomPowers({required String roomId});
 
-  /// Everyone joined, invited or banned in a Matrix room, highest role
-  /// first. Fails for a bridged room.
+  /// Everyone joined, invited, asking to join or banned in a Matrix room,
+  /// highest role first. Fails for a bridged room.
   Future<List<RoomPerson>> moderatedPeople({required String roomId});
 
   /// [rule] is "public", "invite", "knock" or "restricted". For
@@ -222,6 +222,18 @@ abstract interface class RoomModerator {
     required String roomId,
     required String userId,
     required String role,
+  });
+
+  /// Lets in someone who asks to join, by inviting them. Fails, and sends
+  /// nothing, when they no longer ask.
+  Future<void> acceptKnock({required String roomId, required String userId});
+
+  /// Turns down someone who asks to join; they may ask again. Fails, and
+  /// sends nothing, when they no longer ask.
+  Future<void> declineKnock({
+    required String roomId,
+    required String userId,
+    String? reason,
   });
   Future<void> kick({
     required String roomId,

@@ -127,6 +127,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Joins a room this account was invited to. Loom never joins unasked.
   Future<void> acceptInvite({required String roomId});
 
+  /// Lets in someone who asks to join, by inviting them. Fails, and sends
+  /// nothing, when the server says they no longer ask.
+  Future<void> acceptKnock({required String roomId, required String userId});
+
   /// Where the server signs each of the devices `ids` out, by ID, on an
   /// account that signed in with OAuth: null when it names no page. Fails
   /// when the server could not be asked.
@@ -171,6 +175,14 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Declines an invite: leaves the room and forgets it.
   Future<void> declineInvite({required String roomId});
+
+  /// Turns down someone who asks to join; they may ask again. Fails, and
+  /// sends nothing, when the server says they no longer ask.
+  Future<void> declineKnock({
+    required String roomId,
+    required String userId,
+    String? reason,
+  });
 
   Future<E2eeStatus> e2EeStatus();
 
@@ -269,8 +281,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Whether the room only alerts for mentions and keywords.
   Future<bool> mentionsOnly({required String roomId});
 
-  /// Everyone joined, invited or banned in a Matrix room, highest role
-  /// first. Fails for a bridged room.
+  /// Everyone joined, invited, asking to join or banned in a Matrix room,
+  /// highest role first. Fails for a bridged room.
   Future<List<RoomPerson>> moderatedPeople({required String roomId});
 
   /// The newest event the server has given the room, which `mark_read`
@@ -1426,20 +1438,21 @@ class RoomMove {
           linked == other.linked;
 }
 
-/// Someone in a Matrix room, or banned from it, and what this account may
-/// do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
+/// Someone in a Matrix room, asking to join it or banned from it, and what
+/// this account may do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
 class RoomPerson {
   final String userId;
   final String name;
   final String? avatar;
 
-  /// "join", "invite" or "ban".
+  /// "join", "invite", "knock" (asking to join) or "ban".
   final String membership;
 
   /// "owner", "admin", "moderator" or "member".
   final String role;
 
-  /// Why they were banned, when the ban says.
+  /// Why they were banned, or why they ask to join, when either says: one
+  /// line, already cleaned, that anyone can have typed.
   final String? reason;
 
   /// The roles this account may give them, other than the one they have.
@@ -1447,6 +1460,12 @@ class RoomPerson {
   final bool canKick;
   final bool canBan;
   final bool canUnban;
+
+  /// They ask to join, and this account may let them in.
+  final bool canAccept;
+
+  /// They ask to join, and this account may turn them down.
+  final bool canDecline;
 
   /// This account itself.
   final bool me;
@@ -1466,6 +1485,8 @@ class RoomPerson {
     required this.canKick,
     required this.canBan,
     required this.canUnban,
+    required this.canAccept,
+    required this.canDecline,
     required this.me,
     required this.onlyAdmin,
   });
@@ -1482,6 +1503,8 @@ class RoomPerson {
       canKick.hashCode ^
       canBan.hashCode ^
       canUnban.hashCode ^
+      canAccept.hashCode ^
+      canDecline.hashCode ^
       me.hashCode ^
       onlyAdmin.hashCode;
 
@@ -1500,6 +1523,8 @@ class RoomPerson {
           canKick == other.canKick &&
           canBan == other.canBan &&
           canUnban == other.canUnban &&
+          canAccept == other.canAccept &&
+          canDecline == other.canDecline &&
           me == other.me &&
           onlyAdmin == other.onlyAdmin;
 }

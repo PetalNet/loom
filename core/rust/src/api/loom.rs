@@ -255,23 +255,28 @@ pub struct RoomPowers {
     pub can_unban: bool,
 }
 
-/// Someone in a Matrix room, or banned from it, and what this account may
-/// do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
+/// Someone in a Matrix room, asking to join it or banned from it, and what
+/// this account may do to them. `avatar` is a media source for `LoomSession.mediaBytes`.
 pub struct RoomPerson {
     pub user_id: String,
     pub name: String,
     pub avatar: Option<String>,
-    /// "join", "invite" or "ban".
+    /// "join", "invite", "knock" (asking to join) or "ban".
     pub membership: String,
     /// "owner", "admin", "moderator" or "member".
     pub role: String,
-    /// Why they were banned, when the ban says.
+    /// Why they were banned, or why they ask to join, when either says: one
+    /// line, already cleaned, that anyone can have typed.
     pub reason: Option<String>,
     /// The roles this account may give them, other than the one they have.
     pub roles: Vec<String>,
     pub can_kick: bool,
     pub can_ban: bool,
     pub can_unban: bool,
+    /// They ask to join, and this account may let them in.
+    pub can_accept: bool,
+    /// They ask to join, and this account may turn them down.
+    pub can_decline: bool,
     /// This account itself.
     pub me: bool,
     /// On this account's own entry: nobody else is at its level or above,
@@ -1291,8 +1296,8 @@ impl LoomSession {
         .await
     }
 
-    /// Everyone joined, invited or banned in a Matrix room, highest role
-    /// first. Fails for a bridged room.
+    /// Everyone joined, invited, asking to join or banned in a Matrix room,
+    /// highest role first. Fails for a bridged room.
     pub async fn moderated_people(&self, room_id: String) -> Result<Vec<RoomPerson>> {
         let c = self.inner.clone();
         on_rt(async move {
@@ -1310,6 +1315,8 @@ impl LoomSession {
                     can_kick: p.can_kick,
                     can_ban: p.can_ban,
                     can_unban: p.can_unban,
+                    can_accept: p.can_accept,
+                    can_decline: p.can_decline,
                     me: p.me,
                     only_admin: p.only_admin,
                 })
@@ -1353,6 +1360,25 @@ impl LoomSession {
     pub async fn set_role(&self, room_id: String, user_id: String, role: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_role(&room_id, &user_id, &role).await }).await
+    }
+
+    /// Lets in someone who asks to join, by inviting them. Fails, and sends
+    /// nothing, when the server says they no longer ask.
+    pub async fn accept_knock(&self, room_id: String, user_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.accept_knock(&room_id, &user_id).await }).await
+    }
+
+    /// Turns down someone who asks to join; they may ask again. Fails, and
+    /// sends nothing, when the server says they no longer ask.
+    pub async fn decline_knock(
+        &self,
+        room_id: String,
+        user_id: String,
+        reason: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.decline_knock(&room_id, &user_id, reason.as_deref()).await }).await
     }
 
     /// Removes someone from a room; they may come back if it lets them.

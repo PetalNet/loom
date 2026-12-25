@@ -1,5 +1,6 @@
 //! Running a Matrix room (#245): who may join, who sees history, its
-//! address, people's roles, and removing or banning someone.
+//! address, people's roles, answering a request to join, and removing or
+//! banning someone.
 //!
 //! Everything here is decided from room state (`m.room.power_levels`,
 //! `m.room.member`), never from a display name, and every change checks this
@@ -86,8 +87,8 @@ pub struct RoomPowers {
     pub can_unban: bool,
 }
 
-/// Someone in a room, or banned from it, and what this account may do to
-/// them.
+/// Someone in a room, asking to join it or banned from it, and what this
+/// account may do to them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoomPerson {
     /// The membership event's state key: who this is, whatever they are
@@ -96,18 +97,23 @@ pub struct RoomPerson {
     pub name: String,
     /// A source for `media_bytes`.
     pub avatar: Option<String>,
-    /// "join", "invite" or "ban".
+    /// "join", "invite", "knock" (asking to join) or "ban".
     pub membership: String,
     /// "owner" (a creator no one can demote), "admin", "moderator" or
     /// "member": from the room's power levels and its version's rules.
     pub role: String,
-    /// Why they were banned, when the ban says.
+    /// Why they were banned, or why they ask to join, when either says. It
+    /// is whatever its writer typed, as one cleaned line.
     pub reason: Option<String>,
     /// The roles this account may give them, other than the one they have.
     pub roles: Vec<String>,
     pub can_kick: bool,
     pub can_ban: bool,
     pub can_unban: bool,
+    /// They ask to join, and this account may let them in.
+    pub can_accept: bool,
+    /// They ask to join, and this account may turn them down.
+    pub can_decline: bool,
     /// This account itself.
     pub me: bool,
     /// On this account's own entry: nobody else in the room is at its
@@ -487,10 +493,11 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Everyone joined, invited or banned in a Matrix room, with their role
-    /// and what this account may do to them: highest role first, then by
-    /// name. This account is listed too. Who is banned comes from the
-    /// room's member state alone.
+    /// Everyone joined, invited, asking to join or banned in a Matrix room,
+    /// with their role and what this account may do to them: highest role
+    /// first, then by name. This account is listed too. Who is banned or
+    /// asking comes from the room's member state alone. Someone asking is
+    /// not in the room: they can only be let in or turned down.
     pub async fn moderated_people(&self, room_id: &str) -> Result<Vec<RoomPerson>> {
         let (room, native) = self.room_kind(room_id).await?;
         ensure!(native, "a bridged room is run on its own network");
@@ -505,7 +512,12 @@ impl LoomClient {
         let me = room.own_user_id();
         let mine = levels.for_user(me);
         let members = room
-            .members_no_sync(RoomMemberships::JOIN | RoomMemberships::INVITE | RoomMemberships::BAN)
+            .members_no_sync(
+                RoomMemberships::JOIN
+                    | RoomMemberships::INVITE
+                    | RoomMemberships::KNOCK
+                    | RoomMemberships::BAN,
+            )
             .await
             .sdk()?;
         // Whoever could give this account a role back, were it to give
@@ -521,6 +533,8 @@ impl LoomClient {
                 let them = m.user_id();
                 let other = them != me;
                 let banned = *m.membership() == MembershipState::Ban;
+                let asking = *m.membership() == MembershipState::Knock;
+                let here = !banned && !asking;
                 let level = levels.for_user(them);
                 let person = RoomPerson {
                     user_id: them.to_string(),
@@ -543,15 +557,17 @@ impl LoomClient {
                         .event()
                         .reason()
                         .map(|r| clean_line(r, REASON_MAX))
-                        .filter(|r| banned && !r.is_empty()),
-                    roles: if banned {
-                        Vec::new()
-                    } else {
+                        .filter(|r| !here && !r.is_empty()),
+                    roles: if here {
                         grantable(&levels, me, them)
+                    } else {
+                        Vec::new()
                     },
-                    can_kick: other && !banned && levels.user_can_kick_user(me, them),
-                    can_ban: other && !banned && levels.user_can_ban_user(me, them),
+                    can_kick: other && here && levels.user_can_kick_user(me, them),
+                    can_ban: other && here && levels.user_can_ban_user(me, them),
                     can_unban: banned && levels.user_can_unban_user(me, them),
+                    can_accept: other && asking && levels.user_can_invite(me),
+                    can_decline: other && asking && levels.user_can_kick_user(me, them),
                     me: !other,
                     only_admin: !other && !rivalled,
                 };
@@ -731,6 +747,54 @@ impl LoomClient {
             "{them} is not in this room"
         );
         room.update_power_levels(vec![(&them, level)]).await.sdk()?;
+        Ok(())
+    }
+
+    /// Lets in someone who asks to join, by inviting them. An invite can
+    /// hand over the keys to what was said before, so it goes only to
+    /// someone the server says is still asking.
+    pub async fn accept_knock(&self, room_id: &str, user_id: &str) -> Result<()> {
+        let (room, levels) = self.moderated(room_id).await?;
+        let (me, them) = (room.own_user_id(), UserId::parse(user_id.trim())?);
+        ensure!(
+            me != them && levels.user_can_invite(me),
+            "you can't let {them} into this room"
+        );
+        self.ensure_asking(&room, &them).await?;
+        room.invite_user_by_id(&them).await.sdk()
+    }
+
+    /// Turns down someone who asks to join; they may ask again. It is a
+    /// kick, which on someone let in meanwhile would remove them, so it is
+    /// only sent while the server says they are still asking.
+    pub async fn decline_knock(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        let (room, levels) = self.moderated(room_id).await?;
+        let (me, them) = (room.own_user_id(), UserId::parse(user_id.trim())?);
+        let reason = given(reason)?;
+        ensure!(
+            me != them && levels.user_can_kick_user(me, &them),
+            "you can't turn down {them} in this room"
+        );
+        self.ensure_asking(&room, &them).await?;
+        room.kick_user(&them, reason.as_deref()).await.sdk()
+    }
+
+    /// Stops an answer to someone who no longer asks to join: they gave up,
+    /// or someone else answered. Read from the server, since this device
+    /// may not have heard yet.
+    async fn ensure_asking(&self, room: &matrix_sdk::Room, user: &UserId) -> Result<()> {
+        let member = self
+            .server_state(room, StateEventType::RoomMember, user.as_str())
+            .await?;
+        ensure!(
+            member["membership"] == MembershipState::Knock.as_str(),
+            "{user} is no longer asking to join this room"
+        );
         Ok(())
     }
 
@@ -935,7 +999,7 @@ mod tests {
         let bodies = Bodies::default();
         for (verb, at, answer) in [
             ("PUT", "/state/", json!({"event_id": "$sent"})),
-            ("POST", "/(kick|ban|unban)$", json!({})),
+            ("POST", "/(kick|ban|unban|invite)$", json!({})),
             ("PUT", "/directory/room/", json!({})),
             ("DELETE", "/directory/room/", json!({})),
         ] {
@@ -992,6 +1056,158 @@ mod tests {
         assert!(loom.ensure_may_change(ROOM, false, true).await.is_err());
         assert!(loom.ensure_may_change(ROOM, true, true).await.is_ok());
         assert!(loom.ensure_may_change(ROOM, true, false).await.is_ok());
+        assert_eq!(sent(&bodies), vec![]);
+    }
+
+    const FERN: &str = "@fern:far.test";
+
+    /// Fern asks to join, giving a reason that would turn the words after
+    /// it around.
+    fn knock(user: &str) -> Value {
+        state_by(
+            user,
+            "m.room.member",
+            user,
+            json!({"membership": "knock", "displayname": "Fern\u{202e}",
+                "reason": "I walk\n\u{202e}there\u{0} too"}),
+        )
+    }
+
+    /// Who may invite and remove people, with this account at `mine`.
+    fn needs(me: &str, mine: i64, invite: i64, kick: i64) -> Value {
+        state(
+            "m.room.power_levels",
+            "",
+            json!({"users": {ADA: 100, me: mine}, "invite": invite, "kick": kick}),
+        )
+    }
+
+    /// The server's own word on `user`'s membership, or none.
+    async fn server_says(server: &MatrixMockServer, user: &str, membership: Option<&str>) {
+        let answer = match membership {
+            Some(m) => ResponseTemplate::new(200).set_body_json(json!({"membership": m})),
+            None => ResponseTemplate::new(404)
+                .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"})),
+        };
+        let name = user.trim_start_matches('@').split(':').next().unwrap();
+        Mock::given(method("GET"))
+            .and(path_regex(format!("/state/m.room.member/.*{name}")))
+            .respond_with(answer)
+            .mount(server.server())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn someone_asking_to_join_is_listed_with_their_id_and_reason() {
+        let (_, _, loom) = room(100, vec![knock(FERN)]).await;
+        let people = loom.moderated_people(ROOM).await.unwrap();
+        let fern = person(&people, FERN);
+        assert_eq!(fern.membership, "knock");
+        assert_eq!(fern.user_id, FERN);
+        assert_eq!(fern.name, "Fern");
+        assert_eq!(fern.reason.as_deref(), Some("I walk there too"));
+        assert!(fern.can_accept && fern.can_decline);
+        // They are not in the room: there is no role to give them and
+        // nothing to remove them from.
+        assert!(fern.roles.is_empty());
+        assert!(!fern.can_kick && !fern.can_ban && !fern.can_unban);
+        // Nobody else is asking.
+        assert!(
+            people
+                .iter()
+                .all(|p| p.user_id == FERN || (!p.can_accept && !p.can_decline))
+        );
+    }
+
+    #[tokio::test]
+    async fn someone_asking_to_join_cannot_pose_as_another_id() {
+        let mut posing = knock(FERN);
+        posing["content"]["displayname"] = json!("@ada:loom.test");
+        let (_, _, loom) = room(100, vec![posing]).await;
+        let people = loom.moderated_people(ROOM).await.unwrap();
+        assert_eq!(person(&people, FERN).name, FERN);
+    }
+
+    #[tokio::test]
+    async fn letting_someone_in_invites_them_and_turning_them_down_removes_the_request() {
+        let (server, _, loom) = room(50, vec![knock(FERN)]).await;
+        server_says(&server, FERN, Some("knock")).await;
+        let bodies = writes(&server).await;
+        loom.accept_knock(ROOM, FERN).await.unwrap();
+        loom.decline_knock(ROOM, FERN, Some("full\u{202e}"))
+            .await
+            .unwrap();
+        loom.decline_knock(ROOM, FERN, None).await.unwrap();
+        let sent = sent(&bodies);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[0].0.ends_with("/invite"));
+        assert_eq!(sent[0].1, json!({"user_id": FERN}));
+        assert!(sent[1].0.ends_with("/kick"));
+        assert_eq!(sent[1].1, json!({"user_id": FERN, "reason": "full"}));
+        assert_eq!(sent[2].1, json!({"user_id": FERN}));
+    }
+
+    #[tokio::test]
+    async fn each_answer_to_a_request_needs_its_own_power() {
+        for (invite, kick) in [(50, 50), (0, 50), (50, 0)] {
+            let me = "@example:localhost";
+            let levels = needs(me, 25, invite, kick);
+            let (server, client, loom) = room(0, vec![levels, knock(FERN)]).await;
+            assert_eq!(client.user_id().unwrap(), me);
+            server_says(&server, FERN, Some("knock")).await;
+            let bodies = writes(&server).await;
+            let people = loom.moderated_people(ROOM).await.unwrap();
+            let fern = person(&people, FERN);
+            assert_eq!(fern.can_accept, invite == 0);
+            assert_eq!(fern.can_decline, kick == 0);
+            // The core decides again, whatever a screen offered.
+            assert_eq!(loom.accept_knock(ROOM, FERN).await.is_ok(), invite == 0);
+            assert_eq!(
+                loom.decline_knock(ROOM, FERN, None).await.is_ok(),
+                kick == 0
+            );
+            let calls = usize::from(invite == 0) + usize::from(kick == 0);
+            assert_eq!(sent(&bodies).len(), calls);
+        }
+    }
+
+    /// Declining is a kick, and accepting can hand over keys: neither may
+    /// reach someone whose request is over, though this device still shows
+    /// it.
+    #[tokio::test]
+    async fn an_answer_to_a_request_that_is_over_is_not_sent() {
+        for now in [
+            Some("join"),
+            Some("invite"),
+            Some("leave"),
+            Some("ban"),
+            None,
+        ] {
+            let (server, _, loom) = room(100, vec![knock(FERN)]).await;
+            server_says(&server, FERN, now).await;
+            let bodies = writes(&server).await;
+            assert!(loom.accept_knock(ROOM, FERN).await.is_err(), "{now:?}");
+            assert!(
+                loom.decline_knock(ROOM, FERN, None).await.is_err(),
+                "{now:?}"
+            );
+            assert_eq!(sent(&bodies), vec![], "{now:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_in_a_bridged_room_are_not_answered_here() {
+        let bridge = state(
+            "m.bridge",
+            "net.example.chat",
+            json!({"protocol": {"id": "examplechat"}, "bridgebot": "@chatbot:loom.test"}),
+        );
+        let (server, _, loom) = room(50, vec![bridge, knock(FERN)]).await;
+        server_says(&server, FERN, Some("knock")).await;
+        let bodies = writes(&server).await;
+        assert!(loom.moderated_people(ROOM).await.is_err());
+        assert!(loom.accept_knock(ROOM, FERN).await.is_err());
+        assert!(loom.decline_knock(ROOM, FERN, None).await.is_err());
         assert_eq!(sent(&bodies), vec![]);
     }
 

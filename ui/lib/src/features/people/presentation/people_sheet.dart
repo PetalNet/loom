@@ -5,6 +5,8 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        FlagProperty,
+        IntProperty,
         IterableProperty,
         ObjectFlagProperty,
         StringProperty;
@@ -14,6 +16,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/photo.dart";
+import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/domain/sender_label.dart";
@@ -28,7 +31,8 @@ import "contact_profile.dart";
 typedef SheetPerson = ({String userId, String? note});
 
 /// A named set of people. With more than one group the sheet shows a tab for
-/// each (the reactions on a message); `label` is that tab's emoji.
+/// each (the reactions on a message); `label` is that tab's emoji, or its
+/// name where the groups are [PeopleSheet.named].
 typedef PeopleGroup = ({String key, String label, List<SheetPerson> people});
 
 /// What a caller already knows about a person, used until (or instead of) the
@@ -90,6 +94,8 @@ class PeopleSheet extends ConsumerStatefulWidget {
     this.leading,
     this.trailing,
     this.failed = const {},
+    this.named = false,
+    this.noteLines = 1,
     super.key,
   });
 
@@ -104,6 +110,14 @@ class PeopleSheet extends ConsumerStatefulWidget {
 
   /// People whose note reports something that went wrong.
   final Set<String> failed;
+
+  /// Whether each group's label is a word and the groups are different
+  /// people: the header counts the first group alone, the other tabs count
+  /// their own, and there is no tab of everyone.
+  final bool named;
+
+  /// The most lines of a person's note, or null for all of it.
+  final int? noteLines;
 
   /// The room to read member names and photos from, when it has a roster.
   final String? room;
@@ -125,7 +139,9 @@ class PeopleSheet extends ConsumerStatefulWidget {
       ..add(DiagnosticsProperty<Map<String, KnownPerson>>("known", known))
       ..add(ObjectFlagProperty<OpenPerson?>.has("onOpen", onOpen))
       ..add(ObjectFlagProperty<PersonTrailing?>.has("trailing", trailing))
-      ..add(IterableProperty<String>("failed", failed));
+      ..add(IterableProperty<String>("failed", failed))
+      ..add(FlagProperty("named", value: named, ifTrue: "named"))
+      ..add(IntProperty("noteLines", noteLines));
   }
 }
 
@@ -133,7 +149,17 @@ typedef _Row = ({String group, String label, SheetPerson person});
 
 class _PeopleSheetState extends ConsumerState<PeopleSheet> {
   /// Null is the "All" tab, which only exists with several groups.
-  late String? _tab = widget.initialGroup;
+  late String? _picked = widget.initialGroup;
+
+  /// The tab shown: a group that is gone gives way to the first.
+  String? get _tab =>
+      (_picked == null && !widget.named) ||
+          widget.groups.any((g) => g.key == _picked)
+      ? _picked
+      : widget.groups.firstOrNull?.key;
+
+  /// The groups the tabs were last drawn for, which stay while they fold.
+  var _tabbed = const <PeopleGroup>[];
 
   /// Each person once per group, in the order given.
   static List<SheetPerson> _unique(PeopleGroup g) {
@@ -187,6 +213,7 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
       (sameName[nameOf(r.person.userId)] ??= {}).add(r.person.userId);
     }
     final bool tabs = widget.groups.length > 1;
+    if (tabs) _tabbed = widget.groups;
     final int all = widget.groups.fold<int>(0, (n, g) => n + _unique(g).length);
     final OpenPerson? open = widget.onOpen;
 
@@ -203,7 +230,17 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
       );
     }
 
-    final String single = !tabs ? widget.groups.firstOrNull?.label ?? "" : "";
+    final String single = !tabs && !widget.named
+        ? widget.groups.firstOrNull?.label ?? ""
+        : "";
+    // Whom the header counts, and nothing where a tab for all does.
+    final int count = widget.named
+        ? widget.groups.isEmpty
+              ? 0
+              : _unique(widget.groups.first).length
+        : tabs
+        ? 0
+        : rows.length;
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -227,11 +264,11 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                           ),
                         )),
               title: widget.title,
-              action: rows.length > 1 && !tabs
+              action: count > 1
                   ? Padding(
                       padding: const EdgeInsetsDirectional.only(end: 4),
                       child: Text(
-                        "${rows.length}",
+                        "$count",
                         style: type(
                           15,
                           FontWeight.w500,
@@ -241,28 +278,40 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                     )
                   : null,
             ),
-            if (tabs)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    _TabChip(
-                      label: "All $all",
-                      selected: _tab == null,
-                      onTap: () => setState(() => _tab = null),
-                    ),
-                    for (final g in widget.groups)
-                      _TabChip(
-                        emoji: g.label,
-                        label: "${_unique(g).length}",
-                        selected: _tab == g.key,
-                        onTap: () => setState(() => _tab = g.key),
-                      ),
-                  ],
+            // A second group can come and go while the sheet is open.
+            Unfold(
+              open: tabs,
+              child: SizedBox(
+                width: double.infinity,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      if (!widget.named)
+                        _TabChip(
+                          label: "All $all",
+                          selected: _tab == null,
+                          onTap: () => setState(() => _picked = null),
+                        ),
+                      for (final (i, g) in _tabbed.indexed)
+                        _TabChip(
+                          emoji: widget.named ? null : g.label,
+                          label: !widget.named
+                              ? "${_unique(g).length}"
+                              // The header counts the first.
+                              : i == 0
+                              ? g.label
+                              : "${g.label} ${_unique(g).length}",
+                          selected: _tab == g.key,
+                          onTap: () => setState(() => _picked = g.key),
+                        ),
+                    ],
+                  ),
                 ),
               ),
+            ),
             Flexible(
               child: rows.isEmpty
                   ? Padding(
@@ -309,15 +358,17 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                               ? null
                               : Text(
                                   second,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: widget.noteLines,
+                                  overflow: widget.noteLines == null
+                                      ? null
+                                      : TextOverflow.ellipsis,
                                   style: widget.failed.contains(id)
                                       ? TextStyle(color: cs.error)
                                       : null,
                                 ),
                           trailing:
                               end ??
-                              (tabs && _tab == null
+                              (tabs && !widget.named && _tab == null
                                   ? Text(
                                       row.label,
                                       style: const TextStyle(

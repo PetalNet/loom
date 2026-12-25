@@ -1424,7 +1424,10 @@ class _ProfileState extends ConsumerState<_Profile> {
                             banner,
                             _TopAction.editBanner,
                           ),
-                          if ((groupMemberCount ?? 0) > 0)
+                          // With nobody else here yet, people can still
+                          // be asking to join.
+                          if ((groupMemberCount ?? 0) > 0 ||
+                              takesRequests(powers))
                             (
                               Symbols.group_rounded,
                               "People",

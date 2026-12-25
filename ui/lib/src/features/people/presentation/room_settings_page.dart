@@ -594,7 +594,7 @@ class _BannedState extends ConsumerState<_Banned> {
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
             child: Text(switch (people) {
-              AsyncLoading() => "Loading…",
+              AsyncValue(isLoading: true, hasValue: false) => "Loading…",
               AsyncError() => "Could not load the list. Check your connection.",
               _ => "No one is banned from this room.",
             }, style: type(14, FontWeight.w400, cs.onSurfaceVariant)),

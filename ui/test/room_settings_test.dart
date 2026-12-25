@@ -66,6 +66,8 @@ RoomPerson _person(
   canKick: kick,
   canBan: ban,
   canUnban: unban,
+  canAccept: false,
+  canDecline: false,
   me: me,
   onlyAdmin: onlyAdmin,
 );
@@ -123,6 +125,17 @@ class _Runs extends MockLoom implements RoomModerator {
     required String userId,
     required String role,
   }) async => _did("role $userId $role");
+  @override
+  Future<void> acceptKnock({
+    required String roomId,
+    required String userId,
+  }) async => _did("accept $userId");
+  @override
+  Future<void> declineKnock({
+    required String roomId,
+    required String userId,
+    String? reason,
+  }) async => _did("decline $userId $reason");
   @override
   Future<void> kick({
     required String roomId,

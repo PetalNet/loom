@@ -733,6 +733,19 @@ class LiveSession
       ready.then((h) => h.setRole(roomId: roomId, userId: userId, role: role));
 
   @override
+  Future<void> acceptKnock({required String roomId, required String userId}) =>
+      ready.then((h) => h.acceptKnock(roomId: roomId, userId: userId));
+
+  @override
+  Future<void> declineKnock({
+    required String roomId,
+    required String userId,
+    String? reason,
+  }) => ready.then(
+    (h) => h.declineKnock(roomId: roomId, userId: userId, reason: reason),
+  );
+
+  @override
   Future<void> kick({
     required String roomId,
     required String userId,

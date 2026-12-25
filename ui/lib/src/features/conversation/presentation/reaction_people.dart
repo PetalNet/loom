@@ -2,13 +2,20 @@ import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/loom_dialog.dart";
 import "../../../components/rounded_menu_item.dart";
+import "../../../shared/shown_id.dart";
+import "../../../shared/untrusted_text.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/room_admin.dart";
 import "../../people/presentation/people_sheet.dart";
@@ -72,7 +79,9 @@ Future<void> showSeenBy(
 /// Everyone in [room], in the same sheet. In a Matrix room each person has a
 /// menu to ignore them, or to stop (#252), and, where the room's power
 /// levels give this account the power, to change their role, remove them or
-/// ban them (#245). A bridged person is not on Matrix's ignore list and is
+/// ban them (#245). Who asks to join is a group of its own, never counted as
+/// being here, with a way to let each in or decline them for whoever has the
+/// power (#242). A bridged person is not on Matrix's ignore list and is
 /// moderated on their own network, so a bridged room's rows have no menu.
 Future<void> showRoomPeople(
   BuildContext context, {
@@ -109,6 +118,55 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
   /// What was just done to someone, and what could not be.
   final _done = <String, String>{};
   ({String user, String note})? _refused;
+
+  /// How each request to join was answered, until the room's own list has
+  /// caught up: whoever asks again after that can be answered again.
+  final _answered = <String, String>{};
+
+  /// Who in a room's list asks to join it.
+  static Set<String> _asking(IList<RoomPerson>? people) => {
+    for (final p in people ?? const IListConst(<RoomPerson>[]))
+      if (p.membership == "knock") p.userId,
+  };
+
+  Future<void> _answer(
+    RoomPerson person,
+    String name,
+    ModerationKind kind,
+  ) async {
+    final LoomSession session = ref.read(currentSessionProvider);
+    final RoomModerator? moderator = session.moderator;
+    final String user = person.userId;
+    if (moderator == null || _busy.contains(user)) return;
+    final Moderation action = (kind: kind, role: null);
+    setState(() => _refused = null);
+    try {
+      final String? done = await moderate(
+        context,
+        moderator: moderator,
+        room: widget.room,
+        person: person,
+        name: name,
+        action: action,
+        onSend: () {
+          if (mounted) setState(() => _busy.add(user));
+        },
+      );
+      if (done == null) return;
+      if (mounted) setState(() => _answered[user] = done);
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _refused = (user: user, note: moderationFailure(action)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy.remove(user));
+    }
+    // After a refusal too: they may no longer be asking.
+    if (!mounted) return;
+    ref.invalidate(moderatedPeopleProvider((session, widget.room)));
+  }
 
   Future<void> _moderate(
     RoomPerson person,
@@ -176,6 +234,25 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     final IList<String>? ignored = widget.matrix
         ? ref.watch(ignoredUsersProvider(session)).value
         : null;
+    final (LoomSession, String) key = (session, widget.room);
+    ref
+      // Someone let in is one of the people once they have joined.
+      ..listen(
+        roomChangesProvider(key),
+        (_, _) => ref.invalidate(roomMembersProvider(session, widget.room)),
+      )
+      ..listen(moderatedPeopleProvider(key), (was, now) {
+        if (!now.hasValue || now.isLoading) return;
+        // What was said of a request goes with it.
+        final Set<String> asking = _asking(now.value);
+        final Set<String> over = {..._asking(was?.value), ..._answered.keys}
+          ..removeAll(asking);
+        if (over.isEmpty) return;
+        setState(() {
+          _answered.removeWhere((id, _) => over.contains(id));
+          if (over.contains(_refused?.user)) _refused = null;
+        });
+      });
     final ({bool on, String user})? failed = _failed;
     final ({String note, String user})? refused = _refused;
     // Roles and powers come from the room's state, by Matrix ID, and
@@ -184,10 +261,26 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     // core answers nobody for a bridge's room.
     final Map<String, RoomPerson> roles = {
       for (final p
-          in ref.watch(moderatedPeopleProvider((session, widget.room))).value ??
+          in ref.watch(moderatedPeopleProvider(key)).value ??
               const IListConst(<RoomPerson>[]))
         p.userId: p,
     };
+    final Map<String, RoomPerson> asking = {
+      for (final p in roles.values)
+        if (p.membership == "knock") p.userId: p,
+    };
+    // Whoever asks is a stranger, and their name and reason are whatever
+    // they typed: the full Matrix ID always comes first, on its own line.
+    String request(RoomPerson p) => [
+      shownId(p.userId),
+      if (refused?.user == p.userId)
+        refused!.note
+      else if (_answered[p.userId] case final answer?)
+        answer
+      else if (plainName(p.reason ?? "", max: 200) case final why
+          when why.isNotEmpty)
+        "Reason: $why",
+    ].join("\n");
     String? note(String id) {
       if (refused?.user == id) return refused!.note;
       if (failed?.user == id) {
@@ -209,17 +302,46 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
       groups: [
         (
           key: "people",
-          label: "",
+          label: "People",
           people: [
-            for (final m in people) (userId: m.userId, note: note(m.userId)),
+            for (final m in people)
+              // The two lists are read apart: never in both groups.
+              if (!asking.containsKey(m.userId))
+                (userId: m.userId, note: note(m.userId)),
           ],
         ),
+        if (asking.isNotEmpty)
+          (
+            key: "requests",
+            label: "Requests",
+            people: [
+              for (final p in asking.values)
+                (userId: p.userId, note: request(p)),
+            ],
+          ),
       ],
+      named: true,
+      initialGroup: "people",
+      noteLines: asking.isEmpty ? 1 : null,
+      known: {
+        for (final p in asking.values)
+          p.userId: (name: p.name, avatar: p.avatar),
+      },
       room: widget.room,
       failed: {?failed?.user, ?refused?.user},
       // Ignoring only once the account's list is known: the row says which
       // way the change goes. Someone just acted on keeps no stale choices.
       trailing: (c, id, name) {
+        if (asking[id] case final person?) {
+          return _answered.containsKey(id) ||
+                  !(person.canAccept || person.canDecline)
+              ? null
+              : _RequestAnswers(
+                  person,
+                  busy: _busy.contains(id),
+                  onAnswer: (kind) => unawaited(_answer(person, name, kind)),
+                );
+        }
         final RoomPerson? person = _done.containsKey(id) ? null : roles[id];
         final List<ModerationItem> actions = person == null
             ? const <ModerationItem>[]
@@ -260,5 +382,67 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
         );
       },
     );
+  }
+}
+
+/// The answers this account may give to someone who asks to join: only the
+/// ones it has the power for, and nothing without either. While one is sent
+/// its progress takes their place, so the row keeps its shape.
+class _RequestAnswers extends StatelessWidget {
+  const new(this.person, {required this.busy, required this.onAnswer});
+
+  final RoomPerson person;
+  final bool busy;
+  final ValueChanged<ModerationKind> onAnswer;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      Visibility(
+        visible: !busy,
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (person.canAccept)
+              IconButton(
+                tooltip: "Let in",
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Symbols.check_rounded),
+                onPressed: () => onAnswer(ModerationKind.accept),
+              ),
+            if (person.canDecline)
+              IconButton(
+                tooltip: "Decline",
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Symbols.close_rounded),
+                onPressed: () => onAnswer(ModerationKind.decline),
+              ),
+          ],
+        ),
+      ),
+      if (busy)
+        const SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+    ],
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<RoomPerson>("person", person))
+      ..add(FlagProperty("busy", value: busy, ifTrue: "busy"))
+      ..add(
+        ObjectFlagProperty<ValueChanged<ModerationKind>>.has(
+          "onAnswer",
+          onAnswer,
+        ),
+      );
   }
 }
