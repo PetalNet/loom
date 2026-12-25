@@ -9,9 +9,10 @@ import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
-/// #398: recording a voice note takes over the message bar. While recording
-/// there is the waveform, the time and one stop button; after stop the whole
-/// bar is the recorded note, with the X to discard it.
+/// #398: recording a voice note takes over the message field. While recording
+/// there is the waveform and the time; after stop the field is the recorded
+/// note, with the X to discard it. The button beside it is the message bar's
+/// (voice_compose_test.dart).
 void main() {
   final note = VoiceDraft(
     file: XFile.fromData(
@@ -35,7 +36,7 @@ void main() {
     addTearDown(text.dispose);
   });
 
-  // The field as the chat builds it, with its attach and record buttons.
+  // The field as the chat builds it, with its attach and camera buttons.
   Widget bar({
     bool recording = false,
     VoiceDraft? draft,
@@ -50,6 +51,7 @@ void main() {
             alignment: Alignment.bottomCenter,
             child: composerSurface(
               c,
+              button: const SizedBox.square(dimension: 48),
               child: Builder(
                 builder: (c) => composerField(
                   c,
@@ -60,9 +62,7 @@ void main() {
                     recording: recording,
                     draft: draft,
                     levels: levels,
-                    onStop: () => calls.add("stop"),
                     onDiscard: busy ? null : () => calls.add("discard"),
-                    onSend: busy ? null : () => calls.add("send"),
                     child: field,
                   ),
                   leading: IconButton(
@@ -70,11 +70,10 @@ void main() {
                     onPressed: () => calls.add("attach"),
                     icon: const Icon(Symbols.add_circle_rounded),
                   ),
-                  actions: composerButton(
-                    c,
-                    tip: "Record voice",
-                    icon: Symbols.mic_rounded,
-                    action: () => calls.add("record"),
+                  actions: IconButton(
+                    tooltip: "Camera",
+                    onPressed: () => calls.add("camera"),
+                    icon: const Icon(Symbols.photo_camera_rounded),
                   ),
                 ),
               ),
@@ -89,16 +88,13 @@ void main() {
 
   testWidgets("the field is untouched until a recording starts", (t) async {
     await t.pumpWidget(bar());
-    check(find.byTooltip("Stop recording").evaluate()).isEmpty();
     check(find.byTooltip("Discard voice note").evaluate()).isEmpty();
     await t.tap(find.byTooltip("Attachments"));
-    await t.tap(find.byTooltip("Record voice"));
-    check(calls).deepEquals(["attach", "record"]);
+    await t.tap(find.byTooltip("Camera"));
+    check(calls).deepEquals(["attach", "camera"]);
   });
 
-  testWidgets("recording shows the time, the wave and only a stop button", (
-    t,
-  ) async {
+  testWidgets("recording shows the time, the wave and no buttons", (t) async {
     await t.pumpWidget(bar());
     final Size size = t.getSize(find.byType(VoiceBar));
     await t.pumpWidget(bar(recording: true));
@@ -112,38 +108,25 @@ void main() {
     await t.pump(const Duration(seconds: 61));
     check(find.text("1:03").evaluate()).isNotEmpty();
 
-    // One control: stop. No X, no attach, no send.
+    // The one control, stop, is beside the field. No X, no attach here.
     check(find.byTooltip("Discard voice note").evaluate()).isEmpty();
-    check(find.byTooltip("Send voice note").evaluate()).isEmpty();
     check(shown(find.byTooltip("Attachments")).evaluate()).isEmpty();
-    check(shown(find.byTooltip("Record voice")).evaluate()).isEmpty();
+    check(shown(find.byTooltip("Camera")).evaluate()).isEmpty();
     check(find.bySemanticsLabel("Attachments").evaluate()).isEmpty();
-    await t.tap(find.byTooltip("Stop recording"));
-    check(calls).deepEquals(["stop"]);
-
-    // The stop button is exactly where the record button is.
-    check(t.getRect(find.byTooltip("Stop recording")))
-        .equals(t.getRect(find.byTooltip("Record voice")));
   });
 
-  testWidgets("after stop the bar is the note, with discard and send", (
-    t,
-  ) async {
+  testWidgets("after stop the bar is the note, with discard", (t) async {
     await t.pumpWidget(bar(recording: true));
     await t.pump(const Duration(seconds: 2));
     final Size size = t.getSize(find.byType(VoiceBar));
     await t.pumpWidget(bar(draft: note));
     await t.pumpAndSettle();
     check(t.getSize(find.byType(VoiceBar))).equals(size);
-    check(find.byTooltip("Stop recording").evaluate()).isEmpty();
     check(shown(find.byTooltip("Play audio")).evaluate()).isNotEmpty();
     check(find.text("0:07").evaluate()).isNotEmpty();
     check(shown(find.byTooltip("Attachments")).evaluate()).isEmpty();
     await t.tap(find.byTooltip("Discard voice note"));
-    await t.tap(find.byTooltip("Send voice note"));
-    check(calls).deepEquals(["discard", "send"]);
-    check(t.getRect(find.byTooltip("Send voice note")))
-        .equals(t.getRect(find.byTooltip("Record voice")));
+    check(calls).deepEquals(["discard"]);
   });
 
   testWidgets("discarding gives the field back", (t) async {
@@ -155,38 +138,28 @@ void main() {
     check(shown(find.byTooltip("Discard voice note")).evaluate()).isEmpty();
     await t.pumpAndSettle();
     check(find.byTooltip("Discard voice note").evaluate()).isEmpty();
-    check(find.byTooltip("Send voice note").evaluate()).isEmpty();
-    await t.tap(find.byTooltip("Record voice"));
-    check(calls).deepEquals(["record"]);
+    await t.tap(find.byTooltip("Camera"));
+    check(calls).deepEquals(["camera"]);
   });
 
-  testWidgets("a recording that fails fades out under its stop button", (
-    t,
-  ) async {
+  testWidgets("a recording that fails gives the field back", (t) async {
     await t.pumpWidget(bar(recording: true));
     await t.pump(const Duration(seconds: 1));
     await t.pumpWidget(bar());
     await t.pump(const Duration(milliseconds: 60));
-    // Still the stop icon on the way out, never a send arrow, and neither
-    // can be pressed.
-    check(find.byTooltip("Stop recording").evaluate()).isNotEmpty();
-    check(shown(find.byTooltip("Stop recording")).evaluate()).isEmpty();
-    check(find.byTooltip("Send voice note").evaluate()).isEmpty();
+    // Never a note on the way out.
+    check(find.byTooltip("Discard voice note").evaluate()).isEmpty();
     await t.pumpAndSettle();
-    check(find.byTooltip("Stop recording").evaluate()).isEmpty();
-    await t.tap(find.byTooltip("Record voice"));
-    check(calls).deepEquals(["record"]);
+    await t.tap(find.byTooltip("Camera"));
+    check(calls).deepEquals(["camera"]);
   });
 
-  testWidgets("a note on its way out can't be discarded or sent again", (
-    t,
-  ) async {
+  testWidgets("a note on its way out can't be discarded", (t) async {
     await t.pumpWidget(bar(draft: note));
     await t.pumpAndSettle();
     await t.pumpWidget(bar(draft: note, busy: true));
     await t.pump();
     await t.tap(find.byTooltip("Discard voice note"), warnIfMissed: false);
-    await t.tap(find.byTooltip("Send voice note"), warnIfMissed: false);
     check(calls).isEmpty();
     // The note itself stays where it was.
     check(shown(find.byTooltip("Play audio")).evaluate()).isNotEmpty();
@@ -240,11 +213,11 @@ void main() {
       ..add(.5)
       ..add(.8);
     await t.pump();
-    check(shown(find.byTooltip("Stop recording")).evaluate()).isNotEmpty();
+    check(shown(find.text("0:00")).evaluate()).isNotEmpty();
     check(t.binding.hasScheduledFrame).isTrue(); // The clock still counts.
     await t.pumpWidget(bar(draft: note, still: true));
     await t.pump();
-    check(find.byTooltip("Stop recording").evaluate()).isEmpty();
+    check(find.text("0:00").evaluate()).isEmpty();
     check(shown(find.byTooltip("Discard voice note")).evaluate()).isNotEmpty();
     await t.pumpWidget(bar(still: true));
     await t.pump();

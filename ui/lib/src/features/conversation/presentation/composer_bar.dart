@@ -246,74 +246,115 @@ class ComposerBar extends HookConsumerWidget {
               ),
             ),
           ),
-        // One 48 dp surfaceContainer field holding every control:
-        // add_circle first, then after the text the emoji button
-        // (camera on phones) and a primaryContainer circle (mic when
-        // empty, otherwise send). It spans the timeline column, like
-        // the message list above it (Eli 12-05).
+        // One 48 dp surfaceContainer field, with add_circle first and the
+        // emoji button (camera on phones) after the text. Beside it is a
+        // primaryContainer circle (#457): mic when empty, otherwise send,
+        // and a voice note's stop and send. Together they span the timeline
+        // column, like the message list above them (Eli 12-05).
         SizedBox(
           key: controls.bar,
           width: double.infinity,
           child: Padding(
             padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
-            child: composerSurface(
-              c,
-              swipe: wideSwipe ? controls.swipe : null,
-              leave: () => !wideSwipe && controls.swipe.idle.value,
-              // With a hardware keyboard, Enter sends and Shift+Enter
-              // adds a line.
-              child: CallbackShortcuts(
-                bindings: {
-                  if (kIsWeb ||
-                      defaultTargetPlatform == TargetPlatform.linux ||
-                      defaultTargetPlatform == TargetPlatform.macOS ||
-                      defaultTargetPlatform == TargetPlatform.windows)
-                    const SingleActivator(LogicalKeyboardKey.enter): () {
-                      if (text.mention.value case final q?) {
-                        final List<Typer> rows = mentioned();
-                        if (rows.isNotEmpty) {
-                          text.completeMention(
-                            q,
-                            rows[text.mentionRow.value.clamp(
-                              0,
-                              rows.length - 1,
-                            )],
-                          );
-                          return;
-                        }
+            // With a hardware keyboard, Enter sends and Shift+Enter
+            // adds a line.
+            child: CallbackShortcuts(
+              bindings: {
+                if (kIsWeb ||
+                    defaultTargetPlatform == TargetPlatform.linux ||
+                    defaultTargetPlatform == TargetPlatform.macOS ||
+                    defaultTargetPlatform == TargetPlatform.windows)
+                  const SingleActivator(LogicalKeyboardKey.enter): () {
+                    if (text.mention.value case final q?) {
+                      final List<Typer> rows = mentioned();
+                      if (rows.isNotEmpty) {
+                        text.completeMention(
+                          q,
+                          rows[text.mentionRow.value.clamp(0, rows.length - 1)],
+                        );
+                        return;
                       }
-                      final String? prefix = text.shortcode;
-                      if (prefix != null) {
-                        final MapEntry<String, String>? alias =
-                            shortcodeMatches(prefix.toLowerCase()).firstOrNull;
-                        if (alias != null) {
-                          text.completeEmoji(prefix, alias.value);
-                          return;
-                        }
-                      }
-                      unawaited(
-                        state.picks.isNotEmpty || state.voice != null
-                            ? sendMedia()
-                            : composer.send(),
-                      );
-                    },
-                  const SingleActivator(LogicalKeyboardKey.escape): () {
-                    // Esc closes the topmost thing first: a popover
-                    // or panel, then an edit, then the reply. The
-                    // draft and focus stay (Eli 12-05).
-                    if (mentioned().isNotEmpty) {
-                      text.mention.value = null;
-                    } else if (controls.emojiMenu.isOpen) {
-                      controls.emojiMenu.close();
-                    } else if (state.panel || state.attaching) {
-                      composer.closePanels();
-                    } else if (state.editing != null) {
-                      composer.cancelEdit();
-                    } else if (state.reply != null) {
-                      composer.cancelReply();
                     }
+                    final String? prefix = text.shortcode;
+                    if (prefix != null) {
+                      final MapEntry<String, String>? alias = shortcodeMatches(
+                        prefix.toLowerCase(),
+                      ).firstOrNull;
+                      if (alias != null) {
+                        text.completeEmoji(prefix, alias.value);
+                        return;
+                      }
+                    }
+                    unawaited(
+                      state.picks.isNotEmpty || state.voice != null
+                          ? sendMedia()
+                          : composer.send(),
+                    );
                   },
+                const SingleActivator(LogicalKeyboardKey.escape): () {
+                  // Esc closes the topmost thing first: a popover
+                  // or panel, then an edit, then the reply. The
+                  // draft and focus stay (Eli 12-05).
+                  if (mentioned().isNotEmpty) {
+                    text.mention.value = null;
+                  } else if (controls.emojiMenu.isOpen) {
+                    controls.emojiMenu.close();
+                  } else if (state.panel || state.attaching) {
+                    composer.closePanels();
+                  } else if (state.editing != null) {
+                    composer.cancelEdit();
+                  } else if (state.reply != null) {
+                    composer.cancelReply();
+                  }
                 },
+              },
+              child: composerSurface(
+                c,
+                swipe: wideSwipe ? controls.swipe : null,
+                leave: () => !wideSwipe && controls.swipe.idle.value,
+                button: ValueListenableBuilder(
+                  valueListenable: text.input,
+                  builder: (c, input, _) {
+                    final bool typed = input.$1;
+                    final (
+                      String tip,
+                      IconData icon,
+                      void Function()? action,
+                    ) = state.recording
+                        ? (
+                            "Stop recording",
+                            Symbols.stop_rounded,
+                            composer.record,
+                          )
+                        : state.voice != null
+                        ? (
+                            "Send voice note",
+                            Symbols.arrow_upward_rounded,
+                            sending ? null : sendMedia,
+                          )
+                        : typed || state.picks.isNotEmpty
+                        ? (
+                            "Send message",
+                            Symbols.arrow_upward_rounded,
+                            sending
+                                ? null
+                                : state.picks.isNotEmpty
+                                ? sendMedia
+                                : () => unawaited(composer.send()),
+                          )
+                        : (
+                            "Record voice",
+                            Symbols.mic_rounded,
+                            state.capturing || sending ? null : composer.record,
+                          );
+                    return composerButton(
+                      c,
+                      tip: tip,
+                      icon: icon,
+                      action: action,
+                    );
+                  },
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -346,11 +387,9 @@ class ComposerBar extends HookConsumerWidget {
                           recording: state.recording,
                           draft: state.voice,
                           levels: controls.recorder.levels,
-                          onStop: composer.record,
                           onDiscard: state.capturing || state.uploading
                               ? null
                               : () => composer.record(discard: true),
-                          onSend: sending ? null : sendMedia,
                           child: field,
                         ),
                         onChanged: composer.typed,
@@ -422,11 +461,8 @@ class ComposerBar extends HookConsumerWidget {
                             ),
                           ),
                         ),
-                        actions: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (c.canHover)
-                              MenuAnchor(
+                        actions: c.canHover
+                            ? MenuAnchor(
                                 controller: controls.emojiMenu,
                                 alignmentOffset: Offset(
                                   -emojiPopoverSize.width,
@@ -483,8 +519,7 @@ class ComposerBar extends HookConsumerWidget {
                                   ),
                                 ),
                               )
-                            else
-                              IconButton(
+                            : IconButton(
                                 tooltip: "Camera",
                                 color: c.muted,
                                 // An edit takes no attachments.
@@ -501,43 +536,6 @@ class ComposerBar extends HookConsumerWidget {
                                   size: 22,
                                 ),
                               ),
-                            ValueListenableBuilder(
-                              valueListenable: text.input,
-                              builder: (c, input, _) {
-                                final bool typed = input.$1;
-                                final (
-                                  String tip,
-                                  IconData icon,
-                                  void Function()? action,
-                                ) = typed || state.picks.isNotEmpty
-                                    ? (
-                                        "Send message",
-                                        Symbols.arrow_upward_rounded,
-                                        sending
-                                            ? null
-                                            : state.picks.isNotEmpty
-                                            ? sendMedia
-                                            : typed
-                                            ? () => unawaited(composer.send())
-                                            : null,
-                                      )
-                                    : (
-                                        "Record voice",
-                                        Symbols.mic_rounded,
-                                        state.capturing || sending
-                                            ? null
-                                            : composer.record,
-                                      );
-                                return composerButton(
-                                  c,
-                                  tip: tip,
-                                  icon: icon,
-                                  action: action,
-                                );
-                              },
-                            ),
-                          ],
-                        ),
                       ),
                     ),
                   ],

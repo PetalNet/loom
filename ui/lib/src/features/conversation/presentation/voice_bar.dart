@@ -8,24 +8,22 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../media/data/voice_recorder.dart";
 import "../../media/presentation/audio_player.dart";
-import "chat_visuals.dart";
 
-/// The message bar while a voice note is being recorded or reviewed (#398).
+/// The message field while a voice note is being recorded or reviewed (#398).
 ///
-/// Recording turns the whole bar into the live waveform, the time and one
-/// stop button. Stopping turns it into the recorded note: an X to discard it,
-/// the player, and send. [child] is the ordinary text field, which stays laid
-/// out underneath so the bar keeps its size and the button on the right keeps
-/// its place while one fades into the other. Nothing here has a fill of its
-/// own: the bar's glass (#392) shows through the note as it does the field.
+/// Recording turns the whole field into the live waveform and the time.
+/// Stopping turns it into the recorded note: an X to discard it and the
+/// player. Stop and send are the message bar's own button, beside the field
+/// (#457). [child] is the ordinary text field, which stays laid out
+/// underneath so the bar keeps its size while one fades into the other.
+/// Nothing here has a fill of its own: the bar's glass (#392) shows through
+/// the note as it does the field.
 class VoiceBar extends StatefulWidget {
   const new({
     required this.recording,
     required this.draft,
     required this.levels,
-    required this.onStop,
     required this.onDiscard,
-    required this.onSend,
     required this.child,
     super.key,
   });
@@ -35,12 +33,9 @@ class VoiceBar extends StatefulWidget {
   /// The stopped recording under review, if any.
   final VoiceDraft? draft;
   final VoiceLevels levels;
-  final VoidCallback onStop;
 
-  /// Null while the note is on its way out and can't be taken back or sent
-  /// twice.
+  /// Null while the note is on its way out and can't be taken back.
   final VoidCallback? onDiscard;
-  final VoidCallback? onSend;
   final Widget child;
 
   @override
@@ -53,9 +48,7 @@ class VoiceBar extends StatefulWidget {
       ..add(FlagProperty("recording", value: recording, ifTrue: "recording"))
       ..add(DiagnosticsProperty<VoiceDraft?>("draft", draft))
       ..add(DiagnosticsProperty<VoiceLevels>("levels", levels))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onStop", onStop))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onDiscard", onDiscard))
-      ..add(ObjectFlagProperty<VoidCallback?>.has("onSend", onSend));
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onDiscard", onDiscard));
   }
 }
 
@@ -69,13 +62,6 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
 
   /// The field goes as the note comes.
   late final _under = ReverseAnimation(_over);
-
-  /// The note's button is solid before the field's own, in the same place
-  /// and colour, has faded far, so the two read as one button throughout.
-  late final _button = CurvedAnimation(
-    parent: _over,
-    curve: const Interval(0, .25),
-  );
 
   /// Milliseconds since recording began, every frame.
   final _clock = ValueNotifier<double>(0);
@@ -153,7 +139,6 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   @override
   void dispose() {
     _ticker?.dispose();
-    _button.dispose();
     _over.dispose();
     _clock.dispose();
     _seconds.dispose();
@@ -259,9 +244,6 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     final bool on = _on;
     final VoiceDraft? draft = _draft;
-    // A recording that came to nothing fades out as it was, under its stop
-    // button, rather than turning into a note's send button on the way.
-    final bool stop = widget.recording || (!on && draft == null);
     final Widget showing = widget.recording
         ? _recording(context)
         : draft != null
@@ -286,40 +268,19 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
               ignoring: !on,
               child: ExcludeSemantics(
                 excluding: !on,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: FadeTransition(
-                        opacity: _over,
-                        child: SizedBox(
-                          height: 48,
-                          child: AnimatedSwitcher(
-                            duration: context.motion,
-                            child: showing,
-                          ),
-                        ),
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: FadeTransition(
+                    opacity: _over,
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: AnimatedSwitcher(
+                        duration: context.motion,
+                        child: showing,
                       ),
                     ),
-                    // Over the field's own button, in the same place and
-                    // colour, so only the icon changes.
-                    FadeTransition(
-                      opacity: _button,
-                      child: stop
-                          ? composerButton(
-                              context,
-                              tip: "Stop recording",
-                              icon: Symbols.stop_rounded,
-                              action: widget.onStop,
-                            )
-                          : composerButton(
-                              context,
-                              tip: "Send voice note",
-                              icon: Symbols.arrow_upward_rounded,
-                              action: widget.onSend,
-                            ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),

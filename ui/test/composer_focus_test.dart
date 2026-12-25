@@ -96,52 +96,59 @@ void main() {
 
   // Android closes the keyboard whenever the field goes read-only (web and
   // macOS keep it), so a send must never make the composer read-only.
-  testWidgets("the keyboard stays open through a send on Android", (t) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      const MethodChannel("com.llfbandit.record/messages"),
-      (_) async => null,
-    );
-    final session = _SlowSend();
-    final Contact person = session.book.contacts.firstWhere(
-      (p) => p.id == "ines",
-    );
-    await t.pumpWidget(
-      ProviderScope(
-        overrides: [...previewOverrides(session)],
-        child: MaterialApp(
-          home: Conversation(
-            person: person,
-            initialRoom: person.routes.first.roomId,
+  // Desktops drop the field's focus on a tap outside it, which the send
+  // button beside it must not count as.
+  testWidgets(
+    "the keyboard stays open through a send",
+    (t) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      final session = _SlowSend();
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: MaterialApp(
+            home: Conversation(
+              person: person,
+              initialRoom: person.routes.first.roomId,
+            ),
           ),
         ),
-      ),
-    );
-    await t.pumpAndSettle();
-    final Finder field = find.byType(TextField);
-    await t.showKeyboard(field);
-    await t.enterText(field, "on my way");
-    await t.pump();
-    t.testTextInput.log.clear();
-    List<String> hides() => [
-      for (final call in t.testTextInput.log)
-        if (call.method == "TextInput.hide" ||
-            call.method == "TextInput.clearClient")
-          call.method,
-    ];
+      );
+      await t.pumpAndSettle();
+      final Finder field = find.byType(TextField);
+      await t.showKeyboard(field);
+      await t.enterText(field, "on my way");
+      await t.pump();
+      t.testTextInput.log.clear();
+      List<String> hides() => [
+        for (final call in t.testTextInput.log)
+          if (call.method == "TextInput.hide" ||
+              call.method == "TextInput.clearClient")
+            call.method,
+      ];
 
-    await t.tap(find.byTooltip("Send message"));
-    await t.pump();
-    check(session.pending).length.equals(1);
-    check(hides(), because: "closed while the send was pending").isEmpty();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pump();
+      check(session.pending).length.equals(1);
+      check(hides(), because: "closed while the send was pending").isEmpty();
 
-    session.pending.single.complete();
-    await t.pumpAndSettle();
-    check(hides(), because: "closed after the send").isEmpty();
-    check(t.widget<TextField>(field).focusNode!.hasFocus).isTrue();
-    check(t.widget<TextField>(field).controller!.text).isEmpty();
-  });
+      session.pending.single.complete();
+      await t.pumpAndSettle();
+      check(hides(), because: "closed after the send").isEmpty();
+      check(t.widget<TextField>(field).focusNode!.hasFocus).isTrue();
+      check(t.widget<TextField>(field).controller!.text).isEmpty();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets("text typed during a send becomes the next message alone", (
     t,
@@ -259,6 +266,24 @@ void main() {
     check(find.byType(AttachPanel)).findsOne();
     check(session.bodies).isEmpty();
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets("send stays beside the field's last line as it grows", (t) async {
+    await _openWide(t, MockLoom());
+    final Finder field = find.byType(TextField);
+    await t.enterText(field, "one line");
+    await t.pumpAndSettle();
+    final Rect send = t.getRect(find.byTooltip("Send message"));
+    final Rect line = t.getRect(field);
+    check(send.height).equals(line.height);
+    check(send.left).isGreaterThan(line.right);
+    check(1280 - send.right).equals(line.left);
+
+    await t.enterText(field, "one\ntwo\nthree\nfour");
+    await t.pumpAndSettle();
+    check(t.getRect(field).height).isGreaterThan(line.height);
+    check(t.getRect(field).bottom).equals(line.bottom);
+    check(t.getRect(find.byTooltip("Send message"))).equals(send);
+  });
 
   testWidgets("the gap under the composer equals its side gap", (t) async {
     await _openWide(t, MockLoom());

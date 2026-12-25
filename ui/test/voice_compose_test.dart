@@ -80,6 +80,17 @@ void main() {
     );
     await t.pumpAndSettle();
     final Size barSize = t.getSize(find.byType(VoiceBar));
+    // Stop, then send, take the record button's place beside the field, and
+    // stop is the only control while recording.
+    final Rect button = t.getRect(find.byTooltip("Record voice"));
+    chatContainer(t)
+        .read(composerProvider.notifier)
+        .show(const ComposerState(recording: true));
+    await t.pump(const Duration(milliseconds: 400));
+    check(t.getRect(find.byTooltip("Stop recording").hitTestable()))
+        .equals(button);
+    check(find.byTooltip("Record voice").evaluate()).isEmpty();
+    check(find.byTooltip("Send voice note").evaluate()).isEmpty();
     // What stopping a recording leaves behind.
     chatContainer(t)
         .read(composerProvider.notifier)
@@ -105,7 +116,9 @@ void main() {
     check(find.text("0:04").evaluate()).isNotEmpty();
     check(find.byTooltip("Discard draft").evaluate()).isEmpty();
     check(find.byTooltip("Attachments").hitTestable().evaluate()).isEmpty();
-    check(find.byTooltip("Record voice").hitTestable().evaluate()).isEmpty();
+    check(find.byTooltip("Stop recording").evaluate()).isEmpty();
+    check(t.getRect(find.byTooltip("Send voice note").hitTestable()))
+        .equals(button);
 
     await t.tap(find.byTooltip("Send voice note"));
     await t.pump();

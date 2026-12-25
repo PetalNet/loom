@@ -157,20 +157,24 @@ void main() {
     check((mid.dx - rest.dx).sign).equals(-dir);
   });
 
-  testWidgets("a swipe starting on a button in the bar switches network "
-      "without pressing the button", (t) async {
-    await open(t);
-    final (Endpoint target, double dir) = other(t);
-    final TestGesture g = await t.startGesture(
-      t.getCenter(find.byTooltip("Attachments")),
-    );
-    await g.moveBy(Offset(dir * 20, 0));
-    await g.moveBy(Offset(dir * 160, 0));
-    await g.up();
-    await t.pumpAndSettle();
-    check(current(t)).equals(target);
-    check(find.byTooltip("Keyboard").evaluate()).isEmpty();
-  });
+  // One inside the field and the one beside it.
+  for (final button in ["Attachments", "Record voice"]) {
+    testWidgets("a swipe starting on $button switches network without "
+        "pressing the button", (t) async {
+      await open(t);
+      final (Endpoint target, double dir) = other(t);
+      final TestGesture g = await t.startGesture(
+        t.getCenter(find.byTooltip(button)),
+      );
+      await g.moveBy(Offset(dir * 20, 0));
+      await g.moveBy(Offset(dir * 160, 0));
+      await g.up();
+      await t.pumpAndSettle();
+      check(current(t)).equals(target);
+      check(find.byTooltip("Keyboard").evaluate()).isEmpty();
+      check(find.byTooltip("Record voice").evaluate()).isNotEmpty();
+    });
+  }
 
   for (final haptics in [true, false]) {
     testWidgets("the half-way tick follows the haptics setting ($haptics)", (
