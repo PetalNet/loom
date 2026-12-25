@@ -107,7 +107,7 @@ bool canChange(Wire row, {required bool unsend}) {
 }
 
 /// A message the worker never took, and its file if it is one.
-typedef _Refused = ({String id, String text, Uint8List? file, bool bare});
+typedef _Refused = ({String id, String text, String? file, bool bare});
 
 /// This owner never passes Apple handles, chat IDs or messages to LoomSession.
 /// Only an explicit connection starts the private worker.
@@ -529,6 +529,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     bool voice = false,
     int? voiceMs,
     List<double>? voiceBars,
+    String? fileId,
   }) async {
     final String? scope = _scope;
     final bool Function() ready = _stillFor(route);
@@ -561,8 +562,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
           text: caption,
           time: DateTime.now().millisecondsSinceEpoch,
           file: voice ? "Voice message" : name,
+          fileId: fileId,
         ),
         file: (
+          id: fileId,
           name: name,
           mime: mime,
           bytes: bytes,
@@ -769,7 +772,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       (_refused[room] ??= []).add((
         id: id,
         text: saved.text,
-        file: file?.bytes,
+        file: file == null ? null : file.id ?? id,
         bare: _bare(route),
       ));
     }
@@ -780,14 +783,14 @@ class OpenBubblesNetwork extends ChangeNotifier {
   /// stays until [handedBack] says it is somewhere else.
   final _refused = <String, List<_Refused>>{};
 
-  /// The saved draft of [room] holds a [text], or a [file] by its bytes, that
+  /// The saved draft of [room] holds a [text], or a [file] by its ID, that
   /// could not be sent, so the copy of it can go. Without this it goes back
   /// into the draft on the next start (#447).
-  void handedBack(String room, String text, {Uint8List? file}) {
+  void handedBack(String room, String text, {String? file}) {
     final List<_Refused>? items = _refused[room];
     final int i =
         items?.indexWhere(
-          (item) => identical(item.file, file) && item.text == text,
+          (item) => item.file == file && (file != null || item.text == text),
         ) ??
         -1;
     if (i < 0) return;

@@ -20,6 +20,7 @@ AppleDraft readAppleDraft(List<DraftItem> saved) {
 List<DraftItem> writeAppleDraft(String text, String? reply) => [
   if (text.isNotEmpty || reply != null)
     (
+      id: null,
       name: reply ?? "",
       mime: "text/plain",
       bytes: Uint8List(0),

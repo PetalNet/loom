@@ -8,8 +8,9 @@ import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../composer/presentation/attach_panel.dart"
     show isVideoPick, pickThumb;
+import "../data/staged_drafts.dart" show DraftPick;
 
-typedef ReviewPick = ({XFile file, String caption});
+typedef ReviewPick = DraftPick;
 
 /// Keep edits local to the dialog until Done. Back or Cancel discards
 /// the edits without changing the staged files or their order.
@@ -38,9 +39,11 @@ class _Review extends StatefulWidget {
 
 class _Entry {
   new(ReviewPick pick)
-    : file = pick.file,
+    : id = pick.id,
+      file = pick.file,
       caption = TextEditingController(text: pick.caption);
 
+  final String id;
   final XFile file;
   final TextEditingController caption;
   late final String title = file.name.isNotEmpty
@@ -228,7 +231,11 @@ class _ReviewState extends State<_Review> {
                     FilledButton(
                       onPressed: () => Navigator.pop(context, [
                         for (final row in _rows)
-                          (file: row.file, caption: row.caption.text),
+                          (
+                            id: row.id,
+                            file: row.file,
+                            caption: row.caption.text,
+                          ),
                       ]),
                       child: const Text("Done"),
                     ),

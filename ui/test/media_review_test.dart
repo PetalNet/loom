@@ -4,6 +4,7 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
 import "package:loom_ui_shell/src/features/media/presentation/review.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -16,10 +17,10 @@ void main() {
   );
   final video = XFile.fromData(Uint8List(1), mimeType: "video/mp4");
   final pdf = XFile("plan.pdf");
-  final List<({String caption, XFile file})> picks = [
-    (file: photo, caption: "One"),
-    (file: video, caption: "Two"),
-    (file: pdf, caption: ""),
+  final List<ReviewPick> picks = [
+    newPick(photo, caption: "One"),
+    newPick(video, caption: "Two"),
+    newPick(pdf),
   ];
 
   testWidgets("dragging the handle moves the file together with its caption", (
@@ -47,7 +48,7 @@ void main() {
     await t.pumpAndSettle();
     final List<ReviewPick> changed = (await result)!;
     check(changed.map((x) => x.caption)).deepEquals(["Two", "", "One"]);
-    check(changed.last.file).equals(photo);
+    check(changed.last).equals(picks.first);
   });
 
   testWidgets("narrow split-screen still allows reordering", (t) async {

@@ -17,7 +17,7 @@ mixin _$ComposerState {
 
 /// The red line above the message bar.
  String? get error;/// Picked photos waiting for a caption, in pick order.
- IList<XFile> get picks;/// Web and desktop: photos browsed in this chat, newest first.
+ IList<DraftPick> get picks;/// Web and desktop: photos browsed in this chat, newest first.
  IList<XFile> get library; VoiceDraft? get voice; bool get recording;/// Starting or stopping the microphone, or finding the location.
  bool get capturing;/// Sending attachments, [processed] of [total] done; [retry] offers the
 /// ones that failed again.
@@ -67,7 +67,7 @@ abstract mixin class $ComposerStateCopyWith<$Res>  {
   factory $ComposerStateCopyWith(ComposerState value, $Res Function(ComposerState) _then) = _$ComposerStateCopyWithImpl;
 @useResult
 $Res call({
- String? error, IList<XFile> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
+ String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
 });
 
 
@@ -88,7 +88,7 @@ class _$ComposerStateCopyWithImpl<$Res>
   return _then(ComposerState(
 error: freezed == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
 as String?,picks: null == picks ? _self.picks : picks // ignore: cast_nullable_to_non_nullable
-as IList<XFile>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
+as IList<DraftPick>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
 as IList<XFile>,voice: freezed == voice ? _self.voice : voice // ignore: cast_nullable_to_non_nullable
 as VoiceDraft?,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
 as bool,capturing: null == capturing ? _self.capturing : capturing // ignore: cast_nullable_to_non_nullable
@@ -236,7 +236,7 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? error,  IList<XFile> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ComposerState() when $default != null:
 return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
@@ -257,7 +257,7 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? error,  IList<XFile> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)  $default,) {final _that = this;
 switch (_that) {
 case _ComposerState():
 return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
@@ -277,7 +277,7 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? error,  IList<XFile> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,) {final _that = this;
 switch (_that) {
 case _ComposerState() when $default != null:
 return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
@@ -292,13 +292,13 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 
 
 class _ComposerState extends ComposerState {
-  const _ComposerState({this.error, this.picks = const IListConst<XFile>([]), this.library = const IListConst<XFile>([]), this.voice, this.recording = false, this.capturing = false, this.uploading = false, this.processed = 0, this.total = 0, this.retry = false, this.attaching = false, this.handoff = false, this.panel = false, this.reactTo, this.reply, this.editing, this.savingEdit}): super._();
+  const _ComposerState({this.error, this.picks = const IListConst<DraftPick>([]), this.library = const IListConst<XFile>([]), this.voice, this.recording = false, this.capturing = false, this.uploading = false, this.processed = 0, this.total = 0, this.retry = false, this.attaching = false, this.handoff = false, this.panel = false, this.reactTo, this.reply, this.editing, this.savingEdit}): super._();
   
 
 /// The red line above the message bar.
 @override final  String? error;
 /// Picked photos waiting for a caption, in pick order.
-@override@JsonKey() final  IList<XFile> picks;
+@override@JsonKey() final  IList<DraftPick> picks;
 /// Web and desktop: photos browsed in this chat, newest first.
 @override@JsonKey() final  IList<XFile> library;
 @override final  VoiceDraft? voice;
@@ -361,7 +361,7 @@ abstract mixin class _$ComposerStateCopyWith<$Res> implements $ComposerStateCopy
   factory _$ComposerStateCopyWith(_ComposerState value, $Res Function(_ComposerState) _then) = __$ComposerStateCopyWithImpl;
 @override @useResult
 $Res call({
- String? error, IList<XFile> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
+ String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
 });
 
 
@@ -382,7 +382,7 @@ class __$ComposerStateCopyWithImpl<$Res>
   return _then(_ComposerState(
 error: freezed == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
 as String?,picks: null == picks ? _self.picks : picks // ignore: cast_nullable_to_non_nullable
-as IList<XFile>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
+as IList<DraftPick>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
 as IList<XFile>,voice: freezed == voice ? _self.voice : voice // ignore: cast_nullable_to_non_nullable
 as VoiceDraft?,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
 as bool,capturing: null == capturing ? _self.capturing : capturing // ignore: cast_nullable_to_non_nullable

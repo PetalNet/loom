@@ -22,6 +22,7 @@ void main() {
   const user = "@lena:test";
   const room = "!test:example";
   final DraftItem image = (
+    id: "a",
     name: "🌿.png",
     mime: "image/png",
     bytes: Uint8List.fromList([0, 255]),
@@ -30,6 +31,7 @@ void main() {
     voiceBars: null,
   );
   final DraftItem voice = (
+    id: "x",
     name: "audio.ogg",
     mime: "audio/ogg",
     bytes: Uint8List.fromList([1, 2, 3]),
@@ -162,7 +164,7 @@ void main() {
     final String key = storage.keys.single;
     storage[key] = Uint8List.fromList([0]);
     await StagedDrafts.add(user, room, [
-      (file: XFile.fromData(image.bytes, path: "b.png"), caption: "garden"),
+      newPick(XFile.fromData(image.bytes, path: "b.png"), caption: "garden"),
     ], null);
     check((await StagedDrafts.load(user, room)).items.single.caption)
         .equals("garden");
@@ -189,8 +191,9 @@ void main() {
   test(
     "staged file reads precede immediate restore and preserve missing MIME",
     () async {
-      final List<({String caption, XFile file})> picks = [
+      final List<DraftPick> picks = [
         (
+          id: "one",
           file: XFile.fromData(image.bytes, path: "one.png", name: "one.png"),
           caption: "Original",
         ),
@@ -209,8 +212,62 @@ void main() {
     },
   );
 
+  test("files saved before they had an ID get one for good", () async {
+    await MediaDrafts.save(user, room, [image, image]);
+    final [Object? version, Object? items] =
+        const StandardMessageCodec().decodeMessage(
+              ByteData.sublistView(storage.values.single),
+            )!
+            as List<Object?>;
+    final ByteData data = const StandardMessageCodec().encodeMessage([
+      version,
+      [
+        for (final item in items! as List<Object?>)
+          (item! as List<Object?>).take(6).toList(),
+      ],
+    ])!;
+    storage[storage.keys.single] = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    // Without a place to save them the draft waits, or a file would have
+    // another ID each time.
+    fail = true;
+    await check(StagedDrafts.load(user, room)).throws<PlatformException>();
+    fail = false;
+    Future<List<String>> ids() async => [
+      for (final item in (await StagedDrafts.load(user, room)).items) item.id,
+    ];
+    final List<String> first = await ids();
+    check(first.toSet()).length.equals(2);
+    check(await ids()).deepEquals(first);
+  });
+
+  test("a file is added once and removed alone, by its ID", () async {
+    XFile file() =>
+        XFile.fromData(image.bytes, path: "image.png", name: "image.png");
+    final DraftPick one = newPick(file());
+    final DraftPick two = newPick(file());
+    for (final picks in [
+      [one],
+      [one, two],
+      [two],
+    ]) {
+      await StagedDrafts.add(user, room, picks, null);
+    }
+    Future<List<String>> ids() async => [
+      for (final item in (await StagedDrafts.load(user, room)).items) item.id,
+    ];
+    check(await ids()).deepEquals([one.id, two.id]);
+    await StagedDrafts.remove(user, room, one.id);
+    check(await ids()).deepEquals([two.id]);
+    await StagedDrafts.remove(user, room, two.id);
+    check(storage).isEmpty();
+  });
+
   test("voice duration only belongs to a single recording", () async {
-    final ({String caption, XFile file}) pick = (
+    final DraftPick pick = (
+      id: "voice",
       file: XFile.fromData(
         voice.bytes,
         path: voice.name,
@@ -225,7 +282,8 @@ void main() {
     // The waveform the recorder drew comes back with the note.
     check(saved.voiceBars).isNotNull().deepEquals([0.6, 1, 0.2]);
     check(saved.items.single.file.mimeType).equals("audio/ogg");
-    final ({String caption, XFile file}) photo = (
+    final DraftPick photo = (
+      id: "photo",
       file: XFile.fromData(image.bytes, mimeType: image.mime),
       caption: "",
     );
@@ -240,7 +298,7 @@ void main() {
 
   test("oversized staged files are rejected before reading any data", () async {
     final Future<void> tooLarge = StagedDrafts.save(user, room, [
-      (file: _Large(), caption: ""),
+      newPick(_Large()),
     ], null);
     await check(tooLarge).throws<StateError>();
     check(storage).isEmpty();

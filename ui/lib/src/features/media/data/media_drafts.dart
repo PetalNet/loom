@@ -11,6 +11,8 @@ import "media_drafts_native.dart"
 export "damaged_draft.dart";
 
 typedef DraftItem = ({
+  /// The staged file's own, or null in a draft saved before files had one.
+  String? id,
   String name,
   String? mime,
   Uint8List bytes,
@@ -51,6 +53,7 @@ Uint8List _encode(List<DraftItem> items) {
           item.caption,
           item.voiceMs,
           item.voiceBars,
+          item.id,
         ],
     ],
   ])!;
@@ -67,11 +70,13 @@ DraftItem _item(Object? item) {
     final Uint8List bytes,
     final String caption,
     final int? voiceMs,
-    // Drafts saved before waveforms were kept have no sixth entry.
+    // Drafts saved before waveforms were kept have no sixth entry, and those
+    // before files had an ID no seventh.
     ...final List<Object?> rest,
   ]) {
-    if (rest case [] || [Uint8List? _]) {
+    if (rest case [] || [Uint8List? _] || [Uint8List? _, String? _]) {
       return (
+        id: rest.length > 1 ? rest[1] as String? : null,
         name: name,
         mime: mime,
         bytes: bytes,

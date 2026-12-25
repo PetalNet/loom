@@ -21,6 +21,7 @@ import "package:photo_manager_image_provider/photo_manager_image_provider.dart";
 import "../../../app/theme.dart";
 import "../../../components/knot_loader.dart";
 import "../../../components/small_image.dart";
+import "../../media/data/staged_drafts.dart" show DraftPick;
 import "emoji_panel.dart" show panelHeight;
 
 /// Whether a picked file is a video, by type or, where pickers leave the
@@ -82,8 +83,8 @@ class StagedPicks extends StatelessWidget {
     super.key,
   });
 
-  final List<XFile> picks;
-  final ValueChanged<XFile> onRemove;
+  final List<DraftPick> picks;
+  final ValueChanged<DraftPick> onRemove;
   final VoidCallback? onReview;
 
   @override
@@ -96,7 +97,7 @@ class StagedPicks extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
             children: [
-              for (final x in picks)
+              for (final pick in picks)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: SizedBox.square(
@@ -105,11 +106,11 @@ class StagedPicks extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         Semantics(
-                          label: x.name,
+                          label: pick.file.name,
                           image: true,
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(10),
-                            child: pickThumb(x),
+                            child: pickThumb(pick.file),
                           ),
                         ),
                         Positioned(
@@ -120,9 +121,9 @@ class StagedPicks extends StatelessWidget {
                             shape: const CircleBorder(),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
-                              onTap: () => onRemove(x),
+                              onTap: () => onRemove(pick),
                               child: Tooltip(
-                                message: "Remove ${x.name}",
+                                message: "Remove ${pick.file.name}",
                                 child: const Padding(
                                   padding: EdgeInsets.all(3),
                                   child: Icon(
@@ -159,8 +160,10 @@ class StagedPicks extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(IterableProperty<XFile>("picks", picks))
-      ..add(ObjectFlagProperty<ValueChanged<XFile>>.has("onRemove", onRemove))
+      ..add(IterableProperty<DraftPick>("picks", picks))
+      ..add(
+        ObjectFlagProperty<ValueChanged<DraftPick>>.has("onRemove", onRemove),
+      )
       ..add(ObjectFlagProperty<VoidCallback>.has("onReview", onReview));
   }
 }

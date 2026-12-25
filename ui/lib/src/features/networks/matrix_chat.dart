@@ -14,7 +14,7 @@ import "../settings/application/control.dart";
 import "chat_adapter.dart";
 import "reaction_catalog.dart";
 
-final class MatrixChatAdapter extends ChatAdapter {
+base class MatrixChatAdapter extends ChatAdapter {
   const new(this.session);
   final LoomSession session;
   @override

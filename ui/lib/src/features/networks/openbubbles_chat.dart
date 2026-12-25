@@ -204,7 +204,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
   void handedBack(String room, String plain) => network.handedBack(room, plain);
   @override
   void handedBackFile(String room, ChatAttachment file) =>
-      network.handedBack(room, file.caption, file: file.bytes);
+      network.handedBack(room, file.caption, file: file.id);
   @override
   Future<String?> location(String room, String body, String geo) async {
     final text = "$body\n$geo";
@@ -232,6 +232,7 @@ final class OpenBubblesChatAdapter extends ChatAdapter {
     if (await network.sendMedia(
       direct,
       item.bytes,
+      fileId: item.id,
       name: item.name,
       mime: item.mime,
       caption: item.caption,

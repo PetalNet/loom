@@ -13,6 +13,7 @@ class UnsentItem {
     required this.time,
     this.reply,
     this.file,
+    this.fileId,
   });
 
   final String id;
@@ -22,6 +23,9 @@ class UnsentItem {
 
   /// The name of the file, saved on its own beside the list.
   final String? file;
+
+  /// The ID it was staged with.
+  final String? fileId;
 
   /// Given to the worker, which may have sent it whatever happened since.
   bool _handed = false;
@@ -33,6 +37,7 @@ class UnsentItem {
     "time": time,
     "reply": ?reply,
     "file": ?file,
+    "fileId": ?fileId,
     if (_handed) "handed": true,
   };
 
@@ -48,6 +53,7 @@ class UnsentItem {
         time: time,
         reply: json["reply"] as String?,
         file: json["file"] as String?,
+        fileId: json["fileId"] as String?,
       ).._handed = json["handed"] == true;
     }
     throw const FormatException("Cannot open unsent messages");
@@ -311,6 +317,7 @@ class UnsentItems {
   }
 
   static DraftItem _json(Object value) => (
+    id: null,
     name: "",
     mime: "application/json",
     bytes: utf8.encode(jsonEncode(value)),
@@ -379,10 +386,21 @@ class UnsentItems {
   /// in between, the draft holds something twice rather than not at all.
   Future<void> _putBack(DraftAccess drafts, String id, _Room room) async {
     try {
-      final List<DraftItem> staged = await drafts.readable(localApple, id);
+      // The draft can still hold a file that was on its way. What was handed
+      // over shows as unconfirmed, and the rest is back already.
+      final Set<String> handed = {
+        for (final item in room.before)
+          if (item._handed) ?item.fileId,
+      };
+      final List<DraftItem> saved = await drafts.readable(localApple, id);
+      final List<DraftItem> staged = [
+        for (final item in saved)
+          if (!handed.contains(item.id)) item,
+      ];
       final AppleDraft draft = readAppleDraft(
         await drafts.readable(appleTextDrafts, id),
       );
+      final Set<String> back = {for (final item in staged) ?item.id};
       final taken = <UnsentItem>[];
       final files = <DraftItem>[];
       final words = <String>[];
@@ -392,6 +410,10 @@ class UnsentItems {
           1024 * 1024 -
           staged.fold(0, (n, item) => n + item.bytes.length);
       for (final UnsentItem item in room.before.where((i) => !i._handed)) {
+        if (back.contains(item.fileId)) {
+          taken.add(item);
+          continue;
+        }
         final DraftItem? file = item.file == null
             ? null
             : (await drafts.readable(_user, "$id:${item.id}")).firstOrNull;
@@ -404,10 +426,11 @@ class UnsentItems {
         if (file != null) files.add(_captioned(file, item.text));
         taken.add(item);
       }
-      if (taken.isNotEmpty) {
+      if (taken.isNotEmpty || staged.length < saved.length) {
         words.add(draft.text);
         final all = <DraftItem>[...files, ...staged];
         if (all.isEmpty) {
+          if (saved.isNotEmpty) await drafts.save(localApple, id, []);
           await drafts.save(
             appleTextDrafts,
             id,
@@ -442,6 +465,7 @@ class UnsentItems {
       words.where((text) => text.trim().isNotEmpty).join("\n");
 
   static DraftItem _captioned(DraftItem file, String caption) => (
+    id: file.id,
     name: file.name,
     mime: file.mime,
     bytes: file.bytes,

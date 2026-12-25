@@ -11,6 +11,8 @@ import "../settings/application/control.dart";
 
 typedef ChatDraft = ({String text, Event? reply});
 typedef ChatAttachment = ({
+  /// The staged file's.
+  String id,
   Uint8List bytes,
   String name,
   String mime,

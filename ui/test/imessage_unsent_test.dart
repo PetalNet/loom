@@ -240,6 +240,7 @@ void main() {
     unawaited(before.send(route, "Two"));
     await MediaDrafts.save(local, room, [
       (
+        id: "a",
         name: "a.pdf",
         mime: "application/pdf",
         bytes: Uint8List(2),
@@ -251,6 +252,42 @@ void main() {
     await saved();
     await (await start()).recoverUnsent(route);
     check(await files()).deepEquals([("a.pdf", "Two\nThe lease")]);
+  });
+
+  test("a file is back once, whatever still held it", () async {
+    DraftItem item(String id, String caption) => (
+      id: id,
+      name: "$id.pdf",
+      mime: "application/pdf",
+      bytes: Uint8List(2),
+      caption: caption,
+      voiceMs: null,
+      voiceBars: null,
+    );
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    // The first reaches the worker, and the second waits for it.
+    for (final id in ["a", "b"]) {
+      unawaited(
+        before.sendMedia(
+          route,
+          Uint8List(2),
+          name: "$id.pdf",
+          mime: "application/pdf",
+          fileId: id,
+        ),
+      );
+    }
+    // The app is closed before the draft lets go of either.
+    await MediaDrafts.save(local, room, [
+      item("a", ""),
+      item("b", "The lease"),
+      item("c", "The keys"),
+    ]);
+    await saved();
+    await (await start()).recoverUnsent(route);
+    check(await files())
+        .deepEquals([("b.pdf", "The lease"), ("c.pdf", "The keys")]);
   });
 
   test("a voice note comes back as one", () async {

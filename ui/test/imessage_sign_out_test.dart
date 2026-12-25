@@ -235,6 +235,7 @@ void main() {
 }
 
 final DraftItem _note = (
+  id: "a",
   name: "a.txt",
   mime: "text/plain",
   bytes: Uint8List.fromList([1]),

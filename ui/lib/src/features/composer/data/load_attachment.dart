@@ -49,6 +49,7 @@ Future<ChatAttachment> loadAttachment(
     }
   }
   return (
+    id: item.id,
     bytes: bytes,
     name: name,
     mime: mime,

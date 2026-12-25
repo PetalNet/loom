@@ -192,8 +192,9 @@ void main() {
       check(session.sent).deepEquals([second, third]);
       check(t.widget<TextField>(find.byType(TextField)).controller!.text)
           .equals("First");
-      check(t.widget<StagedPicks>(find.byType(StagedPicks)).picks.single.name)
-          .equals("a.pdf");
+      check(
+        t.widget<StagedPicks>(find.byType(StagedPicks)).picks.single.file.name,
+      ).equals("a.pdf");
 
       final Finder retry = find.text("Retry failed attachments");
       await t.tap(retry);

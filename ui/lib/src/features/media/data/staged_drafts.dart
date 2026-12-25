@@ -5,7 +5,20 @@ import "package:image_picker/image_picker.dart" show XFile;
 
 import "media_drafts.dart";
 
-typedef DraftPick = ({XFile file, String caption});
+/// A staged file. Its `id` is made anew each time a file is staged, and it
+/// keeps that while it is saved, being sent, returned and removed. Only the ID
+/// says whether two are the same: one photo can be staged twice, and two can
+/// share a name.
+typedef DraftPick = ({String id, XFile file, String caption});
+
+int _made = 0;
+String _newId() =>
+    "${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_made++}";
+
+/// Stages [file], as a file no draft has held.
+DraftPick newPick(XFile file, {String caption = ""}) =>
+    (id: _newId(), file: file, caption: caption);
+
 typedef StagedMedia = ({
   List<DraftPick> items,
   int? voiceMs,
@@ -18,6 +31,16 @@ Uint8List? levels(List<double>? bars) => bars == null
     : Uint8List.fromList([
         for (final bar in bars) (bar.clamp(0, 1) * 255).round(),
       ]);
+
+DraftItem _withId(DraftItem item, String id) => (
+  id: id,
+  name: item.name,
+  mime: item.mime,
+  bytes: item.bytes,
+  caption: item.caption,
+  voiceMs: item.voiceMs,
+  voiceBars: item.voiceBars,
+);
 
 /// Snapshot list membership and captions immediately. Opening the files is
 /// ordered with saves, clears and restores, even when the route is gone.
@@ -51,40 +74,41 @@ final class StagedDrafts {
     StagedDrafts._(items, voiceMs, voiceBars)._read,
   );
 
-  /// Adds [items] to what the draft holds, with nothing saved in between. What
-  /// is damaged is kept apart. Returns how many the draft then holds.
-  static Future<int> add(
+  /// Adds those of [items] the draft doesn't hold yet, with nothing saved in
+  /// between. A damaged draft is kept apart.
+  static Future<void> add(
     String user,
     String room,
     List<DraftPick> items,
     int? voiceMs, [
     List<double>? voiceBars,
   ]) {
-    final more = StagedDrafts._(items, voiceMs, voiceBars);
+    final snapshot = List<DraftPick>.of(items);
     return MediaDrafts.together((drafts) async {
-      final all = <DraftItem>[
-        ...await drafts.readable(user, room),
-        ...await more._read(),
+      final List<DraftItem> saved = await drafts.readable(user, room);
+      final Set<String?> held = {for (final item in saved) item.id};
+      final more = <DraftPick>[
+        for (final item in snapshot)
+          if (!held.contains(item.id)) item,
       ];
-      await drafts.save(user, room, all);
-      return all.length;
+      if (more.isEmpty) return;
+      await drafts.save(user, room, [
+        ...saved,
+        ...await StagedDrafts._(more, voiceMs, voiceBars)._read(),
+      ]);
     });
   }
 
-  /// Keeps only the items [keep] picks out of however many are saved.
-  static Future<void> keepOnly(
-    String user,
-    String room,
-    bool Function(int i) Function(int count) keep,
-  ) => MediaDrafts.together((drafts) async {
-    final List<DraftItem> saved = await drafts.readable(user, room);
-    final bool Function(int) kept = keep(saved.length);
-    final left = <DraftItem>[
-      for (final (i, item) in saved.indexed)
-        if (kept(i)) item,
-    ];
-    if (left.length < saved.length) await drafts.save(user, room, left);
-  });
+  /// Takes the file with this [id] out of the draft, if it is there.
+  static Future<void> remove(String user, String room, String id) =>
+      MediaDrafts.together((drafts) async {
+        final List<DraftItem> saved = await drafts.readable(user, room);
+        final List<DraftItem> left = [
+          for (final item in saved)
+            if (item.id != id) item,
+        ];
+        if (left.length < saved.length) await drafts.save(user, room, left);
+      });
 
   Future<List<DraftItem>> _read() async {
     try {
@@ -124,6 +148,7 @@ final class StagedDrafts {
       }
       final int? voiceMs = _voice(file.mimeType, _voiceMs);
       result.add((
+        id: item.id,
         name: file.name,
         mime: file.mimeType,
         bytes: bytes,
@@ -136,7 +161,17 @@ final class StagedDrafts {
   }
 
   static Future<StagedMedia> load(String user, String room) async {
-    final List<DraftItem> saved = await MediaDrafts.load(user, room);
+    final List<DraftItem> saved = await MediaDrafts.together((drafts) async {
+      final List<DraftItem> held = await drafts.load(user, room);
+      if (held.every((item) => item.id != null)) return held;
+      // Saved before files had an ID. It is saved with them first, or it would
+      // get others the next time.
+      final List<DraftItem> named = [
+        for (final item in held) _withId(item, item.id ?? _newId()),
+      ];
+      await drafts.save(user, room, named);
+      return named;
+    });
     final int? voiceMs = saved.length == 1
         ? _voice(saved.single.mime, saved.single.voiceMs)
         : null;
@@ -144,6 +179,7 @@ final class StagedDrafts {
       items: [
         for (final item in saved)
           (
+            id: item.id!,
             // IO derives the name from path. Web uses name and creates its
             // own blob URL. Always read the XFile, never open this path.
             file: XFile.fromData(

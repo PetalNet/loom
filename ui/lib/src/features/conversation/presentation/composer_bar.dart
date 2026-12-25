@@ -208,12 +208,12 @@ class ComposerBar extends HookConsumerWidget {
       if (!c.mounted || result == null) return;
       if (ref.read(composerProvider).uploading) return;
       composer
-        ..stage(result)
+        ..review(result)
         ..saveDraft();
     }
 
     final attachPanel = AttachPanel(
-      picks: state.picks.unlockView,
+      picks: state.files,
       library: state.library.unlockView,
       onToggle: composer.togglePick,
       onBrowse: () => unawaited(composer.browse()),
@@ -397,7 +397,7 @@ class ComposerBar extends HookConsumerWidget {
                       if (state.picks.isNotEmpty)
                         StagedPicks(
                           picks: state.picks.unlockView,
-                          onRemove: composer.togglePick,
+                          onRemove: composer.removePick,
                           onReview: state.uploading ? null : review,
                         ),
                       if (state.editing ?? state.reply case final r?)
