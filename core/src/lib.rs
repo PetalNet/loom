@@ -3463,8 +3463,9 @@ pub(crate) async fn signs_people(client: &Client) -> bool {
 const KEYS_UNSENT: &[u8] = b"loom.cross_signing_unsent";
 
 /// What [`KEYS_UNSENT`] says while setup makes and sends keys, and what every
-/// earlier build wrote: whichever this device holds. No answer of
-/// [`check_keys_sent`] is final beside it.
+/// earlier build wrote: whichever this device holds. So it would hold for
+/// the account's own keys too, once this device is verified and given them;
+/// [`check_keys_sent`] never leaves it standing.
 const ANY_KEY: &[u8] = &[1];
 
 /// Whether this device's cross-signing keys are waiting for the server. A
@@ -3539,8 +3540,11 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
             // Sent after all, by a setup that ended before it could say so;
             // or another device's, which undo only this check's own mark.
             Some(theirs) if mine || theirs == ours => set_keys_unsent(client, None).await?,
-            Some(_) => {}
-            None => {
+            // A setup's mark, which names these keys and ends with them.
+            Some(_) if !open => {}
+            // None, or another device's beside a mark that names no key:
+            // it is made to name these.
+            _ => {
                 if mine {
                     store
                         .set_custom_value_no_read(KEYS_CHECKED, CHECK_MARKED.to_vec())
@@ -3558,6 +3562,11 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
                 }
             }
         }
+    } else if open {
+        // No keys here for the mark to be about. Unless a setup, here or in
+        // another tab, is making them right now: it marks them itself when
+        // it ends, and should it be cut short, the next run looks again.
+        return set_keys_unsent(client, None).await;
     }
     store
         .set_custom_value_no_read(KEYS_CHECKED, CHECKED.to_vec())

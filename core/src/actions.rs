@@ -4245,8 +4245,10 @@ mod recovery_tests {
     /// made on that device.
     #[tokio::test]
     async fn keys_another_device_set_up_end_the_mark_of_the_unsent_ones() {
-        // Made by the check, by a setup, or by a build that named no key.
-        for by in ["check", "setup", "older"] {
+        // Made by the check, by a setup, or by a build that named no key,
+        // which the one check of this run then finds: before the SDK has
+        // dropped this device's own keys, or after.
+        for by in ["check", "setup", "older", "older, dropped"] {
             let (server, loom) = fresh_account(false).await;
             half_set_up(&server, &loom).await;
             match by {
@@ -4266,8 +4268,16 @@ mod recovery_tests {
             // device's own.
             let enc = loom.client.encryption();
             let me = loom.client.user_id().unwrap();
+            if by == "older" {
+                crate::check_keys_sent(&loom.client).await.unwrap();
+                // This device still holds the keys nobody uses.
+                assert_reads_not_set_up(&loom).await;
+            }
             enc.request_user_identity(me).await.unwrap();
             assert_eq!(master_key(&loom.client).await, Some(theirs));
+            if by == "older, dropped" {
+                crate::check_keys_sent(&loom.client).await.unwrap();
+            }
             // One to verify, not one to set up.
             let s = loom.e2ee_status().await.unwrap();
             assert!(s.has_identity && !s.cross_signing_complete, "{by}");
@@ -4279,13 +4289,28 @@ mod recovery_tests {
             let key = store.secret_storage_key();
             let store = enc.secret_storage().open_secret_store(&key).await.unwrap();
             store.import_secrets().await.unwrap();
-            if by == "older" {
-                // Its mark could be about these. The server settles it.
-                crate::check_keys_sent(&loom.client).await.unwrap();
-            }
             assert!(!crate::keys_unsent(&loom.client).await, "{by}");
             assert_reads_set_up(&loom).await;
         }
+    }
+
+    /// A mark that names no key goes when this device holds none. It can be
+    /// a setup's that is making them right now, here or in another tab, so
+    /// that is not the last word: should the setup be cut short, the next
+    /// run finds what it left.
+    #[tokio::test]
+    async fn a_check_that_meets_a_setup_before_its_keys_is_not_the_last() {
+        let (server, loom) = fresh_account(false).await;
+        crate::set_keys_unsent(&loom.client, Some(crate::ANY_KEY))
+            .await
+            .unwrap();
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(!checked(&loom).await && !crate::keys_unsent(&loom.client).await);
+
+        half_set_up(&server, &loom).await;
+        crate::check_keys_sent(&loom.client).await.unwrap();
+        assert!(checked(&loom).await);
+        assert_reads_not_set_up(&loom).await;
     }
 
     /// The check makes its mark, no second answer comes, and by the next try
