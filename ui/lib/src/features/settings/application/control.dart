@@ -204,7 +204,10 @@ class Control extends ChangeNotifier {
   }
 
   void observe(RoomSummary room) {
-    final String? id = room.bridgeAccount;
+    // A bridge bot's chat says which bridge its bot is, but is with no login.
+    final String? id = room.isBridgeBot && _loginless(room.bridgeAccount)
+        ? null
+        : room.bridgeAccount;
     // A bridge bot's management chat is a Matrix chat with the bot, whatever
     // network the bot bridges: it belongs to the Matrix account, not to an
     // account on that network waiting to be assigned.
@@ -221,7 +224,7 @@ class Control extends ChangeNotifier {
     }
     switch (room.bridgeHost) {
       case final String host? when !room.isBridgeBot:
-        _hosts[room.id] = (host: host, bridge: _bridgeOf(id));
+        _hosts[room.id] = (host: host, bridge: bridgeOf(id));
       case _:
         _hosts.remove(room.id);
     }
@@ -287,13 +290,13 @@ class Control extends ChangeNotifier {
     );
   }
 
-  /// The bridge's name in a room's `bridgeAccount` (`["sh-gmessages","1"]`).
-  static String? _bridgeOf(String? account) {
-    if (account == null) return null;
+  /// Whether [account], a room's `bridgeAccount`, is a bridge's name alone.
+  static bool _loginless(String? account) {
+    if (account == null) return false;
     try {
-      return (jsonDecode(account) as List).firstOrNull as String?;
+      return (jsonDecode(account) as List).length == 1;
     } on Object {
-      return null;
+      return false;
     }
   }
 

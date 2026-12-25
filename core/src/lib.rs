@@ -220,6 +220,11 @@ pub struct RoomSummary {
     /// The bridge's own icon (`protocol.avatar_url`), as the `MediaSource`
     /// JSON `media_bytes` takes.
     pub bridge_icon: Option<String>,
+    /// The login the room came through, as JSON: this account's name for the
+    /// bridge and the login's ID there (`["sh-gmessages","1"]`), when both
+    /// are certain. In a chat with a bridge's own bot, which is with no
+    /// login, the bridge's name alone (`["sh-gmessages"]`), when
+    /// `bridge_host` is set.
     pub bridge_account: Option<String>,
     /// Who runs the bridge, when the room says: "beeper" (Beeper's cloud),
     /// "self" (a self-hosted bridge on a Beeper account) or "local" (an
@@ -5155,8 +5160,18 @@ async fn bridge_info(
         && others + 1 == joined
         && room.invited_members_count() == 0;
     let complete = own_join && others + 1 == joined && room.invited_members_count() == 0;
+    let mut manages = None;
     if let Some(user) = manager.filter(|_| bot) {
-        bot_network = bot_network.or_else(|| bot_protocol(&user));
+        // This account's own entry for the bot's bridge says what it
+        // bridges, as it does for that bridge's chats: a second bridge to
+        // one network has a number in its bot's ID (#102).
+        let own = own_bridge_entry(accounts, &user);
+        let own_type = own
+            .and_then(|(_, a)| a["bridgeState"]["bridgeType"].as_str())
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned);
+        let kind = own_type.clone().or_else(|| bot_protocol(&user));
+        bot_network = own_type.or(bot_network).or_else(|| kind.clone());
         // The bot that is in the room, whose ID its server vouches for,
         // over a bridge event that names a different one. A member calls
         // itself a bridge bot, so it also has to be the bot of one of this
@@ -5168,7 +5183,10 @@ async fn bridge_info(
             .flatten();
         // The network is this bot's too, and a label or mark another
         // bot's event left behind is not its.
-        host_network = bot_protocol(&user);
+        host_network = kind;
+        manages = own
+            .filter(|_| host.is_some())
+            .map(|(name, _)| serde_json::json!([name]).to_string());
         host_label = None;
         host_icon = None;
     }
@@ -5210,7 +5228,7 @@ async fn bridge_info(
         account: if owners.len() == 1 {
             owners.pop_first()
         } else {
-            None
+            manages.filter(|_| owners.is_empty())
         },
         host,
         // Beside a host stands only what the event that earned it says, or
@@ -5275,6 +5293,20 @@ fn own_bridges<'a>(
             })
         })
         .map(|(key, account)| (key.as_str(), account))
+}
+
+/// This account's own entry for the bridge whose bot is `bot`, a member of a
+/// joined room, with the bridge's name. [`own_bridges`] goes by the bot's
+/// name alone, which anyone can take on another server: only Beeper's
+/// bridges are on `beeper.local`.
+fn own_bridge_entry<'a>(
+    accounts: &'a serde_json::Value,
+    bot: &'a str,
+) -> Option<(&'a str, &'a serde_json::Value)> {
+    let (_, server) = bot.split_once(':')?;
+    (server == "beeper.local")
+        .then(|| own_bridges(accounts, bot, None).next())
+        .flatten()
 }
 
 /// The network a bridge bot's user ID names: `@sh-gmessagesbot:beeper.local`
@@ -8367,6 +8399,137 @@ mod tests {
         let portal = row("!portal:loom.test", &accounts).await;
         assert!(!portal.is_bridge_bot);
         assert_eq!(portal.bridge_host.as_deref(), Some("self"));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// A second bridge to one network has a number in its bot's name, which
+    /// names no network (#102): this account's own entry for that bridge
+    /// does. Nobody else's bot is given it, however it is named.
+    async fn a_numbered_bridge_bot_takes_its_network_from_this_accounts_own_bridge() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let member = |user: &str, bot: bool| {
+            json!({
+                "type": "m.room.member", "state_key": user, "sender": user, "origin_server_ts": 1,
+                "event_id": format!("$member{user}"), "content": {"membership": "join", "com.beeper.bridge.is_bridge_bot": bot}
+            })
+        };
+        let accounts = json!({"bridges": {
+            "sh-gmessages": {"bridgeState": {"bridgeType": "gmessages", "isSelfHosted": true}},
+            "sh-gmessages2": {"bridgeState": {"bridgeType": "gmessages", "isSelfHosted": true}},
+            "sh-whatsapp2": {"bridgeState": {"bridgeType": "whatsapp"}},
+            "sh-signal": {"bridgeState": {"isSelfHosted": true}},
+            "sh-slack": {"bridgeState": {"bridgeType": "", "isSelfHosted": true}},
+        }});
+        // (room, bot, network, host, bridge)
+        let own = |name: &str| Some(json!([name]).to_string());
+        let cases = [
+            (
+                "!first:loom.test",
+                "@sh-gmessagesbot:beeper.local",
+                "gmessages",
+                Some("self"),
+                own("sh-gmessages"),
+            ),
+            (
+                "!second:loom.test",
+                "@sh-gmessages2bot:beeper.local",
+                "gmessages",
+                Some("self"),
+                own("sh-gmessages2"),
+            ),
+            // The entry does not say who runs it, only what it is.
+            (
+                "!unsaid:loom.test",
+                "@sh-whatsapp2bot:beeper.local",
+                "whatsapp",
+                None,
+                None,
+            ),
+            // An entry that names no network leaves it to the bot's ID.
+            (
+                "!untyped:loom.test",
+                "@sh-signalbot:beeper.local",
+                "signal",
+                Some("self"),
+                own("sh-signal"),
+            ),
+            (
+                "!blank:loom.test",
+                "@sh-slackbot:beeper.local",
+                "slack",
+                Some("self"),
+                own("sh-slack"),
+            ),
+            // Not in this account's list, or the same name on a server
+            // Beeper's bridges are not on.
+            (
+                "!unlisted:loom.test",
+                "@sh-gmessages3bot:beeper.local",
+                "gmessages3",
+                None,
+                None,
+            ),
+            (
+                "!elsewhere:loom.test",
+                "@sh-gmessages2bot:mx.test",
+                "gmessages2",
+                None,
+                None,
+            ),
+            (
+                "!person:loom.test",
+                "@sh-gmessages2bot:beeper.com",
+                "gmessages2",
+                None,
+                None,
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, bot, ..) in &cases {
+            rooms[room] = json!({"summary": {"m.joined_member_count": 2},
+                "state": {"events": [member(&me, false), member(bot, true)]}});
+        }
+        rooms["!joined:loom.test"] = json!({"summary": {"m.joined_member_count": 3},
+            "state": {"events": [member(&me, false), member("@sh-gmessages2bot:beeper.local", true),
+                member("@mallory:evil.test", true)]}});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let row = async |id: &str| {
+            super::summarize(
+                &client.get_room(&RoomId::parse(id).unwrap()).unwrap(),
+                &accounts,
+            )
+            .await
+        };
+        for (room, _, network, host, bridge) in &cases {
+            let r = row(room).await;
+            assert!(r.is_bridge_bot, "{room}");
+            assert_eq!(
+                (
+                    r.network.as_str(),
+                    r.bridge_host.as_deref(),
+                    &r.bridge_account
+                ),
+                (*network, *host, bridge),
+                "{room}"
+            );
+        }
+        let joined = row("!joined:loom.test").await;
+        assert!(joined.is_bridge_bot);
+        assert_eq!(
+            (joined.bridge_host, joined.bridge_account),
+            (None, None),
+            "a chat with more than the bot"
+        );
     }
 
     #[cfg(not(target_family = "wasm"))]

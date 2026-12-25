@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 import "dart:typed_data";
 
 import "package:freezed_annotation/freezed_annotation.dart";
@@ -787,30 +788,49 @@ MatrixApp? matrixAppOf(RoomSummary r) {
   return user.substring(colon + 1) == "beeper.com" ? MatrixApp.beeper : null;
 }
 
-/// The name of a bridge bot's management chat: the network it bridges,
-/// not the bot's own name. A bridge Loom can't name keeps the bot's own name.
-String bridgeChatName(RoomSummary r, {bool hosted = false}) {
-  final Network net = networkOf(r.network);
-  if (net == Network.matrix || net == Network.bridge) return r.name;
-  final name = "${net.label} bridge";
-  return hosted ? hostedLabel(name, r.bridgeHost) : name;
+/// The bridge's own name in a room's `bridgeAccount`: "sh-gmessages" in
+/// `["sh-gmessages","1"]`, or in the `["sh-gmessages"]` of its bot's chat.
+String? bridgeOf(String? account) {
+  if (account == null) return null;
+  try {
+    return (jsonDecode(account) as List).firstOrNull as String?;
+  } on Object {
+    return null;
+  }
 }
 
-/// The networks in [rooms] that more than one bridge reaches, counting
-/// only bridges that say who runs them. [bots] looks at management chats
-/// instead of conversations.
-Set<Network> sharedNetworks(Iterable<RoomSummary> rooms, {bool bots = false}) {
-  final hosts = <Network, Set<String>>{};
-  for (final r in rooms) {
-    if (r.isBridgeBot != bots) continue;
+/// The names of the bridge bots' management chats in [rooms], by room: the
+/// network each bridges, not the bot's own name. With more than one bridge to
+/// a network each says who runs it, and with more than one of those run by
+/// the same hand, the bridge's own name too (#102). A bridge Loom can't name
+/// keeps its bot's own name.
+Map<String, String> bridgeChatNames(Iterable<RoomSummary> rooms) {
+  final Iterable<RoomSummary> bots = rooms.where((r) => r.isBridgeBot);
+  // Per network, per host: the bridges there. Only a bridge that says who
+  // runs it counts.
+  final bridges = <Network, Map<String, Set<String>>>{};
+  for (final r in bots) {
     if (r.bridgeHost case final host?) {
-      (hosts[networkOf(r.network)] ??= {}).add(host);
+      final Set<String> names = (bridges[networkOf(r.network)] ??= {})[host] ??=
+          {};
+      if (bridgeOf(r.bridgeAccount) case final name?) names.add(name);
     }
   }
-  return {
-    for (final MapEntry(:key, :value) in hosts.entries)
-      if (value.length > 1) key,
-  };
+  String nameOf(RoomSummary r) {
+    final Network net = networkOf(r.network);
+    if (net == Network.matrix || net == Network.bridge) return r.name;
+    final name = "${net.label} bridge";
+    final Map<String, Set<String>> hosts = bridges[net] ?? const {};
+    final bool named = (hosts[r.bridgeHost]?.length ?? 0) > 1;
+    if (hosts.length < 2 && !named) return name;
+    final String hosted = hostedLabel(name, r.bridgeHost);
+    return switch (bridgeOf(r.bridgeAccount)) {
+      final String own when named => "$hosted ($own)",
+      _ => hosted,
+    };
+  }
+
+  return {for (final r in bots) r.id: nameOf(r)};
 }
 
 /// [r]'s name. The server has nobody but this account in an on-device

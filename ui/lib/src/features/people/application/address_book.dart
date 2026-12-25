@@ -723,8 +723,7 @@ class AddressBook extends ChangeNotifier {
       for (final r in rooms)
         if (r.invite) r.id: inviterName(r),
     };
-    // Two bridges to one network: their management chats say who runs each.
-    final Set<Network> twice = sharedNetworks(rooms, bots: true);
+    final Map<String, String> bots = bridgeChatNames(rooms);
     for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;
@@ -733,11 +732,7 @@ class AddressBook extends ChangeNotifier {
           [
             store.get("name/$id"),
             for (final i in ids) store.get("phone/$i"),
-            if (group case [final bot] when bot.isBridgeBot)
-              bridgeChatName(
-                bot,
-                hosted: twice.contains(networkOf(bot.network)),
-              ),
+            if (group case [final only]) ?bots[only.id],
             for (final source in ids)
               if (store.get("profile/$source") case final String name)
                 if (!store.handles(source).any((h) => h.endsWith(":$name")))

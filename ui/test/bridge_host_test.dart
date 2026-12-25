@@ -188,9 +188,18 @@ void main() {
       _room("!a:x", "whatsapp", name: "WhatsApp bridge bot", bot: true),
       _room("!b:x", "gmessages", host: "self", bot: true),
       _room("!c:x", "gmessages", host: "beeper"),
+      // It says which bridge its bot is, and no login.
+      _room(
+        "!d:x",
+        "gmessages",
+        host: "self",
+        bot: true,
+        account: '["sh-gmessages2"]',
+      ),
     ]);
     check(p.account("!a:x")).equals("account:matrix:home");
     check(p.account("!b:x")).equals("account:matrix:home");
+    check(p.account("!d:x")).equals("account:matrix:home");
     check(p.service("!a:x")).equals("matrix");
     check(p.scopeNetwork("account:matrix:home")).equals(Network.matrix);
     // A portal that names no account is still one to assign.
@@ -236,5 +245,43 @@ void main() {
       "Google Messages bridge · Self-hosted",
       "Signal bridge",
     ]);
+    // Two of them with one host (#102): the bridge's own name tells them
+    // apart, as it does their chats.
+    check(
+      names([
+        _room("!a:x", "gmessages", host: "beeper", bot: true),
+        _room(
+          "!b:x",
+          "gmessages",
+          host: "self",
+          bot: true,
+          account: '["sh-gmessages"]',
+        ),
+        _room(
+          "!c:x",
+          "gmessages",
+          host: "self",
+          bot: true,
+          account: '["sh-gmessages2"]',
+        ),
+      ]),
+    ).deepEquals([
+      "Google Messages bridge · Beeper",
+      "Google Messages bridge · Self-hosted (sh-gmessages)",
+      "Google Messages bridge · Self-hosted (sh-gmessages2)",
+    ]);
+    // Two chats with one bot are one bridge.
+    check(
+      names([
+        for (final id in ["!a:x", "!b:x"])
+          _room(
+            id,
+            "gmessages",
+            host: "self",
+            bot: true,
+            account: '["sh-gmessages2"]',
+          ),
+      ]),
+    ).deepEquals(["Google Messages bridge", "Google Messages bridge"]);
   });
 }
