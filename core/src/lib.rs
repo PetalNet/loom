@@ -2820,16 +2820,18 @@ impl LoomClient {
         // A latest event timestamp alone is not a preview: rooms whose newest
         // events are state, membership, receipts or unknown types have one and
         // no text.
+        let ignores = self.fill.lock().unwrap().ignores(&self.ignored);
         let muted = self.ignored.borrow().clone();
         let hidden = self.hidden.borrow().clone();
+        let old = unread_is_old(&room, &muted, &self.unread).await;
         if local_bridge(room.room_id()).is_some()
-            || has_preview(&room, &muted, &hidden).await && !unread_is_old(&room, &muted).await
+            || !old && has_preview(&room, &muted, &hidden).await
         {
             return Ok(());
         }
         {
             let mut fill = self.fill.lock().unwrap();
-            if !fill.can_fetch(room.room_id()) {
+            if !fill.can_fetch(room.room_id(), old, ignores) {
                 return Ok(());
             }
             fill.pending
@@ -2869,7 +2871,7 @@ impl LoomClient {
             let mut fill = self.fill.lock().unwrap();
             fill.pending.remove(room.room_id());
             if matches!(&res, Ok(Ok(_))) {
-                fill.completed.insert(room.room_id().to_owned());
+                fill.completed.insert(room.room_id().to_owned(), ignores);
                 fill.failed_at.remove(room.room_id());
             } else {
                 fill.failed_at
@@ -2930,16 +2932,23 @@ impl LoomClient {
         self.load_hidden().await;
         loop {
             let mut todo = Vec::new();
+            let ignores = self.fill.lock().unwrap().ignores(&self.ignored);
             let muted = self.ignored.borrow().clone();
             let hidden = self.hidden.borrow().clone();
             for room in self.client.joined_rooms() {
+                let may = |old| {
+                    let fill = self.fill.lock().unwrap();
+                    fill.can_fetch(room.room_id(), old, ignores)
+                };
+                if room.is_space() || !may(true) {
+                    continue;
+                }
+                let old = unread_is_old(&room, &muted, &self.unread).await;
                 // A local bridge's room has no timeline to fetch, but its
                 // members still name it.
-                if !room.is_space()
-                    && self.fill.lock().unwrap().can_fetch(room.room_id())
+                if may(old)
                     && (local_bridge(room.room_id()).is_none()
-                        && (!has_preview(&room, &muted, &hidden).await
-                            || unread_is_old(&room, &muted).await)
+                        && (old || !has_preview(&room, &muted, &hidden).await)
                         || is_alone(&room) && !room.are_members_synced())
                 {
                     todo.push(room.room_id().to_string());
@@ -5937,7 +5946,10 @@ struct FillState {
     done: u32,
     started: Option<Instant>,
     pending: HashMap<OwnedRoomId, Instant>,
-    completed: std::collections::HashSet<OwnedRoomId>,
+    /// The rooms filled, and [`FillState::ignores`] as of then.
+    completed: HashMap<OwnedRoomId, u64>,
+    ignored: Option<tokio::sync::watch::Receiver<Muted>>,
+    ignores: u64,
     failed_at: HashMap<OwnedRoomId, Instant>,
     timed_out: Vec<String>,
 }
@@ -5946,12 +5958,27 @@ impl FillState {
     /// A fill of this room has finished at least once, found a message or
     /// not, or failed.
     fn tried(&self, id: &matrix_sdk::ruma::RoomId) -> bool {
-        self.completed.contains(id) || self.failed_at.contains_key(id)
+        self.completed.contains_key(id) || self.failed_at.contains_key(id)
     }
 
-    fn can_fetch(&self, id: &matrix_sdk::ruma::RoomId) -> bool {
+    /// How often the ignore list has been seen to change.
+    fn ignores(&mut self, ignored: &tokio::sync::watch::Sender<Muted>) -> u64 {
+        let list = self.ignored.get_or_insert_with(|| ignored.subscribe());
+        if list.has_changed().unwrap_or(false) {
+            list.borrow_and_update();
+            self.ignores += 1;
+        }
+        self.ignores
+    }
+
+    /// Whether to fetch a room: once, and once more after each change of the
+    /// ignore list if that left its unread count `old`.
+    fn can_fetch(&self, id: &matrix_sdk::ruma::RoomId, old: bool, ignores: u64) -> bool {
         !self.pending.contains_key(id)
-            && !self.completed.contains(id)
+            && self
+                .completed
+                .get(id)
+                .is_none_or(|then| old && *then != ignores)
             && self
                 .failed_at
                 .get(id)
@@ -6122,8 +6149,16 @@ async fn unread_heard(room: &matrix_sdk::Room, muted: &Muted, unread: &UnreadRoo
 /// Whether the SDK's unread count of this room may be of messages by people
 /// ignored since, with none of them left here to tell. Fetching the newest
 /// ones has it count again.
-async fn unread_is_old(room: &matrix_sdk::Room, muted: &Muted) -> bool {
-    if muted.is_empty() || room.num_unread_messages() == 0 {
+async fn unread_is_old(room: &matrix_sdk::Room, muted: &Muted, unread: &UnreadRooms) -> bool {
+    let count = room.num_unread_messages();
+    if muted.is_empty() || count == 0 {
+        return false;
+    }
+    let read = room.read_receipts().latest_active.map(|r| r.event_id);
+    if let Some(known) = unread.lock().unwrap().get(room.room_id())
+        && known.count == count
+        && known.read == read
+    {
         return false;
     }
     if let Some(ec) = room.client().event_cache()

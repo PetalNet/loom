@@ -1822,6 +1822,83 @@ mod tests {
         loom.stop().await;
     }
 
+    /// Each change of the ignore list can leave a count nothing explains, in
+    /// a room that was filled before as well. Such a room is asked for once
+    /// for each change, and no other room is.
+    #[tokio::test]
+    async fn an_unread_count_is_counted_again_after_every_change_of_the_ignore_list() {
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = crate::tests::own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        two_unread_rooms(&server, &loom).await;
+        let friend = "@friend:loom.test";
+        let mixed = loom.room("!mixed:loom.test").unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        let counts = async |want: u64| {
+            tokio::time::timeout(wait, async {
+                while mixed.num_unread_messages() != want {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{} is not {want}", mixed.num_unread_messages()));
+        };
+        let asked = async || {
+            let all = server.server().received_requests().await.unwrap();
+            let rooms = all.iter().filter(|r| r.url.path().ends_with("/messages"));
+            let mut rooms: Vec<_> = rooms
+                .map(|r| r.url.path().contains("mixed"))
+                .map(|mixed| if mixed { "mixed" } else { "pesky" })
+                .collect();
+            rooms.sort_unstable();
+            rooms
+        };
+        counts(3).await;
+        let left = json!([text_event("$m3", friend, 13), text_event("$m1", friend, 11)]);
+        for (batch, users, chunk, want, requests) in [
+            ("two", vec![PEST], left, 2, vec!["mixed", "pesky"]),
+            // Nothing is unread in "pesky" any more.
+            (
+                "three",
+                vec![PEST, friend],
+                json!([]),
+                0,
+                vec!["mixed", "mixed", "pesky"],
+            ),
+        ] {
+            let event = json!({"type": LoomClient::IGNORED, "content": ignore_list(&users)});
+            let body = json!({"next_batch": batch, "account_data": {"events": [event]}});
+            push(&server, &loom, body).await;
+            let id = matrix_sdk::ruma::room_id!("!mixed:loom.test");
+            let (cache, _keep) = client.event_cache().unwrap().room(id).await.unwrap();
+            tokio::time::timeout(wait, async {
+                while !cache.events().await.unwrap().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            let answer = |chunk| {
+                ResponseTemplate::new(200).set_body_json(json!({"start": "a", "chunk": chunk}))
+            };
+            let _mixed = Mock::given(path_regex("mixed.*/messages$"))
+                .respond_with(answer(chunk))
+                .mount_as_scoped(server.server())
+                .await;
+            let _pesky = Mock::given(path_regex("pesky.*/messages$"))
+                .respond_with(answer(json!([])))
+                .mount_as_scoped(server.server())
+                .await;
+            loom.fill_previews().await;
+            assert_eq!(asked().await, requests);
+            counts(want).await;
+            loom.fill_previews().await;
+            assert_eq!(asked().await, requests, "once is enough");
+        }
+        loom.stop().await;
+    }
+
     #[tokio::test]
     /// Other people's events carry what an ignored person said and did: the
     /// message a reply quotes, and reactions (#252). Neither shows while
