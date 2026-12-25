@@ -49,7 +49,11 @@ class UnfadedScrollbar extends StatelessWidget {
   }
 }
 
-/// Blends scrolling content into the scaffold without intercepting input.
+/// Dims scrolling content toward an edge, so that it reads as sliding under
+/// what is there. It takes no input.
+///
+/// Content is still visible at the edge itself: it goes under, and does not
+/// dissolve. Only behind a [clearance] is it gone.
 ///
 /// The blend eases in and out rather than ramping linearly, so
 /// the content has no visible edge where the fade starts or ends (Eli 12-05:
@@ -76,7 +80,10 @@ class ScrollEdgeFade extends StatelessWidget {
 
   static const _steps = 8;
 
-  /// How far the solid end runs past the scroll view's edge. An edge between
+  /// How much of the scaffold covers content at an edge it slides under.
+  static const _depth = .6;
+
+  /// How far the covered end runs past the scroll view's edge. An edge between
   /// two device pixels only partly covers the pixel it crosses, while the
   /// scroll view's clip fills it, so content would show there as a line.
   static const _bleed = 1.0;
@@ -95,6 +102,7 @@ class ScrollEdgeFade extends StatelessWidget {
   Widget build(BuildContext context) {
     final Color surface = Theme.of(context).scaffoldBackgroundColor;
     final bool bottom = this.bottom || clearance > 0 || overhang > 0;
+    final double most = clearance > 0 ? 1 : _depth;
     final double height = extent + _bleed;
     final double solid = (clearance + _bleed) / height;
     return Positioned(
@@ -112,7 +120,7 @@ class ScrollEdgeFade extends StatelessWidget {
               colors: [
                 for (var i = 0; i <= _steps; i++)
                   surface.withValues(
-                    alpha: 1 - Curves.easeInOut.transform(i / _steps),
+                    alpha: most * (1 - Curves.easeInOut.transform(i / _steps)),
                   ),
               ],
               stops: [

@@ -38,7 +38,7 @@ void main() {
       final Gradient? gradient = (w.decoration as BoxDecoration).gradient;
       return gradient is LinearGradient &&
           gradient.begin == edge &&
-          gradient.colors.first.a == 1 &&
+          gradient.colors.first.a > 0 &&
           gradient.colors.last.a == 0;
     }),
   );
@@ -255,7 +255,8 @@ void main() {
           return result;
         },
       ))!;
-      // From well outside the edge inward, the content only ever brightens.
+      // From well outside the edge inward, the content only ever brightens,
+      // and it is still there where it slides under the edge.
       final List<int> rows = [
         for (var i = 36; i < 62; i++)
           pixels.getUint8(
@@ -263,6 +264,7 @@ void main() {
           ),
       ];
       check(rows.first).equals(0);
+      check(because: "$rows", rows[41 - 36]).isGreaterThan(60);
       check(rows.last).equals(255);
       for (var i = 1; i < rows.length; i++) {
         check(because: "$rows", rows[i]).isGreaterOrEqual(rows[i - 1]);

@@ -86,7 +86,7 @@ void main() {
     check(t.getRect(button)).equals(place);
   });
 
-  testWidgets("it covers none of the pins, before or after a scroll", (
+  testWidgets("it covers none of the pins, and scrolls away with them", (
     t,
   ) async {
     final session = MockLoom();
@@ -99,23 +99,23 @@ void main() {
             .toList()) {
       await session.setFavourite(roomId: p.routes.first.roomId, on: true);
     }
-    await inbox(t, session: session);
+    // Short enough for the list to scroll.
+    await inbox(t, session: session, size: const Size(384, 500));
     await ProviderScope.containerOf(t.element(find.byType(Inbox)))
         .read(controlProvider(session))
         .set("pins.expanded", true);
     await t.pumpAndSettle();
     check(find.byType(PinDrag).evaluate().length).isGreaterThan(6);
-    void clear() {
-      check(button.hitTestable()).findsOne();
-      final Rect list = t.getRect(find.byType(CustomScrollView));
-      check(t.getRect(button).bottom).isLessOrEqual(list.top);
-    }
-
     final Rect place = t.getRect(button);
-    clear();
+    check(button.hitTestable()).findsOne();
+    check(place.bottom)
+        .isLessOrEqual(t.getRect(find.byType(PinDrag).first).top);
     await t.drag(find.byType(CustomScrollView), const Offset(0, -400));
     await t.pumpAndSettle();
-    clear();
+    check(button.hitTestable()).findsNothing();
+    // The tab you are on brings it back.
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
     check(t.getRect(button)).equals(place);
   });
 

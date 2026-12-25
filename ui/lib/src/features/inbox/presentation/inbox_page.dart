@@ -356,6 +356,9 @@ class _InboxPage extends HookConsumerWidget {
                 walk(down: false),
           },
           child: SafeArea(
+            // Rows run on under the system's bars, to the screen's edges.
+            top: false,
+            bottom: false,
             child: Stack(
               children: [
                 Positioned.fill(
@@ -401,19 +404,7 @@ class _InboxPage extends HookConsumerWidget {
                           Expanded(
                             child: _PullBody(
                               pull: pull,
-                              child: Column(
-                                children: [
-                                  if (!filter.panel && !filter.searching)
-                                    const _AccountRow(),
-                                  Expanded(
-                                    key: const ValueKey("inbox list"),
-                                    child: _InboxList(
-                                      scroll: scroll,
-                                      onView: show,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              child: _InboxList(scroll: scroll, onView: show),
                             ),
                           ),
                         ],
@@ -426,7 +417,7 @@ class _InboxPage extends HookConsumerWidget {
                 Positioned(
                   left: 16,
                   right: 16,
-                  bottom: 18,
+                  bottom: 18 + MediaQuery.paddingOf(c).bottom,
                   child: AnimatedBuilder(
                     animation: pullAt,
                     // One change of page at a time.

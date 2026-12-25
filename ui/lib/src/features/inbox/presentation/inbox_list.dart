@@ -24,7 +24,12 @@ class _SearchBar extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        10 + MediaQuery.paddingOf(c).top,
+        12,
+        10,
+      ),
       child: Container(
         height: 48,
         decoration: BoxDecoration(
@@ -110,21 +115,59 @@ class _SearchBar extends ConsumerWidget {
   }
 }
 
-/// The account button at the top of Chats and Channels, where the search pill
-/// has it (#54). It is above the list rather than in it, so it is there while
-/// the list loads, is empty or scrolls, and covers no pin.
-class _AccountRow extends StatelessWidget {
-  const new();
+/// The first row of Chats and Channels, which scrolls with the rest: the view
+/// switcher over Chats (#242) and, where the search pill has it, the account
+/// button (#54). It is there while the list loads or is empty too. The panel
+/// beside the rail has no account button: the rail does.
+@Dependencies([inboxView, InboxFilters])
+class _ListHeader extends ConsumerWidget {
+  const new({required this.onView});
+
+  /// Shows another view of Chats.
+  final ValueChanged<ChatsView> onView;
 
   @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-    // The search pill puts it on the right however the text runs.
-    child: Align(
-      alignment: Alignment.centerRight,
-      child: AccountButton(onPressed: () => c.openSettings(settingsPage())),
-    ),
-  );
+  Widget build(BuildContext c, WidgetRef ref) {
+    final (:bool chats, :bool panel) = ref.watch(
+      inboxFiltersProvider.select((f) => (chats: f.chats, panel: f.panel)),
+    );
+    final bool loaded = ref.watch(
+      inboxViewProvider.select((v) => v.rooms.hasValue),
+    );
+    final Widget heading = chats && loaded
+        ? _ViewHeading(onView: onView)
+        : const SizedBox.shrink();
+    if (panel) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(_gutter, 6, _gutter, 0),
+        child: heading,
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        _gutter,
+        10 + MediaQuery.paddingOf(c).top,
+        _gutter,
+        0,
+      ),
+      child: Row(
+        // The search pill puts the button on the right however the text runs.
+        textDirection: TextDirection.ltr,
+        children: [
+          Expanded(child: heading),
+          AccountButton(onPressed: () => c.openSettings(settingsPage())),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView),
+    );
+  }
 }
 
 /// The toolbar's two windows, at the head of the panel beside the rail.
@@ -268,26 +311,14 @@ class _InboxList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool searching, :bool channels, :bool chats, :bool panel) = ref
-        .watch(
-          inboxFiltersProvider.select(
-            (f) => (
-              searching: f.searching,
-              channels: f.channels,
-              chats: f.chats,
-              panel: f.panel,
-            ),
-          ),
-        );
-    final (
-      :bool loaded,
-      :IList<String> visible,
-      :bool pins,
-      :bool waiting,
-    ) = ref.watch(
+    final (:bool searching, :bool channels, :bool panel) = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (searching: f.searching, channels: f.channels, panel: f.panel),
+      ),
+    );
+    final (:IList<String> visible, :bool pins, :bool waiting) = ref.watch(
       inboxViewProvider.select(
         (v) => (
-          loaded: v.rooms.hasValue,
           visible: v.visible,
           pins: v.pinIds.isNotEmpty,
           waiting: v.waiting.isNotEmpty,
@@ -310,16 +341,12 @@ class _InboxList extends ConsumerWidget {
                     child: _FolderChips(),
                   ),
                 ),
-              ] else
+              ] else ...[
+                SliverToBoxAdapter(child: _ListHeader(onView: onView)),
                 const SliverToBoxAdapter(child: NewVersionBar()),
+              ],
               if (pins && !channels) const _PinGrid(),
-              // The view switcher heads the Chats list (#242), pins or none.
-              // It stays at the top while the rows scroll on under it, so
-              // the view on screen is always named and one tap from another.
-              if (chats && loaded)
-                PinnedHeaderSliver(child: _ViewHeading(onView: onView))
-              else
-                const SliverToBoxAdapter(child: SizedBox(height: 12)),
+              const SliverToBoxAdapter(child: SizedBox(height: 12)),
               if (!searching)
                 const SliverToBoxAdapter(child: HistoryProgress()),
               if (visible.isEmpty && !(channels ? waiting : pins))
@@ -345,15 +372,19 @@ class _InboxList extends ConsumerWidget {
                   ),
                 ),
               // Every tab's rows scroll on under the toolbar.
-              const SliverToBoxAdapter(child: SizedBox(height: 112)),
+              SliverToBoxAdapter(
+                child: SizedBox(height: 112 + MediaQuery.paddingOf(c).bottom),
+              ),
             ],
           ),
           if (!searching) ...[
-            // Rows fade under both edges and scroll on under the floating
-            // toolbar and FAB, which keep their elevation (M3 FAB and
-            // floating toolbar guidelines; Eli 12-05, #155): no solid band
-            // hides them above it.
-            const ScrollEdgeFade(extent: 16),
+            // Rows dim toward both edges as they slide off the screen, under
+            // the status bar and the floating toolbar and FAB, which keep
+            // their elevation (M3 FAB and floating toolbar guidelines; Eli
+            // 12-05, #155). The panel's list starts under its own controls.
+            ScrollEdgeFade(
+              extent: 16 + (panel ? 0 : MediaQuery.paddingOf(c).top),
+            ),
             const ScrollEdgeFade(extent: 48, bottom: true),
           ],
         ],
@@ -370,8 +401,8 @@ class _InboxList extends ConsumerWidget {
   }
 }
 
-/// The Chats list's heading: the view switcher and, on Recent while invites
-/// wait, an envelope with their count beside it.
+/// The heading of Chats: the view switcher and, on Recent while invites wait,
+/// an envelope with their count beside it.
 @Dependencies([inboxView, InboxFilters])
 class _ViewHeading extends ConsumerWidget {
   const new({required this.onView});
@@ -383,37 +414,34 @@ class _ViewHeading extends ConsumerWidget {
       inboxFiltersProvider.select((f) => f.view),
     );
     final int invites = ref.watch(inboxViewProvider.select((v) => v.invites));
-    return ColoredBox(
-      color: Theme.of(c).scaffoldBackgroundColor,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(_gutter + 12, 6, _gutter, 0),
-        child: SizedBox(
-          height: 40,
-          child: Row(
-            spacing: 4,
-            children: [
-              InboxViewSwitcher(view: view, invites: invites, onPick: onView),
-              AnimatedSwitcher(
-                duration: c.motion,
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeIn,
-                transitionBuilder: (child, shown) => FadeTransition(
-                  opacity: shown,
-                  child: ScaleTransition(
-                    scale: Tween<double>(begin: 0.8, end: 1).animate(shown),
-                    child: child,
-                  ),
+    return Padding(
+      padding: const EdgeInsets.only(left: 12),
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          spacing: 4,
+          children: [
+            InboxViewSwitcher(view: view, invites: invites, onPick: onView),
+            AnimatedSwitcher(
+              duration: c.motion,
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeIn,
+              transitionBuilder: (child, shown) => FadeTransition(
+                opacity: shown,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.8, end: 1).animate(shown),
+                  child: child,
                 ),
-                child: view == ChatsView.recent && invites > 0
-                    ? InviteCount(
-                        key: const ValueKey("invite count"),
-                        count: invites,
-                        onTap: () => onView(ChatsView.invites),
-                      )
-                    : const SizedBox.shrink(),
               ),
-            ],
-          ),
+              child: view == ChatsView.recent && invites > 0
+                  ? InviteCount(
+                      key: const ValueKey("invite count"),
+                      count: invites,
+                      onTap: () => onView(ChatsView.invites),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
         ),
       ),
     );

@@ -285,6 +285,7 @@ class _Droplet extends StatelessWidget {
       builder: (c, _) {
         if (pull.resting) return const SizedBox.shrink();
         final double p = pull.at.value;
+        final double inset = MediaQuery.paddingOf(c).top;
         final bool lit = pull.armed.value && p < _SearchPull.swap;
         final double fall = _eased(0, 0.26, p);
         final double stretch = Curves.easeOutCubic.transform(
@@ -296,7 +297,7 @@ class _Droplet extends StatelessWidget {
             return Stack(
               children: [
                 Positioned(
-                  top: 10 - 64 * (1 - fall),
+                  top: inset + 10 - (inset + 64) * (1 - fall),
                   left: (box.maxWidth - width) / 2,
                   width: width,
                   height: 48,

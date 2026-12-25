@@ -18,6 +18,7 @@ import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart"
 import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart"
     show ChatsView;
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/pin_drag.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
@@ -60,6 +61,27 @@ void main() {
 
   final Finder switcher = find.byType(InboxViewSwitcher);
   ChatsView shown(WidgetTester t) => t.widget<InboxViewSwitcher>(switcher).view;
+
+  testWidgets("the heading is above the pins and scrolls away with them", (
+    t,
+  ) async {
+    await open(t);
+    // Short enough for the list to scroll.
+    t.view.physicalSize = const Size(420, 500);
+    await t.pumpAndSettle();
+    final Rect place = t.getRect(switcher);
+    check(place.bottom).isLessThan(t.getRect(find.byType(PinDrag).first).top);
+    final Rect pin = t.getRect(find.byType(PinDrag).first);
+    final ScrollController scroll =
+        t.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!
+          ..jumpTo(30);
+    await t.pumpAndSettle();
+    check(t.getRect(switcher)).equals(place.translate(0, -30));
+    check(t.getRect(find.byType(PinDrag).first)).equals(pin.translate(0, -30));
+    scroll.jumpTo(200);
+    await t.pumpAndSettle();
+    check(switcher.hitTestable()).findsNothing();
+  });
 
   testWidgets("a tap on the heading lists the views, and a tap picks one", (
     t,
