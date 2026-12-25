@@ -1,5 +1,6 @@
 import "dart:math" as math;
 
+import "package:flutter/semantics.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/leave_swipe.dart";
@@ -173,47 +174,54 @@ Widget _composerField(
   required ValueChanged<String>? onChanged,
   required bool readOnly,
   required String hint,
-}) => TextField(
-  controller: controller,
-  focusNode: focusNode,
-  onTap: onTap,
-  onChanged: onChanged,
-  readOnly: readOnly, // About six lines, then it scrolls inside.
-  maxLines: 6,
-  minLines: 1,
-  textAlignVertical: TextAlignVertical.center,
-  // Every line is exactly 18 px with its
-  // leading split evenly, and the field's
-  // padding is (48 - 18) / 2 a side, so one
-  // line sits in the middle of the 48 px pill
-  // (#37).
-  strutStyle: const StrutStyle(
-    fontSize: 15,
-    height: 1.2,
-    leadingDistribution: TextLeadingDistribution.even,
-    forceStrutHeight: true,
-  ),
-  keyboardType: TextInputType.multiline,
-  textCapitalization: TextCapitalization.sentences,
-  style: _composerText(Theme.of(c).colorScheme.onSurface),
-  decoration: InputDecoration(
-    hintText: hint,
-    hintStyle: _composerText(c.muted),
-    filled: false,
-    isDense: true,
-    contentPadding: const EdgeInsets.fromLTRB(4, 15, 4, 15),
-    // The buttons keep their 48 px targets
-    // without making the field taller.
-    prefixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
-    suffixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
-    enabledBorder: InputBorder.none,
-    focusedBorder: InputBorder.none,
-    border: InputBorder.none,
-    // Attachments at the start; at the end the
-    // emoji button only where there is no emoji
-    // keyboard, the camera in its place.
-    prefixIcon: leading,
-    suffixIcon: actions,
+}) => Semantics(
+  // Attachments are always read before the text, and the buttons at the end
+  // come last by their position. Left to its position too, a field taller
+  // than its buttons is read first, and on the web the move drops its focus
+  // mid-word.
+  sortKey: const OrdinalSortKey(1),
+  child: TextField(
+    controller: controller,
+    focusNode: focusNode,
+    onTap: onTap,
+    onChanged: onChanged,
+    readOnly: readOnly, // About six lines, then it scrolls inside.
+    maxLines: 6,
+    minLines: 1,
+    textAlignVertical: TextAlignVertical.center,
+    // Every line is exactly 18 px with its
+    // leading split evenly, and the field's
+    // padding is (48 - 18) / 2 a side, so one
+    // line sits in the middle of the 48 px pill
+    // (#37).
+    strutStyle: const StrutStyle(
+      fontSize: 15,
+      height: 1.2,
+      leadingDistribution: TextLeadingDistribution.even,
+      forceStrutHeight: true,
+    ),
+    keyboardType: TextInputType.multiline,
+    textCapitalization: TextCapitalization.sentences,
+    style: _composerText(Theme.of(c).colorScheme.onSurface),
+    decoration: InputDecoration(
+      hintText: hint,
+      hintStyle: _composerText(c.muted),
+      filled: false,
+      isDense: true,
+      contentPadding: const EdgeInsets.fromLTRB(4, 15, 4, 15),
+      // The buttons keep their 48 px targets
+      // without making the field taller.
+      prefixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
+      suffixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      border: InputBorder.none,
+      // Attachments at the start; at the end the
+      // emoji button only where there is no emoji
+      // keyboard, the camera in its place.
+      prefixIcon: Semantics(sortKey: const OrdinalSortKey(0), child: leading),
+      suffixIcon: actions,
+    ),
   ),
 );
 

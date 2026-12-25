@@ -2,6 +2,7 @@ import "dart:async";
 
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
+import "package:flutter/semantics.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -284,6 +285,43 @@ void main() {
     check(t.getRect(field).bottom).equals(line.bottom);
     check(t.getRect(find.byTooltip("Send message"))).equals(send);
   });
+
+  // On the web, a field that changes place among its buttons for screen
+  // readers loses focus, and with it whatever is typed next.
+  testWidgets(
+    "a screen reader finds the composer in the same order once it wraps",
+    (t) async {
+      final SemanticsHandle handle = t.ensureSemantics();
+      await _openWide(t, MockLoom());
+      final Finder field = find.byType(TextField);
+      List<String> order() => [
+        for (final SemanticsNode node
+            in t.semantics.simulatedAccessibilityTraversal())
+          if (node.flagsCollection.isTextField)
+            "field"
+          else if (const {
+            "Attachments",
+            "Emoji",
+            "Camera",
+          }.contains(node.tooltip))
+            node.tooltip,
+      ];
+      final last = defaultTargetPlatform == TargetPlatform.linux
+          ? "Emoji"
+          : "Camera";
+      await t.enterText(field, "one");
+      await t.pumpAndSettle();
+      check(order()).deepEquals(["Attachments", "field", last]);
+      await t.enterText(field, "one\ntwo\nthree");
+      await t.pumpAndSettle();
+      check(order()).deepEquals(["Attachments", "field", last]);
+      handle.dispose();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets("the gap under the composer equals its side gap", (t) async {
     await _openWide(t, MockLoom());
