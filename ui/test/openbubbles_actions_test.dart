@@ -338,6 +338,30 @@ void main() {
     ).equals(bar(t).length);
   });
 
+  testWidgets("a send that fails during an edit returns after the edit", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
+    await write(t, "First thought");
+    await t.enterText(find.byType(EditableText), "Still typing");
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    await t.enterText(find.byType(EditableText), "Revised");
+    chat.code = "offline";
+    gate.complete();
+    await t.pumpAndSettle();
+    check(bar(t)).equals("Revised");
+    chat.code = null;
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.last["type"]).equals("edit");
+    check(chat.calls.last["text"]).equals("Revised");
+    check(bar(t)).equals("First thought\nStill typing");
+  });
+
   testWidgets("restored history is never presented as an uncertain send", (
     t,
   ) async {

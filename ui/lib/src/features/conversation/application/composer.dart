@@ -928,7 +928,22 @@ class Composer extends _$Composer {
   /// way at once and fail one after another, or fail under a message being
   /// typed (#447): each comes back on a line of its own, never dropped.
   void _putBack(Endpoint target, String text, Event? reply) {
-    if (ref.mounted && _route == target) {
+    if (ref.mounted && _route == target && _now.editing != null) {
+      // The bar holds the message being edited, so the text joins the draft
+      // that comes back after the edit.
+      final (TextEditingValue was, Event? quoted) =
+          _beforeEdit ?? (TextEditingValue.empty, null);
+      final String joined = _rejoin(target.roomId, text, was.text).$1;
+      final Event? answers = quoted ?? reply;
+      _beforeEdit = (
+        TextEditingValue(
+          text: joined,
+          selection: TextSelection.collapsed(offset: joined.length),
+        ),
+        answers,
+      );
+      unawaited(_saveText(target.roomId, joined, answers));
+    } else if (ref.mounted && _route == target) {
       final TextEditingValue was = _draft.value;
       final (String joined, int at) = _rejoin(target.roomId, text, was.text);
       // Text typed since keeps its caret: it moved down by what came back.
