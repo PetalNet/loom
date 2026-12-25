@@ -318,9 +318,10 @@ class SettingsPage extends HookConsumerWidget {
         child: CollapsingTitleScrollView(
           title: "Settings",
           // On a phone this list sits under the open pages, so it names
-          // its own way out of Settings.
+          // its own way out of Settings. Not maybePop: that steps back
+          // through the pages open beside the list first.
           leading: leaves
-              ? BackButton(onPressed: () => Navigator.maybePop(c))
+              ? BackButton(onPressed: () => Navigator.pop(c))
               : null,
           actions: const [
             // Not a button: "Account & devices" is the first row below.

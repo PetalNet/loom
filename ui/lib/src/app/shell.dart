@@ -53,6 +53,17 @@ class SelectedSidebarChat extends InheritedWidget {
   }
 }
 
+/// The sidebar's pages, tab and scroll, and its width. Each address with a
+/// chat in it is a page with a [Shell] of its own, so they pass one sidebar
+/// between them.
+class _Sidebar {
+  final nav = GlobalKey<NavigatorState>();
+  final width = ValueNotifier<double>(384);
+}
+
+/// Each session's sidebar.
+final _sidebars = Expando<_Sidebar>();
+
 /// Desktop and web layout D (locked 12-02 20:40): a tonal sidebar, square and
 /// flush to the window edges, holding the phone inbox; the conversation flat
 /// on the window background. The sidebar starts at 384 dp and drags between
@@ -72,10 +83,13 @@ class Shell extends HookConsumerWidget {
       local: ref.watch(localIMessageProvider),
     );
     _useIMessagePeople(ref, session);
-    final ValueNotifier<double> width = useState<double>(384);
-    final GlobalKey<NavigatorState> sidebarNav = useMemoized(
-      GlobalKey<NavigatorState>.new,
-    );
+    final _Sidebar sidebar = _sidebars[session] ??= _Sidebar();
+    final double width = useValueListenable(sidebar.width);
+    // Only the shell in front holds the sidebar; the ones under it keep its
+    // place.
+    final GoRouter? router = GoRouter.maybeOf(context);
+    useListenable(router?.routerDelegate);
+    final bool front = router == null || _front(router) == room;
     final bool expanded = context.isWide;
     final ModalRoute<Object?>? self = ModalRoute.of(context);
     // Widening the window folds pages the phone UI pushed above the shell back
@@ -144,38 +158,42 @@ class Shell extends HookConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              width: width.value,
-              child: Theme(
-                data: base.copyWith(
-                  scaffoldBackgroundColor: tonal,
-                  appBarTheme: base.appBarTheme.copyWith(
-                    backgroundColor: tonal,
-                  ),
-                ),
-                child: ColoredBox(
-                  color: tonal,
-                  child: SelectedSidebarChat(
-                    personId: person?.id,
-                    child: NavigatorPopHandler(
-                      onPopWithResult: (_) =>
-                          sidebarNav.currentState?.maybePop(),
-                      child: Navigator(
-                        key: sidebarNav,
-                        onGenerateRoute: (_) => MaterialPageRoute<void>(
-                          builder: (_) => const Inbox(),
+              width: width,
+              child: !front
+                  ? null
+                  : Theme(
+                      data: base.copyWith(
+                        scaffoldBackgroundColor: tonal,
+                        appBarTheme: base.appBarTheme.copyWith(
+                          backgroundColor: tonal,
+                        ),
+                      ),
+                      child: ColoredBox(
+                        color: tonal,
+                        child: SelectedSidebarChat(
+                          personId: person?.id,
+                          child: NavigatorPopHandler(
+                            onPopWithResult: (_) =>
+                                sidebar.nav.currentState?.maybePop(),
+                            child: Navigator(
+                              key: sidebar.nav,
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                builder: (_) => const Inbox(),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              ),
             ),
             MouseRegion(
               cursor: SystemMouseCursors.resizeColumn,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onHorizontalDragUpdate: (d) => width.value =
-                    (width.value + d.delta.dx).clamp(320, 560).toDouble(),
+                onHorizontalDragUpdate: (d) =>
+                    sidebar.width.value = (sidebar.width.value + d.delta.dx)
+                        .clamp(320, 560)
+                        .toDouble(),
                 child: const SizedBox(width: 6),
               ),
             ),
@@ -264,4 +282,19 @@ void _useIMessagePeople(WidgetRef ref, LoomSession session) {
       names.close();
     };
   }, [ref, session, local]);
+}
+
+/// The room of the last page in [router] that is a [Shell], null for the one
+/// without a room.
+String? _front(GoRouter router) {
+  for (final RouteMatchBase match
+      in router.routerDelegate.currentConfiguration.matches.reversed) {
+    switch (Uri.parse(match.matchedLocation).pathSegments) {
+      case []:
+        return null;
+      case ["room", final String room]:
+        return room;
+    }
+  }
+  return null;
 }

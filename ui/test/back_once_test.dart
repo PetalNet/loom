@@ -12,6 +12,8 @@ import "package:loom_ui_shell/src/features/people/presentation/contact_profile.d
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 // Going back passed through the same screens more than once (#391): a chat
@@ -162,6 +164,52 @@ void main() {
     await back(t);
     check(chat).findsNothing();
     check(inbox).findsOne();
+  });
+
+  testWidgets("a wide window: the first chat keeps the sidebar as it was", (
+    t,
+  ) async {
+    await open(t, desktop: true);
+    final Element sidebar = t.element(inbox);
+    final Rect before = t.getRect(inbox);
+    await t.dragFrom(Offset(before.right + 3, 400), const Offset(80, 0));
+    await t.pumpAndSettle();
+    final double width = t.getRect(inbox).width;
+    check(width).isGreaterThan(before.width);
+    await t.tap(find.descendant(of: inbox, matching: find.text("Milo")));
+    await t.pumpAndSettle();
+    check(chat).findsOne();
+    check(t.element(inbox)).identicalTo(sidebar);
+    check(t.getRect(inbox).width).equals(width);
+    // And so does leaving the last one.
+    await back(t);
+    check(chat).findsNothing();
+    check(t.element(inbox)).identicalTo(sidebar);
+    check(t.getRect(inbox).width).equals(width);
+  });
+
+  testWidgets("a wide window: Settings goes back to the chat it opened from", (
+    t,
+  ) async {
+    await open(t, inRoom: true, desktop: true);
+    final String from = shown(t);
+    final Element sidebar = t.element(inbox);
+    await t.tap(find.byIcon(Symbols.search_rounded).hitTestable());
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Account and Settings"));
+    await t.pumpAndSettle();
+    check(find.byType(SettingsPage)).findsOne();
+    // The list's own Back leaves Settings from however deep.
+    await t.tap(find.text("Chats").hitTestable().last);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Swipe actions"));
+    await t.pumpAndSettle();
+    await t.tap(find.byType(BackButton).hitTestable().first);
+    await t.pumpAndSettle();
+    check(find.byType(SettingsPage)).findsNothing();
+    check(shown(t)).equals(from);
+    check(address(t)).equals("/room/$from");
+    check(t.element(inbox)).identicalTo(sidebar);
   });
 
   testWidgets("a wide window: Chat on the pane's contact page shows the chat", (

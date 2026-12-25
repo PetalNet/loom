@@ -72,6 +72,13 @@ class LoomApp extends HookConsumerWidget {
                   key: state.pageKey,
                   child: _AccountHome(room: state.pathParameters["id"]),
                 ),
+                routes: [
+                  // Settings opened beside a chat, which Back returns to.
+                  GoRoute(
+                    path: "settings",
+                    builder: (_, _) => const _AccountHome(settings: true),
+                  ),
+                ],
               ),
               GoRoute(
                 path: "settings",

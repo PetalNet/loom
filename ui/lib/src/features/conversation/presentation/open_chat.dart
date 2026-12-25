@@ -150,6 +150,13 @@ void _leavePagesAbove(BuildContext c) {
   root.popUntil(page);
 }
 
+/// The room of the chat in front in [router], null at the inbox.
+String? roomInFront(GoRouter router) {
+  final RouteMatchBase? top =
+      router.routerDelegate.currentConfiguration.matches.lastOrNull;
+  return top == null ? null : _roomAt(top.matchedLocation);
+}
+
 String? _roomAt(String location) {
   final List<String> parts = Uri.parse(location).pathSegments;
   return parts.length == 2 && parts.first == "room" ? parts.last : null;
