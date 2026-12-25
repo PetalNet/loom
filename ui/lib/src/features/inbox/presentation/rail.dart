@@ -1,7 +1,7 @@
 part of "inbox_page.dart";
 
 /// What the panel over the chat holds.
-enum RailPanel { find, create }
+enum RailPanel { find, create, contacts }
 
 /// The rail's width.
 const railWidth = 72.0;
@@ -17,8 +17,8 @@ const _railGap = 16.0;
 const _railPins = 6;
 
 /// The inbox of a computer's window too narrow for the sidebar: search, the
-/// pins and the latest chats as faces, New chat and the account, in a column
-/// beside the chat. Everything else is in a panel that opens over the chat.
+/// pins and the latest chats as faces, New chat, Contacts and the account, in
+/// a column beside the chat. Everything else is in a panel that opens over the chat.
 ///
 /// It fills the window, over the chat, and takes only what lands on it.
 class InboxRail extends StatelessWidget {
@@ -79,8 +79,9 @@ class _Rail extends HookConsumerWidget {
 
     return LayoutBuilder(
       builder: (c, box) {
-        // The rail less its margins, search, New chat and the account.
-        final double room = box.maxHeight - 16 - 40 - 8 - 40 - 48;
+        // The rail less its margins, search, New chat, Contacts and the
+        // account.
+        final double room = box.maxHeight - 16 - 40 - 8 - 40 - 48 - 48;
         final int slots = math.max(
           1,
           ((room - pins.length * _railStep - _railGap) / _railStep).floor(),
@@ -188,6 +189,17 @@ class _Rail extends HookConsumerWidget {
                           ),
                           padding: EdgeInsets.zero,
                           icon: const Icon(Symbols.add_rounded),
+                        ),
+                        IconButton(
+                          tooltip: "Contacts",
+                          isSelected: shown == RailPanel.contacts,
+                          onPressed: () => toggle(RailPanel.contacts),
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Symbols.contacts_rounded),
                         ),
                         AccountButton(
                           onPressed: () {
@@ -668,6 +680,7 @@ class _RailPanelHost extends HookConsumerWidget {
                               child: switch (now) {
                                 RailPanel.find => const Inbox(panel: true),
                                 RailPanel.create => _newChat(c, ref),
+                                RailPanel.contacts => _contacts,
                               },
                             ),
                           ],

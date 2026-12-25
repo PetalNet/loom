@@ -3,9 +3,9 @@ part of "inbox_page.dart";
 /// What the search bar says while empty, and the droplet that becomes it.
 const _searchHint = "Search conversations";
 
-/// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
-/// the account button. The panel beside the rail has neither button: it has
-/// no page to go back to, and the rail has the account.
+/// Search (stock1, 3 search pill): one 48 dp pill holding back, the field,
+/// Contacts and the account button. The panel beside the rail has none of the
+/// buttons: it has no page to go back to, and the rail has the others.
 @Dependencies([inboxView, InboxFilters])
 class _SearchBar extends ConsumerWidget {
   const new({required this.focus, required this.onQuery, this.onBack});
@@ -60,6 +60,7 @@ class _SearchBar extends ConsumerWidget {
                 ),
                 decoration: const InputDecoration(
                   hintText: _searchHint,
+                  hintMaxLines: 1,
                   filled: false,
                   isDense: true,
                   contentPadding: EdgeInsets.symmetric(vertical: 12),
@@ -69,11 +70,20 @@ class _SearchBar extends ConsumerWidget {
                 ),
               ),
             ),
-            // Where [_AccountRow] has it on the other tabs. Ringed so it
-            // reads as a button (#408).
-            if (onBack != null)
-              AccountButton(onPressed: () => c.openSettings(settingsPage()))
-            else
+            if (onBack != null) ...[
+              IconButton(
+                tooltip: "Contacts",
+                constraints: const BoxConstraints.tightFor(
+                  width: 48,
+                  height: 48,
+                ),
+                onPressed: () => unawaited(c.openPage<void>(_contacts)),
+                icon: const Icon(Symbols.contacts_rounded, size: 22),
+              ),
+              // Where [_AccountRow] has it on the other tabs. Ringed so it
+              // reads as a button (#408).
+              AccountButton(onPressed: () => c.openSettings(settingsPage())),
+            ] else
               const SizedBox(width: 12),
           ],
         ),

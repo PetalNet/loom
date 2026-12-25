@@ -9,6 +9,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/open_chat.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/people/presentation/directory_page.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -227,6 +228,29 @@ void main() {
       check(find.byType(SettingsPage)).findsNothing();
       check(shown(t)).equals(from);
     }
+  });
+
+  testWidgets("a wide window: Contacts leads to a person and their chat", (
+    t,
+  ) async {
+    await open(t, desktop: true);
+    final Element sidebar = t.element(inbox);
+    await t.tap(find.byTooltip("Search"));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Contacts"));
+    await t.pumpAndSettle();
+    await t.tap(
+      find.descendant(
+        of: find.byType(DirectoryPage),
+        matching: find.text("Milo Reyes"),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(profile).findsOne();
+    await tapChat(t);
+    check(t.widget<Conversation>(chat).person.name).equals("Milo Reyes");
+    check(t.element(find.byType(Inbox, skipOffstage: false)))
+        .identicalTo(sidebar);
   });
 
   testWidgets("a wide window: Chat on the pane's contact page shows the chat", (

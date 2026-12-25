@@ -32,12 +32,15 @@ import "new_group_page.dart";
 /// New chat's first row, which opens New group.
 const _newGroup = Object();
 
+/// The people Loom knows: New chat, where a tap starts a chat, and Contacts,
+/// where it opens the person's profile.
 class DirectoryPage extends HookConsumerWidget {
-  const new({required this.title, required this.onOpen, super.key});
+  const new({required this.title, this.onOpen, super.key});
   final String title;
 
-  /// Opens a person's chat, on the room named when they have several.
-  final void Function(Contact contact, {String? room}) onOpen;
+  /// Opens a person's chat, on the room named when they have several. Contacts
+  /// opens none.
+  final void Function(Contact contact, {String? room})? onOpen;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -151,7 +154,7 @@ class DirectoryPage extends HookConsumerWidget {
         if (contact == null) {
           notice.value = "Chat started. It will appear in your chats soon.";
         } else {
-          onOpen(contact, room: room);
+          onOpen?.call(contact, room: room);
         }
       } on Object {
         if (c.mounted) {
@@ -167,7 +170,7 @@ class DirectoryPage extends HookConsumerWidget {
       final NewGroup? made = await c.openPage<NewGroup>(const NewGroupPage());
       if (made == null || !c.mounted) return;
       if (made.contact case final contact?) {
-        onOpen(contact, room: made.room);
+        onOpen?.call(contact, room: made.room);
       } else {
         notice.value = "Group created. It will appear in your chats soon.";
       }
@@ -189,19 +192,7 @@ class DirectoryPage extends HookConsumerWidget {
       ),
     );
     return Scaffold(
-      appBar: AppBar(
-        title: Text(title),
-        actions: [
-          if (title == "New chat")
-            IconButton(
-              tooltip: "Contacts",
-              icon: const Icon(Symbols.contacts_rounded),
-              onPressed: () => c.openPage<void>(
-                DirectoryPage(title: "Contacts", onOpen: onOpen),
-              ),
-            ),
-        ],
-      ),
+      appBar: AppBar(title: Text(title)),
       body: SafeArea(
         top: false,
         child: Column(
@@ -325,7 +316,7 @@ class DirectoryPage extends HookConsumerWidget {
                       if (startedBy(p) case final id?) {
                         await start(id);
                       } else if (title == "New chat" && p.routes.isNotEmpty) {
-                        onOpen(p);
+                        onOpen?.call(p);
                       } else {
                         await openContactProfile(c, p);
                       }
@@ -346,7 +337,7 @@ class DirectoryPage extends HookConsumerWidget {
     properties
       ..add(StringProperty("title", title))
       ..add(
-        ObjectFlagProperty<void Function(Contact, {String? room})>.has(
+        ObjectFlagProperty<void Function(Contact, {String? room})?>.has(
           "onOpen",
           onOpen,
         ),

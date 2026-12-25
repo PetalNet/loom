@@ -173,6 +173,51 @@ void main() {
     check(find.descendant(of: panel, matching: account)).findsNothing();
   }, variant: desktop);
 
+  testWidgets("Contacts opens in the panel, and a chat from it closes it", (
+    t,
+  ) async {
+    await open(t);
+    final Finder contacts = find.byTooltip("Contacts");
+    final Finder page = find.widgetWithText(AppBar, "Contacts");
+    check(contacts).findsOne();
+    check(t.getSize(contacts).shortestSide).isGreaterOrEqual(48);
+    // Between New chat and the account.
+    check(t.getCenter(contacts).dy)
+      ..isGreaterThan(t.getCenter(find.byTooltip("New chat")).dy)
+      ..isLessThan(t.getCenter(find.byType(AccountButton)).dy);
+    await tap(t, contacts);
+    check(page).findsOne();
+    await tap(t, contacts);
+    check(page).findsNothing();
+    await tap(t, contacts);
+    await tap(t, find.byTooltip("Find a chat"));
+    check(page).findsNothing();
+    // The panel's own search has no second one.
+    check(panel).findsOne();
+    check(contacts).findsOne();
+    await tap(t, contacts);
+    check(panel).findsNothing();
+    await tap(
+      t,
+      find.descendant(
+        of: find.byType(DirectoryPage),
+        matching: find.text("Milo Reyes"),
+      ),
+    );
+    await tap(t, find.widgetWithText(FilledButton, "Chat").first);
+    check(shown(t)).equals("Milo Reyes");
+    check(find.byType(DirectoryPage, skipOffstage: false)).findsNothing();
+  }, variant: desktop);
+
+  testWidgets("Contacts fits a short window, with Find open too", (t) async {
+    await open(t, size: const Size(480, 320));
+    await tap(t, find.byTooltip("Find a chat"));
+    check(find.byTooltip("Contacts").hitTestable()).findsOne();
+    await tap(t, find.byTooltip("Contacts"));
+    check(find.widgetWithText(AppBar, "Contacts")).findsOne();
+    check(t.takeException()).isNull();
+  }, variant: desktop);
+
   testWidgets("Alt and an arrow step through the rail, pins first", (t) async {
     await open(t);
     Future<void> step(LogicalKeyboardKey arrow) =>

@@ -514,6 +514,9 @@ Widget _newChat(BuildContext c, WidgetRef ref) => DirectoryPage(
   },
 );
 
+/// Contacts (#464): who Loom knows, and a tap opens their profile.
+const Widget _contacts = DirectoryPage(title: "Contacts");
+
 /// What the arrow keys look for: a chat row's own focus.
 const _rowFocus = "chat row";
 
