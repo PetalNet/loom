@@ -809,6 +809,15 @@ impl LoomSession {
         on_rt(async move { c.account_devices().await }).await
     }
 
+    /// Where the server signs each of the devices `ids` out, by ID, on an
+    /// account that signed in with OAuth: null when it names no page. Fails
+    /// when the server could not be asked.
+    pub async fn account_device_pages(&self, ids: Vec<String>) -> Result<String> {
+        let c = self.inner.clone();
+        let ids = ids.into_iter().map(Into::into).collect();
+        on_rt(async move { c.account_device_pages(ids).await }).await
+    }
+
     pub async fn rename_session(&self, id: String, name: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.rename_session(id, name).await }).await
@@ -1998,20 +2007,33 @@ impl LoomSession {
 
     /// Sets encryption up on an account that has none: cross-signing keys,
     /// a key backup and a new recovery key. `password` answers a server
-    /// that asks for it before taking the keys.
-    pub async fn setup_recovery(&self, password: Option<String>) -> Result<RecoverySetup> {
+    /// that asks for it before taking the keys; `approved` says the person
+    /// has approved them on the page an earlier call named.
+    pub async fn setup_recovery(
+        &self,
+        password: Option<String>,
+        approved: bool,
+    ) -> Result<RecoverySetup> {
+        use RecoverySetupState as S;
         use loom_core::RecoverySetup as R;
         let c = self.inner.clone();
         on_rt(async move {
-            let (state, recovery_key) = match c.setup_recovery(password.as_deref()).await? {
-                R::Done(key) => (RecoverySetupState::Done, Some(key)),
-                R::PasswordNeeded => (RecoverySetupState::PasswordNeeded, None),
-                R::Exists => (RecoverySetupState::Exists, None),
-                R::Unsupported => (RecoverySetupState::Unsupported, None),
+            let ended = if approved {
+                c.setup_recovery_approved().await?
+            } else {
+                c.setup_recovery(password.as_deref()).await?
+            };
+            let (state, recovery_key, page) = match ended {
+                R::Done(key) => (S::Done, Some(key), None),
+                R::PasswordNeeded => (S::PasswordNeeded, None, None),
+                R::ApprovalNeeded(page) => (S::ApprovalNeeded, None, Some(page)),
+                R::Exists => (S::Exists, None, None),
+                R::Unsupported => (S::Unsupported, None, None),
             };
             Ok(RecoverySetup {
                 state,
                 recovery_key,
+                page,
             })
         })
         .await
@@ -2264,13 +2286,17 @@ pub enum RecoverySetupState {
     PasswordNeeded,
     /// The account already has a key backup; its recovery key unlocks it.
     Exists,
-    /// The server approves new keys some other way than a password.
+    /// The server wants the keys approved on its own `page`, in the browser.
+    ApprovalNeeded,
+    /// The server approves new keys in some way Loom can't offer.
     Unsupported,
 }
 pub struct RecoverySetup {
     pub state: RecoverySetupState,
     /// The new recovery key, when done. Shown once, never stored.
     pub recovery_key: Option<String>,
+    /// Where to approve the new keys, when the server asks for that.
+    pub page: Option<String>,
 }
 pub struct UserTrust {
     pub verified: bool,

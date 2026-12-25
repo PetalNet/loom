@@ -17,6 +17,22 @@ String shownId(String id) {
   return out.toString();
 }
 
+/// The server the web page [page] is on, and any unusual port, as [shownId]
+/// shows it. The core's `signin::host_of` does the same.
+String shownHost(String page) {
+  final Uri url = Uri.parse(page);
+  return shownId(url.hasPort ? "${url.host}:${url.port}" : url.host);
+}
+
+/// Where opening [page] leads. When the person was shown another server for
+/// it [before], that is said too: a server may name an honest page first.
+String opensPage(String page, {String? before}) {
+  final String host = shownHost(page);
+  return before == null || before == host
+      ? "Opens $host"
+      : "Opens $host, not $before as before. Go on only if you expected that.";
+}
+
 /// The part of the Matrix user ID [id] before its server, as [shownId]
 /// shows it. The core's `shown_localpart` does the same.
 String shownLocalpart(String id) =>

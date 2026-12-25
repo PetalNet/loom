@@ -557,8 +557,12 @@ class LiveSession
   Future<void> recover({required String recoveryKey}) =>
       ready.then((h) => h.recover(recoveryKey: recoveryKey));
   @override
-  Future<RecoverySetup> setupRecovery({String? password}) =>
-      ready.then((h) => h.setupRecovery(password: password));
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  }) => ready.then(
+    (h) => h.setupRecovery(password: password, approved: approved),
+  );
   @override
   Future<E2eeStatus> e2EeStatus() => ready.then((h) => h.e2EeStatus());
 

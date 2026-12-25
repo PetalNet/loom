@@ -178,7 +178,10 @@ class _Account extends MockLoom implements DeviceVerification {
   }
 
   @override
-  Future<RecoverySetup> setupRecovery({String? password}) async {
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  }) async {
     await _aMoment();
     _verified = true;
     return const RecoverySetup(

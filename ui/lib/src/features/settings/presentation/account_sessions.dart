@@ -9,6 +9,8 @@ import "package:material_ui/material_ui.dart";
 import "../../../components/ago.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/open_page.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/application/account.dart";
 import "../application/account_service.dart";
 
@@ -85,10 +87,37 @@ class _Sessions extends ConsumerState<AccountSessions> {
   int _loading = 0;
   String? _info;
 
+  /// The person was sent to their server's account page, and what they did
+  /// there shows once they are back.
+  bool _away = false;
+  late final AppLifecycleListener _back;
+
+  /// Where the server signs the other devices out, by ID, as far as it has
+  /// said: null for one it names no page for.
+  Map<String, String?> _pages = const {};
+  bool _pagesFailed = false;
+  Future<void>? _asking;
+
+  /// The server of the first page the person was offered here.
+  String? _firstHost;
+
   @override
   void initState() {
     super.initState();
+    _back = AppLifecycleListener(
+      onResume: () {
+        if (!_away) return;
+        _away = false;
+        unawaited(_reload());
+      },
+    );
     unawaited(_run(() async {}));
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
   }
 
   /// Counts the requests in flight, which is when the progress bar shows.
@@ -108,9 +137,33 @@ class _Sessions extends ConsumerState<AccountSessions> {
     try {
       _devices = await _work(widget.service.devices);
       _failed = false;
+      // The list is of use without them.
+      unawaited(_askPages());
     } on Object {
       _failed = true;
     }
+  }
+
+  bool _isElsewhere(AccountRow row) => row["elsewhere"] == true;
+
+  /// Asks where the server signs the other devices out, on an account that
+  /// can't do it here.
+  Future<void> _askPages() =>
+      _asking ??= _fetchPages().whenComplete(() => _asking = null);
+
+  Future<void> _fetchPages() async {
+    final List<String> ids = [
+      for (final d in _devices ?? const <AccountRow>[])
+        if (_isElsewhere(d)) d["id"]! as String,
+    ];
+    if (ids.isEmpty) return;
+    try {
+      _pages = await _work(() => widget.service.devicePages(ids));
+      _pagesFailed = false;
+    } on Object {
+      _pagesFailed = true;
+    }
+    if (mounted) setState(() {});
   }
 
   Future<void> _run(Future<void> Function() change) async {
@@ -143,8 +196,45 @@ class _Sessions extends ConsumerState<AccountSessions> {
     await _work(() => widget.service.renameDevice(row["id"]! as String, value));
   });
 
+  /// Offers to open the server's own [page] and does. False when the person
+  /// would not, or nothing could open it.
+  Future<bool> _visit(String page, String title, String why) async {
+    final String first = _firstHost ??= shownHost(page);
+    final moved = shownHost(page) != first;
+    final String opens = opensPage(page, before: first);
+    if (!await context.confirm(
+      title: moved ? "The page has moved" : title,
+      action: "Open page",
+      icon: Symbols.open_in_new_rounded,
+      note: moved ? "$title $opens" : "$why $opens.",
+      destructive: false,
+    )) {
+      return false;
+    }
+    final bool opened = await openPage(page);
+    if (!opened) _info = "Couldn’t open the browser. Try again.";
+    return opened;
+  }
+
   Future<void> _revoke(AccountRow row) => _run(() async {
     final id = row["id"]! as String;
+    if (_isElsewhere(row)) {
+      if (!_pages.containsKey(id)) await _askPages();
+      if (!mounted) return;
+      final String? page = _pages[id];
+      if (page == null) {
+        _info = _pages.containsKey(id)
+            ? "Your server has no page to sign this device out on."
+            : "Couldn’t ask your server where to sign this device out. Try again.";
+        return;
+      }
+      _away = await _visit(
+        page,
+        "Sign out ${_name(row)}?",
+        "Your server signs devices out on its own page.",
+      );
+      return;
+    }
     final String user = ref.read(currentSessionProvider).userId();
     if (row["current"] != false ||
         !await context.confirm(
@@ -158,7 +248,8 @@ class _Sessions extends ConsumerState<AccountSessions> {
     String? challenge;
     String? password;
     var dummy = false;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    var visited = false;
+    for (var attempt = 0; attempt < 3;) {
       final AccountRow result = await _work(
         () => widget.service.revoke(
           id,
@@ -189,16 +280,43 @@ class _Sessions extends ConsumerState<AccountSessions> {
         case "m.login.dummy":
           password = null;
           dummy = true;
+        case "m.login.sso":
+          password = null;
+          dummy = false;
+          final bool opened = await _visit(
+            result["page"]! as String,
+            visited ? "Not approved yet" : "Approve in your browser",
+            visited
+                ? "Your server hasn’t had your approval."
+                : "Your server asks you to confirm this on its own page.",
+          );
+          if (!opened || !mounted) return;
+          final bool approved = await context.confirm(
+            title: "Did you approve it?",
+            action: "Approved",
+            note: "Approve the sign-out in your browser, then come back here.",
+            destructive: false,
+          );
+          if (!approved) return;
+          visited = true;
+          // As often as it takes: nothing is guessed at here.
+          continue;
         default:
           _info = "Your server requires another sign-in method. Manage this device in your account portal.";
           return;
       }
+      attempt++;
     }
     _info = "Authentication wasn’t confirmed. Try again.";
   });
 
   Future<void> _open(AccountRow row) async {
     final current = row["current"] == true;
+    // Until the server has said it names no page, it is still offered.
+    final bool noPage =
+        _isElsewhere(row) &&
+        _pages.containsKey(row["id"]) &&
+        _pages[row["id"]] == null;
     final String? choice = await showDialog<String>(
       context: context,
       builder: (c) => SimpleDialog(
@@ -208,7 +326,7 @@ class _Sessions extends ConsumerState<AccountSessions> {
             onPressed: () => Navigator.pop(c, "rename"),
             child: const Text("Rename"),
           ),
-          if (!current)
+          if (!current && !noPage)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(c, "revoke"),
               child: Text(
@@ -263,6 +381,17 @@ class _Sessions extends ConsumerState<AccountSessions> {
                 SettingsRow(
                   "Couldn’t load devices",
                   detail: "This list may be out of date.",
+                ),
+              ]),
+            if (_pagesFailed &&
+                others.any(
+                  (d) => _isElsewhere(d) && !_pages.containsKey(d["id"]),
+                ))
+              SettingsGroup(null, [
+                SettingsRow(
+                  "Couldn’t check where devices sign out",
+                  detail: "Your server didn’t answer. Tap to try again.",
+                  onTap: _asking == null ? () => unawaited(_askPages()) : null,
                 ),
               ]),
             if (here.isNotEmpty)

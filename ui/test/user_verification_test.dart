@@ -34,6 +34,14 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
   final Completer<void>? gate;
   bool setUp = false;
   final passwords = <String?>[];
+
+  /// Where the server wants new keys approved, and whether they were.
+  String? approvalPage;
+  bool approvedThere = false;
+
+  /// The network is gone for as many setups as this.
+  int failing = 0;
+  final approvals = <bool>[];
   final asked = <String>[];
   final trust = <String, UserTrust>{};
   String state = "requested";
@@ -55,11 +63,25 @@ class _Account extends Fake implements LoomSession, DeviceVerification {
     hasIdentity: setUp,
   );
   @override
-  Future<RecoverySetup> setupRecovery({String? password}) async {
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  }) async {
     passwords.add(password);
+    approvals.add(approved);
     await gate?.future;
+    if (failing > 0) {
+      failing--;
+      throw StateError("made-up network failure");
+    }
     if (hasBackup) {
       return const RecoverySetup(state: RecoverySetupState.exists);
+    }
+    if (approvalPage case final page? when !(approved && approvedThere)) {
+      return RecoverySetup(
+        state: RecoverySetupState.approvalNeeded,
+        page: page,
+      );
     }
     if (asksPassword && password != "correct horse") {
       return const RecoverySetup(state: RecoverySetupState.passwordNeeded);
@@ -212,6 +234,206 @@ void main() {
     check(find.text("Device verified")).findsOne();
     check(find.text("Set up recovery")).findsNothing();
     check(find.text("EsTc 1234 abcd 5678")).findsNothing();
+  });
+
+  testWidgets(
+    "an account without a password approves its keys in the browser",
+    (t) async {
+      await t.binding.setSurfaceSize(const Size(420, 900));
+      addTearDown(() => t.binding.setSurfaceSize(null));
+      const launcher = MethodChannel("plugins.flutter.io/url_launcher");
+      final opened = <String>[];
+      var browser = false;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (
+        call,
+      ) async {
+        if (browser && call.method == "launch") {
+          opened.add((call.arguments as Map)["url"] as String);
+        }
+        return browser;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          launcher,
+          null,
+        ),
+      );
+      const page = "https://matrix.example.org/approve?session=made-up";
+      final account = _Account()..approvalPage = page;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+          child: const MaterialApp(home: VerificationPage()),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Create recovery key"));
+      await t.pumpAndSettle();
+      check(find.text("Approve it in your browser")).findsOne();
+      check(find.textContaining("matrix.example.org")).findsOne();
+
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      check(find.text("Loom couldn't open a browser. Try again.")).findsOne();
+      browser = true;
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      check(opened).deepEquals([page]);
+
+      // Said too early, it says so and stays.
+      await t.tap(find.text("I approved it"));
+      await t.pumpAndSettle();
+      check(find.textContaining("hasn't had your approval yet")).findsOne();
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      account.approvedThere = true;
+      await t.tap(find.text("I approved it"));
+      await t.pumpAndSettle();
+      check(account.approvals).deepEquals([false, true, true]);
+      check(account.passwords).deepEquals([null, null, null]);
+      check(find.text("EsTc 1234 abcd 5678")).findsOne();
+      await t.tap(find.text("I saved it"));
+      await t.pumpAndSettle();
+      check(find.text("Device verified")).findsOne();
+    },
+  );
+
+  /// The setup dialog of [account] as its server first asks for approval,
+  /// and every page it opens. No browser opens while [browser] says false.
+  Future<List<String>> askedToApprove(
+    WidgetTester t,
+    _Account account, {
+    bool Function()? browser,
+  }) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    const launcher = MethodChannel("plugins.flutter.io/url_launcher");
+    final opened = <String>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (
+      call,
+    ) async {
+      final bool opens = browser?.call() ?? true;
+      if (opens && call.method == "launch") {
+        opened.add((call.arguments as Map)["url"] as String);
+      }
+      return opens;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcher,
+        null,
+      ),
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(home: VerificationPage()),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Create recovery key"));
+    await t.pumpAndSettle();
+    return opened;
+  }
+
+  testWidgets("the server the approval page is on is always on show, and one "
+      "that changes is pointed out", (t) async {
+    var browser = false;
+    final account = _Account()
+      ..approvalPage = "https://account.example.org:8443/approve?session=1";
+    final List<String> opened = await askedToApprove(
+      t,
+      account,
+      browser: () => browser,
+    );
+    const named = "Opens account.example.org:8443";
+    check(find.text(named)).findsOne();
+    await t.tap(find.text("Open page"));
+    await t.pumpAndSettle();
+    check(find.text("Loom couldn't open a browser. Try again.")).findsOne();
+    check(find.text(named)).findsOne();
+    browser = true;
+    await t.tap(find.text("Open page"));
+    await t.pumpAndSettle();
+    check(find.text(named)).findsOne();
+    await t.tap(find.text("I approved it"));
+    await t.pumpAndSettle();
+    check(find.textContaining("hasn't had your approval yet")).findsOne();
+    check(find.text(named)).findsOne();
+
+    // Another host, or the same one on another port, with the old one named
+    // beside it, for as long as it is not the one first shown.
+    for (final other in ["account.example.org", "acc0unt.example.org:8443"]) {
+      account.approvalPage = "https://$other/approve?session=2";
+      await t.tap(find.text("I approved it"));
+      await t.pumpAndSettle();
+      final Finder moved = find.text(
+        "Opens $other, not account.example.org:8443 as before. Go on only if "
+        "you expected that.",
+      );
+      check(moved).findsOne();
+      check(find.text(named)).findsNothing();
+      final int before = opened.length;
+      browser = false;
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      check(moved).findsOne();
+      check(opened.length).equals(before);
+      browser = true;
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      check(opened.last).equals(account.approvalPage!);
+      check(moved).findsOne();
+    }
+  });
+
+  testWidgets("a network that failed on the way back does not lose the "
+      "approval", (t) async {
+    final account = _Account()..approvalPage = "https://matrix.example.org/a";
+    final List<String> opened = await askedToApprove(t, account);
+    await t.tap(find.text("Open page"));
+    await t.pumpAndSettle();
+    account
+      ..approvedThere = true
+      ..failing = 2;
+    await t.tap(find.text("I approved it"));
+    await t.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      check(find.text("Recovery isn't set up")).findsOne();
+      await t.tap(find.text("Try again"));
+      await t.pumpAndSettle();
+    }
+    check(account.approvals).deepEquals([false, true, true, true]);
+    check(find.text("EsTc 1234 abcd 5678")).findsOne();
+    check(opened).length.equals(1);
+  });
+
+  testWidgets("giving up on the approval leaves the account not set up", (
+    t,
+  ) async {
+    await t.binding.setSurfaceSize(const Size(420, 900));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final account = _Account()
+      ..approvalPage = "https://matrix.example.org/approve";
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => account)],
+        child: const MaterialApp(home: VerificationPage()),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(FilledButton, "Set up recovery"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Create recovery key"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(find.text("Encryption isn't set up")).findsOne();
+    check(account.setUp).isFalse();
   });
 
   testWidgets("the back button can't lose the key", (t) async {

@@ -10,7 +10,10 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
+import "../../../components/setup_page.dart";
 import "../../../shared/debug.dart";
+import "../../../shared/open_page.dart";
+import "../../../shared/shown_id.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "verify_sheet.dart";
@@ -33,7 +36,10 @@ extension RecoverySetupSheet on BuildContext {
       RecoverySetupResult.none;
 }
 
-enum _Step { intro, password, key, exists, unsupported, failed }
+enum _Step { intro, password, browser, key, exists, unsupported, failed }
+
+/// How approving the new keys on the server's page has gone.
+enum _Approval { asked, opened, missing, noBrowser }
 
 class _RecoverySetup extends HookConsumerWidget {
   const new();
@@ -48,13 +54,21 @@ class _RecoverySetup extends HookConsumerWidget {
     final ValueNotifier<bool> wrong = useState(false);
     final ValueNotifier<bool> copied = useState(false);
     final TextEditingController password = useTextEditingController();
+    // The server's page to approve the keys on, and how that has gone.
+    final ValueNotifier<String?> page = useState<String?>(null);
+    final ValueNotifier<_Approval> approval = useState(_Approval.asked);
+    // The server it was on when first shown.
+    final ObjectRef<String?> firstHost = useRef<String?>(null);
+    // Whether the setup that failed was of keys the person had approved.
+    final ValueNotifier<bool> wasApproved = useState(false);
 
-    Future<void> run({String? withPassword}) async {
+    Future<void> run({String? withPassword, bool approved = false}) async {
       if (busy.value) return;
       busy.value = true;
       try {
         final RecoverySetup r = await session.setupRecovery(
           password: withPassword,
+          approved: approved,
         );
         if (!c.mounted) return;
         switch (r.state) {
@@ -64,6 +78,11 @@ class _RecoverySetup extends HookConsumerWidget {
           case RecoverySetupState.passwordNeeded:
             wrong.value = withPassword != null;
             step.value = _Step.password;
+          case RecoverySetupState.approvalNeeded:
+            page.value = r.page;
+            firstHost.value ??= shownHost(r.page!);
+            approval.value = approved ? _Approval.missing : _Approval.asked;
+            step.value = _Step.browser;
           case RecoverySetupState.exists:
             step.value = _Step.exists;
           case RecoverySetupState.unsupported:
@@ -71,10 +90,18 @@ class _RecoverySetup extends HookConsumerWidget {
         }
       } on Object catch (e) {
         trace("recovery setup: $e");
-        if (c.mounted) step.value = _Step.failed;
+        if (!c.mounted) return;
+        wasApproved.value = approved;
+        step.value = _Step.failed;
       } finally {
         if (c.mounted) busy.value = false;
       }
+    }
+
+    Future<void> openApproval() async {
+      final bool opened = await openPage(page.value!);
+      if (!c.mounted) return;
+      approval.value = opened ? _Approval.opened : _Approval.noBrowser;
     }
 
     void close() => Navigator.pop(
@@ -129,6 +156,40 @@ class _RecoverySetup extends HookConsumerWidget {
         ),
         verifyPill("Cancel", busy.value ? null : close, tonal: true),
       ],
+      _Step.browser => [
+        verifyHeader(
+          cs,
+          Symbols.open_in_browser_rounded,
+          "Approve it in your browser",
+          switch (approval.value) {
+            _Approval.asked || _Approval.opened =>
+              "Your server asks you to approve new keys on its own page. "
+                  "Then come back here.",
+            _Approval.missing =>
+              "Your server hasn't had your approval yet. Open the page "
+                  "again and approve the new keys there.",
+            _Approval.noBrowser => "Loom couldn't open a browser. Try again.",
+          },
+        ),
+        SetupNote(
+          Symbols.open_in_new_rounded,
+          opensPage(page.value!, before: firstHost.value),
+          tone: shownHost(page.value!) == firstHost.value
+              ? SetupTone.raised
+              : SetupTone.error,
+        ),
+        verifyPill(
+          "Open page",
+          busy.value ? null : openApproval,
+          tonal: approval.value == _Approval.opened,
+        ),
+        verifyPill(
+          busy.value ? "Creating your key…" : "I approved it",
+          busy.value ? null : () => run(approved: true),
+          tonal: approval.value != _Approval.opened,
+        ),
+        verifyPill("Cancel", busy.value ? null : close, tonal: true),
+      ],
       _Step.key => [
         verifyHeader(
           cs,
@@ -173,9 +234,8 @@ class _RecoverySetup extends HookConsumerWidget {
           cs,
           Symbols.error_rounded,
           "Can't set up recovery here",
-          "Your server approves new keys in a browser, which Loom can't "
-              "open yet. Set up recovery in another Matrix app, then enter "
-              "the key here.",
+          "Your server approves new keys in a way Loom can't open yet. Set "
+              "up recovery in another Matrix app, then enter the key here.",
           tint: cs.error,
         ),
         verifyPill("Close", close, tonal: true),
@@ -190,8 +250,10 @@ class _RecoverySetup extends HookConsumerWidget {
           tint: cs.error,
         ),
         verifyPill("Try again", () {
-          step.value = _Step.intro;
-          unawaited(run());
+          // The core still has an approval the server never answered.
+          final bool approved = wasApproved.value;
+          step.value = approved ? _Step.browser : _Step.intro;
+          unawaited(run(approved: approved));
         }),
         verifyPill("Close", close, tonal: true),
       ],

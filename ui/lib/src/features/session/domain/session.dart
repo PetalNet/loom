@@ -281,8 +281,12 @@ abstract interface class LoomSession {
 
   /// Turns encryption on for an account no client has set it up for and
   /// returns the new recovery key (#257). [password] answers a server that
-  /// asks for the account password first.
-  Future<RecoverySetup> setupRecovery({String? password});
+  /// asks for the account password first; [approved] says the person has
+  /// approved the new keys on the page an earlier call named.
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  });
   Future<E2eeStatus> e2EeStatus();
 
   /// Verifying this device against the account's other devices, or null

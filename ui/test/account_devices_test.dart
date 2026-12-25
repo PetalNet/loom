@@ -5,6 +5,7 @@ import "dart:io";
 import "package:checks/checks.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
@@ -77,6 +78,23 @@ class _Account implements AccountService {
     return [...rows];
   }
 
+  /// Where the server signs devices out, null for one it names no page for.
+  /// While [noAnswer] it can't be asked, and [askedPages] counts the times.
+  final pages = <String, String?>{};
+  bool noAnswer = false;
+  int askedPages = 0;
+
+  /// While set and unfinished, the server hasn't answered for [pages].
+  Completer<void>? slowPages;
+
+  @override
+  Future<Map<String, String?>> devicePages(List<String> ids) async {
+    askedPages++;
+    await slowPages?.future;
+    if (noAnswer) throw StateError("account pages: the server timed out");
+    return {for (final id in ids) id: pages[id]};
+  }
+
   @override
   Future<void> setName(String value) async => name = value;
 
@@ -97,9 +115,17 @@ class _Account implements AccountService {
     String? password,
     bool dummy = false,
   }) async {
+    steps.add((challenge, password, dummy));
+    if (answers.isNotEmpty) return answers.removeAt(0);
     rows.removeWhere((r) => r["id"] == id);
     return {"stage": "done"};
   }
+
+  /// What the server answers sign-outs with before it takes one.
+  final answers = <AccountRow>[];
+
+  /// The sign-outs asked for, as (session, password, dummy).
+  final steps = <(String?, String?, bool)>[];
 }
 
 /// A signed-in account: unlike the preview's, it keeps a cache, keys and
@@ -706,6 +732,258 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("2 signed in").evaluate()).length.equals(1);
   });
+
+  /// The devices page of [account], and every page it opens in the browser.
+  Future<List<String>> openDevices(
+    WidgetTester t,
+    _Account account, {
+    bool browser = true,
+  }) async {
+    const launcher = MethodChannel("plugins.flutter.io/url_launcher");
+    final opened = <String>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (
+      call,
+    ) async {
+      if (call.method == "launch") {
+        opened.add((call.arguments as Map)["url"] as String);
+      }
+      return browser;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcher,
+        null,
+      ),
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
+        child: MaterialApp(home: AccountSessions(service: account)),
+      ),
+    );
+    await t.pumpAndSettle();
+    return opened;
+  }
+
+  const approval =
+      "https://matrix.example.org/_matrix/client/v3/auth/m.login.sso/fallback/web?session=proof";
+  const AccountRow asksApproval = {
+    "stage": "m.login.sso",
+    "session": "proof",
+    "page": approval,
+  };
+
+  testWidgets("a device is signed out once that was approved in the browser", (
+    t,
+  ) async {
+    final account = _Account()
+      // More often than a password may be wrong.
+      ..answers.addAll([for (var i = 0; i < 5; i++) asksApproval]);
+    final List<String> opened = await openDevices(t, account);
+    await t.tap(find.text("Desk laptop"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out this device"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out"));
+    await t.pumpAndSettle();
+    check(opened).isEmpty();
+    check(find.text("Approve in your browser")).findsOne();
+    check(find.textContaining("Opens matrix.example.org.")).findsOne();
+
+    for (var i = 0; i < 5; i++) {
+      check(find.text("Not approved yet").evaluate().length)
+          .equals(i == 0 ? 0 : 1);
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      check(opened).deepEquals([for (var n = 0; n <= i; n++) approval]);
+      await t.tap(find.text("Approved"));
+      await t.pumpAndSettle();
+    }
+    check(account.steps).deepEquals([
+      (null, null, false),
+      for (var i = 0; i < 5; i++) ("proof", null, false),
+    ]);
+    check(find.text("Desk laptop")).findsNothing();
+    check(find.byType(Dialog)).findsNothing();
+  });
+
+  testWidgets("an approval page's port is shown, and a server that changes "
+      "is pointed out", (t) async {
+    AccountRow at(String host) => {
+      ...asksApproval,
+      "page": "https://$host/approve?session=proof",
+    };
+    final account = _Account()
+      ..answers.addAll([
+        at("matrix.example.org:8448"),
+        at("matrix.example.org:8448"),
+        at("matrlx.example.org"),
+      ]);
+    await openDevices(t, account);
+    await t.tap(find.text("Desk laptop"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out this device"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out"));
+    await t.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      check(find.textContaining("Opens matrix.example.org:8448.")).findsOne();
+      await t.tap(find.text("Open page"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Approved"));
+      await t.pumpAndSettle();
+    }
+    check(find.text("The page has moved")).findsOne();
+    check(
+      find.textContaining(
+        "Opens matrlx.example.org, not matrix.example.org:8448 as before. Go "
+        "on only if you expected that.",
+      ),
+    ).findsOne();
+  });
+
+  testWidgets("giving up on the approval leaves the device signed in", (
+    t,
+  ) async {
+    final account = _Account()..answers.addAll([asksApproval, asksApproval]);
+    final List<String> opened = await openDevices(t, account);
+    for (final give in ["before the page", "after it"]) {
+      await t.tap(find.text("Desk laptop"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Sign out this device"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Sign out"));
+      await t.pumpAndSettle();
+      if (give == "after it") {
+        await t.tap(find.text("Open page"));
+        await t.pumpAndSettle();
+      }
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(find.byType(Dialog)).findsNothing();
+      check(find.text("Desk laptop")).findsOne();
+    }
+    check(opened).deepEquals([approval]);
+    check(account.steps.length).equals(2);
+  });
+
+  testWidgets("with no browser to approve in, it says so", (t) async {
+    final account = _Account()..answers.add(asksApproval);
+    await openDevices(t, account, browser: false);
+    await t.tap(find.text("Desk laptop"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out this device"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Open page"));
+    await t.pumpAndSettle();
+    check(find.text("Couldn’t open the browser. Try again.")).findsOne();
+  });
+
+  testWidgets("an OAuth account signs devices out on its server's page, or is "
+      "not offered it", (t) async {
+    const page = "https://account.example.org/account?device_id=BBBBBBBB";
+    final account = _Account();
+    account.rows[1]["elsewhere"] = true;
+    account.rows[2]["elsewhere"] = true;
+    account.pages["BBBBBBBB"] = page;
+    final List<String> opened = await openDevices(t, account);
+
+    await t.tap(find.text("Unnamed device"));
+    await t.pumpAndSettle();
+    check(find.text("Rename")).findsOne();
+    check(find.text("Sign out this device")).findsNothing();
+    await t.tapAt(Offset.zero);
+    await t.pumpAndSettle();
+
+    await t.tap(find.text("Desk laptop"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out this device"));
+    await t.pumpAndSettle();
+    check(find.textContaining("Opens account.example.org.")).findsOne();
+    await t.tap(find.text("Open page"));
+    await t.pumpAndSettle();
+    check(opened).deepEquals([page]);
+    check(account.steps).isEmpty();
+    check(find.text("Desk laptop")).findsOne();
+
+    // Signed out there, it is gone when Loom is in front again.
+    account.rows.removeAt(1);
+    [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ].forEach(t.binding.handleAppLifecycleStateChanged);
+    await t.pumpAndSettle();
+    check(find.text("Desk laptop")).findsNothing();
+  });
+
+  testWidgets("a server that can't be asked where devices sign out is said "
+      "to be, and asked again", (t) async {
+    const page = "https://account.example.org/account?device_id=BBBBBBBB";
+    final account = _Account()
+      ..noAnswer = true
+      ..slowPages = Completer<void>()
+      ..pages["BBBBBBBB"] = page;
+    account.rows[1]["elsewhere"] = true;
+    account.rows[2]["elsewhere"] = true;
+    const failed = "Couldn’t check where devices sign out";
+    Future<void> choose() async {
+      await t.tap(find.text("Desk laptop"));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+      await t.tap(find.text("Sign out this device"));
+      await t.pump();
+      await t.pump(const Duration(seconds: 1));
+    }
+
+    // The devices are there before the server has said anything.
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
+        child: MaterialApp(home: AccountSessions(service: account)),
+      ),
+    );
+    await t.pump();
+    await t.pump();
+    check(find.text("Desk laptop")).findsOne();
+    check(find.text(failed)).findsNothing();
+    // Asked for by then, the sign-out waits for the same answer.
+    await choose();
+    check(account.askedPages).equals(1);
+    account.slowPages!.complete();
+    account.slowPages = null;
+    await t.pumpAndSettle();
+    check(find.byType(Dialog)).findsNothing();
+    check(find.textContaining("Couldn’t ask your server where")).findsOne();
+    check(find.text(failed)).findsOne();
+
+    // It is not taken for a server with no page: the way out stays, and asks.
+    int asked = account.askedPages;
+    await choose();
+    await t.pumpAndSettle();
+    check(account.askedPages).isGreaterThan(asked);
+    check(find.text(failed)).findsOne();
+
+    account.noAnswer = false;
+    asked = account.askedPages;
+    await t.tap(find.text(failed));
+    await t.pumpAndSettle();
+    check(account.askedPages).equals(asked + 1);
+    check(find.text(failed)).findsNothing();
+    await choose();
+    check(find.textContaining("Opens account.example.org.")).findsOne();
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+
+    // Once it has said that it names none, there is nothing to offer.
+    await t.tap(find.text("Unnamed device"));
+    await t.pumpAndSettle();
+    check(find.text("Sign out this device")).findsNothing();
+  });
+
   testWidgets("signing out of the preview account ends it with nothing to "
       "review", (tester) async {
     final session = MockLoom();

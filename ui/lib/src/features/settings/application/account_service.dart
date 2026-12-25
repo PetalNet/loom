@@ -18,14 +18,22 @@ abstract class AccountService {
   Future<AccountRow> profile();
 
   /// One row per signed-in device: `id`, `name`, `current` and `seen`
-  /// (milliseconds since the epoch).
+  /// (milliseconds since the epoch). On an account that signed in with OAuth
+  /// another device's row is `elsewhere`: it is signed out on a page of the
+  /// server's, which [devicePages] asks for.
   Future<List<AccountRow>> devices();
+
+  /// Where the server signs each of the devices [ids] out, by ID; null when
+  /// it names no page for that. Throws when it could not be asked.
+  Future<Map<String, String?>> devicePages(List<String> ids);
   Future<void> setName(String name);
   Future<void> setPhoto(Uint8List bytes);
   Future<void> renameDevice(String id, String name);
 
   /// One step of signing another device out. The answer's `stage` is "done"
-  /// or the sign-in step the server asks for next, with its `session`.
+  /// or the sign-in step the server asks for next, with its `session`. A
+  /// step in the browser has its `page` too, and goes on with the session
+  /// alone once the person has approved it there.
   Future<AccountRow> revoke(
     String id, {
     String? challenge,
@@ -53,6 +61,12 @@ class LiveAccountService implements AccountService {
   Future<List<AccountRow>> devices() async => (jsonDecode(
     await (await session.ready).accountDevices(),
   ) as List<Object?>).cast<AccountRow>();
+
+  @override
+  Future<Map<String, String?>> devicePages(List<String> ids) async =>
+      (jsonDecode(
+        await (await session.ready).accountDevicePages(ids: ids),
+      ) as Map<String, Object?>).cast<String, String?>();
 
   @override
   Future<void> setName(String name) async =>

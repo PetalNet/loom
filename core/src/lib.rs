@@ -560,7 +560,11 @@ pub enum RecoverySetup {
     PasswordNeeded,
     /// The account already has a key backup: its recovery key unlocks it.
     Exists,
-    /// The server only approves new keys some other way (a browser).
+    /// The server wants the keys approved on this page of its own, opened in
+    /// the browser. [`LoomClient::setup_recovery_approved`] goes on after.
+    ApprovalNeeded(String),
+    /// The server only approves new keys in some way Loom doesn't know, or
+    /// on a page that isn't safe to open.
     Unsupported,
 }
 
@@ -992,6 +996,9 @@ pub struct LoomClient {
     /// One ignore-list change at a time: each sends the whole list, so two
     /// at once would each leave the other's change out.
     pub(crate) ignore_lock: tokio::sync::Mutex<()>,
+    /// The approval `setup_recovery` last sent the person to give. Held for
+    /// the whole of a setup, so two never send the same one.
+    key_approval: tokio::sync::Mutex<Option<KeyApproval>>,
     /// Events whose bridge failure this process already re-sent, so a second
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
@@ -1615,6 +1622,7 @@ impl LoomClient {
             ignored: tokio::sync::watch::channel(Default::default()).0,
             ignored_loaded: Default::default(),
             ignore_lock: Default::default(),
+            key_approval: Default::default(),
             incoming_verification: incoming,
             verification_peers: peers,
             verification_ends: Default::default(),
@@ -3189,8 +3197,24 @@ impl LoomClient {
     /// the cross-signing keys (when the account has none), a key backup and
     /// a recovery key that unlocks both from another device (#257).
     pub async fn setup_recovery(&self, password: Option<&str>) -> Result<RecoverySetup> {
+        self.set_up_recovery(password, false).await
+    }
+
+    /// [`Self::setup_recovery`], once the person says they approved the keys
+    /// on the page it named. Names a page again when the server has not had
+    /// their approval.
+    pub async fn setup_recovery_approved(&self) -> Result<RecoverySetup> {
+        self.set_up_recovery(None, true).await
+    }
+
+    async fn set_up_recovery(
+        &self,
+        password: Option<&str>,
+        approved: bool,
+    ) -> Result<RecoverySetup> {
         use matrix_sdk::encryption::recovery::RecoveryError;
         use matrix_sdk::ruma::api::client::uiaa;
+        let mut approval = self.key_approval.lock().await;
         let enc = self.client.encryption();
         enc.wait_for_e2ee_initialization_tasks().await;
         // Recovery cannot be made over another app's backup. Find that out
@@ -3208,7 +3232,12 @@ impl LoomClient {
         // never replaced, nor taken for this device's.
         let me = self.client.user_id().context("not logged in")?;
         let own = own_master_key(&self.client).await?;
-        match server_master_key(&self.client).await? {
+        let theirs = server_master_key(&self.client).await?;
+        if theirs.is_some() {
+            // It has keys, so whatever was approved has been answered.
+            *approval = None;
+        }
+        match theirs {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
@@ -3243,11 +3272,26 @@ impl LoomClient {
                 let store = self.client.state_store();
                 store.remove_custom_value(KEYS_CHECKED).await.sdk()?;
                 // Unauthenticated first: the server takes the keys, or
-                // opens the session a password has to be sent in.
-                if let Err(e) = enc.bootstrap_cross_signing(None).await {
+                // opens the session a password has to be sent in. One the
+                // person has approved in the browser is gone on with, for the
+                // keys it was opened for: a new one would need approving
+                // again.
+                let answer = approval
+                    .as_ref()
+                    .filter(|a| approved && own.as_deref() == Some(&*a.key))
+                    .map(|a| a.answer.clone());
+                let sent = enc.bootstrap_cross_signing(answer).await;
+                // Used once: should the server have forgotten it, the next
+                // try is a new one. A network that failed is no answer, and
+                // leaves it as it was.
+                if sent.as_ref().err().is_none_or(is_servers_answer) {
+                    *approval = None;
+                }
+                if let Err(e) = sent {
                     // They are made by now, whatever became of them.
-                    if let Some(own) = own_master_key(&self.client).await? {
-                        set_keys_unsent(&self.client, Some(own.as_bytes())).await?;
+                    let made = own_master_key(&self.client).await?;
+                    if let Some(made) = &made {
+                        set_keys_unsent(&self.client, Some(made.as_bytes())).await?;
                     }
                     let Some(asked) = e.as_uiaa_response() else {
                         return Err(e).sdk();
@@ -3257,7 +3301,13 @@ impl LoomClient {
                         .iter()
                         .any(|f| f.stages == [uiaa::AuthType::Password]);
                     if !takes_password {
-                        return Ok(RecoverySetup::Unsupported);
+                        let homeserver = self.client.homeserver();
+                        let Some((page, answer)) = account::browser_approval(asked, &homeserver)
+                        else {
+                            return Ok(RecoverySetup::Unsupported);
+                        };
+                        *approval = made.map(|key| KeyApproval { answer, key });
+                        return Ok(RecoverySetup::ApprovalNeeded(page.into()));
                     }
                     let Some(password) = password else {
                         return Ok(RecoverySetup::PasswordNeeded);
@@ -3775,6 +3825,21 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
         .await
         .sdk()?;
     Ok(())
+}
+
+/// New signing keys the person was asked to approve on a page of the
+/// server's.
+struct KeyApproval {
+    /// What tells the server that they have.
+    answer: matrix_sdk::ruma::api::client::uiaa::AuthData,
+    /// The master key among them. The approval is for no other.
+    key: String,
+}
+
+/// Whether a request failed with what the server said to it, not for want of
+/// an answer.
+fn is_servers_answer(e: &matrix_sdk::Error) -> bool {
+    matches!(e, matrix_sdk::Error::Http(e) if matches!(**e, matrix_sdk::HttpError::Api(_)))
 }
 
 /// The account's cross-signing master key as the server has it, asked

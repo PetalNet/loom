@@ -1461,8 +1461,10 @@ echo "$sheets sheets written to $out"''';
     hasIdentity: true,
   );
   @override
-  Future<RecoverySetup> setupRecovery({String? password}) async =>
-      throw UnsupportedError("Recovery is unavailable in preview.");
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  }) async => throw UnsupportedError("Recovery is unavailable in preview.");
   // The preview has no other devices, no pushes, nothing kept on the device,
   // no history to recover, no sync to hold back and nothing to notify about.
   @override

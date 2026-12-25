@@ -1,27 +1,92 @@
 //! Matrix profile and session management. Provider logins remain separate.
-use crate::{LoomClient, SdkResult};
+use crate::{LoomClient, SdkResult, signin};
 use anyhow::{Result, ensure};
 use matrix_sdk::{
-    ruma::{OwnedDeviceId, api::client::uiaa, presence::PresenceState},
+    ruma::{
+        OwnedDeviceId,
+        api::client::{
+            discovery::get_authorization_server_metadata::v1::{
+                AccountManagementActionData, DeviceDeleteData,
+            },
+            uiaa,
+        },
+        presence::PresenceState,
+    },
     store::{StateStoreDataKey, StateStoreDataValue},
 };
+use reqwest::Url;
 use serde_json::json;
 
-fn challenge(info: &uiaa::UiaaInfo) -> Result<String> {
-    let stage = info.flows.iter().find_map(|flow| {
-        let remaining = flow
-            .stages
-            .iter()
-            .filter(|s| !info.completed.contains(s))
-            .collect::<Vec<_>>();
-        match remaining.as_slice() {
-            [kind] if matches!(kind.as_str(), "m.login.password" | "m.login.dummy") => {
-                Some(kind.as_str())
+/// How long the server may take to name its account page.
+const PORTAL_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The one stage left of each way to approve, for the ways with only one.
+fn last_stages(info: &uiaa::UiaaInfo) -> impl Iterator<Item = &uiaa::AuthType> {
+    info.flows.iter().filter_map(|flow| {
+        let mut left = flow.stages.iter().filter(|s| !info.completed.contains(s));
+        left.next().filter(|_| left.next().is_none())
+    })
+}
+
+/// The page where the person approves in the browser what the server will
+/// not do without them, and what to send it once they have: the
+/// homeserver's own fallback page for `m.login.sso`, or the page it names
+/// for `m.oauth`. None when it asks for something else, or its page fails
+/// the checks a sign-in's page has to pass ([`signin::check_page`]).
+pub(crate) fn browser_approval(
+    info: &uiaa::UiaaInfo,
+    homeserver: &Url,
+) -> Option<(Url, uiaa::AuthData)> {
+    last_stages(info).find_map(|stage| {
+        let (page, approved) = match stage {
+            uiaa::AuthType::Sso => {
+                let session = info.session.clone()?;
+                let mut page = homeserver.clone();
+                page.set_query(None);
+                page.set_fragment(None);
+                page.path_segments_mut().ok()?.pop_if_empty().extend([
+                    "_matrix",
+                    "client",
+                    "v3",
+                    "auth",
+                    "m.login.sso",
+                    "fallback",
+                    "web",
+                ]);
+                page.query_pairs_mut().append_pair("session", &session);
+                (page, uiaa::AuthData::fallback_acknowledgement(session))
             }
-            _ => None,
+            uiaa::AuthType::OAuth => {
+                let named: uiaa::OAuthParams = info.params(stage).ok()??;
+                let mut approved = uiaa::OAuth::new();
+                approved.session = info.session.clone();
+                (
+                    Url::parse(&named.url).ok()?,
+                    uiaa::AuthData::OAuth(approved),
+                )
+            }
+            _ => return None,
+        };
+        signin::check_page(&page, homeserver).ok()?;
+        Some((page, approved))
+    })
+}
+
+/// What the server asks for before it removes a device: a password or
+/// nothing at all where it takes that, else its page in the browser.
+fn challenge(info: &uiaa::UiaaInfo, homeserver: &Url) -> String {
+    let typed = last_stages(info)
+        .find(|stage| matches!(stage, uiaa::AuthType::Password | uiaa::AuthType::Dummy));
+    if let Some(stage) = typed {
+        return json!({"stage":stage.as_str(),"session":info.session}).to_string();
+    }
+    match browser_approval(info, homeserver) {
+        // `m.oauth` is for new signing keys only.
+        Some((page, uiaa::AuthData::FallbackAcknowledgement(_))) => {
+            json!({"stage":"m.login.sso","session":info.session,"page":page}).to_string()
         }
-    });
-    Ok(json!({"stage":stage.unwrap_or("unsupported"),"session":info.session}).to_string())
+        _ => json!({"stage":"unsupported","session":info.session}).to_string(),
+    }
 }
 
 /// The type of a room or profile photo; PNG and JPEG are the two taken.
@@ -93,19 +158,61 @@ impl LoomClient {
         Ok(())
     }
 
+    /// The account's devices. An account that signed in with OAuth ends
+    /// another device's session only on a page of its server's: such a row is
+    /// `elsewhere`, and [`Self::account_device_pages`] says where.
     pub async fn account_devices(&self) -> Result<String> {
         let devices = self.client.devices().await.sdk()?.devices;
+        let oauth = self.client.oauth().full_session().is_some();
         Ok(serde_json::to_string(
             &devices
                 .iter()
                 .map(|d| {
-                    json!({
+                    let current = self.client.device_id() == Some(d.device_id.as_ref());
+                    let mut row = json!({
                         "id":d.device_id, "name":d.display_name, "seen":d.last_seen_ts,
-                        "current":self.client.device_id() == Some(d.device_id.as_ref())
-                    })
+                        "current":current
+                    });
+                    if oauth && !current {
+                        row["elsewhere"] = json!(true);
+                    }
+                    row
                 })
                 .collect::<Vec<_>>(),
         )?)
+    }
+
+    /// The page of its server's account pages that signs each of the devices
+    /// `ids` out, by ID, on an account that signed in with OAuth. Null when
+    /// the server names none that is safe to open; an error when it could
+    /// not be asked, which says nothing about that.
+    pub async fn account_device_pages(&self, ids: Vec<OwnedDeviceId>) -> Result<String> {
+        let homeserver = self.client.homeserver();
+        let oauth = self.client.oauth();
+        // The SDK retries a server's errors for ever.
+        let asked =
+            matrix_sdk_common::timeout::timeout(oauth.cached_server_metadata(), PORTAL_PATIENCE);
+        let found = match asked.await {
+            Ok(Ok(found)) => Some(found),
+            Ok(Err(e)) if e.is_not_supported() => None,
+            Ok(Err(_)) => anyhow::bail!("account pages: the server gave no usable answer"),
+            Err(_) => anyhow::bail!("account pages: the server timed out"),
+        };
+        let pages: std::collections::BTreeMap<_, _> = ids
+            .iter()
+            .map(|id| {
+                let page = found
+                    .as_ref()
+                    .and_then(|found| {
+                        found.account_management_url_with_action(
+                            AccountManagementActionData::DeviceDelete(DeviceDeleteData::new(id)),
+                        )
+                    })
+                    .filter(|page| signin::check_page(page, &homeserver).is_ok());
+                (id, page)
+            })
+            .collect();
+        Ok(serde_json::to_string(&pages)?)
     }
 
     pub async fn rename_session(&self, id: String, name: String) -> Result<()> {
@@ -120,6 +227,11 @@ impl LoomClient {
         Ok(())
     }
 
+    /// Signs another device out. The server may first ask for approval, as
+    /// the answer's `stage` says: then again with its `session` and the
+    /// `password`, `dummy`, or neither once the person has approved it on
+    /// the answer's `page`.
+    ///
     /// Never serialize a password back to the UI or log a server error body.
     pub async fn revoke_session(
         &self,
@@ -147,12 +259,12 @@ impl LoomClient {
             data.session = session;
             Some(uiaa::AuthData::Dummy(data))
         } else {
-            None
+            session.map(uiaa::AuthData::fallback_acknowledgement)
         };
         match self.client.delete_devices(&[device], auth).await {
             Ok(_) => Ok(r#"{"stage":"done"}"#.into()),
             Err(e) => match e.as_uiaa_response() {
-                Some(info) => challenge(info),
+                Some(info) => Ok(challenge(info, &self.client.homeserver())),
                 None => anyhow::bail!("Device removal was not confirmed"),
             },
         }
@@ -351,22 +463,306 @@ impl LoomClient {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    fn asked(info: serde_json::Value) -> uiaa::UiaaInfo {
+        serde_json::from_value(info).unwrap()
+    }
+
+    fn json_of(text: &str) -> serde_json::Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    const SSO_PAGE: &str = "https://matrix.example.org/_matrix/client/v3/auth/m.login.sso/fallback/web?session=example";
+
     #[test]
     fn challenges_only_offer_a_supported_remaining_stage() {
         for (steps, expected) in [
             (vec!["m.login.password"], "m.login.password"),
             (vec!["m.login.dummy"], "m.login.dummy"),
-            (vec!["m.login.sso"], "unsupported"),
+            (vec!["m.login.msisdn"], "unsupported"),
             (vec!["m.login.password", "m.login.sso"], "unsupported"),
         ] {
-            let info: uiaa::UiaaInfo = serde_json::from_value(
-                json!({"flows":[{"stages":steps}],"params":{},"session":"example"}),
-            )
-            .unwrap();
-            let value: serde_json::Value =
-                serde_json::from_str(&challenge(&info).unwrap()).unwrap();
+            let info = asked(json!({"flows":[{"stages":steps}],"params":{},"session":"example"}));
+            let value = json_of(&challenge(&info, &url("https://matrix.example.org/")));
             assert_eq!(value, json!({"stage":expected,"session":"example"}));
         }
+    }
+
+    /// An account that has no password approves on the homeserver's own
+    /// page. A password still goes first where the server takes one,
+    /// whichever it names first.
+    #[test]
+    fn single_sign_on_is_approved_on_the_homeservers_own_page() {
+        let home = url("https://matrix.example.org/");
+        let sso = asked(json!({
+            "flows": [{"stages": ["m.login.sso"]}], "params": {}, "session": "example",
+        }));
+        assert_eq!(
+            json_of(&challenge(&sso, &home)),
+            json!({"stage": "m.login.sso", "session": "example", "page": SSO_PAGE})
+        );
+        let both = asked(json!({
+            "flows": [{"stages": ["m.login.sso"]}, {"stages": ["m.login.password"]}],
+            "params": {}, "session": "example",
+        }));
+        assert_eq!(
+            json_of(&challenge(&both, &home)),
+            json!({"stage": "m.login.password", "session": "example"})
+        );
+
+        // What the server calls the session is only ever a value.
+        let odd = asked(json!({
+            "flows": [{"stages": ["m.login.sso"]}], "params": {}, "session": "a&b=c#d/../e",
+        }));
+        let (page, _) = browser_approval(&odd, &url("https://example.org/matrix")).unwrap();
+        assert_eq!(
+            page.as_str(),
+            "https://example.org/matrix/_matrix/client/v3/auth/m.login.sso/fallback/web\
+             ?session=a%26b%3Dc%23d%2F..%2Fe"
+        );
+
+        // Never in the clear, and never without a session to go on with.
+        assert!(browser_approval(&sso, &url("http://matrix.example.org/")).is_none());
+        let none = asked(json!({"flows": [{"stages": ["m.login.sso"]}], "params": {}}));
+        assert!(browser_approval(&none, &home).is_none());
+    }
+
+    /// `m.oauth` names its page, which is held to what a sign-in's page is.
+    #[test]
+    fn an_approval_page_the_server_names_is_checked() {
+        let home = url("https://matrix.example.org/");
+        let named = |page: &str| {
+            asked(json!({
+                "flows": [{"stages": ["m.oauth"]}],
+                "params": {"m.oauth": {"url": page}}, "session": "example",
+            }))
+        };
+        let page = "https://account.example.org/account?action=org.matrix.cross_signing_reset";
+        let (found, approved) = browser_approval(&named(page), &home).unwrap();
+        assert_eq!(found.as_str(), page);
+        assert_eq!(
+            serde_json::to_value(&approved).unwrap(),
+            json!({"type": "m.oauth", "session": "example"})
+        );
+        for page in [
+            "http://account.example.org/account",
+            "https://192.168.1.4/account",
+            "javascript:alert(1)",
+            "intent://account.example.org/",
+            "",
+        ] {
+            assert!(browser_approval(&named(page), &home).is_none(), "{page}");
+        }
+        // It approves new keys, not the removal of a device.
+        assert_eq!(
+            json_of(&challenge(&named(page), &home))["stage"],
+            "unsupported"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_device_is_removed_once_the_person_approved_it_in_the_browser() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering::SeqCst},
+        };
+        use wiremock::{
+            Mock, Request, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let approved = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(std::sync::Mutex::new(Vec::<serde_json::Value>::new()));
+        let (says, seen) = (approved.clone(), sent.clone());
+        Mock::given(method("POST"))
+            .and(path_regex(".*/delete_devices$"))
+            .respond_with(move |req: &Request| {
+                let body: serde_json::Value = req.body_json().unwrap();
+                let goes_on = body["auth"]["session"] == "proof";
+                seen.lock().unwrap().push(body);
+                if goes_on && says.load(SeqCst) {
+                    ResponseTemplate::new(200).set_body_json(json!({}))
+                } else {
+                    ResponseTemplate::new(401).set_body_json(json!({
+                        "flows": [{"stages": ["m.login.sso"]}], "params": {}, "session": "proof",
+                    }))
+                }
+            })
+            .mount(server.server())
+            .await;
+        let revoke = |session: Option<&str>| {
+            let session = session.map(str::to_owned);
+            async {
+                json_of(
+                    &loom
+                        .revoke_session("OTHER".into(), session, None, false)
+                        .await
+                        .unwrap(),
+                )
+            }
+        };
+
+        let page = format!(
+            "{}/_matrix/client/v3/auth/m.login.sso/fallback/web?session=proof",
+            server.uri()
+        );
+        let wants = json!({"stage": "m.login.sso", "session": "proof", "page": page});
+        assert_eq!(revoke(None).await, wants);
+        // Said to be done too early: the same page is still the way.
+        assert_eq!(revoke(Some("proof")).await, wants);
+        approved.store(true, SeqCst);
+        assert_eq!(revoke(Some("proof")).await, json!({"stage": "done"}));
+        let goes_on = json!({"devices": ["OTHER"], "auth": {"session": "proof"}});
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [json!({"devices": ["OTHER"]}), goes_on.clone(), goes_on]
+        );
+    }
+
+    /// Where the account signed in with OAuth, another device's session
+    /// ends on the server's account page, or nowhere Loom can offer.
+    #[tokio::test]
+    async fn an_oauth_account_signs_devices_out_on_the_page_its_server_names() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::ResponseTemplate;
+        let metadata = |page: Option<&str>| {
+            let mut found = json!({
+                "issuer": "https://account.example.org/",
+                "authorization_endpoint": "https://account.example.org/authorize",
+                "token_endpoint": "https://account.example.org/token",
+                "revocation_endpoint": "https://account.example.org/revoke",
+                "registration_endpoint": "https://account.example.org/register",
+                "response_types_supported": ["code"],
+                "response_modes_supported": ["query", "fragment"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+                "account_management_actions_supported": ["org.matrix.session_end"],
+            });
+            if let Some(page) = page {
+                found["account_management_uri"] = json!(page);
+            }
+            ResponseTemplate::new(200).set_body_json(found)
+        };
+        let none = |code| {
+            ResponseTemplate::new(404).set_body_json(json!({"errcode": code, "error": "No"}))
+        };
+        for (answer, page) in [
+            (
+                metadata(Some("https://account.example.org/account/")),
+                Some(
+                    "https://account.example.org/account/\
+                     ?action=org.matrix.session_end&device_id=OTHER%26x",
+                ),
+            ),
+            (metadata(None), None),
+            (metadata(Some("http://account.example.org/account/")), None),
+            (metadata(Some("https://192.168.1.4/account/")), None),
+            (none("M_UNRECOGNIZED"), None),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server
+                .oauth()
+                .mock_server_metadata()
+                .respond_with(answer)
+                .mount()
+                .await;
+            let client = server.client_builder().logged_in_with_oauth().build().await;
+            let loom = LoomClient::new(client, std::env::temp_dir());
+            let pages = loom.account_device_pages(vec!["OTHER&x".into()]).await;
+            assert_eq!(json_of(&pages.unwrap()), json!({"OTHER&x": page}));
+        }
+    }
+
+    /// Not to know the page is not the same as there being none, however the
+    /// asking failed. The next time asks again.
+    #[tokio::test]
+    async fn a_server_that_could_not_be_asked_for_its_page_is_asked_again() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::ResponseTemplate;
+        let refused = ResponseTemplate::new(403)
+            .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "No"}));
+        // Longer than anyone waits, on a clock that only the waits move.
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!({}))
+            .set_delay(std::time::Duration::from_secs(600));
+        for (answer, said, waited) in [
+            (refused, "no usable answer", 0),
+            (slow, "timed out", PORTAL_PATIENCE.as_secs()),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server
+                .oauth()
+                .mock_server_metadata()
+                .respond_with(answer)
+                .up_to_n_times(1)
+                .mount()
+                .await;
+            let client = server.client_builder().logged_in_with_oauth().build().await;
+            let loom = LoomClient::new(client, std::env::temp_dir());
+            if waited > 0 {
+                tokio::time::pause();
+            }
+            let started = tokio::time::Instant::now();
+            let e = loom.account_device_pages(vec!["OTHER".into()]).await;
+            let took = started.elapsed().as_secs();
+            if waited > 0 {
+                tokio::time::resume();
+            }
+            let e = e.unwrap_err().to_string();
+            assert!(e.contains(said), "{e}");
+            assert_eq!(took, waited);
+
+            server
+                .oauth()
+                .mock_server_metadata()
+                .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                    "errcode": "M_UNRECOGNIZED", "error": "No",
+                })))
+                .expect(1..)
+                .mount()
+                .await;
+            let pages = loom.account_device_pages(vec!["OTHER".into()]).await;
+            assert_eq!(json_of(&pages.unwrap()), json!({"OTHER": null}));
+        }
+    }
+
+    /// The list does not wait for the server to say where devices are signed
+    /// out.
+    #[tokio::test]
+    async fn an_oauth_accounts_devices_are_listed_without_asking_for_its_page() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use wiremock::{
+            Mock, ResponseTemplate,
+            matchers::{method, path_regex},
+        };
+        let server = MatrixMockServer::new().await;
+        server
+            .oauth()
+            .mock_server_metadata()
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(0)
+            .mount()
+            .await;
+        let client = server.client_builder().logged_in_with_oauth().build().await;
+        let local = client.device_id().unwrap().to_string();
+        Mock::given(method("GET"))
+            .and(path_regex(".*/devices$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"devices": [
+                {"device_id": local}, {"device_id": "OTHER"},
+            ]})))
+            .mount(server.server())
+            .await;
+        let loom = LoomClient::new(client, std::env::temp_dir());
+        let rows = json_of(&loom.account_devices().await.unwrap());
+        assert!(rows[0].get("elsewhere").is_none());
+        assert_eq!(rows[1]["elsewhere"], true);
     }
 
     /// A profile photo is media every server the account talks to keeps:
@@ -548,6 +944,8 @@ mod tests {
         assert_eq!(rows[0]["current"], true);
         assert_eq!(rows[1]["current"], false);
         assert_eq!(rows[1]["seen"], 123);
+        // An account with a password removes devices here.
+        assert!(rows[1].get("elsewhere").is_none());
         assert!(loom.revoke_session(local, None, None, false).await.is_err());
         Mock::given(method("POST"))
             .and(path_regex(".*/delete_devices$"))

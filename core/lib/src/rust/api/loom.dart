@@ -127,6 +127,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Joins a room this account was invited to. Loom never joins unasked.
   Future<void> acceptInvite({required String roomId});
 
+  /// Where the server signs each of the devices `ids` out, by ID, on an
+  /// account that signed in with OAuth: null when it names no page. Fails
+  /// when the server could not be asked.
+  Future<String> accountDevicePages({required List<String> ids});
+
   Future<String> accountDevices();
 
   Future<String> accountProfile();
@@ -510,8 +515,12 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Sets encryption up on an account that has none: cross-signing keys,
   /// a key backup and a new recovery key. `password` answers a server
-  /// that asks for it before taking the keys.
-  Future<RecoverySetup> setupRecovery({String? password});
+  /// that asks for it before taking the keys; `approved` says the person
+  /// has approved them on the page an earlier call named.
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    required bool approved,
+  });
 
   /// The room ID of the direct chat with a Matrix user: the existing one,
   /// or a new encrypted one listed in `m.direct`.
@@ -1232,10 +1241,13 @@ class RecoverySetup {
   /// The new recovery key, when done. Shown once, never stored.
   final String? recoveryKey;
 
-  const RecoverySetup({required this.state, this.recoveryKey});
+  /// Where to approve the new keys, when the server asks for that.
+  final String? page;
+
+  const RecoverySetup({required this.state, this.recoveryKey, this.page});
 
   @override
-  int get hashCode => state.hashCode ^ recoveryKey.hashCode;
+  int get hashCode => state.hashCode ^ recoveryKey.hashCode ^ page.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1243,7 +1255,8 @@ class RecoverySetup {
       other is RecoverySetup &&
           runtimeType == other.runtimeType &&
           state == other.state &&
-          recoveryKey == other.recoveryKey;
+          recoveryKey == other.recoveryKey &&
+          page == other.page;
 }
 
 /// How `setup_recovery` ended.
@@ -1256,7 +1269,10 @@ enum RecoverySetupState {
   /// The account already has a key backup; its recovery key unlocks it.
   exists,
 
-  /// The server approves new keys some other way than a password.
+  /// The server wants the keys approved on its own `page`, in the browser.
+  approvalNeeded,
+
+  /// The server approves new keys in some way Loom can't offer.
   unsupported,
 }
 

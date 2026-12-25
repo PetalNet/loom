@@ -4541,11 +4541,225 @@ mod recovery_tests {
     #[tokio::test]
     async fn a_server_that_approves_keys_elsewhere_stays_not_set_up() {
         let (server, loom) = fresh_account(false).await;
-        asks_before_taking_keys(&server, "m.login.sso", |_| false).await;
+        asks_before_taking_keys(&server, "m.login.msisdn", |_| false).await;
         use crate::RecoverySetup::Unsupported;
         for password in [None, Some(PASSWORD), None] {
             assert_eq!(loom.setup_recovery(password).await.unwrap(), Unsupported);
             assert_not_set_up(&loom).await;
+        }
+        // Nor does saying it was approved, where nothing was to be.
+        assert_eq!(loom.setup_recovery_approved().await.unwrap(), Unsupported);
+        assert_not_set_up(&loom).await;
+    }
+
+    #[tokio::test]
+    async fn keys_approved_in_the_browser_finish_setup() {
+        static APPROVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let approval = json!({"session": "uiaa-1"});
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.sso", |body| {
+            APPROVED.load(std::sync::atomic::Ordering::SeqCst)
+                && body["auth"] == json!({"session": "uiaa-1"})
+        })
+        .await;
+        use crate::RecoverySetup::{ApprovalNeeded, Done};
+        let page = format!(
+            "{}/_matrix/client/v3/auth/m.login.sso/fallback/web?session=uiaa-1",
+            server.uri()
+        );
+
+        // The keys are made and wait: the account is still one to set up,
+        // also when it is said to be approved before it was.
+        for _ in 0..2 {
+            let asked = loom.setup_recovery(None).await.unwrap();
+            assert_eq!(asked, ApprovalNeeded(page.clone()));
+            assert_not_set_up(&loom).await;
+            assert!(crate::keys_unsent(&loom.client).await);
+            let early = loom.setup_recovery_approved().await.unwrap();
+            assert_eq!(early, ApprovalNeeded(page.clone()));
+            assert_not_set_up(&loom).await;
+        }
+        let ours = master_key(&loom.client).await.unwrap();
+        let before = uploads(&server).await.len();
+
+        APPROVED.store(true, std::sync::atomic::Ordering::SeqCst);
+        let Done(key) = loom.setup_recovery_approved().await.unwrap() else {
+            panic!("setup did not finish");
+        };
+        assert!(!key.trim().is_empty());
+        // One request, in the session that was approved, with the same keys.
+        let sent = uploads(&server).await;
+        assert_eq!(sent.len(), before + 1);
+        let last = sent.last().unwrap();
+        assert_eq!(last["auth"], approval);
+        let keys = last["master_key"]["keys"].as_object().unwrap();
+        assert_eq!(keys.values().next().unwrap(), &json!(ours));
+        assert!(!crate::keys_unsent(&loom.client).await);
+        assert_reads_set_up(&loom).await;
+    }
+
+    #[tokio::test]
+    async fn an_approval_the_server_has_forgotten_is_asked_for_again() {
+        let (server, loom) = fresh_account(false).await;
+        // It knows no session it is told of, and opens one when it isn't.
+        Mock::given(method("POST"))
+            .and(path_regex(UPLOAD))
+            .respond_with(|req: &wiremock::Request| {
+                let body: serde_json::Value = req.body_json().unwrap();
+                if body["auth"].is_null() {
+                    ResponseTemplate::new(401).set_body_json(json!({
+                        "flows": [{"stages": ["m.login.sso"]}], "params": {}, "session": "new",
+                    }))
+                } else {
+                    ResponseTemplate::new(400)
+                        .set_body_json(json!({"errcode": "M_UNKNOWN", "error": "No such session"}))
+                }
+            })
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        use crate::RecoverySetup::ApprovalNeeded;
+        let asked = loom.setup_recovery(None).await.unwrap();
+        assert!(matches!(asked, ApprovalNeeded(_)));
+        assert!(loom.setup_recovery_approved().await.is_err());
+        assert_not_set_up(&loom).await;
+        assert!(crate::keys_unsent(&loom.client).await);
+        // The forgotten session is not tried for ever.
+        assert_eq!(loom.setup_recovery_approved().await.unwrap(), asked);
+        assert_not_set_up(&loom).await;
+    }
+
+    /// The person approved the keys, and the network was gone when they came
+    /// back: before the upload was sent, or before its answer came. Neither
+    /// is the server's answer, so the approval still stands.
+    #[tokio::test]
+    async fn an_approval_outlives_a_network_that_failed_before_the_answer() {
+        use crate::RecoverySetup::{ApprovalNeeded, Done};
+        use std::sync::atomic::Ordering::SeqCst;
+        let approval = json!({"session": "uiaa-1"});
+        let server = fresh_server(false).await;
+        let loom = mira(&server, |b| {
+            b.request_config(
+                matrix_sdk::config::RequestConfig::new()
+                    .disable_retry()
+                    .timeout(std::time::Duration::from_secs(2)),
+            )
+        })
+        .await;
+        asks_before_taking_keys(&server, "m.login.sso", |body| {
+            body["auth"] == json!({"session": "uiaa-1"})
+        })
+        .await;
+        let asked = loom.setup_recovery(None).await.unwrap();
+        assert!(matches!(asked, ApprovalNeeded(_)));
+        let before = uploads(&server).await.len();
+
+        // The key lookup fails: nothing was sent.
+        let refused = queries_refused(&server).await;
+        assert!(loom.setup_recovery_approved().await.is_err());
+        assert_eq!(uploads(&server).await.len(), before);
+        refused.0.store(false, SeqCst);
+
+        // The upload is sent, and its answer never comes.
+        Mock::given(method("POST"))
+            .and(path_regex(UPLOAD))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({}))
+                    .set_delay(std::time::Duration::from_secs(600)),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        // The server's own mock came first, and lets an approved one by.
+        assert!(loom.setup_recovery_approved().await.is_err());
+        assert_not_set_up(&loom).await;
+        assert!(crate::keys_unsent(&loom.client).await);
+
+        let done = loom.setup_recovery_approved().await.unwrap();
+        assert!(matches!(done, Done(_)), "{done:?}");
+        let sent = uploads(&server).await;
+        assert_eq!(sent.len(), before + 2);
+        for body in &sent[before..] {
+            assert_eq!(body["auth"], approval);
+            assert_eq!(body["master_key"], sent[0]["master_key"]);
+        }
+        assert!(!crate::keys_unsent(&loom.client).await);
+        assert_reads_set_up(&loom).await;
+    }
+
+    /// An approval is for the keys and the session it was asked for with.
+    #[tokio::test]
+    async fn an_approval_is_not_used_for_other_keys_or_by_another_client() {
+        use crate::RecoverySetup::ApprovalNeeded;
+        let (server, loom) = fresh_account(false).await;
+        asks_before_taking_keys(&server, "m.login.sso", |_| false).await;
+        let asked = loom.setup_recovery(None).await.unwrap();
+        assert!(matches!(asked, ApprovalNeeded(_)));
+
+        let other = mira(&server, |builder| builder).await;
+        assert_eq!(other.setup_recovery_approved().await.unwrap(), asked);
+        assert!(uploads(&server).await.last().unwrap()["auth"].is_null());
+
+        let kept = &loom.key_approval;
+        kept.lock().await.as_mut().unwrap().key = "other-keys".into();
+        assert_eq!(loom.setup_recovery_approved().await.unwrap(), asked);
+        assert!(uploads(&server).await.last().unwrap()["auth"].is_null());
+        // The one the server then asked for is for the keys it was sent.
+        assert_eq!(loom.setup_recovery_approved().await.unwrap(), asked);
+        assert_eq!(
+            uploads(&server).await.last().unwrap()["auth"],
+            json!({"session": "uiaa-1"})
+        );
+    }
+
+    /// Setup by way of the page an OAuth server names, under the stage's own
+    /// name and the one servers used before.
+    #[tokio::test]
+    async fn keys_approved_on_an_oauth_page_finish_setup() {
+        use crate::RecoverySetup::{ApprovalNeeded, Done, Unsupported};
+        let page = "https://account.example.org/account?action=org.matrix.cross_signing_reset";
+        for (stage, named, fits) in [
+            ("m.oauth", page, true),
+            ("org.matrix.cross_signing_reset", page, true),
+            ("m.oauth", "http://account.example.org/account", false),
+        ] {
+            let (server, loom) = fresh_account(false).await;
+            let approved = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let says = approved.clone();
+            Mock::given(method("POST"))
+                .and(path_regex(UPLOAD))
+                .and(move |req: &wiremock::Request| {
+                    let body: serde_json::Value = req.body_json().unwrap();
+                    let goes_on = body["auth"] == json!({"type": "m.oauth", "session": "uiaa-1"});
+                    !(goes_on && says.load(std::sync::atomic::Ordering::SeqCst))
+                })
+                .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                    "flows": [{"stages": [stage]}],
+                    "params": {stage: {"url": named}},
+                    "session": "uiaa-1",
+                })))
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+
+            let asked = loom.setup_recovery(None).await.unwrap();
+            assert_not_set_up(&loom).await;
+            assert!(crate::keys_unsent(&loom.client).await);
+            if !fits {
+                assert_eq!(asked, Unsupported);
+                continue;
+            }
+            assert_eq!(asked, ApprovalNeeded(page.into()), "{stage}");
+            // Said too early, the server names its page again.
+            assert_eq!(loom.setup_recovery_approved().await.unwrap(), asked);
+            assert_not_set_up(&loom).await;
+            approved.store(true, std::sync::atomic::Ordering::SeqCst);
+            let done = loom.setup_recovery_approved().await.unwrap();
+            assert!(matches!(done, Done(_)), "{done:?}");
+            assert!(!crate::keys_unsent(&loom.client).await);
+            assert_reads_set_up(&loom).await;
         }
     }
 
