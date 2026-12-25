@@ -303,12 +303,22 @@ impl LoomClient {
         ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
         content: &serde_json::Value,
     ) {
+        Self::replace_ignored_if(ignored, content, || true);
+    }
+
+    /// [`Self::replace_ignored`] unless `newest` says, while nobody else can
+    /// change the list, that this content is not the newest.
+    pub(crate) fn replace_ignored_if(
+        ignored: &tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+        content: &serde_json::Value,
+        newest: impl FnOnce() -> bool,
+    ) {
         let users: std::collections::BTreeSet<String> = content["ignored_users"]
             .as_object()
             .map(|users| users.keys().cloned().collect())
             .unwrap_or_default();
         ignored.send_if_modified(|current| {
-            let changed = *current != users;
+            let changed = *current != users && newest();
             if changed {
                 *current = users;
             }
@@ -382,6 +392,9 @@ impl LoomClient {
                 .await
                 .sdk()?;
         }
+        // Counted first, so that whoever finds it uncounted is replaced here.
+        self.ignored_here
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Self::replace_ignored(&self.ignored, &content);
         Ok(())
     }
@@ -1321,6 +1334,120 @@ mod tests {
         // Nothing new, nothing to say.
         push(&server, &loom, json!({"next_batch": "three"})).await;
         assert!(changes.try_recv().is_err());
+        loom.stop().await;
+    }
+
+    /// A response the SDK has stored, whose sync then hangs in its key
+    /// requests until it is given up. The next one starts after it.
+    async fn hanging_sync(server: &matrix_sdk::test_utils::mocks::MatrixMockServer) {
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!({"one_time_key_counts": {}}))
+            .set_delay(std::time::Duration::from_secs(60));
+        Mock::given(path_regex("/keys/upload$"))
+            .respond_with(slow)
+            .mount(server.server())
+            .await;
+        let event = |kind: &str, content| json!({"type": kind, "content": content});
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "lost",
+                "device_one_time_keys_count": {"signed_curve25519": 0},
+                "account_data": {"events": [
+                    event(LoomClient::IGNORED, ignore_list(&[PEST])),
+                    event(LoomClient::HIDDEN, json!({"events": ["$gone"]})),
+                    event(crate::contacts::BOOK, json!({"encrypted": {}})),
+                ]}}),
+            )
+            .mount()
+            .await;
+    }
+
+    /// A client whose first sync, with nothing in it, went well.
+    async fn synced_once(server: &matrix_sdk::test_utils::mocks::MatrixMockServer) -> LoomClient {
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let client = server.client_builder().build().await;
+        let mut loom = LoomClient::new(client, std::env::temp_dir());
+        let wait = std::time::Duration::from_secs(3);
+        loom.deadlines = (wait, wait);
+        let counts = json!({"one_time_key_counts": {"signed_curve25519": 50}});
+        let _keys = Mock::given(path_regex("/keys/upload$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(counts))
+            .mount_as_scoped(server.server())
+            .await;
+        push(server, &loom, json!({"next_batch": "one"})).await;
+        loom
+    }
+
+    /// What a sync that was given up had already stored is taken all the
+    /// same: no later sync brings it again (#453).
+    #[tokio::test]
+    async fn a_sync_given_up_after_its_response_was_stored_loses_nothing() {
+        for push in [true, false] {
+            let server = crate::tests::own_server().await;
+            let loom = synced_once(&server).await;
+            loom.load_ignored().await.unwrap();
+            let mut changes = loom.changes.subscribe();
+            let mut books = loom.contacts_updates.subscribe();
+            hanging_sync(&server).await;
+            if push {
+                assert!(loom.catch_up().await.is_err());
+            } else {
+                loom.observe_sync(|_| true).await.unwrap();
+                let mut hidden = loom.hidden.subscribe();
+                let wait = std::time::Duration::from_secs(10);
+                tokio::time::timeout(wait, hidden.wait_for(|all| !all.is_empty()))
+                    .await
+                    .expect("the list is read from the store")
+                    .unwrap();
+                // Sent last.
+                tokio::time::timeout(wait, changes.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+            assert!(loom.hidden.borrow().contains("$gone"));
+            assert!(loom.ignored.borrow().contains(PEST));
+            assert!(books.has_changed().unwrap());
+            if push {
+                assert!(changes.try_recv().unwrap().all);
+                // Failing again brings nothing new.
+                books.borrow_and_update();
+                assert!(loom.catch_up().await.is_err());
+                assert!(changes.try_recv().is_err());
+                assert!(!books.has_changed().unwrap());
+            }
+            loom.stop().await;
+        }
+    }
+
+    /// The store of a sync that was given up is behind a person ignored here
+    /// in the meantime.
+    #[tokio::test]
+    async fn a_sync_given_up_does_not_undo_a_newer_ignore() {
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = crate::tests::own_server().await;
+        let loom = synced_once(&server).await;
+        loom.load_ignored().await.unwrap();
+        hanging_sync(&server).await;
+        // The server has both changes by the time this one is made.
+        Mock::given(path_regex("/account_data/m.ignored_user_list$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ignore_list(&[PEST])))
+            .mount(server.server())
+            .await;
+        let (lost, set) = tokio::join!(loom.catch_up(), async {
+            while crate::sync_token(&loom.client).await.as_deref() != Some("lost") {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            loom.set_ignored("@other:loom.test", true).await
+        });
+        assert!(lost.is_err());
+        set.unwrap();
+        assert!(loom.hidden.borrow().contains("$gone"));
+        let both = ["@other:loom.test", PEST];
+        assert!(loom.ignored.borrow().iter().eq(both));
         loom.stop().await;
     }
 

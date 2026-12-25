@@ -591,10 +591,53 @@ struct SyncNews {
     hidden: tokio::sync::watch::Sender<Hidden>,
     ignored: tokio::sync::watch::Sender<Muted>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
+    /// The token of the last response taken here.
+    seen: Arc<Mutex<Option<String>>>,
+    /// How often this device has changed the ignore list itself.
+    ignored_here: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl SyncNews {
+    /// For [`SyncNews::recover`], before a /sync begins.
+    fn before(&self) -> u64 {
+        self.ignored_here.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// After a /sync that ended without a response. The SDK can have stored
+    /// one all the same, when it was given up while it sent key requests or
+    /// failed later on, and the next /sync starts after it: what it said is
+    /// read from the store.
+    async fn recover(&self, client: &Client, before: u64) {
+        use matrix_sdk::ruma::events::GlobalAccountDataEventType as T;
+        let token = sync_token(client).await;
+        if token.is_none() || *self.seen.lock().unwrap() == token {
+            return;
+        }
+        let read = async |kind: &str| {
+            let raw = client.account().account_data_raw(T::from(kind)).await;
+            raw.ok()??.deserialize_as::<serde_json::Value>().ok()
+        };
+        if let Some(content) = read(LoomClient::IGNORED).await {
+            // A change made here since is newer than anything that response
+            // can hold, and the next /sync has both.
+            let newest = || self.before() == before;
+            LoomClient::replace_ignored_if(&self.ignored, &content, newest);
+        }
+        if let Some(content) = read(LoomClient::HIDDEN).await {
+            LoomClient::merge_hidden(&self.hidden, &content);
+        }
+        // Whoever hears of these reads the store again.
+        self.contacts_updates
+            .send_modify(|v| *v = v.wrapping_add(1));
+        let _ = self.changes.send(Stale {
+            all: true,
+            ..Default::default()
+        });
+        *self.seen.lock().unwrap() = token;
+    }
+
     fn apply(&self, response: &matrix_sdk::sync::SyncResponse) {
+        *self.seen.lock().unwrap() = Some(response.next_batch.clone());
         let rooms = &response.rooms;
         let stale = Stale {
             // Global account data (m.direct, pin order, bridge state) can
@@ -645,6 +688,9 @@ const FULL_REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
 // Long polls ask the server for 30s. Allow another minute for SDK work,
 // including outgoing key requests, before giving a stuck attempt a new start.
 const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// The same for a push's short sync.
+const PUSH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// One subscription only. Unlike a Dart port failure this can wake a quiet
 /// stream, and remains cancelled if the consumer leaves before setup completes.
@@ -1205,6 +1251,11 @@ pub struct LoomClient {
     /// Whose stored members are known to be the server's (#414).
     pub(crate) members: Arc<members::Members>,
     sync_wake: Arc<tokio::sync::Notify>,
+    /// [`SYNC_DEADLINE`] and [`PUSH_DEADLINE`], but for tests.
+    deadlines: (std::time::Duration, std::time::Duration),
+    /// See [`SyncNews`].
+    sync_seen: Arc<Mutex<Option<String>>>,
+    pub(crate) ignored_here: Arc<std::sync::atomic::AtomicU64>,
     /// Held around every /sync so the loop and push catch-ups never overlap
     /// (overlapping responses decrypt to-device events twice).
     sync_lock: Arc<tokio::sync::Mutex<()>>,
@@ -1862,6 +1913,9 @@ impl LoomClient {
             synced_at: Default::default(),
             members: Default::default(),
             sync_wake: Default::default(),
+            deadlines: (SYNC_DEADLINE, PUSH_DEADLINE),
+            sync_seen: Default::default(),
+            ignored_here: Default::default(),
             sync_lock: Default::default(),
             sync_from: Arc::new(tokio::sync::watch::channel(None).0),
             timelines: Mutex::new(HashMap::new()),
@@ -2297,6 +2351,7 @@ impl LoomClient {
         let presence = self.sync_presence.clone();
         let synced_at = self.synced_at.clone();
         let shared = self.shared_store.clone();
+        let deadline = self.deadlines.0;
         let (told, teller) = (self.sync_presence.clone(), self.client.clone());
         let run = async move {
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
@@ -2311,6 +2366,7 @@ impl LoomClient {
                 let conflicts = refusals.load(Ordering::Relaxed);
                 let (sent, res) = {
                     let _g = lock.lock().await;
+                    let before = news.before();
                     let sent = now_ms();
                     // Drop the expired request before releasing the lock.
                     // The SDK retains its last committed sync token.
@@ -2335,11 +2391,14 @@ impl LoomClient {
                                 settings,
                             ),
                         ),
-                        SYNC_DEADLINE,
+                        deadline,
                     )
                     .await
                     .map_err(|_| anyhow!("sync timed out"))
                     .and_then(|response| response);
+                    if res.is_err() {
+                        news.recover(&client, before).await;
+                    }
                     (sent, res)
                 };
                 // The SDK uploads keys around every /sync and only logs a
@@ -2436,6 +2495,8 @@ impl LoomClient {
             drop(self.sync_lock.lock().await);
             return Ok(());
         };
+        let news = self.sync_news();
+        let before = news.before();
         // A headless push must not hold the shared lock indefinitely
         // when the user opens Loom during an outage.
         let response = matrix_sdk_common::timeout::timeout(
@@ -2446,15 +2507,23 @@ impl LoomClient {
                 &self.sync_presence,
                 SyncSettings::default().timeout(std::time::Duration::ZERO),
             ),
-            std::time::Duration::from_secs(30),
+            self.deadlines.1,
         )
         .await
-        .context("push sync timed out")?
-        .sdk()?;
+        .context("push sync timed out")
+        .and_then(|response| response.sdk());
         // The loop never sees this response, and the next sync starts after
         // it: what it says is taken here or missed.
-        self.sync_news().apply(&response);
-        Ok(())
+        match response {
+            Ok(response) => {
+                news.apply(&response);
+                Ok(())
+            }
+            Err(e) => {
+                news.recover(&self.client, before).await;
+                Err(e)
+            }
+        }
     }
 
     fn sync_news(&self) -> SyncNews {
@@ -2463,6 +2532,8 @@ impl LoomClient {
             hidden: self.hidden.clone(),
             ignored: self.ignored.clone(),
             contacts_updates: self.contacts_updates.clone(),
+            seen: self.sync_seen.clone(),
+            ignored_here: self.ignored_here.clone(),
         }
     }
 
