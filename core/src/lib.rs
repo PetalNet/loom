@@ -9280,11 +9280,29 @@ mod tests {
         let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
             "origin_server_ts": 1, "content": {"membership": "join"}});
         let pin = json!({"events": [{"type": "m.tag", "content": {"tags": {"m.favourite": {"order": 0.25}}}}]});
+        let bridged = |bot: &str, network: &str, extra: serde_json::Value| {
+            let mut content = json!({"protocol": {"id": network}, "bridgebot": bot, "com.beeper.room_type.v2": "dm"});
+            content
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"summary": {"m.joined_member_count": 2}, "state": {"events": [
+                own,
+                {"type": "m.room.member", "state_key": bot, "sender": bot, "event_id": format!("$member{bot}"),
+                    "origin_server_ts": 1, "content": {"membership": "join", "com.beeper.bridge.is_bridge_bot": true}},
+                {"type": "m.bridge", "state_key": network, "sender": bot, "event_id": format!("$bridge{bot}"),
+                    "origin_server_ts": 1, "content": content},
+            ]}})
+        };
         server.mock_sync().respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": {
             "!x:ba_test.local-gvoice.localhost": {"state": {"events": [own]}},
             "!pinned:ba_test.local-gvoice.localhost": {"state": {"events": [own]}, "account_data": pin},
             "!pinned:loom.test": {"state": {"events": [own]}, "account_data": pin},
             "!junk:loom.test": {"state": {"events": [own]}},
+            // Bridges whose rooms are on Beeper's server, with nothing in
+            // them yet: neither says its messages are on another device.
+            "!x:beeper.local": bridged("@sh-gvoicebot:beeper.local", "gvoice", json!({"com.beeper.bridge_name": "sh-gvoice", "com.beeper.self_hosted": true})),
+            "!cloud:beeper.local": bridged("@whatsappbot:beeper.local", "whatsapp", json!({"com.beeper.bridge_name": "whatsapp"})),
         }}})).mount().await;
         client.sync_once(Default::default()).await.unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -9304,10 +9322,17 @@ mod tests {
                 .unwrap_or_else(|| panic!("{id} missing: {rows:?}"));
             (r.local_bridge, r.favourite, r.archived)
         };
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 6);
         // Nobody else is in it to name it after, so it has no name.
         let bridged = "!x:ba_test.local-gvoice.localhost";
         assert_eq!(rows.iter().find(|r| r.id == bridged).unwrap().name, "");
+        // Only a room on an on-device bridge's own server is one (#146): a
+        // self-hosted or a Beeper-hosted bridge's empty room is just empty.
+        let network = |id: &str| rows.iter().find(|r| r.id == id).unwrap().network.as_str();
+        assert!(!row("!x:beeper.local").0);
+        assert_eq!(network("!x:beeper.local"), "gvoice");
+        assert!(!row("!cloud:beeper.local").0);
+        assert_eq!(network("!cloud:beeper.local"), "whatsapp");
         assert_eq!(
             row("!x:ba_test.local-gvoice.localhost"),
             (true, false, false)
