@@ -602,11 +602,18 @@ impl LoomClient {
 
     /// Turns an invite down: leaves the room it is to, and only that room,
     /// then forgets it. See [`LoomClient::withdraw`]. A room this account
-    /// has joined meanwhile, on another device say, is not left.
+    /// has joined meanwhile, on another device say, is not left. An invite
+    /// that sync says is gone already, taken back or answered elsewhere, is
+    /// declined: the screen that shows it can still be open.
     pub async fn decline_invite(&self, room_id: &str) -> Result<()> {
+        use matrix_sdk::RoomState;
         let room = self.room(room_id)?;
+        if matches!(room.state(), RoomState::Left | RoomState::Banned) {
+            self.room_changed(&room);
+            return Ok(());
+        }
         ensure!(
-            room.state() == matrix_sdk::RoomState::Invited,
+            room.state() == RoomState::Invited,
             "You have no open invite to this chat"
         );
         self.withdraw(&room).await

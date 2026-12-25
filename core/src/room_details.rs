@@ -789,6 +789,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// Its screen stays open when sync takes the invite away, and has to be
+    /// answerable: there is nothing left to ask the server for.
+    #[tokio::test]
+    async fn an_invite_sync_already_took_away_is_declined() {
+        for membership in ["leave", "ban"] {
+            let (server, client, loom) = with_an_open("invite", PARTY).await;
+            let me = client.user_id().unwrap().to_string();
+            let gone = json!({"type": "m.room.member", "state_key": me,
+                "sender": "@mallory:else.test", "event_id": "$gone", "origin_server_ts": 2,
+                "content": {"membership": membership}});
+            sync(
+                &server,
+                &client,
+                json!({"leave": {PARTY: {"timeline": {"events": [gone]}}}}),
+            )
+            .await;
+            let state = client.get_room(party()).unwrap().state();
+            assert!(matches!(state, RoomState::Left | RoomState::Banned));
+            loom.decline_invite(PARTY).await.unwrap();
+            loom.decline_invite(PARTY).await.unwrap();
+            assert!(asked(&server, "leave").await.is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn an_invite_the_server_would_not_decline_stays() {
         let (server, client, loom) = with_an_open("invite", PARTY).await;
