@@ -21,12 +21,22 @@ const _sunk = .96;
 /// chip; past it, letting go changes nothing.
 const _reach = 48.0;
 
+/// How close to either end of the row a held finger keeps it scrolling, and
+/// how fast (px/s).
+const _edge = 40.0;
+const _glide = 400.0;
+
+/// How far a held finger must slide before the ends scroll the row, so
+/// holding a chip that sits there does not send it away.
+const _slide = 8.0;
+
 /// D4 network chip row: shown only with more than one network, in the bottom
 /// bar's pill style; the selected chip is where sends go. No "All".
 ///
 /// A tap picks a chip and a plain swipe scrolls the row. Press, hold and slide
 /// is a third, separate gesture: once the hold lands the highlight follows the
 /// finger from chip to chip, and letting go switches to the chip it is on.
+/// Held near either end, the row keeps scrolling that way under the finger.
 /// Sliding well off the row and letting go keeps the current network.
 class NetworkChips extends HookConsumerWidget {
   const new({
@@ -68,6 +78,11 @@ class NetworkChips extends HookConsumerWidget {
     // once the finger has strayed off the row).
     final ValueNotifier<bool> holding = useState(false);
     final ValueNotifier<String?> aimed = useState<String?>(null);
+    // Where the held finger is, whether it has slid yet, and which way the
+    // row is scrolling under it (-1 left, 1 right, 0 not).
+    final ObjectRef<Offset> finger = useRef(Offset.zero);
+    final ObjectRef<bool> slid = useRef(false);
+    final ObjectRef<int> gliding = useRef(0);
     void measure() {
       if (!c.mounted) return;
       final box = viewport.currentContext?.findRenderObject() as RenderBox?;
@@ -119,15 +134,9 @@ class NetworkChips extends HookConsumerWidget {
     }
 
     final bool still = MediaQuery.disableAnimationsOf(c);
-    void aim(Offset global) {
-      final Endpoint? next = under(global);
-      if (next?.roomId == aimed.value) return;
-      aimed.value = next?.roomId;
-      if (next == null) return;
-      ref.read(preferencesProvider.notifier).tick();
-      // A chip cut off by either end of the row slides fully into view, which
-      // also brings the next one within reach.
-      final BuildContext? chip = keys[next.roomId]?.currentContext;
+    // A chip cut off by either end of the row slides fully into view.
+    void reveal(String? room) {
+      final BuildContext? chip = keys[room]?.currentContext;
       if (chip == null) return;
       for (final ScrollPositionAlignmentPolicy edge in const [
         ScrollPositionAlignmentPolicy.keepVisibleAtStart,
@@ -142,7 +151,70 @@ class NetworkChips extends HookConsumerWidget {
       }
     }
 
+    void aim() {
+      final Endpoint? next = under(finger.value);
+      if (next?.roomId == aimed.value) return;
+      aimed.value = next?.roomId;
+      if (next == null) return;
+      ref.read(preferencesProvider.notifier).tick();
+      if (gliding.value == 0) reveal(next.roomId);
+    }
+
+    // The chips pass under a finger that holds still.
+    useEffect(() {
+      void passed() {
+        if (gliding.value != 0) aim();
+      }
+
+      scroll.addListener(passed);
+      return () => scroll.removeListener(passed);
+    });
+
+    /// Scrolls the row to its end on the [way] side at an even pace, or stops
+    /// it where it is.
+    void glide(int way) {
+      final ScrollPosition at = scroll.position;
+      final double end = (way > 0) == (at.axisDirection == AxisDirection.right)
+          ? at.maxScrollExtent
+          : at.minScrollExtent;
+      final double left = (end - at.pixels).abs();
+      final next = left < 1 ? 0 : way;
+      if (next == gliding.value) return;
+      gliding.value = next;
+      if (next == 0) {
+        at.jumpTo(at.pixels);
+        reveal(aimed.value);
+      } else {
+        at
+            .animateTo(
+              end,
+              duration: Duration(milliseconds: (left / _glide * 1000).ceil()),
+              curve: Curves.linear,
+            )
+            .ignore();
+      }
+    }
+
+    void follow(LongPressMoveUpdateDetails d) {
+      finger.value = d.globalPosition;
+      slid.value |= d.offsetFromOrigin.dx.abs() > _slide;
+      final box = viewport.currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      final double x = box.globalToLocal(d.globalPosition).dx;
+      glide(
+        !slid.value || under(d.globalPosition) == null
+            ? 0
+            : x < _edge
+            ? -1
+            : x > box.size.width - _edge
+            ? 1
+            : 0,
+      );
+      aim();
+    }
+
     void release({required bool pick}) {
+      glide(0);
       final String? chosen = aimed.value;
       holding.value = false;
       aimed.value = null;
@@ -175,9 +247,11 @@ class NetworkChips extends HookConsumerWidget {
                 GestureDetector(
                   onLongPressStart: (d) {
                     holding.value = true;
-                    aim(d.globalPosition);
+                    slid.value = false;
+                    finger.value = d.globalPosition;
+                    aim();
                   },
-                  onLongPressMoveUpdate: (d) => aim(d.globalPosition),
+                  onLongPressMoveUpdate: follow,
                   onLongPressEnd: (_) => release(pick: true),
                   onLongPressCancel: () => release(pick: false),
                   child: SingleChildScrollView(

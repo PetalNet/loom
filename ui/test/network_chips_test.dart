@@ -220,7 +220,9 @@ void main() {
     check(picked).isEmpty();
   });
 
-  testWidgets("a held finger on a cut-off chip brings it into view", (t) async {
+  testWidgets("holding a cut-off chip brings it into view and no further", (
+    t,
+  ) async {
     await pump(
       t,
       routes: const [_matrix, _signal, _discord, _slack, _telegram],
@@ -234,15 +236,69 @@ void main() {
       _slack,
       _telegram,
     ].firstWhere((r) => t.getRect(chip(r)).right > row.right);
-    check(t.getRect(chip(cut)).left).isLessThan(row.right - 20);
-    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
+    final TestGesture g = await t.startGesture(
+      Offset(row.right - 18, row.center.dy),
+    );
     await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
-    await g.moveTo(Offset(row.right - 18, row.center.dy));
+    // A finger is never quite still.
+    await g.moveBy(const Offset(3, 0));
     await t.pumpAndSettle();
-    check(t.getRect(chip(cut)).right).isLessOrEqual(row.right);
+    check(t.getRect(chip(cut)).right).isCloseTo(row.right - 12, 1);
     await g.up();
     await t.pumpAndSettle();
     check(picked).deepEquals([cut]);
+  });
+
+  testWidgets("a finger held at an end keeps the row scrolling that way, and "
+      "moving off the end stops it", (t) async {
+    final SemanticsHandle handle = t.ensureSemantics();
+    await pump(
+      t,
+      routes: const [_matrix, _signal, _discord, _slack, _telegram],
+      width: 260,
+    );
+    final Rect row = t.getRect(find.byType(NetworkChips));
+    final ScrollPosition scroll = t
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    scroll.jumpTo(scroll.maxScrollExtent);
+    await t.pumpAndSettle();
+
+    final TestGesture g = await t.startGesture(
+      Offset(row.right - 60, row.center.dy),
+    );
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.moveTo(Offset(row.left + 30, row.center.dy));
+    await t.pump();
+    // The finger holds still from here; the row moves evenly.
+    final List<double> at = [];
+    for (var frame = 0; frame < 12; frame++) {
+      await t.pump(const Duration(milliseconds: 16));
+      at.add(scroll.pixels);
+    }
+    for (var i = 1; i < at.length; i++) {
+      check(at[i - 1] - at[i]).isCloseTo(6.4, .5);
+    }
+
+    await g.moveTo(row.center);
+    await t.pumpAndSettle();
+    final double stopped = scroll.pixels;
+    check(stopped).isGreaterThan(0);
+
+    await g.moveTo(Offset(row.left + 30, row.center.dy));
+    await t.pumpAndSettle();
+    check(scroll.pixels).equals(0);
+    check(selected(t, _matrix)).isTrue();
+
+    // And all the way back, in the same hold.
+    await g.moveTo(Offset(row.right - 30, row.center.dy));
+    await t.pumpAndSettle();
+    check(scroll.pixels).equals(scroll.maxScrollExtent);
+    check(selected(t, _telegram)).isTrue();
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).deepEquals([_telegram]);
+    handle.dispose();
   });
 
   testWidgets("a tap still picks a chip, and the fill fades across", (t) async {
