@@ -807,6 +807,12 @@ pub struct LoomClient {
     /// Events whose bridge failure this process already re-sent, so a second
     /// tap never sends a second copy.
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
+    /// The direct chat this client started with each person, until sync
+    /// lists it as one: the SDK knows only the chats sync has told it of,
+    /// so starting it again would make another (#243). Held while a chat is
+    /// started, so two taps make one.
+    pub(crate) started_chats:
+        tokio::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedUserId, OwnedRoomId>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
@@ -1435,6 +1441,7 @@ impl LoomClient {
             history: Default::default(),
             fill: Default::default(),
             resent: Default::default(),
+            started_chats: Default::default(),
             tasks: Mutex::new(Vec::new()),
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,

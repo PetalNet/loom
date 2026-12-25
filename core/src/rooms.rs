@@ -8,12 +8,13 @@
 
 use anyhow::{Result, bail, ensure};
 use matrix_sdk::{
-    Room,
+    Room, RoomState,
     ruma::{
-        OwnedMxcUri, OwnedUserId, UserId,
+        OwnedMxcUri, OwnedUserId, RoomId, UserId,
         api::client::room::create_room::v3::{Request, RoomPreset},
         events::{
             InitialStateEvent,
+            direct::{DirectEventContent, DirectUserIdentifier},
             room::{avatar::RoomAvatarEventContent, encryption::RoomEncryptionEventContent},
         },
     },
@@ -26,6 +27,11 @@ use crate::{
 
 /// The longest name given to a group, in characters.
 const GROUP_NAME_MAX: usize = 255;
+
+/// How often, and for how long in all, a new chat is tried to be listed as
+/// a direct chat before the person is told it isn't.
+const DIRECT_TRIES: u64 = 3;
+const DIRECT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Someone a chat can be started with: a homeserver directory result, or
 /// the owner of a Matrix ID typed in full.
@@ -165,6 +171,46 @@ impl LoomClient {
         }
     }
 
+    /// Has the account's `m.direct` list `room` as a chat with `user`,
+    /// which the SDK tries once as it creates the room, and says nothing of
+    /// when it fails. The server is asked before each write: writing again
+    /// what it already took would list the room twice.
+    async fn listed_direct(&self, room: &RoomId, user: &UserId) -> Result<()> {
+        let account = self.client.account();
+        let list = async {
+            for tried in 0..DIRECT_TRIES {
+                if tried > 0 {
+                    crate::sleep(std::time::Duration::from_millis(500 * tried)).await;
+                }
+                // Neither no answer nor one that can't be read is an empty
+                // list, which would be written over the account's own.
+                let listed = match account
+                    .fetch_account_data_static::<DirectEventContent>()
+                    .await
+                {
+                    Ok(None) => false,
+                    Ok(Some(raw)) => match raw.deserialize() {
+                        Ok(direct) => direct
+                            .get(<&DirectUserIdentifier>::from(user))
+                            .is_some_and(|rooms| rooms.iter().any(|r| r == room)),
+                        Err(_) => return false,
+                    },
+                    Err(_) => continue,
+                };
+                if listed || account.mark_as_dm(room, &[user.to_owned()]).await.is_ok() {
+                    return true;
+                }
+            }
+            false
+        };
+        let listed = matrix_sdk_common::timeout::timeout(list, DIRECT_PATIENCE).await;
+        ensure!(
+            listed.unwrap_or(false),
+            "the chat was created but could not be saved as a direct chat; try again"
+        );
+        Ok(())
+    }
+
     /// The people `term` finds: the owner of a Matrix ID typed in full
     /// first, then the homeserver's user directory. This account is never
     /// listed. A typed ID is offered even when its server won't share the
@@ -223,25 +269,49 @@ impl LoomClient {
     /// An existing chat is one this account's own `m.direct` lists under
     /// their ID (the only thing the SDK's direct chats come from: a room
     /// that merely says it is direct is not one), that they are in or
-    /// invited to by the room's member state, with nobody else in it.
+    /// invited to by the room's member state, with nobody else in it. So is
+    /// one this client started moments ago, which `m.direct` as synced does
+    /// not list yet.
+    ///
+    /// Fails when the new chat can't be added to `m.direct`. It exists all
+    /// the same, and trying again takes it up instead of making another.
     pub async fn start_direct_chat(&self, user_id: &str) -> Result<String> {
         let user = strict_user_id(user_id)?;
         ensure!(
             self.client.user_id() != Some(&*user),
             "that is this account"
         );
+        // One at a time: a second tap waits, and finds what the first made.
+        let mut started = self.started_chats.lock().await;
         // `m.direct` also keeps a room they have left or never joined, and
         // one others have since joined. Opening either would send to the
         // wrong people.
         let accounts = bridge_accounts(&self.client).await;
         for room in self.client.get_dm_rooms(&user) {
+            if started.get(&user).is_some_and(|id| id == room.room_id()) {
+                // Sync lists it now, so it is a chat like any other.
+                started.remove(&user);
+            }
             if only_with(&room, &user, &accounts).await? && self.reopens(&room, &user).await? {
                 return Ok(room.room_id().to_string());
             }
         }
+        if let Some(room) = started.get(&user).and_then(|id| self.client.get_room(id))
+            && room.state() == RoomState::Joined
+            && only_with(&room, &user, &accounts).await?
+            && self.reopens(&room, &user).await?
+        {
+            self.listed_direct(room.room_id(), &user).await?;
+            return Ok(room.room_id().to_string());
+        }
         // `create_dm` asks for encryption and marks the room in `m.direct`.
-        self.encrypted(self.client.create_dm(&user).await.sdk()?)
-            .await
+        let room = self.client.create_dm(&user).await.sdk()?;
+        let id = room.room_id().to_owned();
+        self.encrypted(room).await?;
+        // Before anything else can fail.
+        started.insert(user.clone(), id.clone());
+        self.listed_direct(&id, &user).await?;
+        Ok(id.to_string())
     }
 
     /// Creates an encrypted private group named `name`, invites `invite`
@@ -301,7 +371,10 @@ impl LoomClient {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering::SeqCst},
+    };
 
     use matrix_sdk::{
         Client,
@@ -311,7 +384,7 @@ mod tests {
     use serde_json::{Value, json};
     use wiremock::{
         Mock, Request, ResponseTemplate,
-        matchers::{method, path},
+        matchers::{method, path, path_regex},
     };
 
     use super::*;
@@ -340,17 +413,21 @@ mod tests {
         bodies
     }
 
-    /// Serves `m.direct` as `before` and keeps what it is replaced with.
+    /// Keeps `m.direct` as a server does, starting as `before`, and returns
+    /// each thing it is replaced with.
     async fn direct_list(server: &MatrixMockServer, client: &Client, before: Value) -> Bodies {
         let me = client.user_id().unwrap();
         let kind = GlobalAccountDataEventType::Direct;
+        let bodies = Bodies::default();
+        let (seen, kept) = (bodies.clone(), bodies.clone());
         server
             .mock_get_global_account_data(me, &kind)
-            .ok_json(before)
+            .respond_with(move |_: &Request| {
+                let now = kept.lock().unwrap().last().cloned();
+                ResponseTemplate::new(200).set_body_json(now.unwrap_or_else(|| before.clone()))
+            })
             .mount()
             .await;
-        let bodies = Bodies::default();
-        let seen = bodies.clone();
         server
             .mock_set_global_account_data(me, &kind)
             .respond_with(move |req: &Request| {
@@ -417,6 +494,136 @@ mod tests {
                 .encryption_state()
                 .is_encrypted()
         );
+    }
+
+    /// Refuses requests of this method for `m.direct`, as many as the count
+    /// returned says.
+    async fn direct_refused(server: &MatrixMockServer, verb: &str, times: u64) -> Arc<AtomicU64> {
+        let left = Arc::new(AtomicU64::new(times));
+        let more = left.clone();
+        Mock::given(method(verb))
+            .and(path_regex("/account_data/m\\.direct$"))
+            .and(move |_: &Request| {
+                more.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+            })
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "not now"})),
+            )
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        left
+    }
+
+    /// Who the server says is in `room`: this account and, by `theirs`,
+    /// Tomas.
+    async fn members_of(
+        server: &MatrixMockServer,
+        client: &Client,
+        room: &str,
+        theirs: &str,
+    ) -> wiremock::MockGuard {
+        let member = |user: &str, membership: &str| {
+            json!({
+                "type": "m.room.member", "state_key": user, "sender": user, "room_id": room,
+                "event_id": format!("$member-{user}"), "origin_server_ts": 1,
+                "content": {"membership": membership},
+            })
+        };
+        let me = client.user_id().unwrap().as_str();
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{room}/members")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": [
+                member(me, "join"), member("@tomas:loom.test", theirs),
+            ]})))
+            .mount_as_scoped(server.server())
+            .await
+    }
+
+    /// The SDK marks a new room in `m.direct` once and drops the failure.
+    /// Unmarked it is no direct chat on any device, and the next try would
+    /// make another.
+    #[tokio::test]
+    async fn a_new_direct_chat_is_listed_once_though_the_first_try_failed() {
+        for verb in ["PUT", "GET"] {
+            let server = crate::tests::own_server().await;
+            let (client, loom) = account(&server).await;
+            let asked = created_rooms(&server, "!new:loom.test").await;
+            let before = json!({"@ines:loom.test": ["!older:loom.test"]});
+            let direct = direct_list(&server, &client, before).await;
+            direct_refused(&server, verb, 1).await;
+
+            let room = loom.start_direct_chat("@tomas:loom.test").await.unwrap();
+
+            assert_eq!(room, "!new:loom.test");
+            assert_eq!(asked.lock().unwrap().len(), 1);
+            assert_eq!(
+                *direct.lock().unwrap(),
+                [json!({
+                    "@ines:loom.test": ["!older:loom.test"],
+                    "@tomas:loom.test": ["!new:loom.test"],
+                })],
+                "{verb}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_direct_chat_that_cannot_be_listed_is_said_so_and_taken_up_again() {
+        let server = crate::tests::own_server().await;
+        let (client, loom) = account(&server).await;
+        let asked = created_rooms(&server, "!new:loom.test").await;
+        let direct = direct_list(&server, &client, json!({})).await;
+        let _members = members_of(&server, &client, "!new:loom.test", "invite").await;
+        let refused = direct_refused(&server, "PUT", u64::MAX).await;
+
+        for _ in 0..2 {
+            let failed = loom.start_direct_chat("@tomas:loom.test").await;
+            assert!(failed.unwrap_err().to_string().contains("was created"));
+            assert_eq!(asked.lock().unwrap().len(), 1, "no second room");
+        }
+        refused.store(0, SeqCst);
+        let room = loom.start_direct_chat("@tomas:loom.test").await.unwrap();
+
+        assert_eq!(room, "!new:loom.test");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(
+            *direct.lock().unwrap(),
+            [json!({"@tomas:loom.test": ["!new:loom.test"]})]
+        );
+    }
+
+    #[tokio::test]
+    async fn starting_a_chat_again_before_a_sync_opens_the_same_one() {
+        let server = crate::tests::own_server().await;
+        let (client, loom) = account(&server).await;
+        let asked = created_rooms(&server, "!new:loom.test").await;
+        let direct = direct_list(&server, &client, json!({})).await;
+        let members = members_of(&server, &client, "!new:loom.test", "invite").await;
+
+        // Two taps at once, then another.
+        let (one, two) = tokio::join!(
+            loom.start_direct_chat("@tomas:loom.test"),
+            loom.start_direct_chat("@tomas:loom.test"),
+        );
+        let three = loom.start_direct_chat("@tomas:loom.test").await;
+        for room in [one, two, three] {
+            assert_eq!(room.unwrap(), "!new:loom.test");
+        }
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(direct.lock().unwrap().len(), 1);
+
+        // Whether Tomas is still in it can't be told: neither opened nor
+        // doubled.
+        drop(members);
+        assert!(loom.start_direct_chat("@tomas:loom.test").await.is_err());
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // He turned it down, so there is nobody in it to write to.
+        let _members = members_of(&server, &client, "!new:loom.test", "leave").await;
+        loom.start_direct_chat("@tomas:loom.test").await.unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 2);
     }
 
     /// The state event that makes a room encrypted.
