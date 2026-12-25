@@ -657,12 +657,17 @@ ChatTrust chatTrust(
     level: level,
     title: title,
     summary: "$summary$also",
-    nodes: [you, bridge, (name: roomName, detail: label)],
+    nodes: [
+      you,
+      bridge,
+      (name: roomName, detail: _onlyTexts(room.network) ? "SMS" : label),
+    ],
     links: [
       (sealed: first, label: first ? "Matrix encryption" : "Readable by $home"),
       (
         sealed: far,
         label: switch (privacy.seal) {
+          _ when _onlyTexts(room.network) => "Readable by carriers",
           NetworkSeal.always => "$label encryption",
           NetworkSeal.sometimes => "Encrypted by $label in some chats",
           NetworkSeal.never => "Readable by $label",

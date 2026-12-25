@@ -1193,6 +1193,12 @@ void main() {
         because: network,
         trust.summary,
       ).contains("they are SMS, which is not end-to-end encrypted");
+      check(because: network, trust.nodes.last.detail).equals("SMS");
+      check(
+        because: network,
+        trust.links.last.label,
+      ).equals("Readable by carriers");
+      check(because: network, trust.links.last.sealed).isFalse();
     }
     for (final network in ["imessage-ios", "imessage-nosip"]) {
       check(
