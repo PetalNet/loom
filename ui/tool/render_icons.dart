@@ -9,8 +9,12 @@
 // Android silhouettes (notifications, themed icons) are one colour, so the
 // strand below is cut where another passes over it.
 //
-// Every one takes its thread's width from knotThread, for the size the knot
-// has on screen: in dp, so all densities of an icon share one drawing.
+// Every one but the notification icon takes its thread's width from
+// knotThread, for the size the knot has on screen: in dp, so all densities of
+// an icon share one drawing. The notification icon has a lighter thread of its
+// own, for the reason given at silhouetteNotification.
+//
+// test/icons_test.dart checks the files committed against these numbers.
 import "dart:io";
 import "dart:math" as math;
 import "dart:typed_data";
@@ -137,14 +141,47 @@ Path ribbon(int from, int to, double width) {
   return Path()..addPolygon([...left, ...right.reversed], true);
 }
 
+/// How far along a strand from index [i], back and on, a band [width] wide
+/// still touches a band [across] wide along another about index [j], in
+/// indices. Measured on the strands themselves, since they curve.
+(int, int) overlap(int i, double width, int j, double across) {
+  final int n = centreline.length - 1;
+  Offset xy(int i) => centreline[i % n].xy;
+  // Well past the longest crossing, short of the strand's next one round.
+  const near = 48;
+  bool touches(int k) {
+    final ui.Offset tangent = xy(k + 1) - xy(k - 1);
+    final ui.Offset side =
+        Offset(-tangent.dy, tangent.dx) / tangent.distance * (width / 2);
+    return [-1.0, -.5, 0.0, .5, 1.0].any((s) {
+      final ui.Offset p = xy(k) + side * s;
+      for (int m = j - near; m <= j + near; m++) {
+        if ((xy(m) - p).distance < across / 2) return true;
+      }
+      return false;
+    });
+  }
+
+  var back = 1;
+  while (touches(i - back)) {
+    back++;
+  }
+  var on = 1;
+  while (touches(i + on)) {
+    on++;
+  }
+  // The distance is to the other strand's points, not the line between them.
+  return (back + 1, on + 1);
+}
+
 /// The knot as one colour: the thread [width] wide, the strand below cut
 /// [clearance] either side of another that passes over it, along edges
 /// parallel to the strand on top.
 Path silhouette({required double width, required double clearance}) {
   final int n = centreline.length - 1;
   Offset xy(int i) => centreline[i % n].xy;
-  // Per crossing: the lower strand's index, how far along it the cut
-  // reaches, in indices, and the band around the top strand to cut away.
+  // Per crossing: the indices of the lower strand the cut covers, from and
+  // to, and the band around the top strand to cut away.
   final cuts = <(int, int, Path)>[];
   for (var i = 0; i < n; i++) {
     for (int j = i + 2; j < n; j++) {
@@ -163,26 +200,12 @@ Path silhouette({required double width, required double clearance}) {
       final double zj =
           centreline[j].z + (centreline[j + 1].z - centreline[j].z) * u;
       final (top, under) = zi > zj ? (i, j) : (j, i);
-      // How far along each strand the other covers it at this angle, and a
-      // little more for the curve. Any further would bite into a neighbour.
-      final double sine = denominator.abs() / (r.distance * s.distance);
-      final double cosine = math.sqrt(math.max(0, 1 - sine * sine));
-      final double reach =
-          1.15 * (width / 2 + (width / 2 + clearance) * cosine) / sine;
-      int span(int k) {
-        var m = 1;
-        while ((xy(k + m) - xy(k - m)).distance < 2 * reach) {
-          m++;
-        }
-        return m;
-      }
-
-      final int m = span(top);
-      cuts.add((
-        under,
-        span(under),
-        ribbon(top - m, top + m, width + 2 * clearance),
-      ));
+      // The band goes as far as it covers the lower strand and no further, or
+      // it would bite into a neighbour.
+      final double band = width + 2 * clearance;
+      final (int back, int on) = overlap(top, band, under, width);
+      final (int from, int to) = overlap(under, width, top, band);
+      cuts.add((under - from, under + to, ribbon(top - back, top + on, band)));
     }
   }
   // The thread in short pieces, each cut only where it is the lower strand.
@@ -190,9 +213,9 @@ Path silhouette({required double width, required double clearance}) {
   var shape = Path();
   for (var k = 0; k < n; k += piece) {
     ui.Path part = ribbon(k, k + piece + 1, width);
-    for (final (under, reach, band) in cuts) {
-      final int apart = (under - k - piece ~/ 2) % n;
-      if (math.min(apart, n - apart) <= piece ~/ 2 + reach) {
+    for (final (from, to, band) in cuts) {
+      // Whether k..k + piece + 1 meets from..to, on the closed thread.
+      if ((k + piece + 1 - from) % n <= to - from + piece + 1) {
         part = Path.combine(PathOperation.difference, part, band);
       }
     }
@@ -201,14 +224,42 @@ Path silhouette({required double width, required double clearance}) {
   return shape;
 }
 
-/// [path]'s contours as closed polygons, a point every [step] knot units.
-List<List<Offset>> polygons(Path path, double step) => [
+/// [path]'s contours as closed polygons within [tolerance] knot units of it.
+List<List<Offset>> polygons(Path path, double tolerance) => [
   for (final contour in path.computeMetrics())
-    [
-      for (var d = 0.0; d < contour.length; d += step)
+    simplify([
+      for (var d = 0.0; d < contour.length; d += .001)
         contour.getTangentForOffset(d)!.position,
-    ],
+    ], tolerance),
 ];
+
+/// The fewest of [points] that stay within [tolerance] of the rest
+/// (Douglas-Peucker), so corners are kept and straight runs cost nothing.
+List<Offset> simplify(List<Offset> points, double tolerance) {
+  final ui.Offset from = points.first;
+  final ui.Offset line = points.last - from;
+  var farthest = 0;
+  var most = tolerance;
+  for (var i = 1; i < points.length - 1; i++) {
+    final ui.Offset p = points[i] - from;
+    final double along = line.distanceSquared == 0
+        ? 0
+        : ((p.dx * line.dx + p.dy * line.dy) / line.distanceSquared).clamp(
+            0,
+            1,
+          );
+    final double off = (p - line * along).distance;
+    if (off > most) {
+      most = off;
+      farthest = i;
+    }
+  }
+  if (farthest == 0) return [from, points.last];
+  return [
+    ...simplify(points.sublist(0, farthest + 1), tolerance),
+    ...simplify(points.sublist(farthest), tolerance).skip(1),
+  ];
+}
 
 /// The whole thread as short segments, each with its colour along the
 /// thread, back to front.
@@ -349,8 +400,14 @@ String vector(
   final String size = number(dp);
   final List<List<Offset>> parts = polygons(
     silhouette(width: thread.width, clearance: thread.clearance),
-    .004,
+    .0002,
   );
+  // Ten crossings cut the thread into ten pieces. Fewer is a cut bridged,
+  // more a sliver left in one.
+  check(because: comment, parts).length.equals(10);
+  final String path = pathData(dp, fill, thread.width, parts, closed: true);
+  // aapt2 replaces a longer string with "STRING_TOO_LARGE".
+  check(because: comment, path.length).isLessThan(32768);
   return """
 <?xml version="1.0" encoding="utf-8"?>
 <!-- $comment
@@ -361,7 +418,7 @@ String vector(
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="${pathData(dp, fill, thread.width, parts, closed: true)}" />
+        android:pathData="$path" />
 </vector>
 """;
 }
