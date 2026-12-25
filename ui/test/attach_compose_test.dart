@@ -260,4 +260,58 @@ void main() {
       ..contains("Attachment not read: gone.png (image/png)")
       ..contains("PathNotFoundException");
   });
+
+  Future<void> open(WidgetTester t, _Sends session) async {
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("com.llfbandit.record/messages"),
+      (_) async => null,
+    );
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "ines",
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...previewOverrides(session),
+          mergedConversationProvider(
+            session,
+            person.id,
+          ).overrideWithValue(const AsyncData(IListConst([]))),
+        ],
+        child: MaterialApp(
+          home: Conversation(
+            person: person,
+            initialRoom: person.routes.first.roomId,
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  XFile pdf(String name) => XFile.fromData(
+    Uint8List(1),
+    path: name,
+    name: name,
+    mimeType: "application/pdf",
+  );
+
+  String bar(WidgetTester t) =>
+      t.widget<TextField>(find.byType(TextField)).controller!.text;
+
+  testWidgets("dropping the first pick keeps the caption typed", (t) async {
+    final session = _Sends();
+    await open(t, session);
+    chatContainer(t)
+        .read(composerProvider.notifier)
+        .addPhotos([pdf("a.pdf"), pdf("b.pdf")]);
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), "trip");
+    await t.tap(find.byTooltip("Remove a.pdf"));
+    await t.pumpAndSettle();
+    check(bar(t)).equals("trip");
+    await t.tap(find.byTooltip("Remove b.pdf"));
+    await t.pumpAndSettle();
+    check(bar(t)).equals("trip");
+  });
 }

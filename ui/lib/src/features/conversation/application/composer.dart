@@ -527,7 +527,10 @@ class Composer extends _$Composer {
         ? picks.indexOf(x)
         : picks.indexWhere((p) => p.path == x.path);
     if (i >= 0) {
+      final String typed = _draft.text;
       stage(staged()..removeAt(i));
+      // What was typed captions the next photo, unless it has its own.
+      if (i == 0 && _draft.text.isEmpty) _draft.text = typed;
       if (_now.picks.isEmpty) _set(_now.copyWith(retry: false));
     } else {
       _set(_now.copyWith(picks: picks.add(x)));
