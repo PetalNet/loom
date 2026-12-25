@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -44,9 +46,19 @@ class HoverActions extends HookWidget {
   final ValueChanged<Rect> onMore;
   final Widget child;
 
+  /// How long the mouse rests on a row before its actions show, so sweeping
+  /// across the chat doesn't flash them on every row it crosses.
+  static const _rest = Duration(milliseconds: 100);
+
   @override
   Widget build(BuildContext c) {
     final ValueNotifier<bool> hover = useState(false);
+    final ObjectRef<Timer?> resting = useRef(null);
+    useEffect(
+      () =>
+          () => resting.value?.cancel(),
+      const [],
+    );
     final ColorScheme cs = Theme.of(c).colorScheme;
     // On a phone the bar never shows, and the room it keeps would narrow
     // every bubble (Parker 12-08).
@@ -94,8 +106,9 @@ class HoverActions extends HookWidget {
       ),
     );
     return MouseRegion(
-      onEnter: (_) => hover.value = true,
+      onEnter: (_) => resting.value = Timer(_rest, () => hover.value = true),
       onExit: (_) {
+        resting.value?.cancel();
         hover.value = false;
         onLeave?.call();
       },

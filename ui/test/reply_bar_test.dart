@@ -82,6 +82,42 @@ void main() {
       (e.widget as Text).data ?? "",
   ];
 
+  testWidgets("a message's actions show once the mouse rests on it", (t) async {
+    await open(t, "weekenders");
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    final Finder reply = find.byTooltip("Reply").hitTestable();
+    final Offset message = t.getCenter(
+      find.descendant(
+        of: find.byType(MessageText),
+        matching: find.text("It should be dry by Saturday."),
+      ),
+    );
+
+    // Passing over it, twice, never shows them.
+    for (var i = 0; i < 2; i++) {
+      await mouse.moveTo(message);
+      await t.pump(const Duration(milliseconds: 60));
+      check(reply).findsNothing();
+      await mouse.moveTo(Offset.zero);
+      await t.pump(const Duration(milliseconds: 20));
+    }
+    await t.pump(const Duration(milliseconds: 500));
+    check(reply).findsNothing();
+
+    await mouse.moveTo(message);
+    await t.pumpAndSettle();
+    check(reply).findsOne();
+
+    // Leaving hides them at once.
+    await mouse.moveTo(Offset.zero);
+    await t.pump();
+    check(reply).findsNothing();
+  });
+
   testWidgets("the reply bar names who wrote it, never the chat", (t) async {
     await open(t, "weekenders");
     await replyTo(t, "It should be dry by Saturday.");
