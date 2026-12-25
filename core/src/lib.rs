@@ -823,10 +823,11 @@ pub struct LoomClient {
     pub(crate) resent: Mutex<std::collections::HashSet<String>>,
     /// The direct chat this client started with each person, until sync
     /// lists it as one: the SDK knows only the chats sync has told it of,
-    /// so starting it again would make another (#243). Held while a chat is
-    /// started, so two taps make one.
+    /// so starting it again would make another (#243). More than one while
+    /// it isn't known which it is. A person's is held while a chat with them
+    /// is started, so two taps make one.
     pub(crate) started_chats:
-        tokio::sync::Mutex<HashMap<matrix_sdk::ruma::OwnedUserId, OwnedRoomId>>,
+        Mutex<HashMap<matrix_sdk::ruma::OwnedUserId, Arc<tokio::sync::Mutex<Vec<OwnedRoomId>>>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,

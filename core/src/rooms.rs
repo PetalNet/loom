@@ -6,11 +6,13 @@
 //! gives for it is shown as plain text and Matrix media, never trusted to
 //! say who they are.
 
+use std::{collections::HashSet, time::Duration};
+
 use anyhow::{Result, bail, ensure};
 use matrix_sdk::{
     Room, RoomState,
     ruma::{
-        OwnedMxcUri, OwnedUserId, RoomId, UserId,
+        OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UserId,
         api::client::room::create_room::v3::{Request, RoomPreset},
         events::{
             InitialStateEvent,
@@ -20,8 +22,10 @@ use matrix_sdk::{
     },
 };
 
+use matrix_sdk_common::timeout::timeout;
+
 use crate::{
-    LoomClient, SdkResult, avatar_source, bridge_accounts, own_bridge_bot,
+    Instant, LoomClient, SdkResult, avatar_source, bridge_accounts, own_bridge_bot,
     pins::{clean_line, name_beside_id},
 };
 
@@ -31,7 +35,13 @@ const GROUP_NAME_MAX: usize = 255;
 /// How often, and for how long in all, a new chat is tried to be listed as
 /// a direct chat before the person is told it isn't.
 const DIRECT_TRIES: u64 = 3;
-const DIRECT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(15);
+const DIRECT_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 6 } else { 15 });
+
+/// How often the SDK, while it creates a chat, is looked in on for a room
+/// that is there already.
+const CREATE_CHECK: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 3000 });
+
+const NOT_LISTED: &str = "the chat was created but could not be saved as a direct chat; try again";
 
 /// Someone a chat can be started with: a homeserver directory result, or
 /// the owner of a Matrix ID typed in full.
@@ -174,13 +184,15 @@ impl LoomClient {
     /// Has the account's `m.direct` list `room` as a chat with `user`,
     /// which the SDK tries once as it creates the room, and says nothing of
     /// when it fails. The server is asked before each write: writing again
-    /// what it already took would list the room twice.
-    async fn listed_direct(&self, room: &RoomId, user: &UserId) -> Result<()> {
+    /// what it already took would list the room twice. Gives up `within` that
+    /// long: the SDK would go on for many minutes with a server that answers
+    /// with an error of its own.
+    async fn listed_direct(&self, room: &RoomId, user: &UserId, within: Duration) -> Result<()> {
         let account = self.client.account();
         let list = async {
             for tried in 0..DIRECT_TRIES {
                 if tried > 0 {
-                    crate::sleep(std::time::Duration::from_millis(500 * tried)).await;
+                    crate::sleep(Duration::from_millis(500 * tried)).await;
                 }
                 // Neither no answer nor one that can't be read is an empty
                 // list, which would be written over the account's own.
@@ -203,12 +215,64 @@ impl LoomClient {
             }
             false
         };
-        let listed = matrix_sdk_common::timeout::timeout(list, DIRECT_PATIENCE).await;
-        ensure!(
-            listed.unwrap_or(false),
-            "the chat was created but could not be saved as a direct chat; try again"
-        );
+        ensure!(timeout(list, within).await.unwrap_or(false), NOT_LISTED);
         Ok(())
+    }
+
+    /// Creates the encrypted chat with `user`, and returns it with the time
+    /// left to list it in `m.direct`.
+    ///
+    /// The SDK lists the room itself before it hands it over, and while the
+    /// server answers that with an error it goes on trying for up to 15
+    /// minutes. So a room that turns up meanwhile is taken without waiting
+    /// for that, once the server says it is a chat with them alone: sync may
+    /// bring others. `started` has every room it could be from the moment it
+    /// is there, for a next try to pick from the same way.
+    async fn created_direct(
+        &self,
+        user: &UserId,
+        accounts: &serde_json::Value,
+        started: &mut Vec<OwnedRoomId>,
+    ) -> Result<(Room, Duration)> {
+        let rooms = self.client.rooms();
+        let before: HashSet<_> = rooms.iter().map(|r| r.room_id().to_owned()).collect();
+        // Asks for encryption and marks the room in `m.direct`.
+        let mut creating = std::pin::pin!(self.client.create_dm(user));
+        let mut others = HashSet::new();
+        let mut seen = None;
+        loop {
+            if let Ok(room) = timeout(&mut creating, CREATE_CHECK).await {
+                return Ok((room.sdk()?, DIRECT_PATIENCE));
+            }
+            let mut new = self.client.joined_rooms();
+            new.retain(|room| {
+                let id = room.room_id();
+                !before.contains(id)
+                    && !others.contains(id)
+                    && room.encryption_state().is_encrypted()
+            });
+            *started = new.iter().map(|r| r.room_id().to_owned()).collect();
+            if new.is_empty() {
+                seen = None;
+                continue;
+            }
+            let Some(since) = seen else {
+                // Just made, most likely: the SDK gets a while to list it.
+                seen = Some(Instant::now());
+                continue;
+            };
+            for room in new {
+                match timeout(only_with(&room, user, accounts), CREATE_CHECK).await {
+                    Ok(Ok(true)) => {
+                        return Ok((room, DIRECT_PATIENCE.saturating_sub(since.elapsed())));
+                    }
+                    Ok(Ok(false)) => _ = others.insert(room.room_id().to_owned()),
+                    // The server doesn't say.
+                    _ => {}
+                }
+            }
+            ensure!(since.elapsed() < DIRECT_PATIENCE, NOT_LISTED);
+        }
     }
 
     /// The people `term` finds: the owner of a Matrix ID typed in full
@@ -281,36 +345,43 @@ impl LoomClient {
             self.client.user_id() != Some(&*user),
             "that is this account"
         );
-        // One at a time: a second tap waits, and finds what the first made.
-        let mut started = self.started_chats.lock().await;
+        // One at a time for each person: a second tap waits, and finds what
+        // the first made.
+        let started = self
+            .started_chats
+            .lock()
+            .unwrap()
+            .entry(user.clone())
+            .or_default()
+            .clone();
+        let mut started = started.lock().await;
         // `m.direct` also keeps a room they have left or never joined, and
         // one others have since joined. Opening either would send to the
         // wrong people.
         let accounts = bridge_accounts(&self.client).await;
         for room in self.client.get_dm_rooms(&user) {
-            if started.get(&user).is_some_and(|id| id == room.room_id()) {
-                // Sync lists it now, so it is a chat like any other.
-                started.remove(&user);
-            }
+            // Sync lists it now, so it is a chat like any other.
+            started.retain(|id| id != room.room_id());
             if only_with(&room, &user, &accounts).await? && self.reopens(&room, &user).await? {
                 return Ok(room.room_id().to_string());
             }
         }
-        if let Some(room) = started.get(&user).and_then(|id| self.client.get_room(id))
-            && room.state() == RoomState::Joined
-            && only_with(&room, &user, &accounts).await?
-            && self.reopens(&room, &user).await?
-        {
-            self.listed_direct(room.room_id(), &user).await?;
-            return Ok(room.room_id().to_string());
+        for id in started.iter() {
+            if let Some(room) = self.client.get_room(id)
+                && room.state() == RoomState::Joined
+                && only_with(&room, &user, &accounts).await?
+                && self.reopens(&room, &user).await?
+            {
+                self.listed_direct(id, &user, DIRECT_PATIENCE).await?;
+                return Ok(id.to_string());
+            }
         }
-        // `create_dm` asks for encryption and marks the room in `m.direct`.
-        let room = self.client.create_dm(&user).await.sdk()?;
+        let (room, left) = self.created_direct(&user, &accounts, &mut started).await?;
         let id = room.room_id().to_owned();
         self.encrypted(room).await?;
         // Before anything else can fail.
-        started.insert(user.clone(), id.clone());
-        self.listed_direct(&id, &user).await?;
+        *started = vec![id.clone()];
+        self.listed_direct(&id, &user, left).await?;
         Ok(id.to_string())
     }
 
@@ -373,7 +444,7 @@ impl LoomClient {
 mod tests {
     use std::sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
     };
 
     use matrix_sdk::{
@@ -587,6 +658,109 @@ mod tests {
         refused.store(0, SeqCst);
         let room = loom.start_direct_chat("@tomas:loom.test").await.unwrap();
 
+        assert_eq!(room, "!new:loom.test");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(
+            *direct.lock().unwrap(),
+            [json!({"@tomas:loom.test": ["!new:loom.test"]})]
+        );
+    }
+
+    /// An account whose requests are tried again after an error that may
+    /// pass, as Loom's are: the mock's own client never does.
+    async fn patient_account(server: &MatrixMockServer) -> (Client, LoomClient) {
+        let config = matrix_sdk::config::RequestConfig::new();
+        let builder = server.client_builder();
+        let builder = builder.on_builder(|b| b.request_config(config));
+        let client = builder.build().await;
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        (client, loom)
+    }
+
+    /// Answers 503 to these requests for as long as what it returns says so.
+    async fn in_trouble(server: &MatrixMockServer, verb: &str, call: &str) -> Arc<AtomicBool> {
+        let down = Arc::new(AtomicBool::new(true));
+        let still = down.clone();
+        Mock::given(method(verb))
+            .and(path_regex(call))
+            .and(move |_: &Request| still.load(SeqCst))
+            .respond_with(ResponseTemplate::new(503))
+            .with_priority(1)
+            .mount(server.server())
+            .await;
+        down
+    }
+
+    /// An error that may pass is one the SDK tries again after, for up to 15
+    /// minutes, before it says there is a room.
+    #[tokio::test]
+    async fn a_server_in_trouble_after_the_room_is_made_holds_up_nobody() {
+        for verb in ["PUT", "GET"] {
+            let server = crate::tests::own_server().await;
+            let (client, loom) = patient_account(&server).await;
+            let asked = Bodies::default();
+            let seen = asked.clone();
+            server
+                .mock_create_room()
+                .respond_with(move |req: &Request| {
+                    let body: Value = req.body_json().unwrap();
+                    let whom = body["invite"][0].as_str().unwrap();
+                    let room = whom.replace('@', "!");
+                    seen.lock().unwrap().push(body);
+                    ResponseTemplate::new(200).set_body_json(json!({"room_id": room}))
+                })
+                .mount()
+                .await;
+            let direct = direct_list(&server, &client, json!({})).await;
+            let _members = members_of(&server, &client, "!tomas:loom.test", "invite").await;
+            let down = in_trouble(&server, verb, "/account_data/m\\.direct$").await;
+
+            let tomas = async {
+                let start = Instant::now();
+                let failed = loom.start_direct_chat("@tomas:loom.test").await;
+                assert!(failed.unwrap_err().to_string().contains("was created"));
+                assert!(start.elapsed() < DIRECT_PATIENCE + 2 * CREATE_CHECK);
+            };
+            // Someone else's chat is opened while his is waited for.
+            let ines = async {
+                crate::sleep(CREATE_CHECK / 2).await;
+                let held = loom.started_chats.lock().unwrap().values().next().cloned();
+                assert!(held.unwrap().try_lock().is_err(), "his is under way");
+                let found = loom.start_direct_chat("@ines:loom.test");
+                assert!(timeout(found, CREATE_CHECK).await.is_err());
+                let asked = asked.lock().unwrap();
+                assert_eq!(asked.len(), 2, "hers was asked for at once");
+                assert_eq!(asked[1]["invite"][0], "@ines:loom.test");
+            };
+            tokio::join!(tomas, ines);
+
+            down.store(false, SeqCst);
+            let room = loom.start_direct_chat("@tomas:loom.test").await.unwrap();
+            assert_eq!(room, "!tomas:loom.test");
+            assert_eq!(asked.lock().unwrap().len(), 2, "no second room for him");
+            assert_eq!(
+                *direct.lock().unwrap(),
+                [json!({"@tomas:loom.test": ["!tomas:loom.test"]})],
+                "{verb}"
+            );
+        }
+    }
+
+    /// Neither listed nor known for the chat with him: the next try finds it
+    /// out, and makes no other.
+    #[tokio::test]
+    async fn a_new_chat_the_server_then_says_nothing_of_is_remembered() {
+        let server = crate::tests::own_server().await;
+        let (client, loom) = patient_account(&server).await;
+        let asked = created_rooms(&server, "!new:loom.test").await;
+        let direct = direct_list(&server, &client, json!({})).await;
+        let _members = members_of(&server, &client, "!new:loom.test", "invite").await;
+        let down = in_trouble(&server, "GET", "/account_data/m\\.direct$|/members$").await;
+        let failed = loom.start_direct_chat("@tomas:loom.test").await;
+        assert!(failed.unwrap_err().to_string().contains("was created"));
+
+        down.store(false, SeqCst);
+        let room = loom.start_direct_chat("@tomas:loom.test").await.unwrap();
         assert_eq!(room, "!new:loom.test");
         assert_eq!(asked.lock().unwrap().len(), 1);
         assert_eq!(
