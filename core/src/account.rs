@@ -10,7 +10,6 @@ use matrix_sdk::{
             },
             uiaa,
         },
-        presence::PresenceState,
     },
     store::{StateStoreDataKey, StateStoreDataValue},
 };
@@ -105,19 +104,12 @@ pub(crate) fn image_type(bytes: &[u8]) -> Result<mime::Mime> {
 }
 
 impl LoomClient {
+    /// Says from the next /sync on whether this account is online. The app
+    /// alone calls this: offline for Ghost Mode, and while nobody has it on
+    /// screen. Until then the account is offline.
     pub async fn set_ghost_presence(&self, offline: bool) -> Result<()> {
-        self.client
-            .set_presence(
-                if offline {
-                    PresenceState::Offline
-                } else {
-                    PresenceState::Online
-                },
-                None,
-                false,
-            )
-            .await
-            .sdk()
+        self.sync_presence.set(!offline);
+        Ok(())
     }
 
     pub async fn account_profile(&self) -> Result<String> {
