@@ -152,6 +152,8 @@ class Control extends ChangeNotifier {
   final _values = <String, Map<String, Object>>{};
   final _rooms = <String, String>{};
   final _services = <String, String>{};
+
+  /// What each room's own bridge calls its network, and the mark it gives it.
   final _bridges = <String, ({String? name, String? icon})>{};
 
   /// The app the other person in a Matrix direct chat is known to use (#434).
@@ -223,7 +225,13 @@ class Control extends ChangeNotifier {
         ? Network.matrix.name
         : networkOf(room.network).name;
     _services[room.id] = n;
-    _bridges[room.id] = (name: room.bridgeName, icon: room.bridgeIcon);
+    // Any member of a room can say it is bridged and choose the name. It is
+    // repeated only when the core vouches that one of this account's own
+    // bridges said it, as in the chat's lock (#414).
+    _bridges[room.id] = (
+      name: hostLabel(room.bridgeHost) == null ? null : room.bridgeName,
+      icon: room.bridgeIcon,
+    );
     switch (matrixAppOf(room)) {
       case final MatrixApp app?:
         _apps[room.id] = app;

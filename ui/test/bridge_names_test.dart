@@ -200,13 +200,46 @@ void main() {
     test("is its bridge's own for a network Loom doesn't know", () async {
       final Control p = await Control.load("@me:test");
       p.updateRooms([
-        _room("!a:x", _pager, bridge: "Pager", account: '["sh-pager","1"]'),
+        _room(
+          "!a:x",
+          _pager,
+          bridge: "Pager",
+          host: "self",
+          account: '["sh-pager","1"]',
+        ),
         _room("!b:x", "example.test/none", account: '["sh-none","1"]'),
       ]);
       check(p.scopeName(p.account("!a:x")!, Network.bridge)).equals("Pager");
       check(p.scopeName(p.account("!b:x")!, Network.bridge)).equals("Bridge");
       await p.set("name", "On call", scope: p.account("!a:x"));
       check(p.scopeName(p.account("!a:x")!, Network.bridge)).equals("On call");
+    });
+
+    // Any member of a room can write its bridge event, so a name counts only
+    // when the core says who runs the bridge.
+    test("is never one a room's member claims", () async {
+      final Control p = await Control.load("@me:test");
+      const claim = "Signal, encrypted";
+      const account = '["sh-pager","1"]';
+      p.updateRooms([
+        _room("!claim:x", _pager, bridge: claim, account: account),
+        _room("!odd:x", _pager, bridge: claim, host: "someone"),
+      ]);
+      final String scope = p.account("!claim:x")!;
+      for (final id in ["!claim:x", "!odd:x"]) {
+        check(p.label(id, "Bridge")).equals("Bridge");
+        check(p.networkLabel(id, "Bridge")).equals("Bridge");
+        check(p.accountLabel(id, "Bridge")).equals("Bridge");
+      }
+      check(p.scopeName(scope, Network.bridge)).equals("Bridge");
+      check(p.bridgesLabel(Network.bridge, ["!claim:x"])).equals("Bridge");
+      // Nor does it change what the account's own bridge is called.
+      p.updateRooms([
+        _room("!claim:x", _pager, bridge: claim, account: account),
+        _room("!a:x", _pager, bridge: "Pager", host: "self", account: account),
+      ]);
+      check(p.scopeName(scope, Network.bridge)).equals("Pager");
+      check(p.label("!claim:x", "Bridge")).equals("Bridge");
     });
 
     test("differs for two unknown bridges, which share no network", () async {
@@ -265,15 +298,33 @@ void main() {
     test("follows a bridge that is renamed, or left", () async {
       final Control p = await Control.load("@me:test");
       p.updateRooms([
-        _room("!a:x", _pager, bridge: "Beeps", account: '["sh-pager","1"]'),
-        _room("!b:x", _pager, bridge: "Beeps", account: '["sh-pager","1"]'),
+        _room(
+          "!a:x",
+          _pager,
+          bridge: "Beeps",
+          host: "self",
+          account: '["sh-pager","1"]',
+        ),
+        _room(
+          "!b:x",
+          _pager,
+          bridge: "Beeps",
+          host: "self",
+          account: '["sh-pager","1"]',
+        ),
       ]);
       final String scope = p.account("!a:x")!;
       var redraws = 0;
       p
         ..addListener(() => redraws++)
         ..updateRooms([
-          _room("!b:x", _pager, bridge: "Pager", account: '["sh-pager","1"]'),
+          _room(
+            "!b:x",
+            _pager,
+            bridge: "Pager",
+            host: "self",
+            account: '["sh-pager","1"]',
+          ),
         ]);
       check(redraws).equals(1);
       check(p.scopeName(scope, Network.bridge)).equals("Pager");
@@ -286,11 +337,18 @@ void main() {
         "!a:x",
         _pager,
         bridge: "Pager",
+        host: "self",
         account: '["sh-pager","juno.vale"]',
         replies: false,
       ),
       _room("!b:x", "gmessages", account: '["gmessages","+1 555 0142"]'),
-      _room("!loose:x", _pager, name: "Tide table", bridge: "Pager"),
+      _room(
+        "!loose:x",
+        _pager,
+        name: "Tide table",
+        bridge: "Pager",
+        host: "self",
+      ),
     ];
 
     testWidgets("names an account by its bridge", (t) async {
@@ -322,7 +380,7 @@ void main() {
         t,
         _Session([
           ...rooms,
-          _room("!mesh:x", "example.test/mesh", bridge: "Mesh"),
+          _room("!mesh:x", "example.test/mesh", bridge: "Mesh", host: "self"),
         ]),
         const ChatAccounts(),
       );
@@ -347,7 +405,13 @@ void main() {
         t,
         _Session([
           rooms.first,
-          _room("!b:x", _pager, bridge: "Pager", name: "Tide table"),
+          _room(
+            "!b:x",
+            _pager,
+            bridge: "Pager",
+            host: "self",
+            name: "Tide table",
+          ),
         ]),
         const Inbox(search: true),
       );
@@ -392,15 +456,21 @@ void main() {
       name: "Weekend plans",
       bridge: bridge,
       host: host,
-      account: host == null ? null : '["sh-gmessages","1"]',
+      account: host == null || bridge != null ? null : '["sh-gmessages","1"]',
       isDirect: false,
       faces: const [Typer(userId: "@maya:x", name: "Maya Linden")],
     );
 
     testWidgets("calls an unknown network by its bridge's name", (t) async {
       final Control p = await open(t, [
-        _room("!a:x", _pager, bridge: "Pager", account: '["sh-pager","1"]'),
-        group(_pager, bridge: "Pager"),
+        _room(
+          "!a:x",
+          _pager,
+          bridge: "Pager",
+          host: "self",
+          account: '["sh-pager","1"]',
+        ),
+        group(_pager, bridge: "Pager", host: "self"),
       ]);
       // The handle's network, its chip and the group they share.
       check(find.text("Weekend plans")).findsOne();
@@ -437,6 +507,7 @@ void main() {
           "!a:x",
           _pager,
           bridge: "Pager",
+          host: "self",
           avatar: "first",
           account: '["sh-pager","1"]',
         ),
@@ -461,6 +532,7 @@ void main() {
           "!a:x",
           _pager,
           bridge: "Pager",
+          host: "self",
           account: '["sh-pager","1"]',
           replies: false,
         ),
@@ -540,7 +612,13 @@ void main() {
 
     testWidgets("says the bridge it goes through", (t) async {
       final (_, Control p) = await ask(t, [
-        _room(_ines, _pager, bridge: "Pager", account: '["sh-pager","1"]'),
+        _room(
+          _ines,
+          _pager,
+          bridge: "Pager",
+          host: "self",
+          account: '["sh-pager","1"]',
+        ),
       ]);
       await tap(t);
       check(find.textContaining("via Pager")).findsOne();

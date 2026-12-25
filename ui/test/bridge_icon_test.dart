@@ -18,6 +18,7 @@ RoomSummary _room(
   String network, {
   String? name,
   String? icon,
+  String? host,
   String? account,
   String? id,
 }) => RoomSummary(
@@ -32,6 +33,7 @@ RoomSummary _room(
   network: network,
   bridgeName: name,
   bridgeIcon: icon,
+  bridgeHost: host,
   bridgeAccount: account,
   dmIdentifiers: const [],
   isDirect: true,
@@ -55,7 +57,7 @@ void main() {
     () async {
       final Control p = await Control.load("@me:test");
       p.updateRooms([
-        _room("pager", name: "Pager", icon: "a"),
+        _room("pager", name: "Pager", icon: "a", host: "self"),
         _room("twilio", name: "Twilio bridge", icon: "b"),
         _room("instagramgo", name: "Insta", icon: "c"),
         _room("mystery"),
