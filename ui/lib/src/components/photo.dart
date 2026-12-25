@@ -113,7 +113,7 @@ class MatrixPhoto extends HookConsumerWidget {
       ref.invalidate(again);
     });
     // The best smaller version already in memory, largest first.
-    Uint8List? standIn() {
+    ({Uint8List bytes, int side})? standIn() {
       if (bytes != null || src == null || contactPhotoField(src) != null) {
         return null;
       }
@@ -132,7 +132,11 @@ class MatrixPhoto extends HookConsumerWidget {
         // that does not exist would start the download.
         if (!ref.read(small.exists)) continue;
         final Uint8List? ready = ref.read(small).value;
-        if (ready != null && ready.isNotEmpty) return ready;
+        // At its own side it is decoded already, for what shows it now, and
+        // so is there in the very first frame.
+        if (ready != null && ready.isNotEmpty) {
+          return (bytes: ready, side: side);
+        }
       }
       return null;
     }
@@ -140,7 +144,7 @@ class MatrixPhoto extends HookConsumerWidget {
     // Picked once, when this photo first shows, and kept under the sharp
     // photo while that fades in.
     // ignore_keys: standIn, key
-    final Uint8List? low = useMemoized(standIn, [key]);
+    final ({Uint8List bytes, int side})? low = useMemoized(standIn, [key]);
     // Already loaded when this source first showed here: no fade, so
     // scrolling back never flickers.
     // ignore_keys: bytes, key
@@ -168,7 +172,7 @@ class MatrixPhoto extends HookConsumerWidget {
               alignment: Alignment.center,
               children: [
                 Image(
-                  image: SmallImage(low, side: px),
+                  image: SmallImage(low.bytes, side: low.side),
                   width: size,
                   height: size,
                   fit: BoxFit.cover,

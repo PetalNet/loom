@@ -97,6 +97,25 @@ class _GroupOfTwo extends _FixtureSession {
   ];
 }
 
+/// Has its photos at the contact page's size; any other never comes.
+class _PhotoAt86 extends _FixtureSession {
+  new(super._rooms);
+  final sides = <int>[];
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) {
+    sides.add(width ?? 0);
+    return width == 86 * 3
+        ? Future.syncValue(_tinyPng)
+        : Completer<List<int>>().future;
+  }
+}
+
 void main() {
   test(
     "banner and avatar overrides round-trip through ContactStore merge",
@@ -626,6 +645,47 @@ void main() {
     await t.tap(find.text("Open"));
     await t.pumpAndSettle();
   }
+
+  // #118: the edit page asks for the same photo a little larger. It showed
+  // the letter until that came, with the photo just seen still in hand.
+  testWidgets("the edit page opens on the photo the contact page shows", (
+    t,
+  ) async {
+    final session = _PhotoAt86([_room("!one", "Suri Vale", avatar: "face")]);
+    await show(
+      t,
+      session,
+      "Suri Vale",
+      (context, card) => unawaited(openContactProfile(context, card)),
+    );
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("More options"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Edit details"));
+    for (var i = 0; i < 60; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+      if (find.byType(ContactEditPage).evaluate().isNotEmpty) break;
+    }
+    // The page's very first frame.
+    final Finder photo = find.descendant(
+      of: find.byType(ContactEditPage),
+      matching: find.byType(Avatar),
+    );
+    check(find.descendant(of: photo, matching: find.text("SV"))).findsNothing();
+    check(
+      t
+          .widgetList<RawImage>(
+            find.descendant(of: photo, matching: find.byType(RawImage)),
+          )
+          .where((image) => image.image != null),
+    ).isNotEmpty();
+    await t.pumpAndSettle();
+    // Each page's own size, and no smaller one for the wait.
+    check(session.sides).deepEquals([86 * 3, 94 * 3]);
+  });
 
   testWidgets("a group's people include you", (t) async {
     final session = _GroupOfTwo([

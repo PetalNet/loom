@@ -289,7 +289,12 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
                             ),
                           ],
                         ),
-                        child: Avatar(p, size: 94, badges: false),
+                        child: Avatar(
+                          p,
+                          size: 94,
+                          badges: false,
+                          shownAt: contactPhotoSize,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),

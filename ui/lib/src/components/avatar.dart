@@ -37,6 +37,7 @@ class Avatar extends ConsumerWidget {
     this.active,
     this.onlyBadge,
     this.photoSource,
+    this.shownAt,
     this.unread = 0,
     super.key,
   });
@@ -49,6 +50,10 @@ class Avatar extends ConsumerWidget {
   /// A media source to show when the room itself has no avatar, such as a
   /// DM partner's avatar taken from their messages.
   final String? photoSource;
+
+  /// The size this photo is already on screen at, if another page shows it:
+  /// see [MatrixPhoto.shownAt].
+  final double? shownAt;
 
   /// The chat's unread count where the avatar stands for a chat row: its
   /// marks bump when it rises.
@@ -218,6 +223,7 @@ class Avatar extends ConsumerWidget {
           ? MatrixPhoto(
               source: source,
               size: size,
+              shownAt: shownAt,
               fallback: _initial(p, size, icon),
             )
           : photo != null
@@ -342,6 +348,7 @@ class Avatar extends ConsumerWidget {
       ..add(DoubleProperty("size", size))
       ..add(DiagnosticsProperty<bool>("badges", badges))
       ..add(StringProperty("photoSource", photoSource))
+      ..add(DoubleProperty("shownAt", shownAt))
       ..add(IntProperty("unread", unread))
       ..add(StringProperty("onlyBadge", onlyBadge))
       ..add(StringProperty("active", active));

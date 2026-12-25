@@ -889,7 +889,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                   ),
                                   child: Avatar(
                                     p,
-                                    size: 86,
+                                    size: contactPhotoSize,
                                     badges: false,
                                     photoSource: widget.account?.avatar,
                                   ),
