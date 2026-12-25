@@ -1,7 +1,10 @@
 //! Matrix profile and session management. Provider logins remain separate.
 use crate::{LoomClient, SdkResult};
 use anyhow::{Result, ensure};
-use matrix_sdk::ruma::{OwnedDeviceId, api::client::uiaa, presence::PresenceState};
+use matrix_sdk::{
+    ruma::{OwnedDeviceId, api::client::uiaa, presence::PresenceState},
+    store::{StateStoreDataKey, StateStoreDataValue},
+};
 use serde_json::json;
 
 fn challenge(info: &uiaa::UiaaInfo) -> Result<String> {
@@ -73,10 +76,20 @@ impl LoomClient {
         // Without where it was taken, on what, and any notes in the file.
         let (image_type, bytes) = crate::photo::without_metadata(&bytes)?;
         let account = self.client.account();
-        account.upload_avatar(&image_type, bytes).await.sdk()?;
+        let photo = account.upload_avatar(&image_type, bytes).await.sdk()?;
         // The SDK keeps the photo's address, and learns a new one only by
-        // asking for it. The photo is set whether or not that is answered.
-        let _ = account.get_avatar_url().await;
+        // asking for it. That can fail, and would leave the old photo known
+        // for good, so it is told here.
+        if let Some(me) = self.client.user_id() {
+            let _ = self
+                .client
+                .state_store()
+                .set_kv_data(
+                    StateStoreDataKey::UserAvatarUrl(me),
+                    StateStoreDataValue::UserAvatarUrl(photo),
+                )
+                .await;
+        }
         Ok(())
     }
 
@@ -464,7 +477,7 @@ mod tests {
     }
 
     /// The photo just chosen is this account's photo, not the one the SDK
-    /// kept from before.
+    /// kept from before, also when the server answers no question after it.
     #[tokio::test]
     async fn a_new_profile_photo_replaces_the_one_known_before() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -475,13 +488,10 @@ mod tests {
         let server = MatrixMockServer::new().await;
         let client = server.client_builder().build().await;
         let loom = LoomClient::new(client, std::env::temp_dir());
-        let profile = |photo: &str| {
+        let profile = |code: u16, body: serde_json::Value| {
             Mock::given(method("GET"))
                 .and(path_regex(".*/profile/.*/avatar_url$"))
-                .respond_with(
-                    ResponseTemplate::new(200)
-                        .set_body_json(json!({"avatar_url": format!("mxc://loom.test/{photo}")})),
-                )
+                .respond_with(ResponseTemplate::new(code).set_body_json(body))
                 .mount_as_scoped(server.server())
         };
         let answer = |verb: &str, path: &str, body: serde_json::Value| {
@@ -503,10 +513,10 @@ mod tests {
         )
         .await;
         answer("PUT", ".*/profile/.*/avatar_url$", json!({})).await;
-        let before = profile("old").await;
+        let before = profile(200, json!({"avatar_url": "mxc://loom.test/old"})).await;
         assert!(loom.own_avatar().await.unwrap().unwrap().contains("old"));
         drop(before);
-        let _after = profile("new").await;
+        let _after = profile(500, json!({})).await;
         loom.update_avatar(crate::photo::tests::png_with_metadata())
             .await
             .unwrap();
