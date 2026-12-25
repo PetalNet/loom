@@ -40,6 +40,7 @@ import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/search_text.dart";
 import "../../../components/section.dart";
+import "../../../components/side_scroll.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/browser_menu.dart";
@@ -1407,6 +1408,12 @@ class _Toolbar extends StatelessWidget {
                   clipBehavior: Clip.antiAlias,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
+                    // A finger's swipe; a mouse clicks the tab.
+                    supportedDevices: const {
+                      PointerDeviceKind.touch,
+                      PointerDeviceKind.stylus,
+                      PointerDeviceKind.invertedStylus,
+                    },
                     onHorizontalDragStart: (_) => onDragStart(),
                     onHorizontalDragUpdate: (d) =>
                         onDrag(d.primaryDelta! / _reach),

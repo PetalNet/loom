@@ -2,6 +2,7 @@ import "dart:ui" show CheckedState, PointerDeviceKind;
 
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart" show kSecondaryMouseButton;
+import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -67,6 +68,41 @@ void main() {
     check(bar).findsNothing();
     check(find.byTooltip("New chat").hitTestable()).findsOne();
   });
+
+  testWidgets("Shift and a click tick every chat in between", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.pump();
+    // Nora is listed between Remy and Ash.
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.tap(ash);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pumpAndSettle();
+    final List<String> between = [
+      for (final Element e in find.byType(Text).evaluate())
+        if ((e.widget as Text).data case final String s?
+            when s.endsWith(" selected"))
+          s,
+    ];
+    check(between).deepEquals(["3 selected"]);
+  });
+
+  testWidgets("a mouse finds Read and Archive on a row unassigned", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(find.text("Remy Diaz")));
+    await t.pumpAndSettle();
+    check(find.byTooltip("Read / Unread")).findsOne();
+    check(find.byTooltip("Archive")).findsOne();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("the rest of the row still opens the chat", (t) async {
     await open(t);

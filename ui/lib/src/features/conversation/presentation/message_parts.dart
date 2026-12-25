@@ -1287,7 +1287,7 @@ class DeliveryLine extends StatelessWidget {
           Flexible(
             child: Text(
               // A permanent bridge rejection has nothing to retry.
-              event.rejected ?? "Tap to retry",
+              event.rejected ?? "${c.tap} to retry",
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: small.copyWith(color: scheme.error),

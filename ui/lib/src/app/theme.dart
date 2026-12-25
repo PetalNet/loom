@@ -77,6 +77,10 @@ extension LoomContext on BuildContext {
       defaultTargetPlatform != TargetPlatform.android &&
       defaultTargetPlatform != TargetPlatform.iOS;
 
+  /// What a press, and the press that opens a menu, are called here.
+  String get tap => canHover ? "Click" : "Tap";
+  String get hold => canHover ? "Right-click" : "Long-press";
+
   Duration get motion => MediaQuery.disableAnimationsOf(this)
       ? Duration.zero
       : const Duration(milliseconds: 180);

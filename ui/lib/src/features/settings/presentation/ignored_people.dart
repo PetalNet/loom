@@ -3,6 +3,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/theme.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/shown_id.dart";
@@ -55,10 +56,10 @@ class _IgnoredPeopleState extends ConsumerState<IgnoredPeople> {
       appBar: AppBar(title: const Text("Ignored people")),
       body: SafeArea(
         child: switch (list) {
-          AsyncData(:final value) when value.isEmpty => const EmptyState(
+          AsyncData(:final value) when value.isEmpty => EmptyState(
             Symbols.block_rounded,
             "No one is ignored",
-            "To ignore someone on Matrix, hold one of their messages and "
+            "To ignore someone on Matrix, ${c.hold.toLowerCase()} one of their messages and "
                 "choose Ignore this person.",
           ),
           AsyncData(:final value) => ListView(

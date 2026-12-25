@@ -97,27 +97,28 @@ class _AccountChips extends ConsumerWidget {
     if (accounts.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: 52,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
+      child: SideScroll(
         padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          for (final x in accounts)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilterChip(
-                label: Text(x.name),
-                avatar: AccountMark(
-                  network: x.network,
-                  scope: x.scope,
-                  size: 20,
+        child: Row(
+          children: [
+            for (final x in accounts)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: FilterChip(
+                  label: Text(x.name),
+                  avatar: AccountMark(
+                    network: x.network,
+                    scope: x.scope,
+                    size: 20,
+                  ),
+                  selected: account == x.scope,
+                  onSelected: (on) => ref
+                      .read(inboxFiltersProvider.notifier)
+                      .account(on ? x.scope : null),
                 ),
-                selected: account == x.scope,
-                onSelected: (on) => ref
-                    .read(inboxFiltersProvider.notifier)
-                    .account(on ? x.scope : null),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -363,22 +364,22 @@ class _EmptyInbox extends ConsumerWidget {
               "No codes",
               "Chats that end on a sign-in code are listed here. After a day they leave Recent and wait here; Loom never deletes them.",
             ),
-            ChatsView.archive => const EmptyState(
+            ChatsView.archive => EmptyState(
               Symbols.archive_rounded,
               "Nothing archived",
-              "Long-press a chat and pick Archive to tuck it here. New messages bring it back.",
+              "${c.hold} a chat and pick Archive to tuck it here. New messages bring it back.",
             ),
-            ChatsView.low => const EmptyState(
+            ChatsView.low => EmptyState(
               Symbols.low_priority_rounded,
               "Nothing in Low priority",
-              "Long-press a chat and pick Move to Low to keep it out of the way.",
+              "${c.hold} a chat and pick Move to Low to keep it out of the way.",
             ),
           }
         : filter.channels
-        ? const EmptyState(
+        ? EmptyState(
             Symbols.tag_rounded,
             "No channels yet",
-            "Server channels show up here. Long-press a chat and pick Move to Channels to add one by hand.",
+            "Server channels show up here. ${c.hold} a chat and pick Move to Channels to add one by hand.",
           )
         : const EmptyState(
             Symbols.chat_rounded,
@@ -484,8 +485,8 @@ class _InboxTile extends ConsumerWidget {
     final (:SwipeChoice left, :SwipeChoice right, :bool server) = ref.watch(
       controlProvider(session).select(
         (p) => (
-          left: swipeChoice(p.value<String>("swipe.left", "")),
-          right: swipeChoice(p.value<String>("swipe.right", "")),
+          left: swipeChoice(c, "left", p.value<String>("swipe.left", "")),
+          right: swipeChoice(c, "right", p.value<String>("swipe.right", "")),
           // Rooms whose rows prefix their preview with the server name.
           server: p.value("servers", false, scope: roomScope(room)),
         ),
@@ -590,9 +591,13 @@ class _InboxTile extends ConsumerWidget {
           archived: r.folder == Folder.archive,
           onPick: () {
             // Chats waiting under a space are there to browse, not to tick.
-            if (ref.read(inboxViewProvider).visible.contains(id)) {
-              ref.read(inboxPicksProvider.notifier).toggle(id);
-            }
+            if (!ref.read(inboxViewProvider).visible.contains(id)) return;
+            final InboxPicks picks = ref.read(inboxPicksProvider.notifier);
+            // Channels are not listed in the order of one run.
+            HardwareKeyboard.instance.isShiftPressed &&
+                    !ref.read(inboxFiltersProvider).channels
+                ? picks.through(id)
+                : picks.toggle(id);
           },
           onTap: () => _open(c, ref, entry),
           onMenu: (row, lifted, pointer) =>

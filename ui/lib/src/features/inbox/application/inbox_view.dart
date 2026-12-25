@@ -1,3 +1,5 @@
+import "dart:math" as math;
+
 import "package:collection/collection.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
@@ -310,7 +312,26 @@ class InboxPicks extends _$InboxPicks {
     return (stateOrNull ?? const ISet.empty()).intersection(ids);
   }
 
-  void toggle(String id) => state = state.toggle(id);
+  /// The chat ticked or unticked last, where a run starts.
+  String? _last;
+
+  void toggle(String id) {
+    _last = id;
+    state = state.toggle(id);
+  }
+
+  /// Ticks every chat listed from the last one ticked to [id].
+  void through(String id) {
+    final IList<String> ids = ref.read(inboxViewProvider).visible;
+    final int from = ids.indexOf(_last ?? id);
+    final int to = ids.indexOf(id);
+    if (state.isEmpty || from < 0) return toggle(id);
+    _last = id;
+    state = state.addAll(
+      ids.sublist(math.min(from, to), math.max(from, to) + 1),
+    );
+  }
+
   void clear() => state = const ISet.empty();
 }
 

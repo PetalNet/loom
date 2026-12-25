@@ -190,9 +190,8 @@ class _ChannelsView extends HookConsumerWidget {
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
-          child: SingleChildScrollView(
+          child: SideScroll(
             key: const ValueKey("channel servers"),
-            scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(_gutter, 8, _gutter, 0),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -320,9 +319,8 @@ class _ChannelsView extends HookConsumerWidget {
         ] else ...[
           if (view.pinIds.isNotEmpty)
             SliverToBoxAdapter(
-              child: SingleChildScrollView(
+              child: SideScroll(
                 key: const ValueKey("channel pins"),
-                scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 0),
                 child: Row(
                   spacing: 8,

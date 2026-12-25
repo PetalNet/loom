@@ -1,7 +1,7 @@
 import "dart:convert";
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, FlagProperty, kIsWeb;
+    show DiagnosticPropertiesBuilder, FlagProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -38,8 +38,16 @@ enum SwipeChoice {
       : (label, icon);
 }
 
-SwipeChoice swipeChoice(String value) =>
-    SwipeChoice.values.asNameMap()[value] ?? SwipeChoice.setup;
+/// The choice saved as [value] for the [side], left or right. Unassigned, a
+/// swipe shows how to set it up; a computer has buttons in place of swipes,
+/// which start as Archive and Read.
+SwipeChoice swipeChoice(BuildContext c, String side, String value) =>
+    SwipeChoice.values.asNameMap()[value] ??
+    (!c.canHover
+        ? SwipeChoice.setup
+        : side == "left"
+        ? SwipeChoice.archive
+        : SwipeChoice.read);
 
 Widget _settingsList(List<Widget> children) => SafeArea(
   top: false,
@@ -58,6 +66,10 @@ Widget _settingsList(List<Widget> children) => SafeArea(
 Widget _note(BuildContext context, IconData icon, String text) =>
     SettingsNote(icon, text);
 
+/// What [SwipeSettings] is called here.
+String swipeTitle(BuildContext c) =>
+    c.canHover ? "Quick actions" : "Swipe actions";
+
 class SwipeSettings extends ConsumerWidget {
   const new({super.key});
   @override
@@ -66,9 +78,17 @@ class SwipeSettings extends ConsumerWidget {
     final Control prefs = ref.watch(controlProvider(session));
     final ThemeData theme = Theme.of(c);
     final ColorScheme colors = theme.colorScheme;
+    final bool mouse = c.canHover;
     Widget direction(String side, IconData arrow) {
       final key = "swipe.$side";
-      final SwipeChoice choice = swipeChoice(prefs.value<String>(key, ""));
+      final String saved = prefs.value<String>(key, "");
+      final SwipeChoice choice = swipeChoice(c, side, saved);
+      // The buttons sit in this order on a row.
+      final name = !mouse
+          ? "Swipe $side"
+          : side == "right"
+          ? "First button"
+          : "Second button";
       return ListTile(
         leading: CircleAvatar(
           radius: 19,
@@ -76,7 +96,7 @@ class SwipeSettings extends ConsumerWidget {
           foregroundColor: colors.onSecondaryContainer,
           child: Icon(arrow, size: 21),
         ),
-        title: Text("Swipe $side", style: theme.textTheme.titleSmall),
+        title: Text(name, style: theme.textTheme.titleSmall),
         subtitle: Text(
           choice.label,
           style: theme.textTheme.bodyMedium?.copyWith(
@@ -85,13 +105,13 @@ class SwipeSettings extends ConsumerWidget {
                 : colors.primary,
           ),
         ),
-        trailing: choice == SwipeChoice.setup
+        trailing: saved.isEmpty
             ? Icon(
                 Symbols.chevron_right_rounded,
                 color: colors.onSurfaceVariant,
               )
             : IconButton.filledTonal(
-                tooltip: "Reset swipe $side",
+                tooltip: "Reset ${name.toLowerCase()}",
                 icon: const Icon(Symbols.restore_rounded),
                 onPressed: () => prefs.set(key, null),
               ),
@@ -99,7 +119,7 @@ class SwipeSettings extends ConsumerWidget {
           final SwipeChoice? result = await showDialog<SwipeChoice>(
             context: c,
             builder: (context) => SimpleDialog(
-              title: Text("Swipe $side"),
+              title: Text(name),
               contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
               children: [
                 for (final action in SwipeChoice.values.skip(1))
@@ -126,16 +146,19 @@ class SwipeSettings extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Swipe actions")),
+      appBar: AppBar(title: Text(swipeTitle(c))),
       body: _settingsList([
         SettingsGroup(null, [
+          if (mouse) direction("right", Symbols.arrow_forward_rounded),
           direction("left", Symbols.arrow_back_rounded),
-          direction("right", Symbols.arrow_forward_rounded),
+          if (!mouse) direction("right", Symbols.arrow_forward_rounded),
         ]),
         _note(
           c,
           Symbols.settings_rounded,
-          "Unassigned swipes show a gear. Choose None to disable a direction.",
+          mouse
+              ? "Point at a chat in the list to see its buttons. Choose None to leave one out. On a touchscreen, swiping a chat does the same."
+              : "Unassigned swipes show a gear. Choose None to disable a direction.",
         ),
         if ([
           "left",
@@ -144,18 +167,18 @@ class SwipeSettings extends ConsumerWidget {
           _note(
             c,
             Symbols.visibility_off_rounded,
-            "Swipe to ghost a chat on every linked network. Swipe again to turn it off.",
+            "Ghost Mode covers a chat on every linked network. Do it again to turn it off.",
           ),
         _note(
           c,
           Symbols.sync_rounded,
           "Read, archive, pin, mute and priority changes can sync across devices.",
         ),
-        if (kIsWeb || MediaQuery.sizeOf(c).width >= 600)
+        if (mouse)
           _note(
             c,
             Symbols.keyboard_rounded,
-            "Focus a chat and press Alt + ← or Alt + →.",
+            "With a chat focused, Alt + → is the first button and Alt + ← the second.",
           ),
       ]),
     );
@@ -247,9 +270,20 @@ class ReactionSettings extends ConsumerWidget {
       return from.label!;
     }
 
-    // A limited set is a short centered list. The full picker rises from the
-    // bottom edge with square corners, like the keyboard it stands in for.
-    Future<String?> pick() => choices != null
+    // A limited set is a short centered list, and so is the full picker on a
+    // computer. On a phone that rises from the bottom edge with square
+    // corners, like the keyboard it stands in for.
+    Future<String?> pick() => choices == null && c.canHover
+        ? showLoomDialog<String>(
+            context: c,
+            backgroundColor: Theme.of(c).colorScheme.surfaceContainerLow,
+            constraints: BoxConstraints.tightFor(width: emojiPopoverSize.width),
+            builder: (context) => EmojiPanel(
+              popover: true,
+              onPick: (emoji) => Navigator.pop(context, emoji),
+            ),
+          )
+        : choices != null
         ? showLoomDialog<String>(
             context: c,
             builder: (context) => SafeArea(
@@ -318,7 +352,7 @@ class ReactionSettings extends ConsumerWidget {
       body: _settingsList([
         SettingsGroup(null, [
           SettingsRow(
-            "Double-tap to react",
+            "Double-${c.tap.toLowerCase()} to react",
             leading: Icon(Symbols.touch_app_rounded, color: colors.primary),
             value: favorite.isNotEmpty,
             onChanged: (value) =>
@@ -332,7 +366,7 @@ class ReactionSettings extends ConsumerWidget {
             ),
             subtitle: Text(
               unsupported
-                  ? "Unsupported by ${service!.label}. Double-tap opens the picker."
+                  ? "Unsupported by ${service!.label}. A double-${c.tap.toLowerCase()} opens the picker."
                   : source(_favorite),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: unsupported ? colors.error : colors.onSurfaceVariant,
@@ -350,7 +384,7 @@ class ReactionSettings extends ConsumerWidget {
           ListTile(
             title: Text(source(_quick), style: theme.textTheme.titleSmall),
             subtitle: Text(
-              "Tap to replace. Use the arrows to reorder.",
+              "${c.tap} to replace. Use the arrows to reorder.",
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -407,7 +441,7 @@ class ReactionSettings extends ConsumerWidget {
         _note(
           c,
           Symbols.group_rounded,
-          "Tap a reaction to add or remove yours. Hold it to see who reacted.",
+          "${c.tap} a reaction to add or remove yours. ${c.hold} it to see who reacted.",
         ),
       ]),
     );

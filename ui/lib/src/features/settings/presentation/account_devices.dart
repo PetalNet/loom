@@ -15,6 +15,7 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
+import "../../../components/loom_dialog.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/pick_photo.dart";
@@ -401,12 +402,17 @@ class _Devices extends ConsumerState<AccountDevices> {
     finishLogout();
   });
 
-  Future<void> syncDetails() => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) => _SyncDetails(live: _service != null),
-  );
+  Future<void> syncDetails() {
+    Widget details(BuildContext _) => _SyncDetails(live: _service != null);
+    return context.canHover
+        ? showLoomDialog<void>(context: context, builder: details)
+        : showModalBottomSheet<void>(
+            context: context,
+            isScrollControlled: true,
+            showDragHandle: true,
+            builder: details,
+          );
+  }
 
   Widget syncIndicator(_Sync state) {
     final ColorScheme colors = Theme.of(context).colorScheme;

@@ -121,7 +121,9 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "chats",
         title: "Chats",
-        detail: "Swipes and reactions",
+        detail: c.canHover
+            ? "Quick actions and reactions"
+            : "Swipes and reactions",
         icon: Symbols.forum_rounded,
         aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard",
       ),
@@ -184,17 +186,17 @@ class SettingsPage extends HookConsumerWidget {
           ),
         (
           id: "swipes",
-          title: "Swipe actions",
+          title: swipeTitle(c),
           detail: "Chats",
           icon: Symbols.swipe_rounded,
-          aliases: "swipe left right gestures",
+          aliases: "swipe quick actions buttons hover left right gestures",
         ),
         (
           id: "reactions",
           title: "Reactions",
           detail: "Chats",
           icon: Symbols.favorite_rounded,
-          aliases: "favorite double tap tapbacks emoji quick reactions",
+          aliases: "favorite double tap click tapbacks emoji quick reactions",
         ),
         (
           id: "ignored",
@@ -414,13 +416,15 @@ class SettingsPage extends HookConsumerWidget {
             onChanged: (enabled) => controls.set("combined", enabled),
           ),
           SettingsRow(
-            "Swipe actions",
-            detail: "Configure left and right",
+            swipeTitle(c),
+            detail: c.canHover
+                ? "The buttons on a chat in the list"
+                : "Configure left and right",
             onTap: () => open("swipes"),
           ),
           SettingsRow(
             "Reactions",
-            detail: "Double-tap and six quick reactions",
+            detail: "Double-${c.tap.toLowerCase()} and six quick reactions",
             onTap: () => open("reactions"),
           ),
           if (transcripts)
@@ -452,7 +456,7 @@ class SettingsPage extends HookConsumerWidget {
               "Copy codes as they arrive",
               detail: autoCopyCodes
                   ? "While Loom is open, a new code replaces what is on the clipboard. Only from chats where you have copied a code before."
-                  : "Off. Tap a code to copy it.",
+                  : "Off. ${c.tap} a code to copy it.",
               value: autoCopyCodes,
               onChanged: (on) =>
                   ref.read(autoCopyCodesProvider.notifier).turn(on: on),

@@ -109,9 +109,10 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 ),
                 if (alertsFrom != null)
                   followRow(alertsFrom, () => alerts(null)),
-                const SettingsRow(
+                SettingsRow(
                   "Chat mute",
-                  detail: "Long-press a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
+                  detail:
+                      "${context.hold} a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
                 ),
               ]),
             SettingsGroup("Notification previews", [
@@ -144,7 +145,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                     "granted" => "Allowed",
                     "denied" =>
                       "Blocked · Change this site’s browser permissions",
-                    "default" => "Tap to request permission",
+                    "default" => "${context.tap} to request permission",
                     _ => "Unavailable",
                   },
                   onTap: browser == "default"

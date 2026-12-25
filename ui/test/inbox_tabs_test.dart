@@ -1,4 +1,4 @@
-import "dart:ui" show Tristate;
+import "dart:ui" show PointerDeviceKind, Tristate;
 
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
@@ -71,6 +71,17 @@ void main() {
     await t.pumpAndSettle();
     check(selected(t)).equals("Chats");
     check(field).findsNothing();
+  });
+
+  testWidgets("a mouse dragged along the bar stays on its tab", (t) async {
+    await open(t);
+    await t.drag(
+      find.byTooltip("Chats"),
+      const Offset(80, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await t.pumpAndSettle();
+    check(selected(t)).equals("Chats");
   });
 
   testWidgets("a short drag that is let go returns to the tab it left", (

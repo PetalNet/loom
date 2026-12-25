@@ -95,6 +95,38 @@ void main() {
     check(t.getRect(panel).width).equals(390);
   });
   testWidgets(
+    "a computer picks an emoji in a dialog, and calls swipes buttons",
+    (t) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: const MaterialApp(home: ReactionSettings()),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.text("Double-click to react")).findsOne();
+      await t.tap(find.textContaining("Favorite"));
+      await t.pumpAndSettle();
+      check(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byType(EmojiPanel),
+        ),
+      ).findsOne();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: const MaterialApp(home: SwipeSettings()),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(find.widgetWithText(ListTile, "First button")).findsOne();
+      check(find.text("Read / Unread")).findsOne();
+      check(find.text("Archive")).findsOne();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+  testWidgets(
     "account shortcut order is independent and reset resumes inheritance",
     (t) async {
       final session = MockLoom();

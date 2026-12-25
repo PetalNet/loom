@@ -1,3 +1,5 @@
+import "dart:ui" show PointerDeviceKind;
+
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -62,6 +64,41 @@ void main() {
   final Finder dimmed = find.byWidgetPredicate(
     (w) => w is Opacity && w.opacity == .56,
   );
+
+  testWidgets("a mouse over the pins gets an arrow to the ones past the edge", (
+    t,
+  ) async {
+    await channels(t, MockLoom(), size: const Size(360, 2400));
+    final Finder strip = key("channel pins");
+    final Finder last = find.descendant(
+      of: strip,
+      matching: find.text("Weekend walks"),
+    );
+    check(t.getRect(last).right).isGreaterThan(360);
+    final Finder arrow = find.descendant(
+      of: strip,
+      matching: find.byIcon(Symbols.chevron_right_rounded),
+    );
+    check(arrow.hitTestable()).findsNothing();
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(t.getCenter(strip));
+    await t.pumpAndSettle();
+    await t.tap(arrow.hitTestable());
+    await t.pumpAndSettle();
+    check(t.getRect(last).right).isLessThan(360);
+    check(
+      find
+          .descendant(
+            of: strip,
+            matching: find.byIcon(Symbols.chevron_left_rounded),
+          )
+          .hitTestable(),
+    ).findsOne();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets("the server strip filters to one server and back", (t) async {
     // 360 dp wide: nothing may overflow.

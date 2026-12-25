@@ -338,7 +338,7 @@ class TapbackRetry extends StatelessWidget {
                 fill: 1,
               ),
               Text(
-                retry ? "Retry" : "Tap to retry",
+                retry ? "Retry" : "${c.tap} to retry",
                 style: type(12, FontWeight.w500, cs.error),
               ),
             ],
