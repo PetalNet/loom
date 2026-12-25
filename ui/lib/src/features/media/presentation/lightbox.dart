@@ -39,6 +39,7 @@ import "../data/save_photo.dart";
 import "../data/share_files.dart"
     if (dart.library.js_interop) "../data/share_files_web.dart";
 import "../data/video_source.dart";
+import "attachment_row.dart";
 import "photo_problem.dart";
 
 /// Lightbox A (stock2, 8) with the locked extras (lightbox2): black, the
@@ -525,7 +526,7 @@ class Lightbox extends HookConsumerWidget {
       );
       final String size = [
         if (m.width != null && m.height != null) "${m.width} × ${m.height}",
-        if (m.size case final b?) _bytesLabel(b.toInt()),
+        if (m.size case final b?) bytesLabel(b.toInt()),
       ].join(" · ");
       return SafeArea(
         child: SingleChildScrollView(
@@ -622,10 +623,6 @@ class Lightbox extends HookConsumerWidget {
       );
     },
   );
-
-  static String _bytesLabel(int b) => b >= 1 << 20
-      ? "${(b / (1 << 20)).toStringAsFixed(1)} MB"
-      : "${(b / 1024).round()} KB";
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {

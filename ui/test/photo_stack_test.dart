@@ -244,6 +244,95 @@ void main() {
     check(size.height).isLessOrEqual(size.width);
   });
 
+  testWidgets("photos take the corners of the run they are in", (t) async {
+    const round = Radius.circular(20);
+    const tucked = Radius.circular(6);
+    const inner = Radius.circular(4);
+    for (final own in [false, true]) {
+      BorderRadius grouped({required Radius side, required Radius far}) => own
+          ? BorderRadius.horizontal(left: far, right: side)
+          : BorderRadius.horizontal(left: side, right: far);
+      await show(t, [
+        event("hello", 0, photo: false, own: own),
+        event("a", 100, own: own),
+        // A stack of two between messages.
+        event("b", 200, own: own),
+        event("c", 203, own: own),
+        event("bye", 290, photo: false, own: own),
+      ]);
+      BorderRadiusGeometry clip(Finder photo) => t
+          .widget<ClipRRect>(
+            find.ancestor(of: photo, matching: find.byType(ClipRRect)).first,
+          )
+          .borderRadius;
+      final Finder lone = find.byWidgetPredicate(
+        (w) => w is MediaView && w.media.filename == "a.jpg",
+      );
+      check(
+        because: "own: $own",
+        t.widget<MediaView>(lone).corners,
+      ).equals(grouped(side: tucked, far: round));
+      check(because: "own: $own", clip(cells.first)).equals(
+        BorderRadius.horizontal(left: own ? round : tucked, right: inner),
+      );
+      check(because: "own: $own", clip(cells.last)).equals(
+        BorderRadius.horizontal(left: inner, right: own ? tucked : round),
+      );
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets("a caption sits under its photo, which keeps its own shape", (
+    t,
+  ) async {
+    final Event square = event("a", 0, caption: "The pier");
+    for (final (int w, int h) in [(512, 512), (300, 650), (640, 360)]) {
+      // The sender's size stands until the photo loads.
+      await show(t, [
+        square.copyWith(
+          media: MediaInfo(
+            source: "missing",
+            filename: "a.jpg",
+            mimetype: "image/jpeg",
+            width: w,
+            height: h,
+            caption: "The pier",
+          ),
+        ),
+      ], size: const Size(1280, 800));
+      final Rect photo = t.getRect(find.byType(MediaView));
+      check(
+        because: "$w by $h",
+        photo.width / photo.height,
+      ).isCloseTo(w / h, .01);
+      // Wider than a bare tile's 360 where its shape allows.
+      check(
+        because: "$w by $h",
+        photo.width,
+      ).isCloseTo(w > h ? 480 : 360 * w / h, .01);
+      final Finder caption = find
+          .textContaining("The pier", findRichText: true)
+          .first;
+      check(t.getRect(caption).top).isGreaterThan(photo.bottom);
+      // Edge to edge in the bubble that clips both.
+      final Rect box = t.getRect(
+        find
+            .ancestor(
+              of: caption,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is ClipRRect &&
+                    w.borderRadius == BorderRadius.circular(20),
+              ),
+            )
+            .first,
+      );
+      check((box.left, box.right, box.top))
+          .equals((photo.left, photo.right, photo.top));
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
   testWidgets("photos sent apart stay separate", (t) async {
     await show(t, [event("a", 0), event("b", 600)]);
     check(find.byType(PhotoStack).evaluate()).isEmpty();
@@ -658,6 +747,7 @@ void main() {
             alignment: Alignment.topLeft,
             child: PhotoStack(
               photos: photos,
+              corners: BorderRadius.circular(20),
               aim: aim,
               arrival: Arrival(joined: 1)..expire(),
               onOpen: (_) {},

@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/photo_stack.dart";
+import "package:loom_ui_shell/src/features/media/presentation/attachment_row.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -138,7 +139,7 @@ void main() {
     ]);
     check(session.asked.map((a) => a.$1)).contains("cover");
     check(session.asked.map((a) => a.$1).contains("report")).isFalse();
-    await t.tap(find.byType(MediaView));
+    await t.tap(find.byType(FileRow));
     const whole = "the whole report";
     bool done() {
       if (saved == null) return false;
@@ -157,8 +158,25 @@ void main() {
     // The original, not a resized copy, and nothing opens over the chat.
     check(session.asked).contains(("report", null));
     check(File(saved!).readAsStringSync()).equals(whole);
-    check(find.byType(MediaView)).findsOne();
+    check(find.byType(FileRow)).findsOne();
     check(find.byType(Lightbox)).findsNothing();
+  });
+
+  testWidgets("a file is a row with its name, type and size", (t) async {
+    await show(t, [
+      MediaInfo(
+        source: "report",
+        filename: "tides.pdf",
+        mimetype: "application/pdf",
+        size: BigInt.from(3 << 19),
+        caption: "For the harbour walk",
+      ),
+    ]);
+    check(find.text("tides.pdf")).findsOne();
+    check(find.text("PDF · 1.5 MB")).findsOne();
+    check(
+      t.getRect(find.textContaining("harbour walk", findRichText: true)).bottom,
+    ).isLessThan(t.getRect(find.byType(FileRow)).top);
   });
 
   const pictures = {

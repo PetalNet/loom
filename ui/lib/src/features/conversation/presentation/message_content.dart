@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
@@ -13,6 +12,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../composer/data/location.dart";
 import "../../media/application/viewable.dart";
+import "../../media/presentation/attachment_row.dart";
 import "../../media/presentation/link_card.dart";
 import "../../networks/chat_adapter.dart";
 import "../../session/application/account.dart";
@@ -32,12 +32,24 @@ import "message_parts.dart";
 import "message_text.dart";
 import "poll_card.dart";
 
-/// A photo, video or sticker: a bare tile, no bubble (#119, #238). A
-/// reply's original sits above it as a pill, so a reply can be a tile too.
+/// A sticker, or a photo or video without a caption: a bare tile, no bubble
+/// (#119, #238). A reply's original sits above it as a pill, so a reply can
+/// be a tile too.
 bool isTile(Event e) =>
     e.delivery != Delivery.failed &&
-    e.media != null &&
-    (isSticker(e) || MediaView.isTile(e.media!));
+    (isSticker(e) || _isPicture(e) && _caption(e) == null);
+
+/// A photo or video with something to show for it.
+bool _isPicture(Event e) => isViewable(e) && MediaView.isTile(e.media!);
+
+String? _caption(Event e) => switch (e.media?.caption) {
+  final String cap? when cap.trim().isNotEmpty => cap,
+  _ => null,
+};
+
+/// A photo, video or file, which fills its bubble edge to edge. A photo or
+/// video goes above its caption, a file below it.
+bool isAttachment(Event e) => e.media != null && !isSticker(e) && !isAudio(e);
 
 /// An `m.sticker` with its image; without one it stays its alt text.
 bool isSticker(Event e) => e.kind == "sticker" && e.media != null;
@@ -45,8 +57,8 @@ bool isSticker(Event e) => e.kind == "sticker" && e.media != null;
 /// Plays in its bubble, so its file is saved from the menu.
 bool isAudio(Event e) =>
     e.media != null &&
-    (e.kind == "audio" ||
-        (e.media!.mimetype ?? "").startsWith("audio/") && !isTile(e));
+    !isSticker(e) &&
+    (e.kind == "audio" || (e.media!.mimetype ?? "").startsWith("audio/"));
 
 /// A web link in a message's text.
 typedef MessageLink = ({Uri uri, bool whole, String? shown});
@@ -71,9 +83,18 @@ List<MessageLink> messageLinks(Event e, ChatAdapter chat) {
 /// the error colour.
 @Dependencies([currentChat, chatRooms, MessageActions, MessageDialogs])
 class MessageContent extends ConsumerWidget {
-  const new(this.event, {required this.links, required this.onMenu, super.key});
+  const new(
+    this.event, {
+    required this.links,
+    required this.corners,
+    required this.onMenu,
+    super.key,
+  });
   final Event event;
   final List<MessageLink> links;
+
+  /// The bubble's, for a photo that is its whole message.
+  final BorderRadius corners;
 
   /// A secondary click on the text, at this point.
   final ValueChanged<Offset> onMenu;
@@ -103,6 +124,7 @@ class MessageContent extends ConsumerWidget {
       _ => bubbleText(ink),
     };
     final MediaInfo? media = e.media;
+    final String? cap = _caption(e);
     // A photo or video has a viewer; any other file is saved, whether it
     // shows a thumbnail or only its name.
     void open(MediaInfo m) => unawaited(
@@ -145,51 +167,58 @@ class MessageContent extends ConsumerWidget {
       ),
     );
     final content = Column(
-      crossAxisAlignment: own && isTile(e)
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (media != null && isSticker(e) && isTile(e))
+        if (media != null && isSticker(e))
           MediaView(media: media, sticker: true, label: e.body)
-        else if (media != null && isTile(e)) ...[
-          MediaView(media: media, radius: 20, onOpen: () => open(media)),
-          // The caption is its own ordinary bubble under the tile.
-          if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
-            const SizedBox(height: 2),
+        else if (media != null && isAudio(e)) ...[
+          MediaView(media: media, audio: true, own: own),
+          if (cap != null) ...[const SizedBox(height: 6), caption(cap)],
+        ] else if (media != null && _isPicture(e))
+          if (cap == null)
+            MediaView(media: media, corners: corners, onOpen: () => open(media))
+          else
             TileSizeBuilder(
               media: media,
-              builder: (c, tile, child) => Container(
-                constraints: BoxConstraints(
-                  maxWidth: math.max(220, tile.width),
+              // As wide as a text bubble may always be on a computer.
+              most: 480,
+              // The bubble is as wide as the photo, which is never cropped to
+              // suit the caption.
+              builder: (_, tile, text) => SizedBox(
+                width: tile.width,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MediaView(
+                      media: media,
+                      cell: tile,
+                      onOpen: () => open(media),
+                    ),
+                    attachmentDivider(ink),
+                    text!,
+                  ],
                 ),
-                padding: bubblePadding,
-                decoration: BoxDecoration(
-                  color: own ? sentFill(c) : receivedFill(c),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: child,
               ),
-              child: caption(cap),
+              child: Padding(padding: bubblePadding, child: caption(cap)),
+            )
+        else if (media != null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: LinkCard.width),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (cap != null) ...[
+                  Padding(padding: bubblePadding, child: caption(cap)),
+                  attachmentDivider(ink),
+                ],
+                FileRow(media: media, onOpen: () => open(media)),
+              ],
             ),
-          ],
-        ] else if (media != null) ...[
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: MediaView(
-              media: media,
-              audio: e.kind == "audio",
-              sticker: isSticker(e),
-              label: isSticker(e) ? e.body : null,
-              own: own,
-              onOpen: isSticker(e) ? null : () => open(media),
-            ),
-          ),
-          if (media.caption case final cap? when cap.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
-            caption(cap),
-          ],
-        ] else if (parseGeo(e.geo) case final point?)
+          )
+        else if (parseGeo(e.geo) case final point?)
           LocationCard(point, ink: ink)
         else if (e.poll case final poll?)
           PollCard(
@@ -230,6 +259,7 @@ class MessageContent extends ConsumerWidget {
     properties
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(IterableProperty<MessageLink>("links", links))
+      ..add(DiagnosticsProperty<BorderRadius>("corners", corners))
       ..add(ObjectFlagProperty<ValueChanged<Offset>>.has("onMenu", onMenu));
   }
 }

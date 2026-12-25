@@ -70,18 +70,23 @@ List<Rect> stackLayout(int count, double width) {
 typedef _Cell = ({Rect box, BorderRadius shape});
 
 /// The shown photos' cells for a stack of [count] in a box [width] wide,
-/// and the size of the whole block. One photo is the lone tile it was
-/// before a second joined it, at [lone].
-(List<_Cell>, Size) _cells(int count, double width, Size lone) {
+/// and the size of the whole block, whose own corners are [corners]. One
+/// photo is the lone tile it was before a second joined it, at [lone].
+(List<_Cell>, Size) _cells(
+  int count,
+  double width,
+  Size lone,
+  BorderRadius corners,
+) {
   final List<Rect> boxes = count < 2
       ? [Offset.zero & lone]
       : stackLayout(count, width);
   final size = count < 2
       ? lone
       : Size(width, boxes.fold<double>(0, (h, r) => math.max(h, r.bottom)));
-  // A corner on the block's own outline is as round as a lone tile's; one
-  // that meets another photo is nearly square.
-  Radius corner({required bool outer}) => Radius.circular(outer ? 20 : 4);
+  // A corner on the block's own outline is the block's; one that meets
+  // another photo is nearly square.
+  const inner = Radius.circular(4);
   return (
     [
       for (final box in boxes)
@@ -93,10 +98,10 @@ typedef _Cell = ({Rect box, BorderRadius shape});
           return (
             box: box,
             shape: BorderRadius.only(
-              topLeft: corner(outer: left && top),
-              topRight: corner(outer: right && top),
-              bottomLeft: corner(outer: left && bottom),
-              bottomRight: corner(outer: right && bottom),
+              topLeft: left && top ? corners.topLeft : inner,
+              topRight: right && top ? corners.topRight : inner,
+              bottomLeft: left && bottom ? corners.bottomLeft : inner,
+              bottomRight: right && bottom ? corners.bottomRight : inner,
             ),
           );
         }(),
@@ -154,6 +159,7 @@ class StackAim extends ChangeNotifier {
 class PhotoStack extends ConsumerStatefulWidget {
   const new({
     required this.photos,
+    required this.corners,
     required this.onOpen,
     required this.onMenu,
     this.arrival,
@@ -163,6 +169,9 @@ class PhotoStack extends ConsumerStatefulWidget {
 
   /// Oldest first; every one has media.
   final List<Event> photos;
+
+  /// The block's, grouped with the messages around it.
+  final BorderRadius corners;
 
   /// Opens the photo in the lightbox.
   final ValueChanged<Event> onOpen;
@@ -185,6 +194,7 @@ class PhotoStack extends ConsumerStatefulWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IterableProperty<String>("photos", photos.map((e) => e.id)))
+      ..add(DiagnosticsProperty<BorderRadius>("corners", corners))
       ..add(ObjectFlagProperty<ValueChanged<Event>>.has("onOpen", onOpen))
       ..add(
         ObjectFlagProperty<void Function(Event, BuildContext, Offset?)>.has(
@@ -296,12 +306,18 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
           photos.length,
           width,
           lone,
+          widget.corners,
         );
         final int more = photos.length - cells.length;
         if (join == null || join.isCompleted) {
           return _block(c, cells, cells, size, 1, 1, more, more);
         }
-        final (List<_Cell> from, Size fromSize) = _cells(_before, width, lone);
+        final (List<_Cell> from, Size fromSize) = _cells(
+          _before,
+          width,
+          lone,
+          widget.corners,
+        );
         final int moreBefore = math.max(0, _before - from.length);
         return AnimatedBuilder(
           animation: join,

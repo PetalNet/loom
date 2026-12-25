@@ -92,9 +92,15 @@ Widget messageBubble(
             : mention
             ? mentionFill(colors)
             : colors.surfaceContainerHigh,
-        border: failed ? Border.all(color: colors.error, width: 1.5) : null,
         borderRadius: corners,
       ),
+      // Over the child, which may be a photo that fills the bubble.
+      foregroundDecoration: failed
+          ? BoxDecoration(
+              border: Border.all(color: colors.error, width: 1.5),
+              borderRadius: corners,
+            )
+          : null,
       child: child,
     ),
   );

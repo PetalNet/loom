@@ -34,6 +34,7 @@ import "../../conversation/presentation/bubble_style.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/media.dart";
+import "attachment_row.dart";
 
 /// A page's preview image, whoever's page it is.
 SmallImage _picture(Uint8List bytes) => SmallImage(bytes, side: 800);
@@ -145,12 +146,7 @@ class LinkCard extends HookConsumerWidget {
         children: [
           if (!whole) body,
           for (final (i, d) in all.indexed) ...[
-            if (i > 0 || !whole)
-              Divider(
-                height: 1,
-                thickness: 1,
-                color: ink.withValues(alpha: .16),
-              ),
+            if (i > 0 || !whole) attachmentDivider(ink),
             _Preview(
               key: ValueKey(d.sent),
               data: d,
@@ -199,15 +195,13 @@ class _Preview extends HookWidget {
     final Text? title = switch (data.preview.title) {
       final String title? => Text(
         title,
-        maxLines: compact ? 2 : 3,
+        maxLines: 3,
         overflow: TextOverflow.ellipsis,
-        style: compact
-            ? type(14, FontWeight.w500, ink).copyWith(height: 20 / 14)
-            : type(
-                16,
-                FontWeight.w500,
-                ink,
-              ).copyWith(height: 24 / 16, letterSpacing: .15),
+        style: type(
+          16,
+          FontWeight.w500,
+          ink,
+        ).copyWith(height: 24 / 16, letterSpacing: .15),
       ),
       null => null,
     };
@@ -272,31 +266,22 @@ class _Preview extends HookWidget {
     );
     final Widget content;
     if (compact) {
-      content = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Row(
-          spacing: 12,
-          children: [
-            if (data.image case final image?)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image(
-                  image: _picture(image),
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                spacing: 4,
-                children: [?title, source],
-              ),
+      content = AttachmentRow(
+        title: data.preview.title,
+        ink: ink,
+        source: source,
+        thumb: switch (data.image) {
+          final Uint8List image? => ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image(
+              image: _picture(image),
+              width: AttachmentRow.thumbSize,
+              height: AttachmentRow.thumbSize,
+              fit: BoxFit.cover,
             ),
-          ],
-        ),
+          ),
+          null => null,
+        },
       );
     } else {
       content = Column(

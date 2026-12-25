@@ -2213,7 +2213,7 @@ class _MediaMosaic extends StatelessWidget {
       }
     } else if (index < liveMedia.length) {
       child = IgnorePointer(
-        child: MediaView(media: liveMedia[index], radius: 0, grid: true),
+        child: MediaView(media: liveMedia[index], grid: true),
       );
     } else {
       child = ColoredBox(color: cs.surfaceContainerHigh);

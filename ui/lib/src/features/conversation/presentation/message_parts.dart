@@ -43,12 +43,12 @@ String _noteId(LoomSession session, MediaInfo media) =>
     "${session.userId()}\n${media.source}";
 
 /// An image or video poster from the timeline, downloaded (and decrypted) by
-/// the core. Audio gets an inline player and other files keep their download action.
+/// the core. Audio gets an inline player.
 class MediaView extends HookConsumerWidget {
   const new({
     required this.media,
     this.onOpen,
-    this.radius = 12,
+    this.corners = BorderRadius.zero,
     this.audio = false,
     this.sticker = false,
     this.label,
@@ -65,8 +65,9 @@ class MediaView extends HookConsumerWidget {
   /// in place of the play mark over its middle.
   final bool grid;
 
-  /// Set for a photo in a stack (#399): it fills exactly this, cropped to
-  /// cover, and leaves the rounding and hairline to the stack.
+  /// Set for a photo in a stack (#399) or over its caption: it fills
+  /// exactly this, cropped to cover, and leaves the rounding and hairline to
+  /// what it is in.
   final Size? cell;
 
   /// An `m.sticker`: its bare image, small, with no frame and nothing to
@@ -79,11 +80,10 @@ class MediaView extends HookConsumerWidget {
   /// In a sent bubble.
   final bool own;
 
-  /// 20 for a tile standing alone in the timeline.
-  final double radius;
+  /// A tile's own, which in the timeline are its message's grouped corners.
+  final BorderRadius corners;
 
-  /// Opens the lightbox, or for a file saves it. Without it a tap does
-  /// nothing.
+  /// Opens the lightbox. Without it a tap does nothing.
   final VoidCallback? onOpen;
 
   @override
@@ -97,7 +97,7 @@ class MediaView extends HookConsumerWidget {
       ..add(StringProperty("label", label))
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("grid", grid))
-      ..add(DoubleProperty("radius", radius))
+      ..add(DiagnosticsProperty<BorderRadius>("corners", corners))
       ..add(DiagnosticsProperty<Size?>("cell", cell));
   }
 
@@ -118,21 +118,26 @@ class MediaView extends HookConsumerWidget {
       (m.mimetype ?? "").startsWith("video/") ||
       m.thumbnail != null;
 
-  /// The widest a tile or a stack of them gets.
-  static double tileWidth(BuildContext c) =>
-      math.min<double>(360, MediaQuery.sizeOf(c).width * .72);
+  /// The widest a tile or a stack of them gets, [most] at best.
+  static double tileWidth(BuildContext c, {double most = 360}) =>
+      math.min<double>(most, MediaQuery.sizeOf(c).width * .72);
 
   static MediaPixelsProvider _pixels(LoomSession session, MediaInfo m) {
     final (:String source, :int? width, :int? height) = tileSource(m);
     return mediaPixelsProvider(session, source, width: width, height: height);
   }
 
-  /// The tile's size: at most 72% of the width and 360 dp tall, in the shape
+  /// The tile's size: at most [tileWidth] and 360 dp tall, in the shape
   /// of the picture itself. Until that has loaded, the sender's info.w/h
   /// stands in, so the placeholder usually has the final size already. Only a
   /// picture beyond 1:3 or 4:1 is cropped, to keep a tile that can be tapped.
-  static Size tileSize(BuildContext c, WidgetRef ref, MediaInfo m) {
-    final double maxW = tileWidth(c);
+  static Size tileSize(
+    BuildContext c,
+    WidgetRef ref,
+    MediaInfo m, {
+    double most = 360,
+  }) {
+    final double maxW = tileWidth(c, most: most);
     final Size? pixels = _hasPicture(m)
         ? ref.watch(_pixels(ref.watch(currentSessionProvider), m)).value
         : null;
@@ -239,28 +244,6 @@ class MediaView extends HookConsumerWidget {
               ),
       );
     }
-    if (!sticker && !isTile(media)) {
-      return Semantics(
-        button: onOpen != null,
-        child: MouseRegion(
-          cursor: onOpen == null ? MouseCursor.defer : SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: onOpen,
-            behavior: HitTestBehavior.opaque,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Symbols.description_rounded, size: 20),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(media.filename, overflow: TextOverflow.ellipsis),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
     final bool video = (media.mimetype ?? "").startsWith("video/");
     // A tonal block, at the final size when the sender gave the right one.
     final Color blank = Theme.of(c).colorScheme.surfaceContainerHigh;
@@ -364,7 +347,7 @@ class MediaView extends HookConsumerWidget {
     };
     if (grid) {
       return ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: corners,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -417,12 +400,12 @@ class MediaView extends HookConsumerWidget {
     // or a near-white one in light still reads as a photo (Eli 12-08), while
     // photos stay rounded media, not bubble wrapped (Parker 12-04).
     return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: corners,
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
           border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(radius),
+          borderRadius: corners,
         ),
         child: TileSizeBuilder(
           media: media,
@@ -443,9 +426,13 @@ class TileSizeBuilder extends ConsumerWidget {
     required this.media,
     required this.builder,
     required this.child,
+    this.most = 360,
     super.key,
   });
   final MediaInfo media;
+
+  /// The widest it gets, where the window has room.
+  final double most;
   final ValueWidgetBuilder<Size> builder;
   final Widget child;
 
@@ -456,12 +443,13 @@ class TileSizeBuilder extends ConsumerWidget {
       ..add(DiagnosticsProperty<MediaInfo>("media", media))
       ..add(
         ObjectFlagProperty<ValueWidgetBuilder<Size>>.has("builder", builder),
-      );
+      )
+      ..add(DoubleProperty("most", most));
   }
 
   @override
   Widget build(BuildContext c, WidgetRef ref) => TweenAnimationBuilder<Size?>(
-    tween: SizeTween(end: MediaView.tileSize(c, ref, media)),
+    tween: SizeTween(end: MediaView.tileSize(c, ref, media, most: most)),
     duration: MediaQuery.disableAnimationsOf(c) ? Duration.zero : arrivalMotion,
     curve: Easing.standard,
     builder: (c, size, child) => builder(c, size!, child),

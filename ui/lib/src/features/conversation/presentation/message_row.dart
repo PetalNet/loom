@@ -332,13 +332,14 @@ class _MessageRow extends ConsumerWidget {
                               maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
                               own: own,
                               tile: isTile(e),
-                              flush: links.isNotEmpty,
+                              flush: links.isNotEmpty || isAttachment(e),
                               failed: e.delivery == Delivery.failed,
                               mention: e.mentionsMe,
                               child: stack == null
                                   ? MessageContent(
                                       e,
                                       links: links,
+                                      corners: corners,
                                       onMenu: (p) => dialogs.openMenu(
                                         e,
                                         from: _onScreen(bubble),
@@ -347,6 +348,7 @@ class _MessageRow extends ConsumerWidget {
                                     )
                                   : PhotoStack(
                                       photos: stack.unlockView,
+                                      corners: corners,
                                       arrival: anchors.joins[key],
                                       aim: aim,
                                       onOpen: (photo) => unawaited(

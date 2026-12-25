@@ -307,6 +307,7 @@ void main() {
     ]);
     await t.pump();
     check(find.text("quoted text")).findsOne();
-    check(t.widget<MediaView>(find.byType(MediaView)).radius).equals(20);
+    check(t.widget<MediaView>(find.byType(MediaView)).corners)
+        .equals(BorderRadius.circular(20));
   });
 }
