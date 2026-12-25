@@ -23,12 +23,54 @@ class _Core extends Fake implements rust.LoomSession {
   @override
   Future<String> userId() async => _me;
 
+  /// As core/src/windows.rs puts the windows together.
+  final windows = <int, bool>{};
+  bool ghost = false;
+  int ghosts = 0;
+
+  /// Runs after a window took its ticket, before it looks Ghost Mode up.
+  void Function()? meanwhile;
+
   @override
-  Future<void> setGhostPresence({required bool offline}) async {
+  Stream<int> openWindow() {
+    final int id = windows.length + 1;
+    windows[id] = false;
+    late final StreamController<int> window;
+    window = StreamController(
+      onListen: () => window.add(id),
+      onCancel: () => windows.remove(id),
+    );
+    return window.stream;
+  }
+
+  @override
+  Future<int> presenceTicket() async {
+    final int ticket = ghosts;
+    meanwhile?.call();
+    meanwhile = null;
+    return ticket;
+  }
+
+  @override
+  Future<bool> sayPresence({
+    required bool onScreen,
+    required int ticket,
+    int? window,
+    bool? ghost,
+  }) async {
     final Completer<void>? wait = held;
     held = null;
     await wait?.future;
-    said.add(offline ? "offline" : "online");
+    if (windows.containsKey(window)) windows[window!] = onScreen;
+    if (ghost ?? false) {
+      this.ghost = true;
+      ghosts++;
+    }
+    final bool taken = ghost != false || ticket == ghosts;
+    if (ghost == false && taken) this.ghost = false;
+    final bool online = !this.ghost && windows.values.any((on) => on);
+    said.add(online ? "online" : "offline");
+    return taken;
   }
 
   @override
@@ -46,6 +88,31 @@ class _Core extends Fake implements rust.LoomSession {
     required String roomId,
     required String eventId,
   }) async => const rust.PushPreview.filtered();
+}
+
+/// Storage as another window's engine changes it, which this one's copy
+/// only shows after a reload.
+void _elsewhere(GhostState state) =>
+    SharedPreferences.setMockInitialValues({ghostKey(_me): state.encode()});
+
+/// Storage whose calls never return while it is [stuck].
+class _Stuck extends Fake implements SharedPreferences {
+  bool stuck = false;
+  String? saved;
+
+  @override
+  bool containsKey(String key) => true;
+  @override
+  String? getString(String key) => saved ?? const GhostState().encode();
+  @override
+  Future<void> reload() =>
+      stuck ? Completer<void>().future : Future.syncValue(null);
+  @override
+  Future<bool> setString(String key, String value) {
+    if (stuck) return Completer<bool>().future;
+    saved = value;
+    return Future.syncValue(true);
+  }
 }
 
 void main() {
@@ -197,6 +264,143 @@ void main() {
     check(core.said).isEmpty();
     unawaited(sync.cancel());
     await t.pump();
+  }, variant: android);
+
+  testWidgets("one window leaving does not hide another", (t) async {
+    final core = _Core();
+    await open(t, core);
+    // Another engine's window, over this one.
+    core.windows[9] = true;
+    await go(t, away);
+    check(core.said.last).equals("online");
+    core.windows.remove(9);
+    await go(t, back);
+    await go(t, away);
+    check(core.said.last).equals("offline");
+    await go(t, back);
+  }, variant: android);
+
+  testWidgets("Ghost Mode turned on in another window holds here", (t) async {
+    final core = _Core();
+    final (_, GhostController ghost) = await open(t, core);
+    await go(t, away);
+    _elsewhere(const GhostState(globalUntil: ghostForever));
+    core.said.clear();
+    await go(t, back);
+    check(core.said)
+      ..isNotEmpty()
+      ..every((it) => it.equals("offline"));
+    check(ghost.isGlobalActive).isTrue();
+
+    // Something else changed here leaves it on.
+    await ghost.setChat("someone", ghostForever);
+    await ghost.setChat("someone", null);
+    check(core.said.last).equals("offline");
+    check(ghost.isGlobalActive).isTrue();
+
+    // Off again there, and on again here.
+    _elsewhere(const GhostState());
+    await go(t, away);
+    await go(t, back);
+    check(core.said.last).equals("online");
+    await ghost.toggleGlobal();
+    check(core.said.last).equals("offline");
+  }, variant: android);
+
+  testWidgets("Ghost Mode turned on while this window looks it up holds", (
+    t,
+  ) async {
+    final core = _Core();
+    await open(t, core);
+    await go(t, away);
+    core.said.clear();
+    core.meanwhile = () {
+      core
+        ..ghost = true
+        ..ghosts += 1;
+      // It was saved right after this window looked.
+      scheduleMicrotask(
+        () => _elsewhere(const GhostState(globalUntil: ghostForever)),
+      );
+    };
+    await go(t, back);
+    await t.pump();
+    check(core.said)
+      ..isNotEmpty()
+      ..every((it) => it.equals("offline"));
+  }, variant: android);
+
+  testWidgets("an end that another window moved is the one that counts", (
+    t,
+  ) async {
+    final core = _Core();
+    final (_, GhostController ghost) = await open(t, core);
+    await ghost.setGlobal(clock.now().millisecondsSinceEpoch + 60000);
+    _elsewhere(const GhostState(globalUntil: ghostForever));
+    core.said.clear();
+    await t.pump(const Duration(minutes: 2));
+    await t.pump();
+    check(core.said).every((it) => it.equals("offline"));
+    check(ghost.globalUntil).equals(ghostForever);
+  }, variant: android);
+
+  testWidgets("a window that can't read Ghost Mode stays offline", (t) async {
+    final core = _Core();
+    await open(t, core);
+    check(core.said.last).equals("online");
+    await go(t, away);
+    SharedPreferences.setMockInitialValues({ghostKey(_me): "{"});
+    core.said.clear();
+    await go(t, back);
+    check(core.said)
+      ..isNotEmpty()
+      ..every((it) => it.equals("offline"));
+  }, variant: android);
+
+  testWidgets("storage that hangs keeps the window offline, and only then", (
+    t,
+  ) async {
+    await t.pumpWidget(const SizedBox());
+    final core = _Core();
+    final store = _Stuck();
+    final session = LiveSession(core, _me);
+    final ghost = GhostController(_me, store, session: session);
+    final StreamSubscription<String> sync = session.startSync().listen((_) {});
+    addTearDown(() async {
+      ghost.dispose();
+      unawaited(sync.cancel());
+    });
+    await go(t, const [AppLifecycleState.resumed]);
+    check(core.said.last).equals("online");
+
+    store.stuck = true;
+    // Leaving the screen looks nothing up.
+    await go(t, away);
+    check(core.said.last).equals("offline");
+    core.said.clear();
+    await go(t, back);
+    // Leaving again doesn't wait for long behind the look that is stuck.
+    await go(t, away);
+    await t.pump(const Duration(seconds: 10));
+    await go(t, back);
+    await t.pump(const Duration(seconds: 10));
+    check(core.said)
+      ..isNotEmpty()
+      ..every((it) => it.equals("offline"));
+
+    // Ghost Mode still goes on, and says that it could not be saved.
+    final Future<void> on = ghost.setGlobal(ghostForever);
+    final Future<void> failed = check(on).throws<StateError>();
+    core.said.clear();
+    await t.pump(const Duration(seconds: 10));
+    await failed;
+    check(core.said.last).equals("offline");
+
+    // The next change finds storage at work again.
+    store.stuck = false;
+    await ghost.setGlobal(null);
+    check(core.said.last).equals("online");
+    check(GhostState.decode(store.saved!).globalUntil).isNull();
   }, variant: android);
 
   testWidgets("a browser tab in the background is still open", (t) async {

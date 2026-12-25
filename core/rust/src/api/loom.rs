@@ -784,9 +784,32 @@ pub async fn restore_session(data_dir: String, record: String) -> Result<LoomSes
 }
 
 impl LoomSession {
-    pub async fn set_ghost_presence(&self, offline: bool) -> Result<()> {
+    /// Counts this window of the app, which may be on screen, for as long as
+    /// Dart listens. Each event is its number, for `say_presence`.
+    pub async fn open_window(&self, sink: StreamSink<u32>) -> Result<()> {
         let c = self.inner.clone();
-        on_rt(async move { c.set_ghost_presence(offline).await }).await
+        on_rt(async move {
+            c.open_window(move |id| sink.add(id).is_ok());
+            Ok(())
+        })
+        .await
+    }
+
+    /// Taken before Ghost Mode is looked up, for `say_presence`.
+    pub async fn presence_ticket(&self) -> u32 {
+        self.inner.presence_ticket()
+    }
+
+    /// See `LoomClient::say_presence`: false if another window turned Ghost
+    /// Mode on since `ticket`.
+    pub async fn say_presence(
+        &self,
+        window: Option<u32>,
+        on_screen: bool,
+        ghost: Option<bool>,
+        ticket: u32,
+    ) -> bool {
+        self.inner.say_presence(window, on_screen, ghost, ticket)
     }
 
     pub async fn account_profile(&self) -> Result<String> {

@@ -161,15 +161,11 @@ class GhostController extends ChangeNotifier {
       if (kIsWeb && store != null) {
         _events = preferenceChanges(ghostKey(user)).listen((_) async {
           try {
-            await store!.reload();
+            await _reload();
           } on Object {
             return;
           }
-          if (_disposed) return;
-          _read();
-          _schedule();
-          notifyListeners();
-          unawaited(_presence());
+          if (!_disposed) unawaited(_presence());
         });
       }
     }
@@ -182,7 +178,6 @@ class GhostController extends ChangeNotifier {
   Map<String, String> _targets = const {};
   bool _invalid = false;
   bool _disposed = false;
-  bool? _sent;
   Timer? _timer;
   StreamSubscription<void>? _events;
 
@@ -196,8 +191,17 @@ class GhostController extends ChangeNotifier {
     return await load(session.userId());
   }
 
+  /// Whether anything is ghosted on this device as saved now, by this window
+  /// or another. Throws if that can't be read.
+  static Future<bool> activeNow(LoomSession session) async {
+    final GhostController ghost = await forSession(session);
+    if (!identical(ghost, _live[session])) return ghost.anyActive;
+    return await ghost._reload();
+  }
+
   static Future<GhostController> load(String user) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (_writes[user] case final writing?) await writing;
     await prefs.reload();
     return GhostController(user, prefs);
   }
@@ -241,7 +245,7 @@ class GhostController extends ChangeNotifier {
       isGlobalActive || isRoomChatActive(roomId);
 
   Future<void> setGlobal(int? until) => _write(
-    GhostState(globalUntil: until, chats: _state.chats, rooms: _state.rooms),
+    (now) => GhostState(globalUntil: until, chats: now.chats, rooms: now.rooms),
   );
 
   Future<void> toggleGlobal() =>
@@ -253,29 +257,30 @@ class GhostController extends ChangeNotifier {
     int? until, {
     Iterable<String> rooms = const [],
   }) {
-    final Map<String, int> chats = {..._state.chats}..remove(target);
-    final Map<String, String> routes = {..._state.rooms}
-      ..removeWhere((_, t) => t == target);
-    if (until != null) {
-      chats[target] = until;
-      for (final String room in {...rooms, ...roomsOf(target)}) {
-        if (room != target) routes[room] = target;
+    final Set<String> routed = {...rooms, ...roomsOf(target)};
+    return _write((now) {
+      final Map<String, int> chats = {...now.chats}..remove(target);
+      final Map<String, String> routes = {...now.rooms}
+        ..removeWhere((_, t) => t == target);
+      if (until != null) {
+        chats[target] = until;
+        for (final room in routed) {
+          if (room != target) routes[room] = target;
+        }
       }
-    }
-    return _write(
-      GhostState(
-        globalUntil: _invalid ? null : _state.globalUntil,
+      return GhostState(
+        globalUntil: now.globalUntil,
         chats: chats,
         rooms: routes,
-      ),
-    );
+      );
+    });
   }
 
   Future<void> toggleChat(String target, {Iterable<String> rooms = const []}) =>
       setChat(target, isChatActive(target) ? null : ghostForever, rooms: rooms);
 
   Future<void> clearChats() =>
-      _write(GhostState(globalUntil: _invalid ? null : _state.globalUntil));
+      _write((now) => GhostState(globalUntil: now.globalUntil));
 
   /// The address book's room-to-contact map. A chat ghosted by room before
   /// its contact was known moves to that contact, so a message on another
@@ -283,12 +288,22 @@ class GhostController extends ChangeNotifier {
   /// combined into another, hands its flag to whoever has its rooms.
   void updateTargets(Map<String, String> targets) {
     _targets = targets;
+    final GhostState next = _retarget(_state);
+    if (next == _state) return;
+    final bool protects = !mapEquals(next.chats, _state.chats);
+    _state = next;
+    unawaited(_save(_retarget));
+    if (protects && !_disposed) notifyListeners();
+  }
+
+  GhostState _retarget(GhostState now) {
+    final Map<String, String> targets = _targets;
     final chats = <String, int>{};
     final Set<String> current = targets.values.toSet();
-    for (final MapEntry<String, int> e in _state.chats.entries) {
+    for (final MapEntry<String, int> e in now.chats.entries) {
       final Set<String> heirs = {
         if (!current.contains(e.key))
-          for (final MapEntry<String, String> room in _state.rooms.entries)
+          for (final MapEntry<String, String> room in now.rooms.entries)
             if (room.value == e.key) ?targets[room.key],
       };
       for (final String target in {
@@ -300,22 +315,13 @@ class GhostController extends ChangeNotifier {
       }
     }
     final Map<String, String> rooms = {
-      for (final e in _state.rooms.entries)
+      for (final e in now.rooms.entries)
         if (!targets.containsKey(e.key) && chats.containsKey(e.value))
           e.key: e.value,
       for (final e in targets.entries)
         if (chats.containsKey(e.value) && e.key != e.value) e.key: e.value,
     };
-    final next = GhostState(
-      globalUntil: _state.globalUntil,
-      chats: chats,
-      rooms: rooms,
-    );
-    if (next == _state) return;
-    final bool protects = !mapEquals(next.chats, _state.chats);
-    _state = next;
-    unawaited(_save().catchError((Object _) => false));
-    if (protects && !_disposed) notifyListeners();
+    return GhostState(globalUntil: now.globalUntil, chats: chats, rooms: rooms);
   }
 
   void _read() {
@@ -331,31 +337,128 @@ class GhostController extends ChangeNotifier {
     }
   }
 
-  Future<void> _write(GhostState next) async {
-    _state = next.pruned(_now);
+  Future<void> _write(GhostState Function(GhostState now) change) async {
+    // A state that can't be read is replaced.
+    _state = change(_invalid ? const GhostState() : _state).pruned(_now);
     _invalid = false;
     _schedule();
     if (!_disposed) notifyListeners();
-    final Future<bool> saved = _save();
+    final Future<bool> saved = _save(change, replace: true);
+    // Saved first, so that another window that looks it up after this has
+    // been said finds it. Storage that hangs doesn't hold Ghost Mode up.
+    await saved.timeout(const Duration(seconds: 1), onTimeout: () => false);
     await _presence();
     if (!await saved) {
       throw StateError("Could not save Ghost Mode on this device");
     }
   }
 
-  Future<bool> _save() async =>
-      await store?.setString(ghostKey(user), _state.encode()) ?? true;
+  /// Each account's writes under way, one after the other. Whoever reads
+  /// what is saved waits for them.
+  static final _writes = <String, Future<bool>>{};
+
+  /// How long storage may take. After that a read counts as failed, which
+  /// protects everything, and a write as not saved: one that is stuck must
+  /// not hold up whatever comes after it.
+  static const _patience = Duration(seconds: 2);
+  int _saves = 0;
+
+  /// Whether this window has something that storage would not take.
+  bool _unsaved = false;
+
+  /// Makes [change] to what is saved, which another window may have changed
+  /// since this one read it. What can't be read is kept, and so protects
+  /// everything, unless this is to [replace] it.
+  Future<bool> _save(
+    GhostState Function(GhostState now) change, {
+    bool replace = false,
+  }) {
+    final Future<bool>? before = _writes[user];
+    _saves++;
+    Future<bool> save() async {
+      if (before != null) await before;
+      try {
+        final SharedPreferences? prefs = store;
+        if (prefs == null) return true;
+        final GhostState mine = _state;
+        try {
+          await prefs.reload().timeout(_patience);
+        } on Object {
+          // What this window knows of it has to do.
+        }
+        final GhostState? saved = _saved(prefs);
+        if (saved == null && !replace) return true;
+        final GhostState next = _unsaved
+            ? mine
+            : change(saved ?? const GhostState()).pruned(_now);
+        final bool ok = await prefs
+            .setString(ghostKey(user), next.encode())
+            .timeout(_patience);
+        _unsaved = !ok;
+        if (ok && _saves == 1) _take(next);
+        return ok;
+      } on Object {
+        _unsaved = true;
+        return false;
+      } finally {
+        _saves--;
+      }
+    }
+
+    late final Future<bool> writing;
+    writing = save().whenComplete(() {
+      if (identical(_writes[user], writing)) unawaited(_writes.remove(user));
+    });
+    return _writes[user] = writing;
+  }
+
+  /// What [prefs] holds, or null when it can't be read.
+  GhostState? _saved(SharedPreferences prefs) {
+    try {
+      final String? raw = prefs.getString(ghostKey(user));
+      return raw == null ? const GhostState() : GhostState.decode(raw);
+    } on Object {
+      return null;
+    }
+  }
+
+  void _take(GhostState next) {
+    if (next == _state || _disposed) return;
+    _state = next;
+    _schedule();
+    notifyListeners();
+  }
+
+  /// Takes what another window has saved, and says whether anything is
+  /// ghosted now.
+  Future<bool> _reload() async {
+    if (_writes[user] case final writing?) await writing;
+    final SharedPreferences? prefs = store;
+    if (prefs == null) return anyActive;
+    await prefs.reload().timeout(_patience);
+    if (_saves > 0) return anyActive || _active(_saved(prefs));
+    final GhostState? next = _saved(prefs);
+    if (_unsaved || next == null) return anyActive || _active(next);
+    final bool readable = !_invalid;
+    _invalid = false;
+    _take(next.pruned(_now));
+    if (!readable && !_disposed) notifyListeners();
+    return anyActive;
+  }
+
+  /// What can't be read protects everything.
+  bool _active(GhostState? state) =>
+      state == null || _on(state.globalUntil) || state.chats.values.any(_on);
 
   Future<void> _presence() async {
     final Object? live = session;
-    final bool offline = anyActive;
-    if (live is! PresenceControl || _sent == offline) return;
-    _sent = offline;
+    if (live is! PresenceControl) return;
     try {
-      await live.setGhostPresence(offline: offline);
+      // Said again even if it is nothing new here: another window may have
+      // said otherwise since.
+      await live.setGhostPresence(offline: anyActive);
     } on Object {
       // The next sync applies the saved state.
-      _sent = null;
     }
   }
 
@@ -370,9 +473,9 @@ class GhostController extends ChangeNotifier {
     _timer = Timer(Duration(milliseconds: ends.reduce(math.min) - now + 1), () {
       if (_disposed) return;
       _state = _state.pruned(_now);
-      unawaited(_save().catchError((Object _) => false));
+      // Another window may have set a later end, which stays.
+      unawaited(_save((now) => now).then((_) => _presence()));
       notifyListeners();
-      unawaited(_presence());
       _schedule();
     });
   }

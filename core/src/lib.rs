@@ -33,6 +33,7 @@ pub mod stale_keys;
 pub mod state;
 mod threads;
 pub mod upgrade;
+mod windows;
 
 pub use actions::{MediaThumbnail, ReadMark};
 pub use bridged::{BridgeStatus, Tapback};
@@ -762,8 +763,8 @@ async fn sync_token(client: &Client) -> Option<String> {
         .and_then(|value| value.into_sync_token())
 }
 
-/// What this account's syncs say of it: online once the app says it is on
-/// screen with Ghost Mode off, offline until then. A push or Android's
+/// What this account's syncs say of it: online while a window of the app is
+/// on screen with Ghost Mode off (see [`windows`]), offline until then. A push or Android's
 /// background connection starts a client that nobody is looking at (#251).
 ///
 /// Every /sync carries it, the raw one of [`guarded_sync`] too, which the
@@ -830,6 +831,11 @@ impl SyncPresence {
     pub(crate) fn set(&self, online: bool) {
         self.online
             .send_if_modified(|now| std::mem::replace(now, online) != online);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_online(&self) -> bool {
+        *self.online.borrow()
     }
 
     /// Read for each request as it is made: it can change during the one
@@ -1244,6 +1250,7 @@ pub struct LoomClient {
     syncing: std::sync::atomic::AtomicBool,
     sync_state: tokio::sync::watch::Sender<String>,
     pub(crate) sync_presence: SyncPresence,
+    windows: windows::Windows,
     /// When the last /sync of this run that ended well was asked for, in
     /// milliseconds since the epoch: the monotonic clock stands still while
     /// the device sleeps.
@@ -1845,6 +1852,7 @@ impl LoomClient {
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
         let peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>> = Default::default();
         let contacts_updates = tokio::sync::watch::channel(0u64).0;
+        let sync_presence = SyncPresence::default();
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
             let incoming = incoming.clone();
@@ -1909,7 +1917,8 @@ impl LoomClient {
             changes: tokio::sync::broadcast::channel(128).0,
             syncing: Default::default(),
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
-            sync_presence: Default::default(),
+            windows: windows::Windows::new(sync_presence.clone()),
+            sync_presence,
             synced_at: Default::default(),
             members: Default::default(),
             sync_wake: Default::default(),

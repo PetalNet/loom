@@ -139,23 +139,25 @@ class LiveSession
   }
 
   @override
-  Future<void> setGhostPresence({required bool offline}) async =>
-      await _tellPresence(await ready, () async => offline);
+  Future<void> setGhostPresence({required bool offline}) async {
+    // That it is off is looked up: another window may have turned it on.
+    await _tellPresence(await ready, ghost: offline);
+  }
+
+  /// This window's number in the core, while it is open there.
+  int? _window;
 
   /// The last thing said of this account's presence, or on its way.
   Future<void> _told = Future.syncValue(null);
 
-  /// Shows the account online while Loom is on screen and Ghost Mode is off,
-  /// and offline otherwise. Android's engines share one core, so only the
-  /// app itself may say: a push or the background connection would speak
-  /// over the app in front (#251). The core starts out offline.
+  /// Tells the core whether this window is on screen and Ghost Mode is on.
+  /// Android's windows share one core, which has the account online while any
+  /// of them is on screen with Ghost Mode off. A push or the background
+  /// connection says nothing, or it would speak over the app in front (#251).
   ///
   /// One at a time, and each looks at the screen just before it speaks, so
-  /// the last word is never an old one.
-  Future<void> _tellPresence(
-    rust.LoomSession handle,
-    Future<bool> Function() ghost,
-  ) {
+  /// the last word is never an old one. [ghost] is that it was just turned on.
+  Future<void> _tellPresence(rust.LoomSession handle, {bool ghost = false}) {
     final Future<void> before = _told;
     Future<void> tell() async {
       try {
@@ -163,8 +165,24 @@ class LiveSession
       } on Object {
         // Whoever said it was told.
       }
-      final bool hidden = await ghost();
-      await handle.setGhostPresence(offline: hidden || _offScreen);
+      // Refused when another window turned Ghost Mode on meanwhile, which
+      // then holds. Looking again finds it.
+      for (var tries = 0; tries < 5; tries++) {
+        final int ticket = await handle.presenceTicket();
+        // Leaving the screen waits for nothing.
+        final bool? on = ghost
+            ? true
+            : _offScreen
+            ? null
+            : await _ghosted();
+        final bool taken = await handle.sayPresence(
+          window: _window,
+          onScreen: !_offScreen,
+          ghost: on,
+          ticket: ticket,
+        );
+        if (taken) return;
+      }
     }
 
     return _told = tell();
@@ -431,22 +449,41 @@ class LiveSession
   @override
   Stream<String> startSync() async* {
     final rust.LoomSession handle = await ready;
+    final opened = Completer<void>();
+    void done() {
+      if (!opened.isCompleted) opened.complete();
+    }
+
+    // The core counts this window for as long as this listens, so not after
+    // Android has destroyed it. Without a number it is never online.
+    int? number;
+    final StreamSubscription<int> window = handle.openWindow().listen(
+      (id) {
+        _window = number = id;
+        done();
+      },
+      onError: (Object _) => done(),
+      onDone: done,
+    );
     final screen = AppLifecycleListener(
       onStateChange: (_) => unawaited(
         // The core may be going away with the account.
-        _applyPresence(handle).catchError((Object _) {}),
+        _tellPresence(handle).catchError((Object _) {}),
       ),
     );
     try {
       yield* monitorSync(
         subscribe: () async* {
-          await _applyPresence(handle);
+          await opened.future;
+          await _tellPresence(handle);
           yield* _subscribe(handle);
         },
         refresh: handle.fillPreviews,
       );
     } finally {
       screen.dispose();
+      if (_window == number) _window = null;
+      unawaited(window.cancel());
     }
   }
 
@@ -472,15 +509,15 @@ class LiveSession
         : handle.startSync();
   }
 
-  Future<void> _applyPresence(rust.LoomSession handle) =>
-      _tellPresence(handle, () async {
-        try {
-          return (await GhostController.forSession(this)).anyActive;
-        } on Object {
-          // A missing privacy policy must never advertise an active user.
-          return true;
-        }
-      });
+  Future<bool> _ghosted() async {
+    try {
+      return await GhostController.activeNow(this)
+          .timeout(const Duration(seconds: 3));
+    } on Object {
+      // A missing privacy policy must never advertise an active user.
+      return true;
+    }
+  }
 
   @override
   Stream<List<RoomSummary>> rooms() async* {

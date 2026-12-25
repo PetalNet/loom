@@ -277,6 +277,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// app is open (web notifications, #95). Subscribe once per session.
   Stream<InAppNotice> notifications();
 
+  /// Counts this window of the app, which may be on screen, for as long as
+  /// Dart listens. Each event is its number, for `say_presence`.
+  Stream<int> openWindow();
+
   /// This account's avatar, a source for `media_bytes`.
   Future<String?> ownAvatar();
 
@@ -304,6 +308,9 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String userId,
     required SubscriptionCancellation cancellation,
   });
+
+  /// Taken before Ghost Mode is looked up, for `say_presence`.
+  Future<int> presenceTicket();
 
   Future<String?> readContacts();
 
@@ -362,6 +369,15 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Which saved session record is this session's own.
   Future<SavedAs> savedAs();
+
+  /// See `LoomClient::say_presence`: false if another window turned Ghost
+  /// Mode on since `ticket`.
+  Future<bool> sayPresence({
+    int? window,
+    required bool onScreen,
+    bool? ghost,
+    required int ticket,
+  });
 
   /// Asks the homeserver for messages containing `term` in `room_ids`,
   /// newest first (#256). Only joined rooms known not to be encrypted are
@@ -441,8 +457,6 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Pin (`m.favourite`), Low (`m.lowpriority`), Mute and Mark unread
   /// from the chat-row long-press.
   Future<void> setFavourite({required String roomId, required bool on_});
-
-  Future<void> setGhostPresence({required bool offline});
 
   /// Sets who may read history: "shared", "invited", "joined" or
   /// "world_readable".

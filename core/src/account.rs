@@ -104,14 +104,6 @@ pub(crate) fn image_type(bytes: &[u8]) -> Result<mime::Mime> {
 }
 
 impl LoomClient {
-    /// Says from the next /sync on whether this account is online. The app
-    /// alone calls this: offline for Ghost Mode, and while nobody has it on
-    /// screen. Until then the account is offline.
-    pub async fn set_ghost_presence(&self, offline: bool) -> Result<()> {
-        self.sync_presence.set(!offline);
-        Ok(())
-    }
-
     pub async fn account_profile(&self) -> Result<String> {
         let account = self.client.account();
         Ok(json!({"name":account.get_display_name().await.sdk()?,
