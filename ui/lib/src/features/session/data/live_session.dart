@@ -3,6 +3,7 @@
 import "dart:async";
 
 import "package:flutter/foundation.dart";
+import "package:flutter/widgets.dart";
 import "package:http/http.dart" as http;
 import "package:loom_spike/loom_bridge.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
@@ -139,7 +140,50 @@ class LiveSession
 
   @override
   Future<void> setGhostPresence({required bool offline}) async =>
-      await (await ready).setGhostPresence(offline: offline);
+      await _tellPresence(await ready, () async => offline);
+
+  /// The last thing said of this account's presence, or on its way.
+  Future<void> _told = Future.syncValue(null);
+
+  /// Shows the account online while Loom is on screen and Ghost Mode is off,
+  /// and offline otherwise. Android's engines share one core, so only the
+  /// app itself may say: a push or the background connection would speak
+  /// over the app in front (#251). The core starts out offline.
+  ///
+  /// One at a time, and each looks at the screen just before it speaks, so
+  /// the last word is never an old one.
+  Future<void> _tellPresence(
+    rust.LoomSession handle,
+    Future<bool> Function() ghost,
+  ) {
+    final Future<void> before = _told;
+    Future<void> tell() async {
+      try {
+        await before;
+      } on Object {
+        // Whoever said it was told.
+      }
+      final bool hidden = await ghost();
+      await handle.setGhostPresence(offline: hidden || _offScreen);
+    }
+
+    return _told = tell();
+  }
+
+  /// Whether Android has the app in the background. A split screen or a
+  /// system dialog in front leaves it inactive, which is still in use. A
+  /// browser's tab counts as open until it is closed.
+  static bool get _offScreen =>
+      !kIsWeb &&
+      defaultTargetPlatform == TargetPlatform.android &&
+      switch (WidgetsBinding.instance.lifecycleState) {
+        AppLifecycleState.hidden ||
+        AppLifecycleState.paused ||
+        AppLifecycleState.detached => true,
+        AppLifecycleState.resumed ||
+        AppLifecycleState.inactive ||
+        null => false,
+      };
 
   rust.LoomSession? resolved;
   Completer<void>? _paint;
@@ -387,6 +431,29 @@ class LiveSession
   @override
   Stream<String> startSync() async* {
     final rust.LoomSession handle = await ready;
+    final screen = AppLifecycleListener(
+      onStateChange: (_) => unawaited(
+        // The core may be going away with the account.
+        _applyPresence(handle).catchError((Object _) {}),
+      ),
+    );
+    try {
+      yield* monitorSync(
+        subscribe: () async* {
+          await _applyPresence(handle);
+          yield* _subscribe(handle);
+        },
+        refresh: handle.fillPreviews,
+      );
+    } finally {
+      screen.dispose();
+    }
+  }
+
+  /// [startSync] for a connection nobody is looking at. It leaves what the
+  /// account's presence is to the app.
+  Stream<String> startUnattendedSync() async* {
+    final rust.LoomSession handle = await ready;
     yield* monitorSync(
       subscribe: () => _subscribe(handle),
       refresh: handle.fillPreviews,
@@ -394,7 +461,6 @@ class LiveSession
   }
 
   Stream<String> _subscribe(rust.LoomSession handle) async* {
-    await _applyPresence(handle);
     yield* kIsWeb
         ? handle.startSync().asyncMap((status) async {
             // Before the person is told to sign out, which would end the
@@ -406,15 +472,15 @@ class LiveSession
         : handle.startSync();
   }
 
-  Future<void> _applyPresence(rust.LoomSession handle) async {
-    var offline = true;
-    try {
-      offline = (await GhostController.forSession(this)).anyActive;
-    } on Object {
-      // A missing privacy policy must never advertise an active user.
-    }
-    await handle.setGhostPresence(offline: offline);
-  }
+  Future<void> _applyPresence(rust.LoomSession handle) =>
+      _tellPresence(handle, () async {
+        try {
+          return (await GhostController.forSession(this)).anyActive;
+        } on Object {
+          // A missing privacy policy must never advertise an active user.
+          return true;
+        }
+      });
 
   @override
   Stream<List<RoomSummary>> rooms() async* {
@@ -1061,7 +1127,6 @@ class LiveSession
     required String eventId,
   }) async {
     final rust.LoomSession h = await ready;
-    await _applyPresence(h);
     return await h.resolveNotification(roomId: roomId, eventId: eventId);
   }
 }

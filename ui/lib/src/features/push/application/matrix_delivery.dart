@@ -137,6 +137,24 @@ Future<void> resumeMatrixDelivery(
   }
 }
 
+/// Keeps the account's sync going for [runMatrixDelivery], and reports how
+/// it does. Nobody is using Loom for it, so it never shows them as online.
+@visibleForTesting
+StreamSubscription<String> deliverySync(
+  LiveSession session,
+  Future<void> Function(String state) report,
+) => session.startUnattendedSync().listen(
+  (state) {
+    if (state == "synced") {
+      unawaited(report("connected"));
+    } else if (state != "running") {
+      unawaited(report("offline"));
+    }
+  },
+  onError: (Object _) => unawaited(report("offline")),
+  onDone: () => unawaited(report("failed")),
+);
+
 /// Called only by Android's dedicated engine in the main application process.
 /// Rust shares the existing client, encryption store and sync loop.
 Future<void> runMatrixDelivery(
@@ -194,17 +212,7 @@ Future<void> runMatrixDelivery(
         }
       },
     );
-    sync = session.startSync().listen(
-      (state) {
-        if (state == "synced") {
-          unawaited(report("connected"));
-        } else if (state != "running") {
-          unawaited(report("offline"));
-        }
-      },
-      onError: (Object _) => unawaited(report("offline")),
-      onDone: () => unawaited(report("failed")),
-    );
+    sync = deliverySync(session, report);
   } on Object {
     await report("failed");
   }
