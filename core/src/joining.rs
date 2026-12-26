@@ -340,6 +340,19 @@ impl LoomClient {
             _ => bail!("You are not asking to join this chat"),
         }
     }
+
+    /// Whether this account has an invite to the room that the list leaves
+    /// out, because someone it ignores sent it (#252). A request to join that
+    /// such a person accepted is gone from the list, but was not turned down.
+    pub async fn hidden_invite(&self, room_id: &str) -> Result<bool> {
+        self.load_ignored().await?;
+        let room = self.room(room_id)?;
+        if room.state() != RoomState::Invited {
+            return Ok(false);
+        }
+        let by = crate::inviter(&room).await;
+        Ok(by.is_some_and(|by| self.ignored.borrow().contains(&by)))
+    }
 }
 
 /// The servers a found room came with, checked again: they went through the
@@ -851,6 +864,15 @@ mod tests {
             .unwrap();
         assert!(row.invite && !row.asked);
         assert_eq!(row.inviter.as_deref(), Some("@fern:else.test"));
+        assert!(!loom.hidden_invite(CLUB).await.unwrap());
+        // Accepted by someone this account ignores, it is not shown, and that
+        // is all that tells it from one that was turned down.
+        LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users": {"@fern:else.test": {}}}),
+        );
+        assert!(rows(&loom).await.is_empty());
+        assert!(loom.hidden_invite(CLUB).await.unwrap());
         // A tap on Cancel request that comes late declines nothing.
         assert!(loom.withdraw_request(CLUB).await.is_err());
         assert!(asked(&server, JOIN).await.is_empty() && asked(&server, "/leave").await.is_empty());
@@ -868,6 +890,11 @@ mod tests {
         )
         .await;
         assert!(rows(&loom).await.is_empty());
+        LoomClient::replace_ignored(
+            &loom.ignored,
+            &json!({"ignored_users": {"@fern:else.test": {}}}),
+        );
+        assert!(!loom.hidden_invite(CLUB).await.unwrap());
         loom.withdraw_request(CLUB).await.unwrap();
         assert!(asked(&server, "/leave").await.is_empty());
     }

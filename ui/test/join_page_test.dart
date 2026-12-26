@@ -444,6 +444,26 @@ void main() {
     check(await _row(t, session, _darkId)).isNull();
   }, variant: _both);
 
+  testWidgets("a request accepted by someone ignored says so, and its invite "
+      "stays hidden", (t) async {
+    final _Rooms session = await asking(t);
+    await session.setIgnored(userId: "@fern:example.org", on: true);
+    session.answerRequest(_darkId, inviter: "@fern:example.org");
+    await t.pumpAndSettle();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      check(
+        find.textContaining(
+          "Someone you ignore answered it, so their invite stays hidden.",
+        ),
+      ).findsOne();
+    }
+    check(find.textContaining("no longer open")).findsNothing();
+    check(find.textContaining("@fern")).findsNothing();
+    check(cancel).findsNothing();
+    check(find.widgetWithText(FilledButton, "Accept")).findsNothing();
+    check(await _row(t, session, _darkId)).isNull();
+  }, variant: _both);
+
   /// Opens the page for [address] and leaves its lookup running.
   Future<_Rooms> lookingUp(WidgetTester t, String address) async {
     final session = _Rooms();

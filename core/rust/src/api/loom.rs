@@ -1691,6 +1691,11 @@ impl LoomSession {
         on_rt(async move { c.withdraw_request(&room_id).await }).await
     }
 
+    pub async fn hidden_invite(&self, room_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.hidden_invite(&room_id).await }).await
+    }
+
     pub async fn set_low_priority(&self, room_id: String, on: bool) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_low_priority(&room_id, on).await }).await

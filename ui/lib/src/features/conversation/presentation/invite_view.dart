@@ -59,6 +59,9 @@ class InviteView extends HookConsumerWidget {
     final RoomInvites? invites = session is RoomInvites
         ? session as RoomInvites
         : null;
+    final RoomJoiner? joiner = session is RoomJoiner
+        ? session as RoomJoiner
+        : null;
     final RoomSummary(id: String roomId, :String? inviter, :bool isSpace) =
         room;
     final place = isSpace ? "space" : "chat";
@@ -81,7 +84,7 @@ class InviteView extends HookConsumerWidget {
             await invites!.declineInvite(roomId: roomId);
             onGone();
           case _Answer.withdraw:
-            await (session as RoomJoiner).withdrawRequest(roomId: roomId);
+            await joiner!.withdrawRequest(roomId: roomId);
             onGone();
         }
       } on Object {
@@ -90,6 +93,19 @@ class InviteView extends HookConsumerWidget {
         failed.value = a;
       }
     }
+
+    // A request that is gone was turned down, or accepted by someone this
+    // account ignores, whose invite is not listed. Null while that is asked.
+    final bool ended = room.asked && !open;
+    final Future<bool>? asking = useMemoized(
+      () => ended ? joiner?.hiddenInvite(roomId: roomId) : null,
+      [ended, joiner],
+    );
+    final AsyncSnapshot<bool> hidden = useFuture(asking, preserveState: false);
+    final bool settled =
+        ended &&
+        sending.value == null &&
+        (hidden.hasData || hidden.hasError || asking == null);
 
     final Widget mark = Hero(tag: tag, child: const InviteMark(size: 44));
     if (room.asked) {
@@ -101,17 +117,20 @@ class InviteView extends HookConsumerWidget {
         icon: Symbols.hourglass_empty_rounded,
         // By its ID: what it is called is its own word.
         title: shownId(roomId),
-        line: open || sending.value != null
-            ? "You asked to join a $place$called.\n"
-                  "Waiting for someone there to answer. Nothing from it is "
-                  "loaded until you are in."
-            : "You asked to join a $place$called.\n"
-                  "This request is no longer open.",
+        line:
+            "You asked to join a $place$called.\n"
+            "${!settled
+                ? "Waiting for someone there to answer. Nothing from it is "
+                      "loaded until you are in."
+                : hidden.data ?? false
+                ? "Someone you ignore answered it, so their invite stays "
+                      "hidden."
+                : "This request is no longer open."}",
         failed: failed.value == null
             ? null
             : "Couldn't cancel. Check the connection and try again.",
         answers: [
-          if (open && session is RoomJoiner)
+          if (open && joiner != null)
             Answer(
               "Cancel request",
               Symbols.close_rounded,

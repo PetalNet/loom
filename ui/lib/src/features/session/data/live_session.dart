@@ -1064,6 +1064,11 @@ class LiveSession
   @override
   Future<void> withdrawRequest({required String roomId}) =>
       ready.then((h) => h.withdrawRequest(roomId: roomId));
+
+  @override
+  Future<bool> hiddenInvite({required String roomId}) =>
+      ready.then((h) => h.hiddenInvite(roomId: roomId));
+
   @override
   Stream<List<Typer>> typing({required String roomId}) async* {
     yield* (await ready).typing(roomId: roomId);

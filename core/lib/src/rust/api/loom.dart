@@ -223,6 +223,8 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// account last read up to, on any device (#250).
   Future<ReadMarker?> fullyRead({required String roomId});
 
+  Future<bool> hiddenInvite({required String roomId});
+
   /// "Delete for me": hides a message on this account's devices only.
   Future<void> hideForMe({
     required String roomId,

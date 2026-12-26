@@ -1371,6 +1371,10 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
+  @override
+  Future<bool> hiddenInvite({required String roomId}) async =>
+      _invites.any((i) => i.roomId == roomId && _ignored.contains(i.inviter));
+
   /// Someone in the room answers this account's request: with an invite
   /// from [inviter], or by turning it down.
   void answerRequest(String roomId, {String? inviter}) {
@@ -1423,7 +1427,8 @@ echo "$sheets sheets written to $out"''';
   @override
   Stream<List<RoomSummary>> rooms() => _watch(() {
     final rows = <RoomSummary>[
-      for (final i in _invites) _invited(i, pending: true),
+      for (final i in _invites)
+        if (!_ignored.contains(i.inviter)) _invited(i, pending: true),
       for (final i in _accepted) _invited(i, pending: false),
       for (final r in _asked) _invited(_found(r), pending: true, asked: true),
     ];

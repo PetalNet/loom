@@ -1057,6 +1057,11 @@ abstract interface class RoomJoiner {
 
   /// Takes back a request nobody has answered, and forgets the room.
   Future<void> withdrawRequest({required String roomId});
+
+  /// Whether there is an invite to the room that the list leaves out, because
+  /// someone this account ignores sent it: such as their answer to a request
+  /// to join.
+  Future<bool> hiddenInvite({required String roomId});
 }
 
 /// The server's word on why this account was not let into a room.
