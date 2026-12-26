@@ -132,6 +132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<String?> dco_decode_StreamSink_opt_String_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<PersonPresence?>
   dco_decode_StreamSink_opt_box_autoadd_person_presence_Sse(dynamic raw);
 
@@ -654,6 +657,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<String?> sse_decode_StreamSink_opt_String_Sse(
     SseDeserializer deserializer,
   );
 
@@ -1271,6 +1279,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_list_typer_Sse(
     RustStreamSink<List<Typer>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_opt_String_Sse(
+    RustStreamSink<String?> self,
     SseSerializer serializer,
   );
 

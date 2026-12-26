@@ -22,6 +22,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
+import "../features/composer/application/draft_sync.dart";
 import "../features/conversation/application/codes.dart";
 import "../features/conversation/application/message_search.dart"
     show noticedMessageProvider;
@@ -372,6 +373,8 @@ class _Started extends HookConsumerWidget {
       unifiedRoomsProvider(session),
     );
     final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
+    // Drafts that couldn't be sent go out with no chat open too.
+    ref.listen(draftSyncProvider(session), (_, _) {});
     // Followed from the start, so a chat opened offline knows that it is.
     for (final NetworkAdapter adapter
         in ref.watch(networkRegistryProvider(session)).adapters) {

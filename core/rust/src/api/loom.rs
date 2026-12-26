@@ -1925,6 +1925,28 @@ impl LoomSession {
         on_rt(async move { c.read_draft(&room_id).await }).await
     }
 
+    /// The same, asked of the server.
+    pub async fn fetch_draft(&self, room_id: String) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.fetch_draft(&room_id).await }).await
+    }
+
+    /// Emits a room when a sync brought a new draft for it, and null when any
+    /// room's may be new or readable only now.
+    pub async fn draft_changes(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Option<String>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_drafts_until(stop, move |room| sink.add(room).is_ok())
+                .await
+        })
+        .await
+    }
+
     pub async fn write_draft(&self, room_id: String, data: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.write_draft(&room_id, &data).await }).await

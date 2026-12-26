@@ -22,6 +22,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/storage.dart";
+import "../../composer/application/draft_sync.dart";
 import "../../composer/application/room_drafts.dart";
 import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
@@ -286,12 +287,36 @@ class Composer extends _$Composer {
     _controls.text.follow();
     _draft.addListener(queueDraft);
     _controls.text.field.addListener(_stopTypingOffField);
+    StreamSubscription<String?>? news;
+    // A thread's draft stays on this device.
+    if (_thread == null) {
+      ref.listen(draftSyncProvider(_session), fireImmediately: true, (_, next) {
+        unawaited(news?.cancel());
+        news = next.listen((room) {
+          if (room == null ||
+              ref
+                  .read(currentChatProvider)
+                  .person
+                  .routes
+                  .any((r) => r.roomId == room && room != _route.roomId)) {
+            unawaited(_preferDraft());
+          }
+        });
+      });
+    }
     final lifecycle = AppLifecycleListener(
       onInactive: _typing.stop,
       onHide: () {
         _typing.stop();
         if ((_draftTimer?.isActive ?? false) || _draftFailed || _mediaFailed) {
           saveDraft();
+        }
+        // Coming back is like opening the chat again: what was written on
+        // another device meanwhile shows.
+        if (!_loadingDraft && _now.editing == null && !_now.hasMedia) {
+          _loaded = (text: _draft.text, reply: _now.reply);
+          _loadedAt = _touched;
+          _drafts.offer(_route.roomId);
         }
         _syncDrafts();
       },
@@ -306,6 +331,7 @@ class Composer extends _$Composer {
       _handoff?.cancel();
       _draft.removeListener(queueDraft);
       _controls.text.field.removeListener(_stopTypingOffField);
+      unawaited(news?.cancel());
       _bars.open.remove(this);
       _leave();
       _syncDrafts();
@@ -416,20 +442,21 @@ class Composer extends _$Composer {
       : (text: _now.hasMedia ? "" : _draft.text, reply: _now.reply);
 
   // Probe existing route-scoped drafts only on first opening a combined
-  // contact. A user interaction always wins over a delayed storage read.
+  // contact, on this device and then in the account, which may only hear of
+  // them later. A user interaction always wins over a delayed storage read.
   Future<void> _preferDraft() async {
     final List<Endpoint> routes = ref.read(currentChatProvider).person.routes;
-    if (ref.read(shownRoomProvider) != null ||
+    if (_touched > 0 ||
+        ref.read(shownRoomProvider) != null ||
         routes.length < 2 ||
         _now.reply != null ||
         _draft.text.isNotEmpty) {
       return;
     }
-    final int touched = _touched;
     @Dependencies([shownRoom])
     bool untouched() =>
         ref.mounted &&
-        touched == _touched &&
+        _touched == 0 &&
         ref.read(shownRoomProvider) == null &&
         !_field.hasFocus &&
         _now.editing == null &&
@@ -439,15 +466,23 @@ class Composer extends _$Composer {
         !_now.busy &&
         !_now.attaching &&
         !_now.panel;
-    for (final Endpoint candidate in [
+    final List<Endpoint> candidates = [
       _route,
       ...routes.where((r) => r.roomId != _route.roomId),
-    ]) {
+    ];
+    for (final (int i, Endpoint candidate) in [
+      ...candidates,
+      if (_thread == null) ...candidates,
+    ].indexed) {
       if (!untouched()) return;
       final String room = candidate.roomId;
       final ChatAdapter adapter = _chat(room);
       if (_cannotSend(room)) continue;
       try {
+        if (i >= candidates.length) {
+          await adapter.newerDraft(_drafts, room);
+          if (!untouched()) return;
+        }
         final ChatDraft saved = await adapter.load(_drafts, room);
         if (!untouched()) return;
         if (saved.text.isEmpty &&
@@ -578,11 +613,12 @@ class Composer extends _$Composer {
   /// still to be read, as it would have in the bar.
   void _leave() {
     _draftTimer?.cancel();
-    if (_outdated) return;
+    if (_outdated) return _drafts.closed(_route.roomId, _showDraft);
     // Joining it below reads it again, so saving needn't.
     _draftFailed = _mediaFailed = false;
     saveDraft();
     final String room = _route.roomId;
+    _drafts.closed(room, _showDraft);
     // What comes back from here on is added after these, however long they
     // take, or they would replace it.
     if (_textSave case final save?) unawaited(_bars.add(room, () => save));
@@ -699,16 +735,24 @@ class Composer extends _$Composer {
       stage([for (final file in left) file.pick]);
       if (left.isEmpty) _draft.text = words.text;
     }
+    _loaded = words;
+    _loadedAt = _touched;
     saveDraft();
   }
 
   void _syncDrafts() {
     _syncTimer?.cancel();
-    for (final String room in _unsynced) {
-      // A draft that can't sync now stays on this device and is retried.
-      unawaited(_chat(room).syncDraft(_drafts, room).catchError((Object _) {}));
-    }
+    final List<String> rooms = _unsynced.toList();
     _unsynced.clear();
+    for (final room in rooms) {
+      // A draft that can't sync now stays on this device and is retried, here
+      // or by [draftSyncProvider].
+      unawaited(
+        _chat(room)
+            .syncDraft(_drafts, room)
+            .catchError((Object _) => _unsynced.add(room)),
+      );
+    }
   }
 
   void queueDraft() {
@@ -775,8 +819,13 @@ class Composer extends _$Composer {
     final bool under = _outdated;
     if (_draft.text.isEmpty && _now.editing == null && !_now.hasMedia) {
       _draft.text = saved.text;
+      _loaded = saved;
+      _loadedAt = _touched;
       _set(_now.copyWith(reply: _now.reply ?? saved.reply));
       if (under) _covered = _content;
+      unawaited(
+        _chat(room).newerDraft(_drafts, room).catchError((Object _) {}),
+      );
     } else if (saved.text.trim().isNotEmpty) {
       // Older than what was typed or picked meanwhile, so it goes above.
       _takeText(saved.text, saved.reply);
@@ -805,6 +854,7 @@ class Composer extends _$Composer {
       _draft.clear();
       return pending;
     }
+    _drafts.opened(room, _showDraft);
     final FutureOr<ChatDraft> saved =
         _bars.adding(room)?.then((_) => adapter.load(_drafts, room)) ??
         adapter.load(_drafts, room);
@@ -816,39 +866,36 @@ class Composer extends _$Composer {
       return pending;
     }
     _draft.text = saved.text;
-    final Event? reply = pending ?? saved.reply;
-    unawaited(_takeNewer(room, adapter, saved.text, reply, ticket));
-    return reply;
+    _loaded = saved;
+    _loadedAt = _touched;
+    unawaited(adapter.newerDraft(_drafts, room).catchError((Object _) {}));
+    return pending ?? saved.reply;
   }
 
-  /// Swaps in a newer draft from beyond this device, unless the composer has
-  /// been touched since it opened on [text] and [reply].
-  Future<void> _takeNewer(
-    String room,
-    ChatAdapter adapter,
-    String text,
-    Event? reply,
-    Object ticket,
-  ) async {
-    final ChatDraft? newer;
-    try {
-      newer = await adapter.newerDraft(_drafts, room);
-    } on Object {
-      return;
-    }
-    if (newer == null ||
-        !ref.mounted ||
-        _route.roomId != room ||
-        _draftTickets[room] != ticket ||
-        _draft.text != text ||
-        !identical(_now.reply, reply) ||
+  /// The draft last put in the bar, and [_touched] as it was then.
+  ChatDraft _loaded = (text: "", reply: null);
+  int _loadedAt = 0;
+
+  /// Swaps in a [newer] draft from beyond this device, unless the bar was used
+  /// since it was opened.
+  bool _showDraft(ChatDraft newer) {
+    if (!ref.mounted ||
+        _loadingDraft ||
+        _touched != _loadedAt ||
+        _draft.text != _loaded.text ||
+        _now.reply?.eventId != _loaded.reply?.eventId ||
         _now.editing != null ||
-        _now.uploading ||
+        _now.busy ||
         _now.hasMedia) {
-      return;
+      return false;
     }
-    _draft.text = newer.text;
+    _loaded = newer;
+    _draft.value = TextEditingValue(
+      text: newer.text,
+      selection: TextSelection.collapsed(offset: newer.text.length),
+    );
     _set(_now.copyWith(reply: newer.reply));
+    return true;
   }
 
   // Staged attachments.
@@ -1570,6 +1617,9 @@ class Composer extends _$Composer {
     _setReply(null);
     _typing.stop();
     _draft.clear();
+    // The next message is still to be begun, here or on another device.
+    _loaded = (text: "", reply: null);
+    _loadedAt = _touched;
     final ChatAdapter chat = _chat(target.roomId);
     final Future<String?> answer = chat.send(
       ref,

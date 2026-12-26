@@ -610,6 +610,7 @@ struct SyncNews {
     hidden: tokio::sync::watch::Sender<Hidden>,
     ignored: tokio::sync::watch::Sender<Muted>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
+    drafts: drafts::Changes,
     /// The token of the last response taken here.
     seen: Arc<Mutex<Option<String>>>,
     /// How often this device has changed the ignore list itself.
@@ -648,6 +649,7 @@ impl SyncNews {
         // Whoever hears of these reads the store again.
         self.contacts_updates
             .send_modify(|v| *v = v.wrapping_add(1));
+        let _ = self.drafts.send(None);
         let _ = self.changes.send(Stale {
             all: true,
             ..Default::default()
@@ -673,6 +675,11 @@ impl SyncNews {
         };
         if stale.all || !stale.rooms.is_empty() {
             let _ = self.changes.send(stale);
+        }
+        for (room, update) in &rooms.joined {
+            if drafts::among(&update.account_data) {
+                let _ = self.drafts.send(Some(room.clone()));
+            }
         }
         let mut contacts_touched = false;
         for event in &response.account_data {
@@ -1282,6 +1289,7 @@ pub struct LoomClient {
     /// one process opens the store. See [`guarded_sync`].
     shared_store: Option<Arc<SharedStore>>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
+    drafts: drafts::Changes,
     client: Client,
     data_dir: PathBuf,
     /// Subscribers have independent caches. A push lookup must never consume
@@ -1895,6 +1903,7 @@ impl LoomClient {
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
         let peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>> = Default::default();
         let contacts_updates = tokio::sync::watch::channel(0u64).0;
+        let drafts: drafts::Changes = tokio::sync::broadcast::channel(64).0;
         let sync_presence = SyncPresence::default();
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
@@ -1945,10 +1954,13 @@ impl LoomClient {
         {
             use matrix_sdk::ruma::events::secret::send::ToDeviceSecretSendEvent;
             let updates = contacts_updates.clone();
+            let drafts = drafts.clone();
             client.add_event_handler(move |_: ToDeviceSecretSendEvent| {
                 let updates = updates.clone();
+                let drafts = drafts.clone();
                 async move {
                     updates.send_modify(|v| *v = v.wrapping_add(1));
+                    let _ = drafts.send(None);
                 }
             });
         }
@@ -1988,6 +2000,7 @@ impl LoomClient {
             contact_store: Mutex::new(None),
             crypto_store,
             contacts_updates,
+            drafts,
             history: Default::default(),
             fill: Default::default(),
             unread: Default::default(),
@@ -2009,6 +2022,8 @@ impl LoomClient {
     pub(crate) fn notify_contacts_changed(&self) {
         self.contacts_updates
             .send_modify(|v| *v = v.wrapping_add(1));
+        // Drafts are sealed with a key from the same place.
+        let _ = self.drafts.send(None);
     }
 
     /// Calls `on_change` whenever remote contact data arrives over `/sync` or
@@ -2585,6 +2600,7 @@ impl LoomClient {
             hidden: self.hidden.clone(),
             ignored: self.ignored.clone(),
             contacts_updates: self.contacts_updates.clone(),
+            drafts: self.drafts.clone(),
             seen: self.sync_seen.clone(),
             ignored_here: self.ignored_here.clone(),
         }

@@ -21,6 +21,11 @@ class _Account extends MockLoom {
   bool reachable = true;
   int writes = 0;
 
+  /// The sync status, once a test takes it over.
+  StreamController<String>? status;
+  @override
+  Stream<String> startSync() => status?.stream ?? super.startSync();
+
   /// While set and unfinished, the account's copy can't be read yet.
   Completer<void>? restoring;
   @override
@@ -415,5 +420,305 @@ void main() {
         .equals("Bring the folding chairs and a tarp");
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
+  });
+
+  test("a draft sent here does not come back with its own late echo", () async {
+    drafts.write(room, "On my way", null);
+    await drafts.push(account, room);
+    final String echo = account.accountDrafts[room]!;
+    drafts.write(room, "", null);
+    await drafts.push(account, room);
+    // Sync still has what was uploaded before it was sent.
+    account.accountDrafts[room] = echo;
+    check((await drafts.pull(account, room)).text).equals("");
+    // Nor on the next start.
+    final again = RoomDrafts(store, account.userId());
+    check((await again.pull(account, room)).text).equals("");
+    // The next draft is newer than the one cleared, whatever the clock says.
+    drafts.write(room, "Nearly there", null);
+    check((await drafts.pull(account, room)).text).equals("Nearly there");
+  });
+
+  test("a draft no sync has brought yet is not written over", () async {
+    drafts.write(room, "Bring the folding chairs", null);
+    elsewhere("Is Thursday still good?");
+    await drafts.push(account, room);
+    const both = "Bring the folding chairs\nIs Thursday still good?";
+    check(account.accountDrafts[room]!).contains(jsonEncode(both));
+    check(drafts.read(room).text).equals(both);
+    check(drafts.unsynced).equals(0);
+  });
+
+  test("two drafts of the same time end up as the account's", () async {
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    final mine =
+        jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
+    account.accountDrafts[room] = jsonEncode({
+      "text": "Is Thursday still good?",
+      "reply": null,
+      "ts": mine["ts"],
+    });
+    check((await drafts.pull(account, room)).text)
+        .equals("Is Thursday still good?");
+  });
+
+  test("a draft that went on from this one replaces it", () async {
+    account.reachable = false;
+    drafts.write(room, "Bring the", null);
+    elsewhere("Bring the folding chairs");
+    check((await drafts.pull(account, room)).text)
+        .equals("Bring the folding chairs");
+  });
+
+  test("signing out leaves nothing behind of a draft that was sent", () async {
+    drafts.write(room, "On my way", null);
+    await drafts.push(account, room);
+    drafts.write(room, "", null);
+    await drafts.push(account, room);
+    check(store.getKeys()).isNotEmpty();
+    await wipeDevice();
+    check(store.getKeys()).isEmpty();
+  });
+
+  group("while a chat is open", () {
+    late String chat;
+    setUp(() {
+      chat = account.book.contacts
+          .firstWhere((p) => p.id == "theo")
+          .routes
+          .single
+          .roomId;
+    });
+    final Finder field = find.byType(TextField);
+    String shown(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.text;
+
+    Future<void> open(
+      WidgetTester tester, {
+      String person = "theo",
+      bool route = true,
+    }) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      final Contact p = account.book.contacts.firstWhere((p) => p.id == person);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            deviceSettingsProvider.overrideWithValue(store),
+            ...previewOverrides(account),
+          ],
+          child: MaterialApp(
+            home: Conversation(person: p, initialRoom: route ? chat : null),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 3));
+    }
+
+    /// A sync brings [text], written on another device.
+    Future<void> arrives(WidgetTester tester, String text) async {
+      account.accountDrafts[chat] = jsonEncode({
+        "text": text,
+        "reply": null,
+        "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+      });
+      account.draftNews.add(chat);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets("a newer draft shows without opening it again", (tester) async {
+      drafts.write(chat, "Bring the folding chairs", null);
+      await drafts.push(account, chat);
+      final int before = account.writes;
+      await open(tester);
+      await arrives(tester, "Bring the folding chairs and a tarp");
+      check(shown(tester)).equals("Bring the folding chairs and a tarp");
+      await arrives(tester, "Is Thursday still good?");
+      check(shown(tester)).equals("Is Thursday still good?");
+      await close(tester);
+      check(account.writes).equals(before);
+    });
+
+    testWidgets("one cleared on another device goes", (tester) async {
+      drafts.write(chat, "On my way", null);
+      await drafts.push(account, chat);
+      await open(tester);
+      check(shown(tester)).equals("On my way");
+      await arrives(tester, "");
+      check(shown(tester)).equals("");
+      await close(tester);
+      check(drafts.read(chat).text).equals("");
+    });
+
+    testWidgets("what is typed there stays, and nothing is lost", (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.enterText(field, "Bring the folding chairs");
+      await tester.pump(const Duration(seconds: 3));
+      final int before = account.writes;
+      await arrives(tester, "Is Thursday still good?");
+      check(shown(tester)).equals("Bring the folding chairs");
+      // Leaving it like that writes nothing over the newer one.
+      await tester.pump(const Duration(seconds: 3));
+      check(account.writes).equals(before);
+      check(account.accountDrafts[chat]!).contains("Is Thursday still good?");
+      // Typing on keeps it below.
+      await tester.enterText(field, "Bring the folding chairs, please");
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 3));
+      check(shown(tester)).equals("Bring the folding chairs, please");
+      const both = "Bring the folding chairs, please\nIs Thursday still good?";
+      check(account.accountDrafts[chat]!).contains(jsonEncode(both));
+      await close(tester);
+      check(drafts.read(chat).text).equals(both);
+    });
+
+    testWidgets("leaving a chat typed in doesn't return what was sent", (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.enterText(field, "On my way");
+      await tester.pump(const Duration(seconds: 3));
+      await arrives(tester, "");
+      check(shown(tester)).equals("On my way");
+      await close(tester);
+      check(drafts.read(chat).text).equals("");
+      check(jsonDecode(account.accountDrafts[chat]!))
+          .isA<Map<String, Object?>>()
+          .has((m) => m["text"] ?? m["body"], "text")
+          .equals("");
+    });
+
+    testWidgets("coming back to the app shows what was written elsewhere", (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.enterText(field, "Bring the");
+      await tester.pump(const Duration(seconds: 3));
+      const <AppLifecycleState>[
+        .inactive,
+        .hidden,
+        .paused,
+        .hidden,
+        .inactive,
+        .resumed,
+      ].forEach(tester.binding.handleAppLifecycleStateChanged);
+      await arrives(tester, "Bring the folding chairs");
+      check(shown(tester)).equals("Bring the folding chairs");
+      await close(tester);
+    });
+
+    testWidgets("the first sync's draft shows in a chat opened before it", (
+      tester,
+    ) async {
+      await open(tester);
+      check(shown(tester)).equals("");
+      await arrives(tester, "Is Thursday still good?");
+      check(shown(tester)).equals("Is Thursday still good?");
+      await close(tester);
+    });
+
+    testWidgets("a draft goes out once there is a connection again", (
+      tester,
+    ) async {
+      account.status = StreamController<String>()..add("synced");
+      addTearDown(account.status!.close);
+      await open(tester);
+      account.status!.add("error: reconnecting");
+      account.reachable = false;
+      await tester.enterText(field, "Bring the folding chairs");
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 3));
+      check(account.writes).equals(0);
+      account.reachable = true;
+      await tester.pump(const Duration(minutes: 1));
+      check(account.writes).equals(0);
+      account.status!.add("synced");
+      await tester.pump();
+      await tester.pump();
+      check(account.accountDrafts[chat]!).contains("Bring the folding chairs");
+      await close(tester);
+    });
+
+    testWidgets("drafts go out once the device is verified", (tester) async {
+      account.reachable = false;
+      // One of a chat that isn't open.
+      drafts.write("!elsewhere:example.org", "Is Thursday still good?", null);
+      await open(tester);
+      await tester.enterText(field, "Bring the folding chairs");
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(seconds: 3));
+      check(account.writes).equals(0);
+      account.reachable = true;
+      account.draftNews.add(null);
+      await tester.pump();
+      await tester.pump();
+      check(account.accountDrafts[chat]!).contains("Bring the folding chairs");
+      check(account.accountDrafts["!elsewhere:example.org"]!)
+          .contains("Is Thursday still good?");
+      await close(tester);
+    });
+
+    testWidgets("a sync with no new draft writes nothing", (tester) async {
+      drafts.write(chat, "Bring the folding chairs", null);
+      await drafts.push(account, chat);
+      final int before = account.writes;
+      await open(tester);
+      account.draftNews.add(chat);
+      await tester.pump(const Duration(seconds: 3));
+      check(shown(tester)).equals("Bring the folding chairs");
+      await close(tester);
+      check(account.writes).equals(before);
+    });
+
+    for (final late in [false, true]) {
+      testWidgets("a contact opens on the network whose draft is in the account"
+          "${late ? ", once a sync brings it" : ""}", (tester) async {
+        final Contact p = account.book.contacts.firstWhere(
+          (p) => p.routes.length > 1,
+        );
+        chat = p.routes.last.roomId;
+        Future<void> arrive() async {
+          account.accountDrafts[chat] = jsonEncode({
+            "text": "Is Thursday still good?",
+            "reply": null,
+            "ts": 7,
+          });
+          account.draftNews.add(chat);
+        }
+
+        if (!late) await arrive();
+        await open(tester, person: p.id, route: false);
+        if (late) {
+          check(shown(tester)).equals("");
+          await arrive();
+          await tester.pumpAndSettle();
+        }
+        check(shown(tester)).equals("Is Thursday still good?");
+        await close(tester);
+      });
+    }
+
+    testWidgets("a contact typed to stays on its network", (tester) async {
+      final Contact p = account.book.contacts.firstWhere(
+        (p) => p.routes.length > 1,
+      );
+      chat = p.routes.last.roomId;
+      await open(tester, person: p.id, route: false);
+      await tester.enterText(field, "Hello");
+      await arrives(tester, "Is Thursday still good?");
+      check(shown(tester)).equals("Hello");
+      await close(tester);
+      check(drafts.read(p.routes.first.roomId).text).equals("Hello");
+    });
   });
 }

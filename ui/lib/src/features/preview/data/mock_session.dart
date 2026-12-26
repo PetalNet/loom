@@ -1167,6 +1167,14 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required String data,
   }) async => accountDrafts[roomId] = data;
+  @override
+  Future<String?> fetchDraft({required String roomId}) async =>
+      accountDrafts[roomId];
+
+  /// What a sync says of [accountDrafts].
+  final draftNews = StreamController<String?>.broadcast();
+  @override
+  Stream<String?> draftChanges() => draftNews.stream;
 
   @override
   Future<void> setArchived({required String roomId, required bool on}) async {

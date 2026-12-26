@@ -81,15 +81,10 @@ base class MatrixChatAdapter extends ChatAdapter {
   // The account's copy waits on the session, which on a cold start is still
   // restoring long after the chat has opened from the cache.
   @override
-  Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async {
-    final ({Event? reply, String text}) shown = cache.read(room);
-    final ({Event? reply, String text}) draft = await cache.pull(session, room);
+  Future<void> newerDraft(RoomDrafts cache, String room) async {
+    await cache.pull(session, room);
     // A draft that couldn't reach the account earlier gets another try.
     unawaited(syncDraft(cache, room).catchError((Object _) {}));
-    return draft.text == shown.text &&
-            draft.reply?.eventId == shown.reply?.eventId
-        ? null
-        : draft;
   }
 
   @override
@@ -291,7 +286,7 @@ final class _MatrixThread extends MatrixChatAdapter implements ThreadAdapter {
   // A thread's draft stays on this device: the account holds one per room,
   // and that is the chat's.
   @override
-  Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async => null;
+  Future<void> newerDraft(RoomDrafts cache, String room) async {}
   @override
   Future<void> syncDraft(RoomDrafts cache, String room) async {}
 }

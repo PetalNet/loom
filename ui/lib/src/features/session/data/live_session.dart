@@ -1144,6 +1144,21 @@ class LiveSession
   Future<void> writeDraft({required String roomId, required String data}) =>
       ready.then((h) => h.writeDraft(roomId: roomId, data: data));
   @override
+  Future<String?> fetchDraft({required String roomId}) =>
+      ready.then((h) => h.fetchDraft(roomId: roomId));
+  @override
+  Stream<String?> draftChanges() async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.draftChanges(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
   Future<MessageSearchPage> searchMessages({
     required List<String> rooms,
     required String term,

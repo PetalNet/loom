@@ -196,11 +196,20 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? reason,
   });
 
+  /// Emits a room when a sync brought a new draft for it, and null when any
+  /// room's may be new or readable only now.
+  Stream<String?> draftChanges({
+    required SubscriptionCancellation cancellation,
+  });
+
   Future<E2eeStatus> e2EeStatus();
 
   /// Turns on end-to-end encryption in the room, for everyone and for
   /// good. The room's row says so once sync does.
   Future<void> enableEncryption({required String roomId});
+
+  /// The same, asked of the server.
+  Future<String?> fetchDraft({required String roomId});
 
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
