@@ -559,9 +559,9 @@ impl Network {
                 Ok(())
             })?;
             seen.extend(heard);
+            self.connected
+                .send_if_modified(|was| std::mem::replace(was, news.connected) != news.connected);
         }
-        self.connected
-            .send_if_modified(|was| std::mem::replace(was, news.connected) != news.connected);
         self.news.notify_one();
         self.jobs.notify_one();
         self.heard_typing(news.typing);
@@ -1264,12 +1264,13 @@ impl Network {
     async fn send_all(&self) -> Result<()> {
         let mut busy = 0;
         loop {
-            if !*self.connected.borrow() {
-                // It is asked for again once there is a connection.
-                return Ok(());
-            }
             let (out, chat, bytes) = {
                 let store = self.store();
+                // With the store held, as the connection only changes so.
+                if !*self.connected.borrow() {
+                    // It is asked for again once there is a connection.
+                    return Ok(());
+                }
                 let Some(out) = store.outbox::<Job>()?.into_iter().find(|o| !o.handed) else {
                     return Ok(());
                 };
