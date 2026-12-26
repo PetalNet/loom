@@ -30,5 +30,8 @@ class ChannelsNotice extends _$ChannelsNotice {
   void shown() =>
       unawaited(ref.read(controlProvider(session)).set(chatsLeftKey, "said"));
 
-  void dismiss() => state = false;
+  void dismiss() {
+    shown();
+    state = false;
+  }
 }

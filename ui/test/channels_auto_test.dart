@@ -6,6 +6,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -310,6 +311,96 @@ void main() {
         prefs: prefs,
       );
       check(notice).findsOne();
+    });
+
+    Future<void> restart(WidgetTester t, {Size size = phone}) => start(
+      t,
+      MockLoom(placed: const {remy: Network.matrix}),
+      prefs: prefs,
+      size: size,
+    );
+
+    testWidgets("is not said under an open chat", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      await t.tap(find.text("Nora James").first);
+      await t.pumpAndSettle();
+      await moves(t, session);
+      check(notice.hitTestable()).findsNothing();
+      // Nor when the app opens at a chat, with the list built under it.
+      t.platformDispatcher.defaultRouteNameTestValue = "/room/$nora";
+      addTearDown(t.platformDispatcher.clearDefaultRouteNameTestValue);
+      await restart(t);
+      check(find.byType(Conversation)).findsOne();
+      check(notice.hitTestable()).findsNothing();
+      t.platformDispatcher.defaultRouteNameTestValue = "/";
+      await restart(t);
+      check(notice.hitTestable()).findsOne();
+      // Now it was.
+      await restart(t);
+      check(notice).findsNothing();
+    });
+
+    testWidgets("is said once the chat over it closes", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      await t.tap(find.text("Nora James").first);
+      await t.pumpAndSettle();
+      await moves(t, session);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      check(notice.hitTestable()).findsOne();
+      await restart(t);
+      check(notice).findsNothing();
+    });
+
+    testWidgets("is not said while the list is scrolled past it, but once it "
+        "is scrolled back to", (t) async {
+      const short = Size(420, 500);
+      for (final back in [false, true]) {
+        SharedPreferences.setMockInitialValues({});
+        prefs = await SharedPreferences.getInstance();
+        final session = MockLoom(placed: {});
+        await start(t, session, prefs: prefs, size: short);
+        // Past it, and near enough for it to be built.
+        final ScrollPosition list = Scrollable.of(
+          t.element(find.byType(SliverToBoxAdapter).first),
+        ).position..jumpTo(260);
+        await t.pumpAndSettle();
+        await moves(t, session);
+        check(list.pixels).equals(260);
+        check(notice.hitTestable()).findsNothing();
+        if (back) {
+          list.jumpTo(0);
+          await t.pumpAndSettle();
+          check(notice.hitTestable()).findsOne();
+        }
+        await restart(t, size: short);
+        check(notice).findsExactly(back ? 0 : 1);
+      }
+    });
+
+    testWidgets("is not said while the app is in the background", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      final List<AppLifecycleState> away = [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]..forEach(t.binding.handleAppLifecycleStateChanged);
+      await moves(t, session);
+      for (final AppLifecycleState state in [
+        ...away.reversed.skip(1),
+        AppLifecycleState.resumed,
+      ]) {
+        check(prefs.getKeys().any((k) => "${prefs.get(k)}".contains("said")))
+            .isFalse();
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pumpAndSettle();
+      check(notice.hitTestable()).findsOne();
+      await restart(t);
+      check(notice).findsNothing();
     });
 
     testWidgets("says nothing when nothing moved by itself", (t) async {

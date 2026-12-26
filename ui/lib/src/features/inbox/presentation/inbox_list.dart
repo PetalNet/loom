@@ -170,6 +170,24 @@ class _ListHeader extends ConsumerWidget {
   }
 }
 
+/// Whether an app in this [state] can be seen; a window without the focus can.
+bool _onScreen(AppLifecycleState? state) => switch (state) {
+  null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+  _ => false,
+};
+
+/// Whether at least half the height of [line] is in view where it [scroll]s.
+bool _inView(BuildContext? line, ScrollPosition? scroll) {
+  final RenderObject? box = line?.findRenderObject();
+  final RenderObject? view = scroll?.context.notificationContext
+      ?.findRenderObject();
+  if (box is! RenderBox || !box.hasSize || !box.attached) return false;
+  if (view is! RenderBox || !view.hasSize) return false;
+  final Rect at = box.localToGlobal(Offset.zero, ancestor: view) & box.size;
+  final Rect seen = at.intersect(Offset.zero & view.size);
+  return seen.width > 0 && seen.height >= at.height / 2;
+}
+
 /// Says once, at the head of Chats, that chats left it by themselves (#42),
 /// and how to have one back.
 class _MovedNotice extends HookConsumerWidget {
@@ -181,18 +199,49 @@ class _MovedNotice extends HookConsumerWidget {
       ref.watch(currentSessionProvider),
     );
     final bool open = ref.watch(notice);
+    // Once it has been on the screen, a restart does not bring it back. It is
+    // built under an open chat too, and when it is scrolled away.
+    final bool front =
+        open &&
+        (ModalRoute.isCurrentOf(c) ?? true) &&
+        TickerMode.valuesOf(c).enabled;
+    final ScrollPosition? scroll = Scrollable.maybeOf(c)?.position;
+    final GlobalKey line = useMemoized(GlobalKey.new);
+    final ValueNotifier<bool> awake = useState(
+      _onScreen(WidgetsBinding.instance.lifecycleState),
+    );
+    useOnAppLifecycleStateChange((_, now) => awake.value = _onScreen(now));
+    final Duration motion = c.motion;
     useEffect(() {
-      if (!open) return null;
-      // Once it has been on the screen, a restart does not bring it back.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (c.mounted) ref.read(notice.notifier).shown();
-      });
-      return null;
-    }, [open, notice]);
+      if (!front || !awake.value) return null;
+      var done = false;
+      late final Timer opened;
+      void look() {
+        if (done || opened.isActive || !_inView(line.currentContext, scroll)) {
+          return;
+        }
+        done = true;
+        ref.read(notice.notifier).shown();
+      }
+
+      // A scroll is told of before the list has moved.
+      void moved() =>
+          WidgetsBinding.instance.addPostFrameCallback((_) => look());
+
+      // Once it has opened.
+      opened = Timer(motion, look);
+      scroll?.addListener(moved);
+      return () {
+        done = true;
+        opened.cancel();
+        scroll?.removeListener(moved);
+      };
+    }, [front, awake.value, scroll, notice, motion]);
     final ColorScheme s = Theme.of(c).colorScheme;
     return Unfold(
       open: open,
       child: Padding(
+        key: line,
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: Material(
           color: s.secondaryContainer,
