@@ -86,8 +86,22 @@ class _Account extends MockLoom implements RoomTrustSource {
   StreamController<void>? tells;
 
   @override
-  Stream<void> roomChanges({required String roomId}) =>
-      tells?.stream ?? super.roomChanges(roomId: roomId);
+  Stream<void> roomChanges({required String roomId}) {
+    if (deaf > 0) {
+      deaf--;
+      return Stream.error(StateError("not listening"));
+    }
+    return tells?.stream ?? super.roomChanges(roomId: roomId);
+  }
+
+  /// How often the core still fails to tell of changes.
+  int deaf = 0;
+
+  /// What the sync says, once a test has it say something.
+  StreamController<String>? status;
+
+  @override
+  Stream<String> startSync() => status?.stream ?? super.startSync();
 
   /// Nobody else is in the room.
   bool alone = false;
@@ -290,6 +304,49 @@ void main() {
       check(_count(_topic)).equals(1);
     },
   );
+
+  testWidgets("a page whose room can't be listened to at first catches up", (
+    tester,
+  ) async {
+    final session = _Account(topic: "Old loops", plain: {})..deaf = 3;
+    await _open(tester, session, _walks);
+    check(_count("Old loops")).equals(1);
+    session.topic = "New loops";
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    check(session.deaf).equals(0);
+    // Once when opened and once when it could listen, not for each failure.
+    check(session.detailReads).equals(2);
+    check(_count("New loops")).equals(1);
+    // From then on it is told of each change.
+    session
+      ..topic = "Newer loops"
+      ..encrypted("!none:example.org");
+    await tester.pumpAndSettle();
+    check(_count("Newer loops")).equals(1);
+  });
+
+  testWidgets("a room's details are read again once the connection is back", (
+    tester,
+  ) async {
+    final status = StreamController<String>()..add("synced");
+    addTearDown(status.close);
+    final session = _Account()
+      ..tells = StreamController<void>.broadcast()
+      ..status = status;
+    await _open(tester, session, _walks);
+    status.add("error: offline");
+    await tester.pumpAndSettle();
+    final int before = session.detailReads;
+    check(before).isGreaterThan(0);
+    status.add("running");
+    await tester.pumpAndSettle();
+    check(session.detailReads).equals(before + 1);
+    // Only coming back is news.
+    status.add("synced");
+    await tester.pumpAndSettle();
+    check(session.detailReads).equals(before + 1);
+  });
 
   testWidgets("a room that is not encrypted says so just as plainly", (
     tester,

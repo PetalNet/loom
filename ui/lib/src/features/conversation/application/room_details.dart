@@ -4,6 +4,7 @@ import "package:hooks_riverpod/misc.dart" show FutureProviderFamily;
 import "../../networks/registry.dart";
 import "../../people/application/room_admin.dart";
 import "../../session/domain/session.dart";
+import "offline.dart";
 
 /// What a room's details page shows beyond its row (#244): the topic and
 /// which changes this account may make. Null for a room that has no such
@@ -24,9 +25,11 @@ roomDetailsProvider = FutureProvider.autoDispose
       final NetworkRegistry registry = ref.watch(
         networkRegistryProvider(session),
       );
-      if (!registry.adapters.any((a) => a is MatrixAdapter && a.owns(roomId))) {
-        return null;
-      }
+      final MatrixAdapter? adapter = registry.adapters
+          .whereType<MatrixAdapter>()
+          .where((a) => a.owns(roomId))
+          .firstOrNull;
+      if (adapter == null) return null;
       final ({bool encrypted, bool invite, String network})? row = ref.watch(
         roomMapProvider(session).select((rooms) {
           final RoomSummary? row = rooms.value?[roomId];
@@ -40,7 +43,15 @@ roomDetailsProvider = FutureProvider.autoDispose
         }),
       );
       if (row == null || row.invite) return null;
-      ref.listen(roomChangesProvider(key), (_, _) => ref.invalidateSelf());
+      ref
+        ..listen(roomChangesProvider(key), (_, now) {
+          if (now is AsyncData) ref.invalidateSelf();
+        })
+        // Reading the details has the server asked for what is not known yet,
+        // which without a connection fails unseen.
+        ..listen(connectionProvider(session, adapter), (before, now) {
+          if ((before?.failing ?? false) && !now.failing) ref.invalidateSelf();
+        });
       try {
         return await control.roomDetails(roomId: roomId);
       } on Object {

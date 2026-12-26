@@ -7,19 +7,19 @@ import "../../session/domain/session.dart";
 
 /// Counts the times a room's people, power levels, topic or encryption
 /// changed while something listens: what was read from them has to be read
-/// again. A session without room controls tells of none, and neither does a
-/// room the homeserver doesn't hold.
+/// again. A session without room controls tells of none.
+///
+/// When the session can't tell of them, it is asked again, a little later each
+/// time, for as long as something listens. What it tells first counts as a
+/// change, so nothing that happened meanwhile is missed.
 final StreamProviderFamily<int, (LoomSession, String)> roomChangesProvider =
     StreamProvider.autoDispose.family<int, (LoomSession, String)>((ref, key) {
       final (session, room) = key;
       final Object control = session;
       if (control is! RoomControl) return const Stream.empty();
       var changes = 0;
-      return control
-          .roomChanges(roomId: room)
-          .handleError((Object _) {})
-          .map((_) => ++changes);
-    });
+      return control.roomChanges(roomId: room).map((_) => ++changes);
+    }, retry: (count, _) => Duration(seconds: count < 5 ? 1 << count : 30));
 
 /// What this account may do in a room, from the room's power levels (#245).
 /// Null for a session that can't change rooms (the offline preview) and
@@ -51,7 +51,9 @@ moderatedPeopleProvider = FutureProvider.autoDispose
       if (moderator == null) return const IListConst(<RoomPerson>[]);
       // Before anything is waited for: with nobody listening meanwhile the
       // changes would start over, and starting is told as one.
-      ref.listen(roomChangesProvider(key), (_, _) => ref.invalidateSelf());
+      ref.listen(roomChangesProvider(key), (_, now) {
+        if (now is AsyncData) ref.invalidateSelf();
+      });
       final RoomPowers? powers = await ref.watch(
         roomPowersProvider(key).future,
       );

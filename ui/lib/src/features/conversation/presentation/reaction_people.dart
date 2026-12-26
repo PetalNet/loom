@@ -242,10 +242,10 @@ class _RoomPeopleState extends ConsumerState<_RoomPeople> {
     final (LoomSession, String) key = (session, widget.room);
     ref
       // Someone let in is one of the people once they have joined.
-      ..listen(
-        roomChangesProvider(key),
-        (_, _) => ref.invalidate(roomMembersProvider(session, widget.room)),
-      )
+      ..listen(roomChangesProvider(key), (_, now) {
+        if (now is! AsyncData) return;
+        ref.invalidate(roomMembersProvider(session, widget.room));
+      })
       ..listen(moderatedPeopleProvider(key), (_, now) {
         if (!now.hasValue || now.isLoading) return;
         // What was said of a request goes with it.
