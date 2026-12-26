@@ -1,10 +1,144 @@
-{
-  "new": {"body": "Bring chairs", "replaces": 1766707000000, "ts": 1766707500000},
-  "old": {"text": "On my way", "reply": null, "ts": 1766707200000},
-  "read": {
-    "body": "On my way\nBring chairs",
-    "dev.petalnet.loom.old": [1766707200000],
-    "replaces": 1766707000000,
-    "ts": 1766707500001
+[
+  {
+    "what": "only an old draft",
+    "new": null,
+    "old": {
+      "text": "On my way",
+      "reply": null,
+      "ts": 1766707000007
+    },
+    "read": {
+      "body": "On my way",
+      "replaces": 0,
+      "ts": 1766707000007,
+      "dev.petalnet.loom.old": 1766707000007
+    }
+  },
+  {
+    "what": "an old draft uploaded late",
+    "new": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010
+    },
+    "old": {
+      "text": "On my way",
+      "reply": null,
+      "ts": 1766707000007
+    },
+    "read": {
+      "body": "On my way\nBring chairs",
+      "replaces": 0,
+      "ts": 1766707000011,
+      "dev.petalnet.loom.old": 1766707000007,
+      "dev.petalnet.loom.joined": [
+        1766707000010
+      ]
+    }
+  },
+  {
+    "what": "the same once taken over",
+    "new": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010,
+      "dev.petalnet.loom.old": 1766707000007
+    },
+    "old": {
+      "text": "On my way",
+      "reply": null,
+      "ts": 1766707000007
+    },
+    "read": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010,
+      "dev.petalnet.loom.old": 1766707000007
+    }
+  },
+  {
+    "what": "another with an earlier time than the one taken over",
+    "new": {
+      "body": "",
+      "replaces": 0,
+      "ts": 1766707000010,
+      "dev.petalnet.loom.old": 1766707000007
+    },
+    "old": {
+      "text": "On my way",
+      "reply": null,
+      "ts": 1766707000005
+    },
+    "read": {
+      "body": "On my way",
+      "replaces": 0,
+      "ts": 1766707000011,
+      "dev.petalnet.loom.old": 1766707000005,
+      "dev.petalnet.loom.joined": []
+    }
+  },
+  {
+    "what": "an old draft that was sent",
+    "new": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010
+    },
+    "old": {
+      "text": "",
+      "reply": null,
+      "ts": 1766707000012
+    },
+    "read": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000012,
+      "dev.petalnet.loom.joined": [
+        1766707000010
+      ],
+      "dev.petalnet.loom.old": 1766707000012
+    }
+  },
+  {
+    "what": "one sent by a clock that is behind",
+    "new": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010
+    },
+    "old": {
+      "text": "",
+      "reply": null,
+      "ts": 1766707000007
+    },
+    "read": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000011,
+      "dev.petalnet.loom.old": 1766707000007,
+      "dev.petalnet.loom.joined": [
+        1766707000010
+      ]
+    }
+  },
+  {
+    "what": "that clear once taken over",
+    "new": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010,
+      "dev.petalnet.loom.old": 1766707000007
+    },
+    "old": {
+      "text": "",
+      "reply": null,
+      "ts": 1766707000007
+    },
+    "read": {
+      "body": "Bring chairs",
+      "replaces": 0,
+      "ts": 1766707000010,
+      "dev.petalnet.loom.old": 1766707000007
+    }
   }
-}
+]

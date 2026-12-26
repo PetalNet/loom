@@ -1170,6 +1170,8 @@ echo "$sheets sheets written to $out"''';
   @override
   Future<String?> fetchDraft({required String roomId}) async =>
       accountDrafts[roomId];
+  @override
+  Future<bool> identityIsPublished() async => true;
 
   @override
   Future<ReplyQuote?> quotedMessage({

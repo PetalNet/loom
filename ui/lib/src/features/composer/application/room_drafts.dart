@@ -19,6 +19,9 @@ bool _isDraft(String key, String user) =>
 
 typedef _Draft = ({String text, Event? reply});
 
+/// A draft the account had, by its time.
+typedef _Known = ({int ts, String text, String? reply});
+
 typedef _Entry = ({
   String text,
   Event? reply,
@@ -34,9 +37,16 @@ typedef _Entry = ({
   int? replaces,
   // The time of the draft this device last gave the account.
   int? sent,
-  // The times of the drafts of builds before 2027 that are in this one, as
-  // the core lists them; docs/drafts.md.
-  List<int> old,
+  // The time of what a build before 2027 wrote that was last taken over in
+  // this one, or before it; null for none. docs/drafts.md has this one and the next.
+  int? old,
+  // The times of the account's drafts this one was joined with and still ends
+  // with, each on lines of its own.
+  List<int> joined,
+  // The account's draft this one was written over, and those that one ends
+  // with. Once this is sent they are too, and what comes back joined with one
+  // of them is to lose it.
+  List<_Known> known,
 });
 
 /// A message to reply to of which only the ID is known, as a draft from
@@ -122,8 +132,13 @@ class RoomDrafts {
   static final _bars = <String, List<bool Function(_Draft)>>{};
 
   /// What an open bar keeps showing after a newer draft came for its room: the
-  /// words it last saved, and the draft it doesn't show.
-  static final _behind = <String, ({_Draft shows, _Draft newer})>{};
+  /// words it last saved, and the draft it doesn't show, without what that has
+  /// of the bar's own, `known`. `joined` is as in an entry, for the two.
+  static final _behind =
+      <
+        String,
+        ({_Draft shows, _Draft newer, List<_Known> known, List<int> joined})
+      >{};
 
   /// A bar opens on [room]. Until it is [closed], [show] is called with every
   /// newer draft from the account.
@@ -166,6 +181,8 @@ class RoomDrafts {
       replaces: 0,
       sent: null,
       old: e.old,
+      joined: const [],
+      known: const [],
     );
     _store(room, now);
     return now;
@@ -192,7 +209,13 @@ class RoomDrafts {
       remote: m["remote"] as bool? ?? false,
       replaces: m["replaces"] as int?,
       sent: m["sent"] as int?,
-      old: _times(m["old"]),
+      old: _time(m["old"]),
+      joined: _times(m["joined"]),
+      known: [
+        for (final k in m["known"] as List<Object?>? ?? const [])
+          if (k case {"ts": final int ts, "text": final String text})
+            (ts: ts, text: text, reply: k["reply"] as String?),
+      ],
     );
   }
 
@@ -208,7 +231,13 @@ class RoomDrafts {
         "remote": e.remote,
         "replaces": ?e.replaces,
         "sent": ?e.sent,
-        if (e.old.isNotEmpty) "old": e.old,
+        "old": ?e.old,
+        if (e.joined.isNotEmpty) "joined": e.joined,
+        if (e.known.isNotEmpty)
+          "known": [
+            for (final k in e.known)
+              {"ts": k.ts, "text": k.text, "reply": ?k.reply},
+          ],
       }),
     );
   }
@@ -223,22 +252,22 @@ class RoomDrafts {
       },
     "replaces": e.replaces,
     "ts": e.ts,
-    if (e.old.isNotEmpty) _old: e.old,
+    _old: ?e.old,
+    if (e.joined.isNotEmpty) _joined: e.joined,
   });
 
   /// The field of a draft with the same times.
   static const _old = "dev.petalnet.loom.old";
 
+  /// The field with the times it was joined with.
+  static const _joined = "dev.petalnet.loom.joined";
+
+  static int? _time(Object? ts) => ts is int ? ts : null;
+
   static List<int> _times(Object? list) => switch (list) {
     final List<Object?> times => times.whereType<int>().toList(),
     _ => const [],
   };
-
-  /// [a] and [b], of which the core reads no more than the latest 32.
-  static List<int> _joined(List<int> a, List<int> b) {
-    final List<int> all = {...a, ...b}.toList()..sort();
-    return all.sublist(max(0, all.length - 32));
-  }
 
   void _save(String key, String? data) {
     if (prefs case final prefs?) {
@@ -283,6 +312,41 @@ class RoomDrafts {
       ? theirs
       : "$mine\n$theirs";
 
+  /// Whether [_both] puts the one after the other.
+  static bool _adds(String mine, String theirs) =>
+      !_holds(mine, theirs) && !_holds(theirs, mine);
+
+  /// [theirs] without the one of [known] it was joined with, which was typed
+  /// on or sent here since. Only what the joining named goes, and only from
+  /// where it put it: the same words elsewhere are somebody's own.
+  static _Draft _without(_Entry theirs, List<_Known> known) {
+    for (final _Known k in known.reversed) {
+      if (k.text.isEmpty || !theirs.joined.contains(k.ts)) continue;
+      final end = "\n${k.text}";
+      if (theirs.text != k.text && !theirs.text.endsWith(end)) continue;
+      return (
+        text: theirs.text == k.text
+            ? ""
+            : theirs.text.substring(0, theirs.text.length - end.length),
+        reply: theirs.reply?.eventId == k.reply ? null : theirs.reply,
+      );
+    }
+    return (text: theirs.text, reply: theirs.reply);
+  }
+
+  /// What is known to a draft written over [theirs].
+  static List<_Known> _over(_Entry theirs, List<_Known> known) => [
+    for (final _Known k in known)
+      if (theirs.joined.contains(k.ts)) k,
+    (ts: theirs.ts, text: theirs.text, reply: theirs.reply?.eventId),
+  ];
+
+  /// The times of a draft with [theirs] put after its own text.
+  static List<int> _after(_Entry theirs) {
+    final List<int> all = [...theirs.joined, theirs.ts];
+    return all.sublist(max(0, all.length - 8));
+  }
+
   /// The room's draft, for a bar about to show it.
   ({String text, Event? reply}) read(String room) {
     _behind.remove(_key(room));
@@ -292,19 +356,35 @@ class RoomDrafts {
 
   /// Saves what a bar holds.
   void write(String room, String text, Event? reply) {
-    if (_behind[_key(room)] case (:final shows, :final newer)?) {
+    if (_behind[_key(room)]
+        case (:final shows, :final newer, :final known, :final joined)?) {
       final _Draft now = (text: text, reply: reply);
       // Nothing was typed since, so the newer draft stands.
       if (_same(shows, now)) return;
       // Whoever typed on never saw the newer draft, so it is kept with this.
-      _behind[_key(room)] = (shows: now, newer: newer);
-      _write(room, _both(text, newer.text), reply ?? newer.reply);
+      _behind[_key(room)] = (
+        shows: now,
+        newer: newer,
+        known: known,
+        joined: joined,
+      );
+      _write(
+        room,
+        _both(text, newer.text),
+        reply ?? newer.reply,
+        joined: _adds(text, newer.text) ? joined : const [],
+      );
     } else {
       _write(room, text, reply);
     }
   }
 
-  void _write(String room, String text, Event? reply) {
+  void _write(
+    String room,
+    String text,
+    Event? reply, {
+    List<int> joined = const [],
+  }) {
     final _Entry? old = _entry(room);
     final bool remote = old?.remote ?? false;
     if (text.isEmpty && reply == null && !remote) return _remove(room);
@@ -330,7 +410,9 @@ class RoomDrafts {
           ? old.ts
           : old.replaces,
       sent: old?.sent,
-      old: old?.old ?? const [],
+      old: old?.old,
+      joined: joined,
+      known: old?.known ?? const [],
     ));
   }
 
@@ -365,6 +447,9 @@ class RoomDrafts {
         continue;
       }
       if (_entry(room)?.ts != e.ts) continue;
+      final List<_Known> known = theirs == null
+          ? e.known
+          : _over(theirs, e.known);
       _Entry as({required bool synced}) => (
         text: e.text,
         reply: e.reply,
@@ -373,7 +458,13 @@ class RoomDrafts {
         remote: true,
         replaces: max(theirs?.ts ?? 0, e.replaces ?? 0),
         sent: e.ts,
-        old: _joined(e.old, theirs?.old ?? const []),
+        // One that nobody has read here must not be noted as taken over. The
+        // note of a cleared draft can only be of one that was.
+        old: theirs != null && _empty(theirs)
+            ? theirs.old ?? e.old
+            : e.old ?? theirs?.old,
+        joined: e.joined,
+        known: [...known, (ts: e.ts, text: e.text, reply: e.reply?.eventId)],
       );
       // From here the account may hold it, even if the answer is lost.
       _store(room, as(synced: false));
@@ -410,7 +501,9 @@ class RoomDrafts {
           _ => null,
         },
         sent: null,
-        old: _times(draft[_old]),
+        old: _time(draft[_old]),
+        joined: _times(draft[_joined]),
+        known: const [],
       );
     } on Object {
       return null;
@@ -428,7 +521,8 @@ class RoomDrafts {
         return !mine.synced &&
             !_empty(theirs) &&
             ((theirs.ts > seen && theirs.ts != mine.sent) ||
-                theirs.old.any((ts) => ts != seen && !mine.old.contains(ts)));
+                // Or it has one of an older build, and none was noted here.
+                (mine.old == null && theirs.old != null && theirs.old != seen));
       }
       return theirs.ts > mine.ts ||
           !_same(
@@ -446,32 +540,41 @@ class RoomDrafts {
     if (ended) return;
     final _Entry? mine = _entry(room);
     final _Draft had = (text: mine?.text ?? "", reply: mine?.reply);
-    _Draft next = (
-      text: theirs.text,
-      // The message itself, where it is known here.
-      reply: theirs.reply?.eventId == mine?.reply?.eventId
-          ? mine?.reply
-          : theirs.reply,
+    // What was typed here went on from the draft the account had, or that was
+    // sent: joined with another, it isn't wanted twice or back.
+    final _Draft rest = _without(
+      theirs,
+      mine == null || mine.synced ? const [] : mine.known,
     );
+    _Draft next = (
+      text: rest.text,
+      // The message itself, where it is known here.
+      reply: rest.reply?.eventId == mine?.reply?.eventId
+          ? mine?.reply
+          : rest.reply,
+    );
+    var joined = const <int>[];
     // What was typed here never reached the account, or reached it only to be
     // written over by a device that hadn't seen it.
-    final bool unseen =
-        mine != null &&
+    if (mine != null &&
         !_empty(mine) &&
         (!mine.synced ||
             (mine.sent == mine.ts &&
                 theirs.replaces != null &&
-                theirs.replaces! < mine.ts));
-    if (unseen) {
+                theirs.replaces! < mine.ts))) {
       // The account's copy can't stand in for it. Keep this text, add theirs
       // after it if it says something else, and date the result after both so
       // it goes out as the newest.
       next = (
-        text: _both(mine.text, theirs.text),
-        reply: mine.reply ?? theirs.reply,
+        text: _both(mine.text, rest.text),
+        reply: mine.reply ?? rest.reply,
       );
+      if (rest.text == theirs.text && _adds(mine.text, rest.text)) {
+        joined = _after(theirs);
+      }
     }
-    if (unseen && !_same(next, (text: theirs.text, reply: theirs.reply))) {
+    if (mine != null &&
+        !_same(next, (text: theirs.text, reply: theirs.reply))) {
       _store(room, (
         text: next.text,
         reply: next.reply,
@@ -480,7 +583,9 @@ class RoomDrafts {
         remote: true,
         replaces: theirs.ts,
         sent: mine.sent,
-        old: _joined(mine.old, theirs.old),
+        old: theirs.old ?? mine.old,
+        joined: joined,
+        known: _over(theirs, mine.known),
       ));
     } else if (_empty(theirs)) {
       _clear(room, theirs.ts);
@@ -493,7 +598,9 @@ class RoomDrafts {
         remote: true,
         replaces: theirs.replaces,
         sent: mine?.sent,
-        old: _joined(mine?.old ?? const [], theirs.old),
+        old: theirs.old ?? mine?.old,
+        joined: theirs.joined,
+        known: _over(theirs, mine?.known ?? const []),
       ));
     }
     final String key = _key(room);
@@ -503,15 +610,23 @@ class RoomDrafts {
       _behind.remove(key);
       return;
     }
-    final ({_Draft newer, _Draft shows})? was = _behind[key];
+    final ({List<int> joined, List<_Known> known, _Draft newer, _Draft shows})?
+    was = _behind[key];
     // One kept earlier is in what is here, which only an unsent draft keeps.
     final _Draft? kept = mine?.synced ?? true ? null : was?.newer;
+    // The bar goes on from what it shows, not from what came since.
+    final List<_Known> known = was?.known ?? mine?.known ?? const [];
+    final _Draft beside = _without(theirs, known);
     _behind[key] = (
       shows: was?.shows ?? had,
       newer: (
-        text: _both(kept?.text ?? "", theirs.text),
-        reply: kept?.reply ?? theirs.reply,
+        text: _both(kept?.text ?? "", beside.text),
+        reply: kept?.reply ?? beside.reply,
       ),
+      known: known,
+      joined: kept == null && beside.text == theirs.text
+          ? _after(theirs)
+          : const [],
     );
   }
 
@@ -599,8 +714,10 @@ class RoomDrafts {
 
   /// Before signing out erases this device's drafts: sends what the account
   /// doesn't have, and asks for the rest again. After the account's identity
-  /// was reset it can't return what it was given before. Counts the drafts
-  /// that would be lost, and those that weren't checked within [limit].
+  /// was reset it can't return what it was given before, and what a device of
+  /// the one before writes or reads there is lost to the others: then nothing
+  /// is sent, and none is safe. Counts the drafts that would be lost, and
+  /// those that weren't checked within [limit].
   Future<({int unsynced, int unchecked})> settle(
     LoomSession session,
     Duration limit,
@@ -619,8 +736,16 @@ class RoomDrafts {
       }
     }
 
-    await Future.wait([for (var i = 0; i < 8; i++) some()])
-        .timeout(limit, onTimeout: () => const []);
+    Future<void> all() async {
+      if (!await session.identityIsPublished()) return;
+      await Future.wait([for (var i = 0; i < 8; i++) some()]);
+    }
+
+    try {
+      await all().timeout(limit);
+    } on Object {
+      // Counted below.
+    }
     return (
       unsynced: unsynced,
       unchecked: _count((key, e) => e.synced && !safe.contains(key)),
@@ -649,6 +774,8 @@ class RoomDrafts {
             replaces: e.replaces ?? 0,
             sent: e.sent,
             old: e.old,
+            joined: e.joined,
+            known: e.known,
           ));
         }
       }

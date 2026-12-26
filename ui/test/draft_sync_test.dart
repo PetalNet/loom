@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 import "dart:io";
+import "dart:math" as math;
 
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
@@ -54,6 +55,11 @@ class _Account extends MockLoom {
   Future<String?> fetchDraft({required String roomId}) =>
       asked ?? super.fetchDraft(roomId: roomId);
 
+  /// Whether the account has this device's identity.
+  Future<bool> Function()? published;
+  @override
+  Future<bool> identityIsPublished() async => await published?.call() ?? true;
+
   /// How often a message was looked up, each time without an answer.
   int? lookups;
   @override
@@ -74,6 +80,112 @@ class _Account extends MockLoom {
     writes++;
     final Future<void> done = super.writeDraft(roomId: roomId, data: data);
     return answers ? done : throw StateError("Connection lost");
+  }
+}
+
+int _now() => DateTime.now().millisecondsSinceEpoch;
+
+/// Another device's settings.
+Future<SharedPreferences> _device() async => _Settings();
+
+/// Settings that no other device's have a part in.
+class _Settings extends Fake implements SharedPreferences {
+  final _values = <String, String>{};
+  @override
+  Set<String> getKeys() => _values.keys.toSet();
+  @override
+  bool containsKey(String key) => _values.containsKey(key);
+  @override
+  String? getString(String key) => _values[key];
+  @override
+  Future<bool> setString(String key, String value) async {
+    _values[key] = value;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String key) async => _values.remove(key) != null;
+}
+
+/// An account with a device that still has a build before 2027. Its entry is
+/// read with the new one as `merged` in core/src/drafts.rs does; a test has
+/// the core's cases for that.
+class _Mixed extends _Account {
+  static const taken = "dev.petalnet.loom.old";
+  static const joined = "dev.petalnet.loom.joined";
+
+  /// The entry new builds write, and the old build's.
+  Map<String, Object?>? entry;
+  Map<String, Object?>? old;
+
+  /// Whether the old entry gets as far as being cleared.
+  bool clears = true;
+
+  /// What happens while a draft is on its way.
+  Future<void> Function()? writing;
+
+  /// Whether the old entry has a draft in it.
+  bool get live => (old?["text"] ?? "") != "";
+
+  /// The old build saves [text]; when [late], it was typed long before.
+  void types(String text, {bool late = false, int? ts}) => old = {
+    "text": text,
+    "reply": null,
+    "ts":
+        ts ??
+        (late ? 7 : [_now(), (old?["ts"] as int? ?? 0) + 1].reduce(math.max)),
+  };
+
+  static bool _holds(String whole, String part) =>
+      whole.startsWith(part) || "\n$whole\n".contains("\n$part\n");
+
+  Map<String, Object?>? read() {
+    final Map<String, Object?>? entry = this.entry;
+    final Map<String, Object?>? old = this.old?["moved"] == true
+        ? null
+        : this.old;
+    if (old == null) return entry;
+    final mine = old["text"]! as String;
+    final ts = old["ts"]! as int;
+    if (entry == null) {
+      return {"body": mine, "replaces": 0, "ts": ts, taken: ts};
+    }
+    final theirs = entry["body"]! as String;
+    final was = entry["ts"]! as int;
+    if (entry[taken] == ts) return entry;
+    final bool ends =
+        theirs.isNotEmpty && (mine.isEmpty || !_holds(mine, theirs));
+    return {
+      ...entry,
+      taken: ts,
+      if (mine.isNotEmpty)
+        "body": _holds(mine, theirs)
+            ? mine
+            : _holds(theirs, mine)
+            ? theirs
+            : "$mine\n$theirs",
+      "ts": math.max(ts, was + 1),
+      joined: [
+        if (ends) ...[...?entry[joined] as List<Object?>?, was],
+      ],
+    };
+  }
+
+  String? get _json => read() == null ? null : jsonEncode(read());
+  @override
+  Future<String?> readDraft({required String roomId}) async => _json;
+  @override
+  Future<String?> fetchDraft({required String roomId}) async => _json;
+  @override
+  Future<void> writeDraft({
+    required String roomId,
+    required String data,
+  }) async {
+    await writing?.call();
+    entry = jsonDecode(data) as Map<String, Object?>;
+    if (clears && live && entry![taken] == old!["ts"]) {
+      old = {"text": "", "ts": (old!["ts"]! as int) + 1, "moved": true};
+    }
   }
 }
 
@@ -606,72 +718,335 @@ void main() {
     });
   });
 
-  group("a draft an older build left in the account", () {
-    const field = "dev.petalnet.loom.old";
-    Map<String, Object?> held() =>
-        jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
+  test(
+    "before signing out, one of an identity the account no longer has",
+    () async {
+      // This device can still open its entry, but no other one can.
+      drafts.write(room, "Bring the folding chairs", null);
+      await drafts.push(account, room);
+      final int before = account.writes;
+      drafts.write("!away:example.org", "Is Thursday still good?", null);
+      const limit = Duration(milliseconds: 50);
+      account.published = () async => false;
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 1, unchecked: 1));
+      account.published = () async => throw Exception("Offline");
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 1, unchecked: 1));
+      account.published = () => Completer<bool>().future;
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 1, unchecked: 1));
+      // Nothing went where only this device could read it.
+      check(account.writes).equals(before);
+      account.published = () async => true;
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 0, unchecked: 0));
+    },
+  );
 
-    test("joins the newer one and the text here, and is noted", () async {
-      // What the core reads from both entries; its own test has the same file.
-      final example = jsonDecode(
+  group("with a build before 2027 on the same account", () {
+    late _Mixed account;
+    setUp(() => account = _Mixed());
+    String shown() => drafts.read(room).text;
+
+    test("both entries are read as the core reads them", () {
+      // The core's own test goes by the same file.
+      final cases = jsonDecode(
         File("../core/testdata/draft_both_formats.json").readAsStringSync(),
-      ) as Map<String, Object?>;
-      final Object? read = example["read"];
-      account.accountDrafts[room] = jsonEncode(read);
+      ) as List<Object?>;
+      check(cases).isNotEmpty();
+      for (final Map<String, Object?> it
+          in cases.cast<Map<String, Object?>>()) {
+        account
+          ..entry = it["new"] as Map<String, Object?>?
+          ..old = it["old"] as Map<String, Object?>?;
+        check(
+          because: "${it["what"]}",
+          account.read(),
+        ).isNotNull().deepEquals(it["read"]! as Map<String, Object?>);
+      }
+    });
+
+    test("what it typed joins the draft and the text here", () async {
+      final elsewhere = RoomDrafts(await _device(), account.userId())
+        ..write(room, "Bring chairs", null);
+      await elsewhere.push(account, room);
+      account.types("On my way", late: true);
+      // Typed here before either was read.
       drafts.write(room, "Is Thursday still good?", null);
       await drafts.push(account, room);
-      const all = "Is Thursday still good?\nOn my way\nBring chairs";
-      check(drafts.read(room).text).equals(all);
-      check(held()["body"]).equals(all);
-      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
-      check(drafts.unsynced).equals(0);
-      // Sending it keeps the note, so the old one isn't read again.
+      check(shown()).equals("Is Thursday still good?\nOn my way\nBring chairs");
+      check(account.entry!["body"]).equals(shown());
+      check(account.live).isFalse();
+      // It doesn't come again once this is sent.
       drafts.write(room, "", null);
       await drafts.push(account, room);
-      check(held()["body"]).equals("");
-      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
+      check(account.read()!["body"]).equals("");
+    });
+
+    test("it can go on typing there for ever", () async {
+      drafts.write(room, "Bring chairs", null);
+      await drafts.push(account, room);
+      for (var n = 0; n < 40; n++) {
+        account.types("Message $n");
+        await drafts.pull(account, room);
+        drafts.write(room, "${drafts.read(room).text}!", null);
+        // Another before that has gone, with a time like the last one's.
+        account.types("Again $n");
+        await drafts.push(account, room).timeout(const Duration(seconds: 5));
+        // One of the same moment shows with the next sync.
+        await drafts.pull(account, room);
+        await drafts.push(account, room);
+        check(shown()).contains("Again $n");
+        drafts.write(room, "Bring chairs", null);
+        await drafts.push(account, room);
+        check(account.live).isFalse();
+      }
+    });
+
+    test("one with a fast clock hides nothing", () async {
+      final int year = const Duration(days: 365).inMilliseconds;
+      for (var n = 0; n < 40; n++) {
+        account.types("Early $n", ts: _now() + year + n);
+        await drafts.pull(account, room);
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+      }
+      account.types("On my way");
+      // A device that wasn't there for the others.
+      final next = RoomDrafts(await _device(), account.userId());
+      check((await next.pull(account, room)).text).equals("On my way");
+      // And here with the next draft at the latest.
+      drafts.write(room, "Bring chairs", null);
+      await drafts.push(account, room);
+      check(shown()).equals("Bring chairs\nOn my way");
+    });
+
+    test(
+      "one from before a clear with a fast clock joins the next draft",
+      () async {
+        drafts.write(room, "Hello", null);
+        await drafts.push(account, room);
+        final int year = const Duration(days: 365).inMilliseconds;
+        account.types("", ts: _now() + year);
+        await drafts.pull(account, room);
+        account
+          ..entry = {"body": "", "replaces": 0, "ts": _now()}
+          ..types("", ts: _now() + 2 * year);
+        await drafts.pull(account, room);
+        account.types("On my way", late: true);
+        drafts.write(room, "Bring chairs", null);
+        await drafts.push(account, room);
+        check(shown()).equals("Bring chairs\nOn my way");
+        check(account.read()!["body"]).equals(shown());
+      },
+    );
+
+    test("two devices take over at once", () async {
+      account.types("On my way");
+      final other = RoomDrafts(await _device(), account.userId());
+      await drafts.pull(account, room);
+      await other.pull(account, room);
+      drafts.write(room, "On my way, Theo", null);
+      other.write(room, "On my way now", null);
+      // Both ask before either has written, so the second replaces the first.
+      final Map<String, Object?>? before = account.old;
+      await drafts.push(account, room);
+      account
+        ..entry = null
+        ..old = before;
+      await other.push(account, room);
+      await drafts.pull(account, room);
+      await drafts.push(account, room);
+      final body = account.read()!["body"]! as String;
+      check(body)
+        ..contains("On my way, Theo")
+        ..contains("On my way now");
+      check("On my way".allMatches(body)).length.equals(2);
+      check(account.live).isFalse();
+    });
+
+    test("an interruption leaves its entry known", () async {
+      account
+        ..types("On my way")
+        ..clears = false;
+      await drafts.pull(account, room);
+      drafts.write(room, "", null);
+      await drafts.push(account, room);
+      check(account.live).isTrue();
+      // Not here, nor on a device that saw nothing of that.
+      check((await drafts.pull(account, room)).text).equals("");
+      final next = RoomDrafts(await _device(), account.userId());
+      check((await next.pull(account, room)).text).equals("");
+      // The next draft clears it, and what is typed there later is new.
+      account.clears = true;
+      next.write(room, "Bring chairs", null);
+      await next.push(account, room);
+      check(account.entry!["body"]).equals("Bring chairs");
+      check(account.live).isFalse();
+      account.types("Running late");
+      check((await next.pull(account, room)).text)
+          .equals("Running late\nBring chairs");
+    });
+
+    test("one uploaded late is never noted unread", () async {
+      // Here the last one taken over has a later time than that.
+      account.types("Early", ts: _now() + 60000);
+      await drafts.pull(account, room);
+      account.types("On my way", late: true);
+      drafts.write(room, "Early!", null);
+      await drafts.push(account, room);
+      check(account.live).isTrue();
+      check((await drafts.pull(account, room)).text)
+          .equals("On my way\nEarly!");
+    });
+
+    test("what is sent there goes here, and stays gone", () async {
       drafts.write(room, "Hello", null);
       await drafts.push(account, room);
-      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
-    });
-
-    /// What the core reads once an old entry of [old] has arrived.
-    void arrives(String body, int ts, List<int> old) =>
-        account.accountDrafts[room] = jsonEncode({
-          "body": body,
-          "replaces": 0,
-          "ts": ts,
-          field: old,
-        });
-
-    test("is taken in when it has the time of one read before", () async {
-      arrives("On my way\nBring chairs", 11, [7]);
-      await drafts.pull(account, room);
-      drafts.write(room, "On my way\nBring chairs, please", null);
-      // Another one, typed before that one and uploaded after it.
-      arrives("Running late\nBring chairs", 11, [5]);
+      drafts.write(room, "", null);
       await drafts.push(account, room);
-      check(
-        held()["body"],
-      ).equals("On my way\nBring chairs, please\nRunning late\nBring chairs");
-      check(held()[field]).isA<List<Object?>>().deepEquals([5, 7]);
-    });
-
-    test("doesn't bring back what was sent since", () async {
-      drafts.write(room, "On my way", null);
-      await drafts.push(account, room);
-      final sent = held()["ts"]! as int;
-      // The clear had read that draft, and an old build typed after it.
-      account.accountDrafts[room] = jsonEncode({
-        "body": "Running late",
-        "replaces": sent,
-        "ts": sent + 9,
-        field: [sent + 9],
-      });
+      account.types("On my way");
+      check((await drafts.pull(account, room)).text).equals("On my way");
+      account.types("");
+      check(await drafts.settle(account, const Duration(seconds: 1)))
+          .equals((unsynced: 0, unchecked: 0));
+      check(shown()).equals("");
+      check(account.read()!["body"]).equals("");
+      // By a clock that is behind, too.
+      account.types("Running late", ts: 7);
       check((await drafts.pull(account, room)).text).equals("Running late");
+      account.types("", ts: 8);
+      await drafts.settle(account, const Duration(seconds: 1));
+      check(shown()).equals("");
+      check(account.read()!["body"]).equals("");
     });
 
-    test("and text of one here that hasn't synced are both kept", () async {
+    group("a sent draft joined with that build's", () {
+      final bar = <String>[];
+      // A bar somebody typed in keeps what it has.
+      bool touched(({String text, Event? reply}) _) => false;
+      setUp(() async {
+        bar.clear();
+        drafts.write(room, "Bring chairs", null);
+        await drafts.push(account, room);
+      });
+
+      test("is taken out of it", () async {
+        drafts.opened(room, touched);
+        addTearDown(() => drafts.closed(room, touched));
+        // It goes on typing meanwhile.
+        for (final text in ["On", "On my way"]) {
+          account.types(text);
+          await drafts.pull(account, room);
+        }
+        check(shown()).equals("On my way\nBring chairs");
+        account.types("On my way!");
+        await drafts.pull(account, room);
+        drafts.write(room, "", null);
+        check(shown()).equals("On my way!");
+        await drafts.push(account, room);
+        check(account.read()!["body"]).equals("On my way!");
+      });
+
+      test("is so when the bar had more by then", () async {
+        drafts.opened(room, touched);
+        addTearDown(() => drafts.closed(room, touched));
+        account.types("On my way");
+        await drafts.pull(account, room);
+        drafts.write(room, "Bring chairs, please", null);
+        await drafts.push(account, room);
+        check(account.entry!["body"]).equals("Bring chairs, please\nOn my way");
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        check(account.read()!["body"]).equals("On my way");
+      });
+
+      test("is so before the clear has gone", () async {
+        account.types("On my way");
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        check(shown()).equals("On my way");
+        check(account.read()!["body"]).equals("On my way");
+        check(account.live).isFalse();
+      });
+
+      test("is so while the clear goes", () async {
+        drafts.write(room, "", null);
+        account.writing = () async {
+          account
+            ..writing = null
+            ..types("On");
+          await drafts.pull(account, room);
+          account.types("On my way");
+          await drafts.pull(account, room);
+        };
+        await drafts.push(account, room);
+        check(shown()).equals("On my way");
+        check(account.read()!["body"]).equals("On my way");
+      });
+
+      test("is so when it was only just written", () async {
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        drafts.write(room, "See you", null);
+        // Sent before the answer to that has come.
+        account.writing = () async {
+          account.writing = null;
+          drafts.write(room, "", null);
+          account.types("On my way");
+        };
+        await drafts.push(account, room);
+        check(account.read()!["body"]).equals("On my way");
+      });
+
+      test("doesn't come back when that build sends its own", () async {
+        account.types("On my way");
+        await drafts.pull(account, room);
+        drafts.write(room, "", null);
+        account.types("", ts: _now() + 1000);
+        await drafts.push(account, room);
+        check(shown()).equals("");
+        check(account.read()!["body"]).equals("");
+      });
+
+      test("takes no words that only look the same", () async {
+        // Typed there, not joined.
+        account.types("For Theo:\nBring chairs");
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        check(shown()).equals("For Theo:\nBring chairs");
+        // Nor what another device wrote without having read it.
+        drafts.write(room, "Hello", null);
+        await drafts.push(account, room);
+        account.entry = {
+          "body": "Theo said:\nHello",
+          "replaces": 0,
+          "ts": _now() + 1000,
+        };
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        check(shown()).equals("Theo said:\nHello");
+      });
+
+      test("goes from what another new build joined too", () async {
+        final other = RoomDrafts(await _device(), account.userId())
+          ..write(room, "Is Thursday still good?", null);
+        await other.push(account, room);
+        check(account.entry!["body"])
+            .equals("Is Thursday still good?\nBring chairs");
+        drafts.write(room, "", null);
+        await drafts.push(account, room);
+        check(shown()).equals("Is Thursday still good?");
+        // Typed on there, the words are that draft's own.
+        other.write(room, "Bring tea\nBring chairs", null);
+        await other.push(account, room);
+        await drafts.pull(account, room);
+        check(shown()).contains("Bring tea\nBring chairs");
+      });
+    });
+
+    test("unsynced text of its own is kept after the update", () async {
       // Typed offline before the update: it didn't note what it had seen.
       await store.setString(
         "draft.${jsonEncode([account.userId(), room])}",
@@ -683,13 +1058,10 @@ void main() {
           "remote": true,
         }),
       );
-      account.accountDrafts[room] = jsonEncode({
-        "body": "Bring chairs",
-        "replaces": 0,
-        "ts": 10,
-      });
+      account.entry = {"body": "Bring chairs", "replaces": 0, "ts": 10};
       await drafts.push(account, room);
-      check(held()["body"]).equals("Is Thursday still good?\nBring chairs");
+      check(account.entry!["body"])
+          .equals("Is Thursday still good?\nBring chairs");
     });
   });
 
@@ -1010,6 +1382,33 @@ void main() {
           .isA<Map<String, Object?>>()
           .has((m) => m["body"], "body")
           .equals("");
+    });
+
+    testWidgets("sending leaves only what was joined to it", (tester) async {
+      await open(tester);
+      await tester.enterText(field, "Bring chairs");
+      await tester.pump(const Duration(seconds: 3));
+      final synced =
+          jsonDecode(account.accountDrafts[chat]!) as Map<String, Object?>;
+      final ts = synced["ts"]! as int;
+      // As the core reads it once an older build has typed there.
+      account.accountDrafts[chat] = jsonEncode({
+        ...synced,
+        "body": "On my way\nBring chairs",
+        "ts": ts + 1,
+        "dev.petalnet.loom.old": ts - 9,
+        "dev.petalnet.loom.joined": [ts],
+      });
+      account.draftNews.add(chat);
+      await tester.pumpAndSettle();
+      check(shown(tester)).equals("Bring chairs");
+      await tester.tap(find.byTooltip("Send message"));
+      await tester.pumpAndSettle(const Duration(seconds: 3));
+      check(drafts.read(chat).text).equals("On my way");
+      final left =
+          jsonDecode(account.accountDrafts[chat]!) as Map<String, Object?>;
+      check(left["body"]).equals("On my way");
+      await close(tester);
     });
 
     testWidgets("coming back to the app shows what was written elsewhere", (

@@ -1147,6 +1147,9 @@ class LiveSession
   Future<String?> fetchDraft({required String roomId}) =>
       ready.then((h) => h.fetchDraft(roomId: roomId));
   @override
+  Future<bool> identityIsPublished() =>
+      ready.then((h) => h.identityIsPublished());
+  @override
   Future<ReplyQuote?> quotedMessage({
     required String roomId,
     required String eventId,

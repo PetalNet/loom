@@ -20,6 +20,15 @@ and they are sent again. This takes five seconds at most. The confirmation
 counts the drafts that couldn't be sent and, on a line of their own, those that
 couldn't be checked, as when offline.
 
+A device that still has the identity from before a reset can read and write
+under it, but no other device could read that. So signing out first asks the
+server whether the account still has this device's identity. If not, or if that
+can't be told, nothing is sent and every draft counts as one or the other.
+
+After a reset a clear from before it can't be read either. If a draft was sent
+or deleted on another device and this one hadn't heard of it before the reset,
+signing out here may put that draft back in the account.
+
 Ghost Mode hides typing from the people in the chat, not from the homeserver:
 drafts still sync, and it says so there.
 
@@ -27,6 +36,19 @@ A chat that is open takes a newer draft from another device as long as nobody
 has typed in it since it opened, came back to the front or sent its last
 message. After that the message box stays as it is, and typing on keeps the
 other text below.
+
+## Joined drafts
+
+When text typed here and the account's draft hadn't seen one another, both are
+kept, the account's below. The result names the drafts it was joined with and
+still ends with, by their `ts`, in a field beside the proposal's:
+`"dev.petalnet.loom.joined": [1766707200000]`. Changing the text drops the field.
+
+The device that wrote one of those may have sent it by the time the joined draft
+arrives, or have typed on. It then takes its own part out again: the whole of
+it, only where it was put, at the end after a line break, and only if named.
+The same words anywhere else are somebody's own and stay. If the text was
+changed after joining, what was sent stays in it and has to be deleted by hand.
 
 ## Builds before 2027
 
@@ -39,33 +61,38 @@ read:
   is later: it may have been typed offline and uploaded long after. With no
   draft in the new entry it is the draft. It moves to the new entry the next
   time the draft changes.
-- The new entry notes the `ts` of each old draft it has taken over, in a field
-  beside the proposal's, so that each is taken over once:
-  `"dev.petalnet.loom.old": [1766707200000]`. A cleared draft keeps the note.
+- The new entry notes the `ts` of the old entry last taken over, in a field
+  beside the proposal's: `"dev.petalnet.loom.old": 1766707200000`. There is only
+  one old entry per room, so one with that time is known and one with any other
+  is new, earlier or later. A cleared draft keeps the note. A device notes only
+  what it has read.
 - Once the new entry is written, the old one is replaced by a cleared draft,
   sealed as before and dated just after the one it held, with `"moved": true`.
   Deleting it wouldn't do: an old build takes `{}` for no entry and keeps its
   copy. If this step fails the note keeps the old entry from being read again,
-  and the next write tries again. An old draft that isn't in the note, as one
-  that arrived in between, is left for the next time.
+  and the next write tries again. An old draft that isn't the one in the note,
+  as one that arrived in between, is left for the next time.
 - An old build doesn't know of the new entry, so what it clears is only its own.
+  The draft in the new entry is then read without the old one and dated after
+  it, so that it goes from the devices that showed it. This is noted too.
 
 **What an old build sees.** Drafts from new builds don't show there. A draft it
 wrote is gone when the chat is next opened there after a new build has changed
 it, as if it had been sent on another device; text it has not synced yet stays.
 What it types reaches new builds, until it is updated.
 
-**What the homeserver can do with it.** It can bring back an old entry from
-before the notes, or one that was never taken over, such as an earlier version
-of a draft. Its text then shows once more, before whatever is in the chat. It
-removes nothing and is never sent by itself, and once the draft has changed or
-been cleared that entry is in the note too. The note has the latest 32 times;
-once it is full, everything before the first of them counts as taken over, so
-this ends. The price is that a draft typed offline on an old build before 32
-others that were taken over in the same chat is not read.
+**What the homeserver can do with it.** It can bring back any old entry but the
+one in the note. Its text then shows once more, before whatever is in the chat.
+It removes nothing and is never sent by itself, and once the draft has changed
+or been cleared that entry is the one in the note. A homeserver that keeps
+bringing back different ones can keep showing them.
 
 Another client that writes the new entry without knowing the note drops it. An
 old entry that is still there would then show once more.
+
+**Clocks.** If an old build's clock was fast, a device here that read its draft
+may not show an old one with an earlier time at once. It stays in the account
+and joins the next draft written in that chat.
 
 **How long.** Reading the old entry stays until at least January 2028, a year
 after the last build that wrote it. A draft untouched for that long is then no

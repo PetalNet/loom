@@ -1931,6 +1931,14 @@ impl LoomSession {
         on_rt(async move { c.fetch_draft(&room_id).await }).await
     }
 
+    /// Whether the account still has this device's identity, asked of the
+    /// server. After a reset on another device it has a new one, whose devices
+    /// can't read the drafts this one can.
+    pub async fn identity_is_published(&self) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.identity_is_published().await }).await
+    }
+
     /// Who wrote the message a draft replies to and what it says; `None` where
     /// it can't be shown. Fails when it can't be found.
     pub async fn quoted_message(

@@ -576,7 +576,7 @@ impl LoomClient {
 
     /// Whether this device's cross-signing identity is the one the server
     /// publishes now, asked of the server.
-    pub(crate) async fn identity_is_published(&self) -> Result<bool> {
+    pub async fn identity_is_published(&self) -> Result<bool> {
         let crypto = self
             .crypto_store
             .as_ref()

@@ -64,13 +64,14 @@ const LAST: i64 = 8_640_000_000_000_000;
 /// and there is room for later ones. One from later still is none.
 const AHEAD: i64 = 36_500 * 24 * 60 * 60 * 1000;
 
-/// Beside the proposal's fields: the times of the old entries whose drafts are
-/// taken over in this one, lowest first.
+/// Beside the proposal's fields: the time of the old entry last taken over.
+/// There is one old entry per room, so one with any other time is new.
 const TAKEN: &str = "dev.petalnet.loom.old";
 
-/// How many of those are kept. With that many, all before the first count as
-/// taken over too.
-const KEPT: usize = 32;
+/// Beside them too: the times of the drafts this one was joined with and still
+/// ends with, each on lines of its own. A device that has just sent one of
+/// those takes it out again.
+const JOINED: &str = "dev.petalnet.loom.joined";
 
 /// The rooms whose synced draft a sync changed, or None where any may have:
 /// this device can read them only now, or a sync's own word was missed.
@@ -258,70 +259,53 @@ fn moved(ts: i64) -> String {
     json!({"text": "", "reply": null, "ts": ts + 1, "moved": true}).to_string()
 }
 
-/// The times of the old entries whose drafts are taken over in this one.
-fn taken(draft: &Value) -> Vec<i64> {
-    let list = draft[TAKEN].as_array();
-    let mut times: Vec<_> = list
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_i64)
-        .collect();
-    times.sort_unstable();
-    times.dedup();
-    times
-}
-
-/// Whether the old entry of `ts` is among them. The homeserver can bring back
-/// an old entry that isn't, but only once: then it is.
-fn is_taken(times: &[i64], ts: i64) -> bool {
-    times.contains(&ts) || (times.len() >= KEPT && ts < times[0])
-}
-
-/// `draft` with the old entry of `ts` taken over.
-fn taking(mut draft: Value, mut times: Vec<i64>, ts: i64) -> Value {
-    times.push(ts);
-    times.sort_unstable();
-    times.dedup();
-    let over = times.len().saturating_sub(KEPT);
-    times.drain(..over);
-    draft[TAKEN] = times.into();
-    draft
-}
-
 /// The room's draft, of the entry new builds write and the one of old builds.
 /// An old build never saw the new entry, whatever the times say: what it typed
-/// is put before that draft, once, and what it cleared was only its own. The
-/// result is later than the new entry, so that every device takes it, but
-/// `replaces` no more than that did: a device whose own draft neither had read
-/// is to keep it.
+/// is put before that draft, once. The result is later than the new entry, so
+/// that every device takes it, but `replaces` no more than that did: a device
+/// whose own draft neither had read is to keep it.
+///
+/// What an old build cleared was only its own. A device may still show that, so
+/// the draft without it is made later in the same way, once.
 fn merged(new: Option<Value>, old: Option<Value>) -> Option<Value> {
     let (new, old) = match (new, old) {
         (Some(new), Some(old)) => (new, old),
-        (None, Some(old)) if !empty(&old) => {
-            let ts = time(&old)?;
-            return Some(taking(old, Vec::new(), ts));
+        (None, Some(mut old)) => {
+            old[TAKEN] = old["ts"].clone();
+            return Some(old);
         }
-        (new, old) => return new.or(old),
+        (new, None) => return new,
     };
-    let (was, ts, times) = (time(&new)?, time(&old)?, taken(&new));
-    if empty(&old) || is_taken(&times, ts) {
+    let (was, ts) = (time(&new)?, time(&old)?);
+    if new[TAKEN].as_i64() == Some(ts) {
         return Some(new);
     }
-    let (mine, theirs) = (old["body"].as_str()?, new["body"].as_str()?);
-    let body = if holds(mine, theirs) {
-        mine.to_owned()
-    } else if holds(theirs, mine) {
-        theirs.to_owned()
-    } else {
-        format!("{mine}\n{theirs}")
-    };
     let mut next = new.clone();
-    next["body"] = body.into();
     next["ts"] = ts.max(was + 1).into();
-    if replies_to(&old).is_some() {
-        next["m.relates_to"] = old["m.relates_to"].clone();
+    next[TAKEN] = ts.into();
+    let (mine, theirs) = (old["body"].as_str()?, new["body"].as_str()?);
+    // Whether the new entry's draft is what this one ends with.
+    let mut ends = !theirs.is_empty();
+    if !empty(&old) {
+        next["body"] = if holds(mine, theirs) {
+            ends = false;
+            mine.into()
+        } else if holds(theirs, mine) {
+            theirs.into()
+        } else {
+            format!("{mine}\n{theirs}").into()
+        };
+        if replies_to(&old).is_some() {
+            next["m.relates_to"] = old["m.relates_to"].clone();
+        }
     }
-    Some(taking(next, times, ts))
+    let mut joined = Vec::new();
+    if ends {
+        joined.extend(new[JOINED].as_array().into_iter().flatten().cloned());
+        joined.push(was.into());
+    }
+    next[JOINED] = joined.into();
+    Some(next)
 }
 
 /// Whether `whole` goes on from `part`, or has it on lines of its own. The
@@ -466,7 +450,7 @@ impl LoomClient {
         // The old entry goes only once the new one is there, which says that it
         // has it. Left behind it isn't read again, and the next write clears it.
         if let Err(e) = self
-            .clear_old_draft(&keys.old, room_id, &taken(&draft))
+            .clear_old_draft(&keys.old, room_id, draft[TAKEN].as_i64())
             .await
         {
             tracing::warn!("old draft of {room_id} not cleared: {e}");
@@ -482,9 +466,17 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Clears the draft an old build left, if it is one of those `taken`:
-    /// nobody has read any other here.
-    async fn clear_old_draft(&self, key: &BookKey, room_id: &str, taken: &[i64]) -> Result<()> {
+    /// Clears the draft an old build left, if it is the one of `taken`: nobody
+    /// has read any other here.
+    async fn clear_old_draft(
+        &self,
+        key: &BookKey,
+        room_id: &str,
+        taken: Option<i64>,
+    ) -> Result<()> {
+        if taken.is_none() {
+            return Ok(());
+        }
         // An old build's next draft arrives by sync, so most rooms need no
         // request for this.
         let live = |content: &Value| {
@@ -497,7 +489,7 @@ impl LoomClient {
             return Ok(());
         };
         match time(&old) {
-            Some(was) if is_taken(taken, was) => {
+            Some(was) if taken == Some(was) => {
                 let cleared = key.seal(&old_name(room_id), &moved(was))?;
                 self.put_draft(room_id, OLD, &cleared).await
             }
@@ -703,8 +695,13 @@ mod tests {
         assert!(open_old(&k, "!other:example.org", &content).is_err());
     }
 
-    fn with(mut draft: Value, times: &[i64]) -> Value {
-        draft[TAKEN] = times.into();
+    fn with(mut draft: Value, taken: i64) -> Value {
+        draft[TAKEN] = taken.into();
+        draft
+    }
+
+    fn joined(mut draft: Value, times: &[i64]) -> Value {
+        draft[JOINED] = times.into();
         draft
     }
 
@@ -718,16 +715,21 @@ mod tests {
         for (typed_at, read_at) in [(7, 11), (10, 11), (20, 20)] {
             let old = draft("On my way", None, 0, typed_at);
             let read = merged(Some(new.clone()), Some(old.clone())).unwrap();
-            assert_eq!(read, with(both(read_at), &[typed_at]));
-            // Read again it is the same, and once written it is taken over.
-            assert_eq!(
-                merged(Some(new.clone()), Some(old.clone())),
-                Some(read.clone())
-            );
+            assert_eq!(read, joined(with(both(read_at), typed_at), &[10]));
+            // Once that is written it is known, cleared or not.
             assert_eq!(merged(Some(read.clone()), Some(old)), Some(read));
         }
         let alone = draft("On my way", None, 0, 7);
-        assert_eq!(merged(None, Some(alone.clone())), Some(with(alone, &[7])));
+        assert_eq!(merged(None, Some(alone.clone())), Some(with(alone, 7)));
+    }
+
+    /// An old build with a fast clock doesn't hide what the others type.
+    #[test]
+    fn an_old_draft_is_new_after_one_with_a_later_time() {
+        let sent = with(draft("", None, 0, 900), 800);
+        let old = draft("On my way", None, 0, 20);
+        let read = with(draft("On my way", None, 0, 901), 20);
+        assert_eq!(merged(Some(sent), Some(old)), Some(joined(read, &[])));
     }
 
     /// The device that wrote the draft sent since still holds it, and must not
@@ -737,37 +739,42 @@ mod tests {
         let sent = draft("", None, 10, 14);
         let old = draft("On my way", Some("$dinner"), 0, 20);
         let read = draft("On my way", Some("$dinner"), 10, 20);
-        assert_eq!(merged(Some(sent), Some(old)), Some(with(read, &[20])));
+        assert_eq!(
+            merged(Some(sent), Some(old)),
+            Some(joined(with(read, 20), &[]))
+        );
     }
 
+    /// A device that showed what the old build then sent has it with the time
+    /// it was typed, and must take the draft without it.
     #[test]
-    fn what_an_old_build_clears_is_only_its_own() {
-        let new = draft("Bring chairs", Some("$dinner"), 3, 10);
+    fn what_an_old_build_clears_is_only_its_own_and_goes_everywhere() {
         let sent = |ts| Some(draft("", None, 0, ts));
-        assert_eq!(merged(Some(new.clone()), sent(12)), Some(new.clone()));
-        assert_eq!(merged(Some(new.clone()), sent(7)), Some(new));
-        assert_eq!(merged(None, sent(7)), sent(7));
+        let new = draft("Bring chairs", Some("$dinner"), 3, 10);
+        // By a clock that is behind, too.
+        for (sent_at, read_at) in [(12, 12), (7, 11)] {
+            let later = draft("Bring chairs", Some("$dinner"), 3, read_at);
+            let later = joined(with(later, sent_at), &[10]);
+            let read = merged(Some(new.clone()), sent(sent_at));
+            assert_eq!(read, Some(later.clone()));
+            assert_eq!(merged(read, sent(sent_at)), Some(later));
+        }
+        let cleared = joined(with(draft("", None, 0, 9), 9), &[]);
+        assert_eq!(merged(sent(5), sent(9)), Some(cleared));
+        let alone = with(draft("", None, 0, 7), 7);
+        assert_eq!(merged(None, sent(7)), Some(alone));
     }
 
-    /// However many old entries the homeserver has and in whatever order it
-    /// brings them back, that ends.
+    /// One that already ends with another's still does.
     #[test]
-    fn old_entries_brought_back_do_not_show_for_ever() {
-        let mut entry = draft("", None, 0, 1_000);
-        let mut shown = 0;
-        for round in 0..5 {
-            for n in 0..100 {
-                let ts = if round % 2 == 0 { 100 + n } else { 200 - n };
-                let old = draft("On my way", None, 0, ts);
-                let read = merged(Some(entry.clone()), Some(old)).unwrap();
-                shown += usize::from(!empty(&read));
-                assert!(taken(&read).len() <= KEPT);
-                // Sent, by a device that keeps the list as it was read.
-                let next = draft("", None, 0, time(&read).unwrap() + 1);
-                entry = with(next, &taken(&read));
-            }
-        }
-        assert!(shown <= 101, "{shown}");
+    fn a_draft_joined_twice_names_both() {
+        let new = joined(draft("Hello\nBring chairs", None, 3, 10), &[4]);
+        let read = |old: &str| merged(Some(new.clone()), Some(draft(old, None, 0, 7))).unwrap();
+        assert_eq!(read("On my way")[JOINED], json!([4, 10]));
+        assert_eq!(read("Hello")["body"], new["body"]);
+        assert_eq!(read("Hello")[JOINED], json!([4, 10]));
+        // What went on from it isn't it.
+        assert_eq!(read("Hello\nBring chairs, please")[JOINED], json!([]));
     }
 
     #[test]
@@ -796,22 +803,30 @@ mod tests {
         }
     }
 
-    /// What the app's own test of this starts from.
+    /// The app's own tests go by the same file.
     #[test]
     fn both_formats_read_as_the_app_expects() {
-        let example: Value =
+        let cases: Vec<Value> =
             serde_json::from_str(include_str!("../testdata/draft_both_formats.json")).unwrap();
         let seed = STANDARD_NO_PAD.encode([1; 32]);
         let keys = Keys {
             draft: DraftKey::derive("pub", &seed).unwrap(),
             old: BookKey::derive("pub", &seed).unwrap(),
         };
-        let new = sealed(&keys.draft, alice(), ROOM, &example["new"].to_string());
-        let left = old(&keys.old, ROOM, &example["old"].to_string());
-        assert_eq!(
-            keys.read(alice(), ROOM, &new, &left),
-            Some(example["read"].clone())
-        );
+        assert!(!cases.is_empty());
+        for case in cases {
+            let new = match &case["new"] {
+                Value::Null => Value::Null,
+                new => sealed(&keys.draft, alice(), ROOM, &new.to_string()),
+            };
+            let left = old(&keys.old, ROOM, &case["old"].to_string());
+            assert_eq!(
+                keys.read(alice(), ROOM, &new, &left),
+                Some(case["read"].clone()),
+                "{}",
+                case["what"]
+            );
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -1077,14 +1092,14 @@ mod tests {
             synced(&server, &phone, &entries).await;
             let read = phone.read_draft(HERE).await.unwrap().unwrap();
             let read: Value = serde_json::from_str(&read).unwrap();
-            assert_eq!(read, with(draft("On my way", Some("$dinner"), 0, 7), &[7]));
+            assert_eq!(read, with(draft("On my way", Some("$dinner"), 0, 7), 7));
             // Reading writes nothing.
             assert!(!entries.lock().unwrap().contains_key(DRAFT));
 
             phone
                 .write_draft(
                     HERE,
-                    &with(draft("On my way!", Some("$dinner"), 7, 9), &[7]).to_string(),
+                    &with(draft("On my way!", Some("$dinner"), 7, 9), 7).to_string(),
                 )
                 .await
                 .unwrap();
@@ -1103,7 +1118,7 @@ mod tests {
 
             // Sent; were the old entry back as it was, it stays sent.
             phone
-                .write_draft(HERE, &with(draft("", None, 9, 11), &[7]).to_string())
+                .write_draft(HERE, &with(draft("", None, 9, 11), 7).to_string())
                 .await
                 .unwrap();
             assert_eq!(
@@ -1121,16 +1136,16 @@ mod tests {
             leave("Running late", 3);
             synced(&server, &phone, &entries).await;
             phone
-                .write_draft(HERE, &with(draft("Hello", None, 11, 15), &[7]).to_string())
+                .write_draft(HERE, &with(draft("Hello", None, 11, 15), 7).to_string())
                 .await
                 .unwrap();
             let read = phone.fetch_draft(HERE).await.unwrap().unwrap();
             let read: Value = serde_json::from_str(&read).unwrap();
             assert_eq!(read["body"], "Running late\nHello");
-            assert_eq!(taken(&read), [3, 7]);
+            assert_eq!(read[TAKEN], 3);
             // Once it has been read, the old entry goes.
             phone
-                .write_draft(HERE, &with(draft("", None, 16, 18), &[3, 7]).to_string())
+                .write_draft(HERE, &with(draft("", None, 16, 18), 3).to_string())
                 .await
                 .unwrap();
             let book = phone.draft_keys().await.unwrap().old;
@@ -1202,6 +1217,11 @@ mod tests {
             // Nobody can read the one from before, so the new identity's
             // replaces it, and the old identity's device keeps its own.
             assert_eq!(laptop.fetch_draft(HERE).await.unwrap(), None);
+            // What signing out asks: until the new one writes, the old one
+            // still opens its own entry.
+            assert!(phone.fetch_draft(HERE).await.unwrap().is_some());
+            assert!(!phone.identity_is_published().await.unwrap());
+            assert!(laptop.identity_is_published().await.unwrap());
             laptop
                 .write_draft(HERE, &draft("After", None, 0, 9).to_string())
                 .await

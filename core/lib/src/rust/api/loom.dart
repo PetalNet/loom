@@ -244,6 +244,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
 
+  /// Whether the account still has this device's identity, asked of the
+  /// server. After a reset on another device it has a new one, whose devices
+  /// can't read the drafts this one can.
+  Future<bool> identityIsPublished();
+
   /// The Matrix user IDs this account ignores (`m.ignored_user_list`),
   /// sorted: now and on every change, from this device or another.
   Stream<List<String>> ignoredUsers({
