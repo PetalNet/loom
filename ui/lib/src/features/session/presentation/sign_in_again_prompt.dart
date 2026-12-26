@@ -43,8 +43,8 @@ class SignInAgainPrompt extends ConsumerWidget {
                     "stopped syncing here." : "This device's encryption keys no longer match the ones your "
                     "server holds, so Loom has stopped syncing here."} "
           "Signing out and back in sets the device up again.\n\n"
-          "Signing out removes this device's encryption keys, drafts and "
-          "unsent messages. Encrypted messages whose keys are not in your "
+          "Signing out removes this device's encryption keys, unsent "
+          "messages and drafts that haven't synced. Encrypted messages whose keys are not in your "
           "key backup or on another device can't be read again.\n\n"
           "Nothing is removed yet: Continue opens Account & devices, where "
           "you sign out.",

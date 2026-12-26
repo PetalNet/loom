@@ -167,4 +167,31 @@ void main() {
     check(find.textContaining("can't be read again").evaluate()).isNotEmpty();
     check(syncEnded("offline")).isFalse();
   });
+
+  // Drafts follow the account (#413): only what hasn't synced goes.
+  for (final String status in const [staleKeys, signedOut]) {
+    testWidgets("says what signing out removes on $status", (t) async {
+      final session = _Account();
+      addTearDown(session.status.close);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: const MaterialApp(
+            home: SignInAgainPrompt(child: Scaffold(body: Text("Chats"))),
+          ),
+        ),
+      );
+      session.status.add(status);
+      await t.pump();
+      await t.pumpAndSettle();
+      final String note = t
+          .widget<Text>(find.textContaining("Signing out removes"))
+          .data!;
+      check(note)
+        ..contains("encryption keys")
+        ..contains("unsent messages")
+        ..contains("drafts that haven't synced");
+      check("drafts".allMatches(note)).length.equals(1);
+    });
+  }
 }
