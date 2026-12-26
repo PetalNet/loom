@@ -379,11 +379,17 @@ jobs:
   # itself green: the F-Droid importer passes over a run that failed, and a slow
   # web build, or a measurement that broke, must not hold an Android release
   # back. The job still shows as failed in the run, with an error on its page.
+  #
+  # What it can do is delay one: the importer waits until the whole run is
+  # complete, this job included. It should take 2 to 3 minutes, and up to 5 when
+  # a build may be too slow; signing mostly ends later than that. Its steps'
+  # limits add up to 17 minutes, and the job's own is longer, so that a step
+  # that hangs is ended by its own limit.
   load-report:
     needs: web
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     continue-on-error: true
     # Two builds' pages run in this job's browser, so it holds no secrets, and
     # its token can only read. The step that runs them is not given even that.
@@ -392,15 +398,18 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 1
         with:
           persist-credentials: false
           sparse-checkout: tool
 
       - uses: actions/setup-node@v4
+        timeout-minutes: 1
         with:
           node-version: 22
 
       - uses: actions/download-artifact@v7
+        timeout-minutes: 2
         with:
           name: loom-web
           path: site
@@ -411,7 +420,7 @@ jobs:
       - name: Find the last build that passed
         id: baseline
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
         run: node tool/load_baseline.mjs
@@ -419,7 +428,7 @@ jobs:
       - uses: actions/download-artifact@v7
         if: steps.baseline.outputs.run-id != ''
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 2
         with:
           name: loom-web
           path: baseline
@@ -428,7 +437,7 @@ jobs:
 
       - name: Time cold and warm loads
         id: load
-        timeout-minutes: 9
+        timeout-minutes: 7
         env:
           BASELINE: ${{ steps.baseline.outputs.revision }}
         run: >-
@@ -437,15 +446,18 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
+        timeout-minutes: 1
         with:
           name: load-report
           path: load-report.json
           if-no-files-found: error
           retention-days: 90
+          overwrite: true
 
       # tool/load_baseline.mjs looks for this step by its name.
       - name: Accept this build for later comparisons
         if: steps.load.outputs.accepted == 'true'
+        timeout-minutes: 1
         run: echo "Later builds are compared with this one."
 
   # The public demo. It republishes the web job's attested build rather than

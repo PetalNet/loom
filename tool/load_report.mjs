@@ -25,7 +25,8 @@
 // --runs N        loads of each kind that count, in each launch (default 5)
 // --launches N    launches of Chrome (default 1). What differs from one launch
 //                 to the next is part of the error, so a comparison takes at
-//                 least 5 of them to fail a build
+//                 least 5 of them to fail a build. One that is plainly not too
+//                 slow ends after 6 or more
 // --json FILE     also write the numbers as JSON
 //
 // A load runs from navigation start until the splash leaves on the first real
@@ -68,6 +69,8 @@ export function median(values) {
 /// of Chrome that can say it is.
 export const slowdownLimit = 0.1;
 const fewestLaunches = 5;
+/// From this many launches on, a comparison that plainly passes ends early.
+const firstLook = 6;
 
 const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
 
@@ -107,18 +110,21 @@ const T95 = [
 /// slower) and `standardError` its error. `atLeast` is the one-sided 95%
 /// bound: a build no slower than that would measure this slow at most one time
 /// in twenty. `slower` is true when even that is over the limit.
+/// `passes` is true when the same bound on the other side is under it.
 export function compare(baselineMs, ms, launches) {
   if (baselineMs.length !== ms.length) throw new Error("The loads are not in pairs");
   const ratios = ms.map((value, i) => Math.log(value / baselineMs[i]));
   const { mean: middle, standardError } = estimate(ratios, launches);
   const change = Math.exp(middle) - 1;
   // Without a second launch there is no telling what one launch does.
-  if (launches < 2) return { change, standardError: null, atLeast: null, launches, slower: false };
-  const atLeast = Math.exp(middle - T95[Math.min(launches - 1, T95.length) - 1] * standardError) - 1;
+  if (launches < 2) return { change, standardError: null, atLeast: null, passes: false, launches, slower: false };
+  const margin = T95[Math.min(launches - 1, T95.length) - 1] * standardError;
+  const atLeast = Math.exp(middle - margin) - 1;
   return {
     change,
     standardError: (1 + change) * standardError,
     atLeast,
+    passes: Math.exp(middle + margin) - 1 < slowdownLimit,
     launches,
     slower: launches >= fewestLaunches && atLeast > slowdownLimit,
   };
@@ -299,17 +305,24 @@ export async function measure({ url, ...options }) {
 /// Now and then a load gets stuck in Chrome. One that shows nothing
 /// within [timeoutMs] is made once more and counted in `stuck`; if it fails
 /// again the site is broken, and the error names it in `url`.
-export async function measureTogether({ urls, launches = 1, ...options }) {
+///
+/// Ends before the last launch once [settled], given the results so far, says
+/// that more would change nothing.
+export async function measureTogether({ urls, launches = 1, settled = () => false, ...options }) {
   const sites = urls.map((url) => ({
     url,
     signedIn: false,
-    launches,
+    launches: 0,
     cold: [],
     warm: [],
     discarded: { cold: [], warm: [] },
     stuck: 0,
   }));
-  for (let turn = 0; turn < launches; turn++) await measureOnce({ sites, turn, ...options });
+  for (let turn = 0; turn < launches; turn++) {
+    await measureOnce({ sites, turn, ...options });
+    for (const site of sites) site.launches++;
+    if (settled(sites)) break;
+  }
   return sites.map(({ url, ...site }) => site);
 }
 
@@ -507,8 +520,10 @@ export function render({ revision, target, signedIn, launches = 1, cold, warm, s
       "Going over a budget is reported and fails nothing.",
     "",
   ];
-  const allStuck = stuck + (baseline?.stuck ?? 0);
-  if (allStuck) lines.push(`Loads that got stuck and were made again: ${allStuck}.`, "");
+  if (stuck || baseline?.stuck) {
+    const earlier = baseline ? `, ${baseline.stuck ?? 0} of the earlier one` : "";
+    lines.push(`Loads that got stuck and were made again: ${stuck} of this build${earlier}.`, "");
+  }
   if (comparison) {
     const versus = (name, kind) => {
       const { change, standardError, atLeast, slower } = comparison[kind];
@@ -543,6 +558,20 @@ export function render({ revision, target, signedIn, launches = 1, cold, warm, s
   return lines.join("\n");
 }
 
+const compareBoth = (before, after) => ({
+  cold: compare(times(before.cold), times(after.cold), after.launches),
+  warm: compare(times(before.warm), times(after.warm), after.launches),
+});
+
+/// Whether both kinds of load are plainly within the limit already. Only a
+/// pass ends a comparison early: a build is called too slow after every launch
+/// there is, so looking after each one makes no build fail that would not.
+export function plainlyPasses([before, after]) {
+  if (after.launches < firstLook) return false;
+  const { cold, warm } = compareBoth(before, after);
+  return cold.passes && warm.passes;
+}
+
 /// The commit a main build was stamped with by the web job, or null.
 const readRevision = (text) => (/^[0-9a-f]{40}\s*$/.test(text) ? text.trim() : null);
 function siteRevision(dir) {
@@ -554,7 +583,7 @@ function siteRevision(dir) {
 /// why there is none. `known` is false when there may be one all the same.
 export function findBaseline(dir, wanted) {
   if (wanted === "none") return { note: "there is none that passed and is still kept", known: true };
-  if (wanted !== undefined && !/^[0-9a-f]{40}$/.test(wanted)) return { note: "it could not be looked up", known: false };
+  if (wanted !== undefined && !/^[0-9a-f]{40}$/.test(wanted)) return { note: "none that passed was found, though there may be one", known: false };
   if (!existsSync(join(dir, "index.html"))) return { note: "it could not be downloaded", known: false };
   if (wanted !== undefined && siteRevision(dir) !== wanted) {
     return { note: "what was downloaded is not that build", known: false };
@@ -604,7 +633,7 @@ export async function main(args, waits = {}) {
       const baselineUrl = await open(earlier.dir);
       try {
         // Both are local, so what takes this long is stuck.
-        const limits = { timeoutMs: 30000, workerWaitMs: 10000 };
+        const limits = { timeoutMs: 30000, workerWaitMs: 10000, settled: plainlyPasses };
         [before, result] = await measureTogether({ urls: [baselineUrl, url], ...limits, ...settings });
       } catch (error) {
         // An earlier build that no longer loads is not this one's fault.
@@ -612,12 +641,14 @@ export async function main(args, waits = {}) {
         Object.assign(earlier, { note: "it did not load", known: false });
       }
     }
-    result ??= await measure({ url, ...settings });
+    if (!result) {
+      // With nothing to decide, a build that should have been compared is not
+      // worth every launch.
+      const enough = options.baseline ? Math.min(launches, firstLook) : launches;
+      result = await measure({ url, ...settings, launches: enough });
+    }
 
-    const comparison = before && {
-      cold: compare(times(before.cold), times(result.cold), launches),
-      warm: compare(times(before.warm), times(result.warm), launches),
-    };
+    const comparison = before && compareBoth(before, result);
     const slower = comparison !== null && (comparison.cold.slower || comparison.warm.slower);
     const report = {
       revision,

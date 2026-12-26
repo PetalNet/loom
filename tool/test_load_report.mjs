@@ -15,6 +15,7 @@ import {
   measure,
   measureTogether,
   median,
+  plainlyPasses,
   render,
   serve,
   summarize,
@@ -100,10 +101,10 @@ test("a few launches cannot fail a build", () => {
   assert.throws(() => compare([1], [1, 2], 1), /pairs/);
 });
 
-// How often jobs like CI's fail, with noise at least as bad as was seen there:
-// loads that vary by 12%, one in forty taking half as long again, and launches
-// that favour one build by 6%.
-function failures(slowdown, { jobs = 4000, launches = 12, runs = 4 } = {}) {
+// How often jobs like CI's fail and how many launches they take, with noise at
+// least as bad as was seen there: loads that vary by 12%, one in forty taking
+// half as long again, and launches that favour one build by 6%.
+function simulate(slowdown, { jobs = 4000, launches = 12, runs = 4 } = {}) {
   let seed = 13;
   const random = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -113,28 +114,47 @@ function failures(slowdown, { jobs = 4000, launches = 12, runs = 4 } = {}) {
   };
   const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
   const load = () => 230 * Math.exp(0.12 * normal()) * (random() < 1 / 40 ? 1.5 : 1);
-  let failed = 0;
+  let [failed, made] = [0, 0];
   for (let i = 0; i < jobs; i++) {
-    const [old, now] = [[], []];
-    for (let launch = 0; launch < launches; launch++) {
+    const steady = Array(launches * runs).fill({ ms: 600 });
+    const [old, now] = [0, 1].map(() => ({ launches: 0, cold: [], warm: [] }));
+    do {
       const favour = Math.exp(0.06 * normal());
       for (let run = 0; run < runs; run++) {
-        old.push(Math.round(load()));
-        now.push(Math.round(load() * favour * (1 + slowdown)));
+        old.warm.push({ ms: Math.round(load()) });
+        now.warm.push({ ms: Math.round(load() * favour * (1 + slowdown)) });
       }
-    }
-    if (compare(old, now, launches).slower) failed++;
+      for (const build of [old, now]) build.cold = steady.slice(0, ++build.launches * runs);
+    } while (now.launches < launches && !plainlyPasses([old, now]));
+    made += now.launches;
+    const ms = ({ warm }) => warm.map((one) => one.ms);
+    if (compare(ms(old), ms(now), now.launches).slower) failed++;
   }
-  return failed / jobs;
+  return { failed: failed / jobs, launches: made / jobs };
 }
 
-test("a build like the last one passes every time, and a much slower one seldom does", () => {
-  assert.equal(failures(0), 0);
-  assert.ok(failures(0.05) < 0.005);
+test("a build like the last one passes, and soon; a much slower one seldom does", () => {
+  const same = simulate(0);
+  assert.ok(same.failed < 0.001, `${same.failed}`);
+  assert.ok(same.launches < 9, `${same.launches}`);
+  assert.ok(simulate(0.05).failed < 0.01);
   // Exactly at the limit is where the 95% is.
-  assert.ok(failures(0.1) < 0.065);
-  assert.ok(failures(0.2) > 0.8);
-  assert.ok(failures(0.3) > 0.99);
+  assert.ok(simulate(0.1).failed < 0.065);
+  const slow = simulate(0.2);
+  assert.ok(slow.failed > 0.8, `${slow.failed}`);
+  assert.ok(slow.launches > 11.9);
+  assert.ok(simulate(0.3).failed > 0.99);
+});
+
+test("only a build that plainly passes ends a comparison early", () => {
+  const loads = (all) => all.map((ms) => ({ ms }));
+  const both = (ms, launches = 6) => ({ launches, cold: loads(ms), warm: loads(ms) });
+  assert.equal(plainlyPasses([both(before), both(after(1))]), true);
+  assert.equal(plainlyPasses([both(before.slice(0, 10), 5), both(after(1).slice(0, 10), 5)]), false);
+  assert.equal(plainlyPasses([both(before), both(after(1.2))]), false);
+  assert.equal(plainlyPasses([both(before), both(after(1.08, 0.08))]), false);
+  // Cold passes plainly, warm does not.
+  assert.equal(plainlyPasses([both(before), { ...both(after(1)), warm: loads(after(1.2)) }]), false);
 });
 
 test("the report states both means against the budgets", () => {
@@ -167,17 +187,18 @@ test("the report gives the change with its error, or says why there is none", ()
     ...build,
     cold: loads(slow),
     warm: loads(same),
-    stuck: 1,
+    stuck: 3,
     baseline: { revision: "fedcba9876543210fedcba9876543210fedcba98", cold: loads(before), warm: loads(before), stuck: 1 },
     comparison: { cold: compare(before, slow, 6), warm: compare(before, same, 6) },
   });
   assert.match(text, /Compared with build `fedcba987654`/);
   assert.match(text, /\| Cold \| 0\.62 s \| \+(19|20)\.\d% ± 0\.\d% \| \+1\d\.\d% \| \*\*too slow\*\* \|/);
   assert.match(text, /\| Warm reload \| 0\.62 s \| [+-]0\.\d% ± 0\.\d% \| -\d\.\d% \| passes \|/);
-  assert.match(text, /made again: 2\./);
-  const alone = render({ ...build, cold: loads(slow), warm: loads(same), note: "there is none" });
+  assert.match(text, /made again: 3 of this build, 1 of the earlier one\./);
+  const alone = render({ ...build, stuck: 2, cold: loads(slow), warm: loads(same), note: "there is none" });
   assert.match(alone, /Not compared with an earlier build: there is none\./);
   assert.doesNotMatch(alone, /too slow/);
+  assert.match(alone, /made again: 2 of this build\./);
 });
 
 test("a baseline has to be the build that was looked up", () => {
@@ -288,6 +309,19 @@ test("two sites are loaded in turn, and each load is timed on its own page", { s
   } finally {
     for (const server of servers) await server.close();
     for (const dir of [quick, slow]) rmSync(dir, { recursive: true });
+  }
+});
+
+test("the launches end when the results are settled", { skip }, async () => {
+  const dir = site();
+  const server = await serve(dir);
+  try {
+    const settled = ([{ launches }]) => launches === 2;
+    const [result] = await measureTogether({ urls: [server.url], runs: 1, launches: 9, workerWaitMs: 200, settled });
+    assert.deepEqual([result.launches, result.cold.length, result.warm.length], [2, 2, 2]);
+  } finally {
+    await server.close();
+    rmSync(dir, { recursive: true });
   }
 });
 
