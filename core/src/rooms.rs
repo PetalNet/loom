@@ -131,7 +131,11 @@ fn shown_avatar(url: Option<&str>) -> Option<String> {
 /// can list themselves. Fails when the members can't be asked for: opening the
 /// room could send to people who aren't `user`, and making another could
 /// leave two chats with them.
-async fn only_with(room: &Room, user: &UserId, accounts: &serde_json::Value) -> Result<bool> {
+pub(crate) async fn only_with(
+    room: &Room,
+    user: &UserId,
+    accounts: &serde_json::Value,
+) -> Result<bool> {
     // Asked of the server: the SDK's own list leaves out, without a word,
     // whoever's member event it can't read.
     let Ok(here) = crate::members::on_server(room).await else {

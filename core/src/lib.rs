@@ -10,6 +10,7 @@
 pub mod account;
 pub mod actions;
 pub mod beeper;
+pub mod bridge_bots;
 pub mod bridged;
 pub mod calls;
 mod contacts;
@@ -250,6 +251,12 @@ pub struct RoomSummary {
     /// room. What says who someone is (the app badge, #434) reads this, not
     /// `dm_user`, which is whoever `m.direct` or a bridge names.
     pub direct_member: Option<String>,
+    /// The one other member of a joined chat that is no bridge's portal, by
+    /// their membership event's state key: whose bot chat it would be
+    /// (#437). None when anyone else is there or invited. It says nothing
+    /// of who they are, and before anything is sent on the strength of it
+    /// the server is asked again ([`LoomClient::send_bot_command`]).
+    pub lone_member: Option<String>,
     /// How many people have joined, from the server's summary: bridge bots
     /// and this account count too. None before the first summary.
     pub member_count: Option<u32>,
@@ -5468,6 +5475,8 @@ struct Bridge {
     server: Option<String>,
     /// Every other member is a bridge bot: a bridge's management chat.
     bot: bool,
+    /// The room holds a bridge event, or its state could not be read.
+    portal: bool,
     identifiers: Vec<String>,
 }
 
@@ -5871,6 +5880,7 @@ async fn bridge_info(
         channel: channel && !dm,
         server: server.or(community).filter(|_| !dm),
         bot,
+        portal: bridged,
         identifiers,
     }
 }
@@ -7039,6 +7049,11 @@ async fn summarize_in(
     } else {
         None
     };
+    let lone_member = if room.is_space() || local_bridge {
+        None
+    } else {
+        bridge_bots::lone_member(room, &roster, bridge.bot, bridge.portal).await
+    };
     let dm_identifiers = if is_direct {
         bridge.identifiers
     } else {
@@ -7082,6 +7097,7 @@ async fn summarize_in(
         dm_identifiers,
         dm_user,
         direct_member,
+        lone_member,
         member_count: u32::try_from(room.joined_members_count())
             .ok()
             .filter(|n| *n > 0),
@@ -7187,6 +7203,7 @@ fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSumma
     row.local_bridge = false;
     row.dm_user = None;
     row.direct_member = None;
+    row.lone_member = None;
     row.dm_identifiers = Vec::new();
     row.server = None;
     row.is_channel = false;

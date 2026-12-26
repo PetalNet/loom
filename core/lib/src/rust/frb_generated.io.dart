@@ -165,6 +165,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  BotCommand dco_decode_bot_command(dynamic raw);
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -235,6 +238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MessageHit> dco_decode_list_message_hit(dynamic raw);
+
+  @protected
+  List<OwnBridgeBot> dco_decode_list_own_bridge_bot(dynamic raw);
 
   @protected
   List<PersonTrust> dco_decode_list_person_trust(dynamic raw);
@@ -365,6 +371,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OwnBridgeBot dco_decode_own_bridge_bot(dynamic raw);
 
   @protected
   PersonPresence dco_decode_person_presence(dynamic raw);
@@ -660,6 +669,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  BotCommand sse_decode_bot_command(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -740,6 +752,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
+
+  @protected
+  List<OwnBridgeBot> sse_decode_list_own_bridge_bot(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<PersonTrust> sse_decode_list_person_trust(SseDeserializer deserializer);
@@ -900,6 +917,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OwnBridgeBot sse_decode_own_bridge_bot(SseDeserializer deserializer);
 
   @protected
   PersonPresence sse_decode_person_presence(SseDeserializer deserializer);
@@ -1237,6 +1257,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bot_command(BotCommand self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1338,6 +1361,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_message_hit(
     List<MessageHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_own_bridge_bot(
+    List<OwnBridgeBot> self,
     SseSerializer serializer,
   );
 
@@ -1559,6 +1588,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_bridge_bot(OwnBridgeBot self, SseSerializer serializer);
 
   @protected
   void sse_encode_person_presence(

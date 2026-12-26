@@ -1,0 +1,579 @@
+//! The Matrix bots that bridges are set up and signed in to by messaging
+//! them (#437), for Settings > Bridges.
+//!
+//! What is typed to such a bot can be a sign-in code for another network, so
+//! nothing here rests on what a room member says of itself. A bot is offered
+//! only when its ID follows from this account's own bridge state, or when the
+//! person named it. Who is in the chat is asked of the server each time
+//! something is sent there.
+
+use std::time::Duration;
+
+use anyhow::{Result, bail, ensure};
+use matrix_sdk::{
+    Room, RoomState,
+    ruma::{UserId, events::room::message::RoomMessageEventContent},
+};
+use matrix_sdk_common::timeout::timeout;
+use serde_json::Value;
+
+use crate::{
+    LoomClient, Roster, SdkResult, bot_protocol, bridge_accounts, bridge_host_in, bridge_info,
+    rooms::{full_user_id, only_with},
+};
+
+/// The longest command sent, in bytes.
+const COMMAND_MAX: usize = 4096;
+
+/// How long a command may take to send. The members it was checked against
+/// are only as good as they are recent.
+const SEND_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 30 });
+
+/// The bot of one of this account's own bridges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnBridgeBot {
+    pub user_id: String,
+    /// The bridge's protocol ID, as in `RoomSummary::network`.
+    pub network: String,
+    /// Who runs it, as in `RoomSummary::bridge_host`.
+    pub host: String,
+}
+
+/// What became of a command for a bridge's bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BotCommand {
+    /// The server has it.
+    Sent,
+    /// The chat is not between this account and the bot alone, so nothing
+    /// was sent.
+    NotAlone,
+    /// The chat was shown as encrypted and is not, so nothing was sent.
+    NotEncrypted,
+}
+
+/// The one other member of a chat this account has joined, joined or
+/// invited, by the membership events' state keys: who a bot's chat is with.
+/// None when anyone else is there, and in a bridge's portal, where a command
+/// would act on the bridged chat; `bot` says the room is known to be a
+/// bridge bot's own chat whatever bridge event it holds.
+///
+/// It is what the synced state says, for showing. Before anything is sent the
+/// server is asked ([`only_with`]).
+pub(crate) async fn lone_member(
+    room: &Room,
+    roster: &Roster,
+    bot: bool,
+    portal: bool,
+) -> Option<String> {
+    if room.state() != RoomState::Joined || (portal && !bot) {
+        return None;
+    }
+    // Loom does not ask for members to be left out of a sync, so without a
+    // count from the server the ones known here are everyone.
+    let count = room.joined_members_count() + room.invited_members_count();
+    if !matches!(count, 0 | 2) {
+        return None;
+    }
+    let me = room.own_user_id().as_str();
+    let mut others = Vec::new();
+    let mut own = false;
+    for member in roster.members(room).await {
+        if !matches!(
+            member["content"]["membership"].as_str(),
+            Some("join" | "invite")
+        ) {
+            continue;
+        }
+        match member["state_key"].as_str()? {
+            user if user == me => own = true,
+            user => others.push(user),
+        }
+    }
+    match others[..] {
+        [other] if own => Some(other.to_owned()),
+        _ => None,
+    }
+}
+
+/// Whether `command` is one line that shows as what it is: no line break of
+/// any kind, which could start a second command, and no control character.
+fn one_line(command: &str) -> bool {
+    !command.trim().is_empty()
+        && command.len() <= COMMAND_MAX
+        && !command
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+}
+
+fn user(user_id: &str) -> Result<matrix_sdk::ruma::OwnedUserId> {
+    match full_user_id(user_id) {
+        Some(id) => Ok(id),
+        None => bail!("not a Matrix ID"),
+    }
+}
+
+/// The bots `accounts`, this account's own bridge state, names: one for each
+/// bridge on `beeper.local` whose host it says. An on-device bridge's server
+/// is not known from its name, and its chats are on another device (#146).
+fn own_bots(accounts: &Value) -> Vec<OwnBridgeBot> {
+    let Some(bridges) = accounts["bridges"].as_object() else {
+        return Vec::new();
+    };
+    bridges
+        .iter()
+        .filter(|(name, _)| !name.starts_with("local-"))
+        .filter_map(|(name, bridge)| {
+            let user_id = format!("@{name}bot:beeper.local");
+            full_user_id(&user_id)?;
+            let host = bridge_host_in(accounts, &user_id, None)?;
+            let network = bridge["bridgeState"]["bridgeType"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .or_else(|| bot_protocol(&user_id))?;
+            Some(OwnBridgeBot {
+                user_id,
+                network,
+                host: host.to_owned(),
+            })
+        })
+        .collect()
+}
+
+impl LoomClient {
+    /// The bots of this account's own bridges, with a chat or without.
+    pub async fn own_bridge_bots(&self) -> Vec<OwnBridgeBot> {
+        own_bots(&bridge_accounts(&self.client).await)
+    }
+
+    /// Whether the server has nobody but this account and `user_id` in the
+    /// room, invited people included. Fails when it does not say.
+    pub async fn only_bot_in(&self, room_id: &str, user_id: &str) -> Result<bool> {
+        let (room, user) = (self.room(room_id)?, user(user_id)?);
+        Ok(room.state() == RoomState::Joined && alone_with(&room, &user).await?)
+    }
+
+    /// The chat with the bot `user_id` alone: the one this account has,
+    /// encrypted or not, or else a new encrypted one the bot is invited to.
+    /// Unlike [`Self::start_direct_chat`] it takes up an unencrypted chat,
+    /// since many bridges have no encryption and a second chat would get no
+    /// answer; whoever shows it says that it is not encrypted.
+    pub async fn bot_chat(&self, user_id: &str) -> Result<String> {
+        let user = user(user_id)?;
+        let accounts = bridge_accounts(&self.client).await;
+        for room in self.client.joined_rooms() {
+            if room.is_tombstoned() {
+                continue;
+            }
+            let listed = room.direct_targets().iter().any(|t| *t == user);
+            let roster = Roster::default();
+            // Cheap first: most rooms are not with this bot.
+            if !listed
+                && lone_member(&room, &roster, true, false).await.as_deref() != Some(user.as_str())
+            {
+                continue;
+            }
+            let bridge = bridge_info(&room, &accounts, &roster).await;
+            if (bridge.bot || !bridge.portal) && alone_with(&room, &user).await? {
+                return Ok(room.room_id().to_string());
+            }
+        }
+        let id = self.start_direct_chat(user_id).await?;
+        ensure!(
+            self.only_bot_in(&id, user_id).await?,
+            "someone else is in the chat with the bot"
+        );
+        Ok(id)
+    }
+
+    /// Sends `command` to the bot `user_id`, exactly as it stands, in a chat
+    /// the server says holds nobody else at this moment. `encrypted` is
+    /// whether the person was shown the chat as encrypted.
+    ///
+    /// It goes straight to the server and not through the send queue, which
+    /// would hold it while there is no connection and send it later, to
+    /// whoever is in the chat by then.
+    pub async fn send_bot_command(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        command: &str,
+        encrypted: bool,
+    ) -> Result<BotCommand> {
+        // Never says what it was: it may be a sign-in code.
+        ensure!(one_line(command), "a command is one line of text");
+        let (room, user) = (self.room(room_id)?, user(user_id)?);
+        let state = room.latest_encryption_state().await.sdk()?;
+        ensure!(!state.is_unknown(), "couldn't tell if it is encrypted");
+        if encrypted && !state.is_encrypted() {
+            return Ok(BotCommand::NotEncrypted);
+        }
+        if room.state() != RoomState::Joined || !alone_with(&room, &user).await? {
+            return Ok(BotCommand::NotAlone);
+        }
+        // Plain text: what the bot reads is what was shown.
+        let message = RoomMessageEventContent::text_plain(command);
+        let send = async { room.send(message).await.sdk().map(|_| ()) };
+        match timeout(send, SEND_PATIENCE).await {
+            Ok(sent) => sent?,
+            Err(_) => bail!("the server took too long"),
+        }
+        Ok(BotCommand::Sent)
+    }
+}
+
+/// [`only_with`], with nobody exempt: another bridge's bot of this account's
+/// would read what is meant for this one.
+async fn alone_with(room: &Room, user: &UserId) -> Result<bool> {
+    only_with(room, user, &Value::Null).await
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use matrix_sdk::{
+        Client,
+        ruma::{device_id, user_id},
+        test_utils::mocks::MatrixMockServer,
+    };
+    use serde_json::json;
+    use wiremock::{
+        Mock, Request, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    use super::*;
+
+    const BOT: &str = "@signalbot:bridges.test";
+    const ROOM: &str = "!bot:loom.test";
+
+    type Bodies = Arc<Mutex<Vec<Value>>>;
+
+    fn member(user: &str, membership: &str) -> Value {
+        json!({
+            "type": "m.room.member", "state_key": user, "sender": user, "room_id": ROOM,
+            "event_id": format!("$member-{user}"), "origin_server_ts": 1,
+            "content": {"membership": membership},
+        })
+    }
+
+    fn encryption() -> Value {
+        json!({
+            "type": "m.room.encryption", "state_key": "", "sender": BOT,
+            "event_id": "$encryption", "origin_server_ts": 1,
+            "content": {"algorithm": "m.megolm.v1.aes-sha2"},
+        })
+    }
+
+    fn portal() -> Value {
+        json!({
+            "type": "m.bridge", "state_key": "signal", "sender": BOT,
+            "event_id": "$bridge", "origin_server_ts": 1,
+            "content": {"bridgebot": BOT, "protocol": {"id": "signal"},
+                "channel": {"id": "tea"}},
+        })
+    }
+
+    /// An account that has joined [`ROOM`], as synced with `state`, where
+    /// the server now has `there` as well as this account.
+    async fn account(
+        server: &MatrixMockServer,
+        state: Vec<Value>,
+        there: &[Value],
+        account_data: Vec<Value>,
+    ) -> (Client, LoomClient) {
+        let client = server.client_builder().build().await;
+        joined(client, server, state, there, account_data).await
+    }
+
+    /// [`account`], for `client`.
+    async fn joined(
+        client: Client,
+        server: &MatrixMockServer,
+        mut state: Vec<Value>,
+        there: &[Value],
+        account_data: Vec<Value>,
+    ) -> (Client, LoomClient) {
+        let loom = LoomClient::new(client.clone(), std::env::temp_dir());
+        let mine = member(client.user_id().unwrap().as_str(), "join");
+        state.push(mine.clone());
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "one",
+                    "account_data": {"events": account_data},
+                    "rooms": {"join": {ROOM: {"state": {"events": state}}}},
+                }),
+            )
+            .mount()
+            .await;
+        let chunk: Vec<_> = there.iter().cloned().chain([mine]).collect();
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/[^/]+/members$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"chunk": chunk})))
+            .mount(server.server())
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        (client, loom)
+    }
+
+    /// Takes every message sent, and keeps it.
+    async fn sends(server: &MatrixMockServer) -> Bodies {
+        let bodies = Bodies::default();
+        let seen = bodies.clone();
+        Mock::given(method("PUT"))
+            .and(path_regex(r"/rooms/[^/]+/send/"))
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({"event_id": "$sent"}))
+            })
+            .mount(server.server())
+            .await;
+        bodies
+    }
+
+    /// Takes every room created, and keeps what was asked for.
+    async fn creates(server: &MatrixMockServer) -> Bodies {
+        let bodies = Bodies::default();
+        let seen = bodies.clone();
+        server
+            .mock_create_room()
+            .respond_with(move |req: &Request| {
+                seen.lock().unwrap().push(req.body_json().unwrap());
+                ResponseTemplate::new(200).set_body_json(json!({"room_id": "!new:loom.test"}))
+            })
+            .mount()
+            .await;
+        bodies
+    }
+
+    async fn lone(client: &Client) -> Option<String> {
+        let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+        crate::summarize(&room, &Value::Null).await.lone_member
+    }
+
+    #[test]
+    fn only_bridges_whose_bot_is_certain_are_offered() {
+        let bots = own_bots(&json!({"bridges": {
+            "whatsapp": {"bridgeState": {"bridgeType": "whatsapp"}},
+            "sh-signal": {"bridgeState": {"bridgeType": "signal", "isSelfHosted": true}},
+            // Who runs it is not said.
+            "sh-plain": {},
+            // On a device: its server is not known from here.
+            "local-gvoice": {"remoteState": {"ba_ab12": {}}},
+            // Not something a bot's ID can hold.
+            "evil:far.test x": {}, "\u{202e}lla": {},
+        }}));
+        let mut ids: Vec<_> = bots
+            .iter()
+            .map(|b| (b.user_id.as_str(), b.network.as_str(), b.host.as_str()))
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                ("@sh-signalbot:beeper.local", "signal", "self"),
+                ("@whatsappbot:beeper.local", "whatsapp", "beeper"),
+            ]
+        );
+        assert!(own_bots(&Value::Null).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bot_chat_is_with_the_bot_alone() {
+        for (state, expected) in [
+            // It need not say that it is a bridge bot.
+            (vec![member(BOT, "join")], Some(BOT)),
+            (vec![member(BOT, "invite")], Some(BOT)),
+            (vec![member(BOT, "leave")], None),
+            (
+                vec![member(BOT, "join"), member("@mallory:far.test", "join")],
+                None,
+            ),
+            (
+                vec![member(BOT, "join"), member("@mallory:far.test", "invite")],
+                None,
+            ),
+            // A bridged chat everyone else has left.
+            (vec![member(BOT, "join"), portal()], None),
+        ] {
+            let server = MatrixMockServer::new().await;
+            let (client, _) = account(&server, state.clone(), &[], vec![]).await;
+            assert_eq!(lone(&client).await.as_deref(), expected, "{state:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_is_sent_exactly_as_shown() {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let there = [member(BOT, "join")];
+        let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+        let sent = sends(&server).await;
+        // Markdown and a mention link would read differently once sent.
+        let command = "start-chat *[Tomas](https://matrix.to/#/@tomas:loom.test)*";
+
+        let result = loom.send_bot_command(ROOM, BOT, command, false).await;
+
+        assert_eq!(result.unwrap(), BotCommand::Sent);
+        assert_eq!(
+            *sent.lock().unwrap(),
+            [json!({"msgtype": "m.text", "body": command})]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_is_not_sent_once_someone_else_is_there() {
+        for other in ["join", "invite"] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            let (client, loom) = account(
+                &server,
+                vec![member(BOT, "join")],
+                // They came in, and no sync has said so.
+                &[member(BOT, "join"), member("@mallory:far.test", other)],
+                vec![],
+            )
+            .await;
+            let sent = sends(&server).await;
+            assert_eq!(lone(&client).await.as_deref(), Some(BOT));
+
+            let result = loom.send_bot_command(ROOM, BOT, "login", false).await;
+
+            assert_eq!(result.unwrap(), BotCommand::NotAlone);
+            assert!(!loom.only_bot_in(ROOM, BOT).await.unwrap());
+            assert!(sent.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_is_not_sent_to_another_bot_or_in_the_clear_unsaid() {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let there = [member(BOT, "join")];
+        let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+        let sent = sends(&server).await;
+
+        let other = loom.send_bot_command(ROOM, "@signalbot:far.test", "login", false);
+        assert_eq!(other.await.unwrap(), BotCommand::NotAlone);
+        let shown_encrypted = loom.send_bot_command(ROOM, BOT, "login", true).await;
+        assert_eq!(shown_encrypted.unwrap(), BotCommand::NotEncrypted);
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_command_in_an_encrypted_chat_goes_out_encrypted() {
+        // One no other test's client can still reach: a stray request breaks
+        // its key server.
+        let server = wiremock::MockServer::builder().start().await;
+        let server = MatrixMockServer::from_server(server);
+        server.mock_crypto_endpoints_preset().await;
+        let client = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@mina:loom.test"),
+                device_id!("MINAPHONE"),
+            )
+            .build()
+            .await;
+        let there = [member(BOT, "join")];
+        let mut state = there.to_vec();
+        state.push(encryption());
+        let (client, loom) = joined(client, &server, state, &there, vec![]).await;
+        Mock::given(method("PUT"))
+            .and(path_regex("/sendToDevice/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(server.server())
+            .await;
+        // The bot's device puts its keys on the server, and they are asked
+        // for.
+        let bot = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@signalbot:bridges.test"),
+                device_id!("BRIDGE"),
+            )
+            .build()
+            .await;
+        bot.sync_once(Default::default()).await.unwrap();
+        client.sync_once(Default::default()).await.unwrap();
+        let sent = sends(&server).await;
+
+        let result = loom.send_bot_command(ROOM, BOT, "login 424242", true).await;
+
+        assert_eq!(result.unwrap(), BotCommand::Sent);
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["algorithm"], "m.megolm.v1.aes-sha2");
+        assert!(!sent[0].to_string().contains("424242"));
+    }
+
+    #[tokio::test]
+    async fn a_second_command_cannot_ride_along_and_no_error_repeats_it() {
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let there = [member(BOT, "join")];
+        let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+        let sent = sends(&server).await;
+        for gap in ["\n", "\r", "\u{85}", "\u{b}", "\u{2028}", "\u{2029}", "\0"] {
+            let command = format!("login 424242{gap}logout");
+            let failed = loom.send_bot_command(ROOM, BOT, &command, false).await;
+            let said = format!("{:?}", failed.unwrap_err());
+            assert!(!said.contains("424242"), "{said}");
+        }
+        assert!(loom.send_bot_command(ROOM, BOT, " ", false).await.is_err());
+        assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_existing_bot_chat_is_used_encrypted_or_not() {
+        for encrypted in [true, false] {
+            let server = MatrixMockServer::new().await;
+            if !encrypted {
+                server.mock_room_state_encryption().plain().mount().await;
+            }
+            let there = [member(BOT, "join")];
+            let mut state = there.to_vec();
+            state.extend(encrypted.then(encryption));
+            // `m.direct` does not list it: the bot made the room.
+            let (_, loom) = account(&server, state, &there, vec![]).await;
+            let created = creates(&server).await;
+
+            assert_eq!(loom.bot_chat(BOT).await.unwrap(), ROOM);
+            assert!(created.lock().unwrap().is_empty(), "no second room");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_the_bot_shares_or_a_bridged_one_is_not_its_chat() {
+        let own = "@whatsappbot:beeper.local";
+        for (state, there) in [
+            // The bot of another bridge of this account's own would read it.
+            (
+                vec![member(BOT, "join"), member(own, "join")],
+                vec![member(BOT, "join"), member(own, "join")],
+            ),
+            (
+                vec![member(BOT, "join"), portal()],
+                vec![member(BOT, "join")],
+            ),
+        ] {
+            let server = MatrixMockServer::new().await;
+            let bridges = json!({"type": "com.beeper.bridge_state",
+                "content": {"bridges": {"whatsapp": {"bridgeState": {}}}}});
+            let (_, loom) = account(&server, state, &there, vec![bridges]).await;
+            let created = creates(&server).await;
+
+            // The new room's own members are not mocked, so what it comes to
+            // does not matter here: only that a new, encrypted one is made.
+            let _ = loom.bot_chat(BOT).await;
+
+            let created = created.lock().unwrap();
+            assert_eq!(created.len(), 1);
+            assert_eq!(created[0]["invite"], json!([BOT]));
+            let encrypts = created[0]["initial_state"].as_array().unwrap();
+            assert!(encrypts.iter().any(|e| e["type"] == "m.room.encryption"));
+        }
+    }
+}

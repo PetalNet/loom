@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `room_move`, `session`, `shared`, `typer`, `view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -157,6 +157,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? reason,
   });
 
+  /// The room of the chat with a bridge's bot alone: the existing one,
+  /// encrypted or not, or a new encrypted one.
+  Future<String> botChat({required String userId});
+
   /// Whether "@room" can be offered in a room: a Matrix group where this
   /// account's power level lets it notify everyone (#239).
   Future<bool> canMentionRoom({required String roomId});
@@ -293,12 +297,19 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// app is open (web notifications, #95). Subscribe once per session.
   Stream<InAppNotice> notifications();
 
+  /// Whether the server has nobody but this account and `user_id` in the
+  /// room, invited people included.
+  Future<bool> onlyBotIn({required String roomId, required String userId});
+
   /// Counts this window of the app, which may be on screen, for as long as
   /// Dart listens. Each event is its number, for `say_presence`.
   Stream<int> openWindow();
 
   /// This account's avatar, a source for `media_bytes`.
   Future<String?> ownAvatar();
+
+  /// The bots of this account's own bridges, by its own bridge state.
+  Future<List<OwnBridgeBot>> ownBridgeBots();
 
   Future<bool> paginateBack({
     required String roomId,
@@ -412,6 +423,15 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<String> roomIds,
     required String term,
     String? nextBatch,
+  });
+
+  /// Sends one command to a bridge's bot, if the server says the chat
+  /// holds nobody else now. `encrypted` is what the person was shown.
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
   });
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
@@ -692,6 +712,17 @@ class AlertRules {
           direct == other.direct &&
           groups == other.groups &&
           keywords == other.keywords;
+}
+
+/// What became of a command for a bridge's bot.
+enum BotCommand {
+  sent,
+
+  /// Someone else is in the chat: nothing was sent.
+  notAlone,
+
+  /// The chat was shown as encrypted and is not: nothing was sent.
+  notEncrypted,
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.
@@ -1015,6 +1046,35 @@ class MessageSearchPage {
           hits == other.hits &&
           nextBatch == other.nextBatch &&
           rooms == other.rooms;
+}
+
+/// The bot of one of this account's own bridges (#437).
+class OwnBridgeBot {
+  final String userId;
+
+  /// The bridge's protocol ID, as in `RoomSummary::network`.
+  final String network;
+
+  /// Who runs it, as in `RoomSummary::bridge_host`.
+  final String host;
+
+  const OwnBridgeBot({
+    required this.userId,
+    required this.network,
+    required this.host,
+  });
+
+  @override
+  int get hashCode => userId.hashCode ^ network.hashCode ^ host.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnBridgeBot &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          network == other.network &&
+          host == other.host;
 }
 
 /// What another person's server says of them (#251): online now, or when
@@ -1722,6 +1782,10 @@ class RoomSummary {
   /// says who someone is (the app badge, #434) reads this, not `dm_user`.
   final String? directMember;
 
+  /// The one other member, joined or invited, of a joined chat that is no
+  /// bridge's portal (#437): whose bot chat it would be.
+  final String? loneMember;
+
   /// How many people have joined, bridge bots and this account included.
   final int? memberCount;
   final bool isDirect;
@@ -1822,6 +1886,7 @@ class RoomSummary {
     required this.dmIdentifiers,
     this.dmUser,
     this.directMember,
+    this.loneMember,
     this.memberCount,
     required this.isDirect,
     required this.markedUnread,
@@ -1874,6 +1939,7 @@ class RoomSummary {
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
       directMember.hashCode ^
+      loneMember.hashCode ^
       memberCount.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
@@ -1928,6 +1994,7 @@ class RoomSummary {
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&
           directMember == other.directMember &&
+          loneMember == other.loneMember &&
           memberCount == other.memberCount &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&

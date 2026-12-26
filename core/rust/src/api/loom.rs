@@ -71,6 +71,9 @@ pub struct RoomSummary {
     /// member, joined or invited, by the membership event's state key. What
     /// says who someone is (the app badge, #434) reads this, not `dm_user`.
     pub direct_member: Option<String>,
+    /// The one other member, joined or invited, of a joined chat that is no
+    /// bridge's portal (#437): whose bot chat it would be.
+    pub lone_member: Option<String>,
     /// How many people have joined, bridge bots and this account included.
     pub member_count: Option<u32>,
     pub is_direct: bool,
@@ -956,6 +959,7 @@ impl LoomSession {
                             dm_identifiers: r.dm_identifiers,
                             dm_user: r.dm_user,
                             direct_member: r.direct_member,
+                            lone_member: r.lone_member,
                             member_count: r.member_count,
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
@@ -1267,6 +1271,59 @@ impl LoomSession {
     pub async fn start_direct_chat(&self, user_id: String) -> Result<String> {
         let c = self.inner.clone();
         on_rt(async move { c.start_direct_chat(&user_id).await }).await
+    }
+
+    /// The bots of this account's own bridges, by its own bridge state.
+    pub async fn own_bridge_bots(&self) -> Result<Vec<OwnBridgeBot>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.own_bridge_bots()
+                .await
+                .into_iter()
+                .map(|b| OwnBridgeBot {
+                    user_id: b.user_id,
+                    network: b.network,
+                    host: b.host,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    /// Whether the server has nobody but this account and `user_id` in the
+    /// room, invited people included.
+    pub async fn only_bot_in(&self, room_id: String, user_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.only_bot_in(&room_id, &user_id).await }).await
+    }
+
+    /// The room of the chat with a bridge's bot alone: the existing one,
+    /// encrypted or not, or a new encrypted one.
+    pub async fn bot_chat(&self, user_id: String) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.bot_chat(&user_id).await }).await
+    }
+
+    /// Sends one command to a bridge's bot, if the server says the chat
+    /// holds nobody else now. `encrypted` is what the person was shown.
+    pub async fn send_bot_command(
+        &self,
+        room_id: String,
+        user_id: String,
+        command: String,
+        encrypted: bool,
+    ) -> Result<BotCommand> {
+        use loom_core::bridge_bots::BotCommand as Core;
+        let c = self.inner.clone();
+        on_rt(async move {
+            let sent = c.send_bot_command(&room_id, &user_id, &command, encrypted);
+            Ok(match sent.await? {
+                Core::Sent => BotCommand::Sent,
+                Core::NotAlone => BotCommand::NotAlone,
+                Core::NotEncrypted => BotCommand::NotEncrypted,
+            })
+        })
+        .await
     }
 
     /// Creates an encrypted private group and returns its room ID. `avatar`
@@ -2238,6 +2295,26 @@ impl LoomSession {
         })
         .await
     }
+}
+
+/// The bot of one of this account's own bridges (#437).
+#[derive(Clone, Debug)]
+pub struct OwnBridgeBot {
+    pub user_id: String,
+    /// The bridge's protocol ID, as in `RoomSummary::network`.
+    pub network: String,
+    /// Who runs it, as in `RoomSummary::bridge_host`.
+    pub host: String,
+}
+
+/// What became of a command for a bridge's bot.
+#[derive(Clone, Copy, Debug)]
+pub enum BotCommand {
+    Sent,
+    /// Someone else is in the chat: nothing was sent.
+    NotAlone,
+    /// The chat was shown as encrypted and is not: nothing was sent.
+    NotEncrypted,
 }
 
 /// What became of `LoomSession.mark_read`.
