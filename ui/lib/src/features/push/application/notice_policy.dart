@@ -108,7 +108,7 @@ Future<NoticePolicy> _resolve(
           prefs.savedAccounts.any(
             (account) =>
                 (service == null || account.startsWith("account:$service:")) &&
-                prefs.local("notifications", account) == false,
+                prefs.turnedOff(account),
           ));
   final bool known = prefs.knows(id);
   NoticePreview preview = enabled

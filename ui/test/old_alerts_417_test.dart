@@ -1,0 +1,298 @@
+import "dart:convert";
+
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/notice_policy.dart";
+import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/inherited.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
+
+const _me = "@a:test";
+const _garden = 'account:discord:["bridge","garden"]';
+const _books = 'account:discord:["bridge","books"]';
+const _loose = "!loose:server";
+
+RoomSummary _room(String id, String? login, {String network = "discord"}) =>
+    RoomSummary(
+      id: id,
+      name: "Garden club",
+      unread: BigInt.zero,
+      faces: const [],
+      reactions: true,
+      previewSettled: true,
+      lastRead: false,
+      encrypted: true,
+      network: network,
+      bridgeAccount: login == null ? null : '["bridge","$login"]',
+      dmIdentifiers: const [],
+      isDirect: true,
+      markedUnread: false,
+      invite: false,
+      isSpace: false,
+      isChannel: false,
+      isBridgeBot: false,
+      favourite: false,
+      lowPriority: false,
+      muted: false,
+      archived: false,
+    );
+
+final List<RoomSummary> _rooms = [
+  _room("!garden:server", "garden"),
+  _room("!books:server", "books"),
+  _room(_loose, null),
+  _room("!signal:server", "signal", network: "signal"),
+];
+
+/// The settings on disk: the old value of the whole network, the app's, and
+/// those of the garden account and its chat.
+Future<SharedPreferences> _disk({
+  bool? old,
+  bool? app,
+  bool? account,
+  bool? chat,
+}) async {
+  // Where a value of [scope] is kept.
+  final Control plain = await () async {
+    SharedPreferences.setMockInitialValues({});
+    return Control(_me, await SharedPreferences.getInstance());
+  }();
+  final SharedPreferences store = plain.store!;
+  for (final (String? scope, bool? value) in [
+    (null, app),
+    (_garden, account),
+    (roomScope("!garden:server"), chat),
+  ]) {
+    if (value != null) await plain.set("notifications", value, scope: scope);
+  }
+  plain.dispose();
+  if (old != null) {
+    await store.setBool("network.$_me.discord.notifications", old);
+  }
+  return store;
+}
+
+bool _on(Control p, String scope) =>
+    p.value("notifications", true, scope: scope);
+
+class _Login extends MockLoom {
+  @override
+  String userId() => _me;
+  @override
+  Stream<List<RoomSummary>> rooms() => Stream.value(_rooms);
+}
+
+/// A login whose room list never comes, as on a cold start.
+class _Cold extends _Login {
+  @override
+  Stream<List<RoomSummary>> rooms() => const Stream.empty();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test("no mix of old and new values turns an alert on or off", () async {
+    const List<bool?> any = [null, true, false];
+    final String chatScope = roomScope("!garden:server");
+    for (final old in any) {
+      for (final app in any) {
+        for (final account in any) {
+          for (final chat in any) {
+            final mix = "old $old, app $app, account $account, chat $chat";
+            // What Loom did with them before accounts had their own.
+            final bool rest = app ?? old ?? true;
+            final Map<String, bool> before = {
+              _garden: account ?? rest,
+              chatScope: chat ?? account ?? rest,
+              _books: rest,
+              roomScope("!books:server"): rest,
+              roomScope(_loose): rest,
+              // Another network never had this value.
+              'account:signal:["bridge","signal"]': app ?? true,
+              roomScope("!signal:server"): app ?? true,
+            };
+            final SharedPreferences store = await _disk(
+              old: old,
+              app: app,
+              account: account,
+              chat: chat,
+            );
+            void same(Control p, String when) => check(because: "$mix, $when", {
+              for (final scope in before.keys) scope: _on(p, scope),
+            }).deepEquals(before);
+
+            final p = Control(_me, store)..updateRooms(_rooms);
+            same(p, "with the chats here");
+            p.updateRooms(_rooms);
+            await pumpEventQueue();
+            same(p, "with the chats here again");
+            // What was chosen is still what is saved, and nothing else is
+            // said to be chosen.
+            check(because: mix, p.local("notifications", null)).equals(app);
+            check(
+              because: mix,
+              p.local("notifications", chatScope),
+            ).equals(chat);
+            if (account != null) {
+              check(
+                because: mix,
+                p.local("notifications", _garden),
+              ).equals(account);
+            }
+            check(
+              because: mix,
+              p.savedAccounts,
+            ).deepEquals([if (account != null) _garden]);
+            // No page says it follows the app when it does not.
+            for (final MapEntry(:key, :value) in before.entries) {
+              if (inherited(p, "notifications", key).label ==
+                  "Follows Settings › Notifications") {
+                check(because: "$mix, $key", value).equals(app ?? true);
+              }
+            }
+            p.dispose();
+            final again = Control(_me, store);
+            addTearDown(again.dispose);
+            same(again, "opened again, before the chats are here");
+            again.updateRooms(_rooms);
+            same(again, "opened again");
+          }
+        }
+      }
+    }
+  });
+
+  test(
+    "before its chats are here an account names the older setting",
+    () async {
+      final p = Control(_me, await _disk(old: false));
+      addTearDown(p.dispose);
+      check(_on(p, _garden)).isFalse();
+      check(inherited(p, "notifications", _garden).label)
+          .equals("Follows an older Discord setting");
+      // Turned on and given up again, it follows the app from then on.
+      await p.set("notifications", true, scope: _garden);
+      check(inherited(p, "notifications", _garden).reset)
+          .equals("Use the app setting");
+      await p.set("notifications", null, scope: _garden);
+      check(_on(p, _garden)).isTrue();
+      check(inherited(p, "notifications", _garden).label)
+          .equals("Follows Settings › Notifications");
+      check(_on(p, _books)).isFalse();
+    },
+  );
+
+  test("the app setting chosen for one account leaves the others", () async {
+    final SharedPreferences store = await _disk(old: false);
+    final p = Control(_me, store)..updateRooms(_rooms);
+    for (final String account in [_garden, _books]) {
+      check(inherited(p, "notifications", account)).equals((
+        label: "Only this account",
+        own: true,
+        reset: "Use the app setting",
+      ));
+    }
+    await p.set("notifications", null, scope: _garden);
+    void after(Control p) {
+      check(_on(p, _garden)).isTrue();
+      check(_on(p, roomScope("!garden:server"))).isTrue();
+      check(inherited(p, "notifications", _garden).label)
+          .equals("Follows Settings › Notifications");
+      check(_on(p, _books)).isFalse();
+      check(_on(p, roomScope("!books:server"))).isFalse();
+      // A chat with no account has only the older value to go by.
+      check(_on(p, roomScope(_loose))).isFalse();
+      check(inherited(p, "notifications", roomScope(_loose)).label)
+          .equals("Follows an older Discord setting");
+    }
+
+    after(p);
+    p.updateRooms(_rooms);
+    after(p);
+    p.dispose();
+    final again = Control(_me, store)..updateRooms(_rooms);
+    addTearDown(again.dispose);
+    after(again);
+
+    // A choice for the whole app then reaches the one that follows it, and
+    // turns on nothing that was off.
+    await again.set("notifications", false);
+    check(_on(again, _garden)).isFalse();
+    await again.set("notifications", true);
+    check(_on(again, _garden)).isTrue();
+    check(_on(again, _books)).isFalse();
+    check(_on(again, roomScope(_loose))).isFalse();
+  });
+
+  test("settings that can't be read are left as they are", () async {
+    final SharedPreferences store = await _disk(old: false);
+    final p = Control(_me, store);
+    await p.set("typing", false);
+    p.dispose();
+    final String key = store.getKeys().firstWhere((k) => k.endsWith("global"));
+    await store.setString(key, "{");
+    final Set<String> kept = store.getKeys();
+    final broken = Control(_me, store)..updateRooms(_rooms);
+    addTearDown(broken.dispose);
+    await pumpEventQueue();
+    check(broken.valid).isFalse();
+    check(_on(broken, _garden)).isFalse();
+    check(store.getString(key)).equals("{");
+    check(store.getKeys().where((k) => k.contains("account:")))
+        .deepEquals(kept.where((k) => k.contains("account:")));
+  });
+
+  test("a chat not known yet is as loud as it was", () async {
+    final SharedPreferences store = await _disk(old: false);
+    final p = Control(_me, store)..updateRooms(_rooms);
+    await pumpEventQueue();
+    // Nobody turned off an account that this chat might belong to.
+    check((await NoticePolicy.load(_Cold(), "!new:server")).enabled).isTrue();
+    await p.set("notifications", true, scope: _garden);
+    check((await NoticePolicy.load(_Cold(), "!new:server")).enabled).isTrue();
+    await p.set("notifications", false, scope: _garden);
+    check((await NoticePolicy.load(_Cold(), "!new:server")).enabled).isFalse();
+    p.dispose();
+  });
+
+  testWidgets("an account whose alerts were turned off for its network says "
+      "so, and can follow the app", (t) async {
+    final SharedPreferences store = await _disk(old: false);
+    final session = _Login();
+    final container = ProviderContainer.test(
+      overrides: [
+        deviceSettingsProvider.overrideWithValue(store),
+        ...previewOverrides(session),
+      ],
+    );
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: NotificationSettings(scope: _garden)),
+      ),
+    );
+    await t.pumpAndSettle();
+    final Control prefs = container.read(controlProvider(session))
+      ..updateRooms(_rooms);
+    await t.pumpAndSettle();
+    check(find.text("Only this account")).findsOne();
+    check(t.widget<Switch>(find.byType(Switch).first).value).isFalse();
+    await t.tap(find.text("Use the app setting"));
+    await t.pumpAndSettle();
+    check(t.widget<Switch>(find.byType(Switch).first).value).isTrue();
+    check(_on(prefs, _books)).isFalse();
+    check(
+      jsonDecode(
+        store.getString(store.getKeys().firstWhere((k) => k.endsWith(_books)))!,
+      ) as Map,
+    )["notifications"].equals(false);
+  });
+}
