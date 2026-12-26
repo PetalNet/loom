@@ -41,7 +41,9 @@ class SettingsGroup extends StatelessWidget {
     Widget surface(int i, Widget r, double above, double below) {
       final bool selected = switch (r) {
         SettingsRow(:final selected) ||
-        SettingsReveal(child: SettingsRow(:final selected)) => selected,
+        SettingsReveal(
+          child: SettingsRow(:final selected),
+        ) => selected ?? false,
         _ => false,
       };
       Widget material([Color? color]) => SettingsSurface(
@@ -413,7 +415,7 @@ class SettingsRow extends StatelessWidget {
     this.own = false,
     this.parts = const [],
     this.failed = false,
-    this.selected = false,
+    this.selected,
     this.leading,
     this.trailing,
     this.chevron = true,
@@ -436,8 +438,9 @@ class SettingsRow extends StatelessWidget {
   /// Whether [detail] says what is wrong, in the error colour.
   final bool failed;
 
-  /// Whether this is the choice in effect. The group tints its surface.
-  final bool selected;
+  /// Whether this is the choice in effect, among rows to choose from. The
+  /// group tints its surface. Null for a row that is no such choice.
+  final bool? selected;
   final Widget? leading;
 
   /// In place of the switch or chevron.
@@ -454,6 +457,7 @@ class SettingsRow extends StatelessWidget {
     final ColorScheme s = Theme.of(c).colorScheme;
     final TextTheme text = Theme.of(c).textTheme;
     final bool? v = value;
+    final bool selected = this.selected ?? false;
     final Color quiet = selected ? s.onSecondaryContainer : s.onSurfaceVariant;
     final row = InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
@@ -523,7 +527,12 @@ class SettingsRow extends StatelessWidget {
         ),
       ),
     );
-    return Semantics(selected: selected ? true : null, child: row);
+    // A switch says what it is itself.
+    return Semantics(
+      button: v == null && onTap != null ? true : null,
+      selected: this.selected,
+      child: row,
+    );
   }
 
   @override

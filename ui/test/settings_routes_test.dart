@@ -1,4 +1,7 @@
+import "dart:ui" show Tristate;
+
 import "package:checks/checks.dart";
+import "package:flutter/semantics.dart" show SemanticsNode;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -136,6 +139,26 @@ void main() {
     ).deepEquals([
       for (final r in who.routes) r.roomId == who.routes.last.roomId,
     ]);
+    // A screen reader hears a button, and which one is chosen.
+    final SemanticsHandle reader = t.ensureSemantics();
+    final Finder choices = find.descendant(
+      of: find.byType(SettingsGroup).first,
+      matching: find.byType(SettingsRow),
+    );
+    for (final (i, r) in who.routes.indexed) {
+      final SemanticsNode node = t.getSemantics(choices.at(i));
+      check(node.flagsCollection.isButton).isTrue();
+      check(node.flagsCollection.isSelected).equals(
+        r.roomId == who.routes.last.roomId ? Tristate.isTrue : Tristate.isFalse,
+      );
+    }
+    // A row that is no such choice says nothing of being chosen.
+    final SemanticsNode opens = t.getSemantics(
+      find.widgetWithText(SettingsRow, "Read status"),
+    );
+    check(opens.flagsCollection.isButton).isTrue();
+    check(opens.flagsCollection.isSelected).equals(Tristate.none);
+    reader.dispose();
     await t.tap(find.text("Read status"));
     await t.pumpAndSettle();
     check(find.text("Retry mark as read")).findsNothing();
