@@ -214,7 +214,11 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
         scope: scope,
       ),
     };
-    String source(String key) => inherited(prefs, key, scope).label!;
+    SettingsPart part(String detail, String key) {
+      final Inherited from = inherited(prefs, key, scope);
+      return (detail: detail, source: from.label, own: from.own);
+    }
+
     final Map<String, String> names = senderLabels(
       prefs,
       widget.person.routes,
@@ -224,7 +228,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     Widget toggle(String title, String key, String hint) => SettingsRow(
       title,
       detail: hint,
-      source: source(key),
+      source: inherited(prefs, key, scope).label,
       own: inherited(prefs, key, scope).own,
       value: values[key]! as bool,
       onChanged: _busy
@@ -297,8 +301,12 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
           children: [
             SettingsGroup(widget.person.name, [
               for (final r in routes.values)
-                ListTile(
+                SettingsRow(
+                  label(r),
+                  detail:
+                      "${prefs.networkLabel(r.roomId, r.network.label)} · ${shownHandle(r.handle)}",
                   selected: r.roomId == id,
+                  chevron: false,
                   leading: switch (prefs.account(r.roomId)) {
                     final String account? => AccountMark(
                       network: r.network,
@@ -306,10 +314,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                     ),
                     null => roomMark(prefs, r.roomId, r.network, 24),
                   },
-                  title: Text(label(r)),
-                  subtitle: Text(
-                    "${prefs.networkLabel(r.roomId, r.network.label)} · ${shownHandle(r.handle)}",
-                  ),
                   trailing: r.roomId == id
                       ? const Icon(Symbols.check_rounded)
                       : null,
@@ -359,8 +363,13 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
               if (!adapter.readOnly && (room?.reactions ?? true))
                 SettingsRow(
                   "Tapbacks",
-                  detail:
-                      "Favorite · ${source("reaction.favorite")}  ${reactions.favorite.isEmpty ? "Off" : reactions.favorite}\nQuick reactions · ${source("reaction.quick")}",
+                  parts: [
+                    part(
+                      "Favorite  ${reactions.favorite.isEmpty ? "Off" : reactions.favorite}",
+                      "reaction.favorite",
+                    ),
+                    part("Quick reactions", quickKey),
+                  ],
                   onTap: () =>
                       context.openPage<void>(ReactionSettings(scope: scope)),
                 )
@@ -384,8 +393,13 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   SettingsRow("Message support", detail: limits),
               SettingsRow(
                 "Notifications",
-                detail:
-                    "${values["notifications"] == true ? "On" : "Off"} · ${source("notifications")}\n${preview.label} · ${source("notificationPreview")}",
+                parts: [
+                  part(
+                    values["notifications"] == true ? "On" : "Off",
+                    "notifications",
+                  ),
+                  part(preview.label, "notificationPreview"),
+                ],
                 onTap: () =>
                     context.openPage<void>(NotificationSettings(scope: scope)),
               ),
@@ -576,6 +590,7 @@ class _ReadStatusState extends ConsumerState<_ReadStatus> {
                 child: SettingsRow(
                   "Retry mark as read",
                   detail: _failure,
+                  failed: _failure != null,
                   onTap: _busy ? null : () => _retry(session),
                 ),
               ),

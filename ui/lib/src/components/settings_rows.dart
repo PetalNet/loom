@@ -39,26 +39,27 @@ class SettingsGroup extends StatelessWidget {
     // [above] and [below] run from 0, nothing on show on that side of the
     // row, to 1.
     Widget surface(int i, Widget r, double above, double below) {
-      Widget material(Color color) => Material(
+      final bool selected = switch (r) {
+        SettingsRow(:final selected) ||
+        SettingsReveal(child: SettingsRow(:final selected)) => selected,
+        _ => false,
+      };
+      Widget material([Color? color]) => SettingsSurface(
+        above: above,
+        below: below,
+        selected: selected,
         color: color,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(lerpDouble(22, 5, above)!),
-            bottom: Radius.circular(lerpDouble(22, 5, below)!),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
         child: r,
       );
-      if (link == null || !lit(r)) return material(s.surfaceContainer);
+      if (link == null || !lit(r)) return material();
       final tinted = AnimatedBuilder(
         animation: link.tint,
         builder: (_, _) => material(
           Color.lerp(
-            s.surfaceContainer,
+            selected ? s.secondaryContainer : s.surfaceContainer,
             s.secondaryContainer,
             link.tint.value,
-          )!,
+          ),
         ),
       );
       return i == lead
@@ -70,7 +71,7 @@ class SettingsGroup extends StatelessWidget {
       final above = rows.take(i).any(on) ? 1.0 : 0.0;
       final below = rows.skip(i + 1).any(on) ? 1.0 : 0.0;
       Widget spaced(double above, double below) => Padding(
-        padding: EdgeInsets.only(top: 2 * above),
+        padding: EdgeInsets.only(top: SettingsSurface.gap * above),
         child: surface(i, r, above, below),
       );
       if (!moves) return spaced(above, below);
@@ -155,6 +156,99 @@ class SettingsGroup extends StatelessWidget {
     properties
       ..add(StringProperty("title", title))
       ..add(IterableProperty<Widget>("rows", rows));
+  }
+}
+
+/// The surface of one settings tile: its colour, tinted while [selected], and
+/// its corners, round at the ends of a group and small between two tiles,
+/// which stand [gap] apart. [SettingsGroup] draws its rows on it; a list that
+/// builds its own tiles, such as the Settings list, uses it directly.
+class SettingsSurface extends StatelessWidget {
+  const new({
+    required this.above,
+    required this.below,
+    required this.child,
+    this.selected = false,
+    this.color,
+    super.key,
+  });
+
+  /// The space between two tiles of a group.
+  static const gap = 2.0;
+
+  /// From 0, no tile on that side in the group, to 1.
+  final double above;
+  final double below;
+  final bool selected;
+
+  /// In place of the surface's own colour.
+  final Color? color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) {
+    final ColorScheme s = Theme.of(c).colorScheme;
+    return Material(
+      color: color ?? (selected ? s.secondaryContainer : s.surfaceContainer),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(lerpDouble(22, 5, above)!),
+          bottom: Radius.circular(lerpDouble(22, 5, below)!),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty("above", above))
+      ..add(DoubleProperty("below", below))
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(ColorProperty("color", color));
+  }
+}
+
+/// Says where a setting's value comes from: an arrow to the place it follows,
+/// or, for one that is [own] to this page, the tune icon in the accent colour.
+class SettingsMark extends StatelessWidget {
+  const new(this.label, {required this.own, super.key});
+  final String label;
+  final bool own;
+
+  @override
+  Widget build(BuildContext c) {
+    final ThemeData theme = Theme.of(c);
+    final Color ink = own
+        ? theme.colorScheme.primary
+        : theme.colorScheme.onSurfaceVariant;
+    return Row(
+      spacing: 6,
+      children: [
+        Icon(
+          own ? Symbols.tune_rounded : Symbols.subdirectory_arrow_right_rounded,
+          size: 16,
+          color: ink,
+        ),
+        Expanded(
+          child: Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(color: ink),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("label", label))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"));
   }
 }
 
@@ -306,6 +400,9 @@ class SettingsReveal extends StatelessWidget {
   }
 }
 
+/// One of the values a [SettingsRow] stands for, with where it comes from.
+typedef SettingsPart = ({String detail, String? source, bool own});
+
 /// One row in a [SettingsGroup]: title, optional detail line, and a trailing
 /// switch or chevron. A switch row toggles from anywhere on the row.
 class SettingsRow extends StatelessWidget {
@@ -314,7 +411,12 @@ class SettingsRow extends StatelessWidget {
     this.detail,
     this.source,
     this.own = false,
+    this.parts = const [],
+    this.failed = false,
+    this.selected = false,
     this.leading,
+    this.trailing,
+    this.chevron = true,
     this.value,
     this.onChanged,
     this.onTap,
@@ -327,7 +429,22 @@ class SettingsRow extends StatelessWidget {
   /// it follows, or that it is [own] to this page.
   final String? source;
   final bool own;
+
+  /// For a row that stands for more than one value: each with its own mark.
+  final List<SettingsPart> parts;
+
+  /// Whether [detail] says what is wrong, in the error colour.
+  final bool failed;
+
+  /// Whether this is the choice in effect. The group tints its surface.
+  final bool selected;
   final Widget? leading;
+
+  /// In place of the switch or chevron.
+  final Widget? trailing;
+
+  /// Whether a row with [onTap] opens something, and so points on.
+  final bool chevron;
   final bool? value;
   final ValueChanged<bool>? onChanged;
   final VoidCallback? onTap;
@@ -335,13 +452,16 @@ class SettingsRow extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ColorScheme s = Theme.of(c).colorScheme;
+    final TextTheme text = Theme.of(c).textTheme;
     final bool? v = value;
-    final Color ink = own ? s.primary : s.onSurfaceVariant;
-    return InkWell(
+    final Color quiet = selected ? s.onSecondaryContainer : s.onSurfaceVariant;
+    final row = InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minHeight: detail == null && source == null ? 56 : 72,
+          minHeight: detail == null && source == null && parts.isEmpty
+              ? 56
+              : 72,
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
@@ -356,8 +476,8 @@ class SettingsRow extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: Theme.of(c).textTheme.bodyLarge?.copyWith(
-                        color: s.onSurface,
+                      style: text.bodyLarge?.copyWith(
+                        color: selected ? s.onSecondaryContainer : s.onSurface,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -365,38 +485,34 @@ class SettingsRow extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         d,
-                        style: Theme.of(c).textTheme.bodyMedium
-                            ?.copyWith(color: s.onSurfaceVariant),
+                        style: text.bodyMedium?.copyWith(
+                          color: failed ? s.error : quiet,
+                        ),
                       ),
                     ],
                     if (source case final from?) ...[
                       const SizedBox(height: 4),
-                      Row(
-                        spacing: 6,
-                        children: [
-                          Icon(
-                            own
-                                ? Symbols.tune_rounded
-                                : Symbols.subdirectory_arrow_right_rounded,
-                            size: 16,
-                            color: ink,
-                          ),
-                          Expanded(
-                            child: Text(
-                              from,
-                              style: Theme.of(c).textTheme.labelMedium
-                                  ?.copyWith(color: ink),
-                            ),
-                          ),
-                        ],
+                      SettingsMark(from, own: own),
+                    ],
+                    for (final (i, p) in parts.indexed) ...[
+                      SizedBox(height: i == 0 ? 3 : 8),
+                      Text(
+                        p.detail,
+                        style: text.bodyMedium?.copyWith(color: quiet),
                       ),
+                      if (p.source case final from?) ...[
+                        const SizedBox(height: 4),
+                        SettingsMark(from, own: p.own),
+                      ],
                     ],
                   ],
                 ),
               ),
-              if (v != null)
+              if (trailing case final trailing?)
+                trailing
+              else if (v != null)
                 Switch(value: v, onChanged: onChanged)
-              else if (onTap != null)
+              else if (onTap != null && chevron)
                 Icon(
                   Symbols.chevron_right_rounded,
                   size: 20,
@@ -407,6 +523,7 @@ class SettingsRow extends StatelessWidget {
         ),
       ),
     );
+    return Semantics(selected: selected ? true : null, child: row);
   }
 
   @override
@@ -414,6 +531,10 @@ class SettingsRow extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("title", title))
+      ..add(IterableProperty<SettingsPart>("parts", parts))
+      ..add(FlagProperty("failed", value: failed, ifTrue: "failed"))
+      ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
+      ..add(FlagProperty("chevron", value: chevron, ifFalse: "no chevron"))
       ..add(StringProperty("detail", detail))
       ..add(StringProperty("source", source))
       ..add(FlagProperty("own", value: own, ifTrue: "own"))

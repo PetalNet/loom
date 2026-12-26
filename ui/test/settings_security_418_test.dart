@@ -203,7 +203,8 @@ void main() {
       final Finder card = find
           .ancestor(of: tile, matching: find.byType(Material))
           .first;
-      final corners = t.widget<Material>(card).borderRadius! as BorderRadius;
+      final shape = t.widget<Material>(card).shape! as RoundedRectangleBorder;
+      final corners = shape.borderRadius as BorderRadius;
       final Rect at = t.getRect(card);
       final starts = corners.topLeft.x == 22;
       if (under != null) {

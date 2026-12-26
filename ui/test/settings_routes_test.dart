@@ -125,7 +125,12 @@ void main() {
     // The chat asked for, the person's last, is the one selected.
     check(
       t
-          .widgetList<ListTile>(find.byType(ListTile))
+          .widgetList<SettingsRow>(
+            find.descendant(
+              of: find.byType(SettingsGroup).first,
+              matching: find.byType(SettingsRow),
+            ),
+          )
           .map((tile) => tile.selected)
           .toList(),
     ).deepEquals([

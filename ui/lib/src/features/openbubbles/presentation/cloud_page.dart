@@ -5,6 +5,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/confirm_dialog.dart";
+import "../../../components/settings_rows.dart";
 import "../application/network.dart";
 
 /// Only the local preview opens automatically. A deliberate tap authorizes
@@ -146,132 +147,140 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
             final complete = data?["complete"] == true;
             final bool disabled = _running != null || _network.busy;
             final List<String> handles = _network.handles;
+            Widget inset(List<Widget> children) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
+              ),
+            );
             return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+              padding: const EdgeInsets.only(top: 12, bottom: 32),
               children: [
-                Text(
-                  "Messages in iCloud",
-                  style: Theme.of(c).textTheme.titleLarge,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  "Download a private preview from Apple using this phone’s trusted session. Loom encrypts it locally. Nothing is sent to Matrix.",
-                ),
-                const SizedBox(height: 20),
-                if (data != null)
-                  Card.filled(
-                    child: Column(
-                      children: [
-                        for (final (key, label, icon) in [
-                          ("chats", "Chats", Symbols.chat_rounded),
-                          ("messages", "Messages", Symbols.message_rounded),
-                          (
-                            "attachments",
-                            "Attachment references",
-                            Symbols.attach_file_rounded,
-                          ),
-                          ("skipped", "Skipped records", Symbols.info_rounded),
-                        ])
-                          ListTile(
-                            leading: Icon(icon),
-                            title: Text(label),
-                            trailing: Text("${data[key] ?? 0}"),
-                          ),
-                      ],
-                    ),
+                inset([
+                  Text(
+                    "Messages in iCloud",
+                    style: Theme.of(c).textTheme.titleLarge,
                   ),
-                const SizedBox(height: 16),
-                if (complete) ...[
+                  const SizedBox(height: 8),
                   const Text(
-                    "Import supported direct messages as read-only history. Existing messages take priority. Groups and media files are excluded.",
+                    "Download a private preview from Apple using this phone’s trusted session. Loom encrypts it locally. Nothing is sent to Matrix.",
                   ),
-                  if (handles.length > 1) ...[
-                    const SizedBox(height: 16),
-                    const Text("Your address for records missing a sender"),
-                    RadioGroup<String>(
-                      groupValue: _sender,
-                      onChanged: (v) {
-                        if (!disabled) setState(() => _sender = v);
-                      },
-                      child: Column(
-                        children: [
-                          for (final handle in handles)
-                            RadioListTile<String>(
-                              value: handle,
-                              enabled: !disabled,
-                              title: Text(appleHandleLabel(handle)),
-                            ),
-                        ],
+                ]),
+                if (data != null)
+                  SettingsGroup(null, [
+                    for (final (key, label, icon) in [
+                      ("chats", "Chats", Symbols.chat_rounded),
+                      ("messages", "Messages", Symbols.message_rounded),
+                      (
+                        "attachments",
+                        "Attachment references",
+                        Symbols.attach_file_rounded,
                       ),
+                      ("skipped", "Skipped records", Symbols.info_rounded),
+                    ])
+                      SettingsRow(
+                        label,
+                        leading: Icon(icon),
+                        trailing: Text("${data[key] ?? 0}"),
+                      ),
+                  ]),
+                inset([
+                  const SizedBox(height: 16),
+                  if (complete) ...[
+                    const Text(
+                      "Import supported direct messages as read-only history. Existing messages take priority. Groups and media files are excluded.",
                     ),
+                    if (handles.length > 1) ...[
+                      const SizedBox(height: 16),
+                      const Text("Your address for records missing a sender"),
+                      RadioGroup<String>(
+                        groupValue: _sender,
+                        onChanged: (v) {
+                          if (!disabled) setState(() => _sender = v);
+                        },
+                        child: Column(
+                          children: [
+                            for (final handle in handles)
+                              RadioListTile<String>(
+                                value: handle,
+                                enabled: !disabled,
+                                title: Text(appleHandleLabel(handle)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
-                ],
-                if (_running != null) ...[
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 12),
-                  Text(switch (_running) {
-                    "apply" => "Importing messages…",
-                    "next" =>
-                      "Checking Apple access and downloading ${data?["section"] ?? "history"}…",
-                    _ => "Updating preview…",
-                  }),
-                ],
-                if (_problem != null || _outcome != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        _problem ?? _outcome!,
-                        style: TextStyle(
-                          color: _problem != null ? cs.error : cs.onSurface,
+                  if (_running != null) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(switch (_running) {
+                      "apply" => "Importing messages…",
+                      "next" =>
+                        "Checking Apple access and downloading ${data?["section"] ?? "history"}…",
+                      _ => "Updating preview…",
+                    }),
+                  ],
+                  if (_problem != null || _outcome != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          _problem ?? _outcome!,
+                          style: TextStyle(
+                            color: _problem != null ? cs.error : cs.onSurface,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                const SizedBox(height: 12),
-                if (_running == "next" || _running == "apply")
-                  OutlinedButton(
-                    onPressed: _pause
-                        ? null
-                        : () => setState(() => _pause = true),
-                    child: Text(_pause ? "Pausing…" : "Pause after this page"),
-                  )
-                else if (_running == null) ...[
-                  FilledButton(
-                    onPressed:
-                        disabled || (complete && !handles.contains(_sender))
-                        ? null
-                        : () => unawaited(
-                            run(
-                              data == null
-                                  ? "preview"
-                                  : complete
-                                  ? "apply"
-                                  : "next",
+                  const SizedBox(height: 12),
+                  if (_running == "next" || _running == "apply")
+                    OutlinedButton(
+                      onPressed: _pause
+                          ? null
+                          : () => setState(() => _pause = true),
+                      child: Text(
+                        _pause ? "Pausing…" : "Pause after this page",
+                      ),
+                    )
+                  else if (_running == null) ...[
+                    FilledButton(
+                      onPressed:
+                          disabled || (complete && !handles.contains(_sender))
+                          ? null
+                          : () => unawaited(
+                              run(
+                                data == null
+                                    ? "preview"
+                                    : complete
+                                    ? "apply"
+                                    : "next",
+                              ),
                             ),
-                          ),
-                    child: Text(
-                      data == null
-                          ? "Check saved preview"
-                          : complete
-                          ? "Import direct messages"
-                          : "Download or resume preview",
+                      child: Text(
+                        data == null
+                            ? "Check saved preview"
+                            : complete
+                            ? "Import direct messages"
+                            : "Download or resume preview",
+                      ),
                     ),
-                  ),
-                  if (data != null &&
-                      (complete ||
-                          [
-                            "messages",
-                            "chats",
-                            "attachments",
-                            "skipped",
-                          ].any((key) => data[key] != 0)))
-                    TextButton(
-                      onPressed: disabled ? null : discard,
-                      child: const Text("Discard preview"),
-                    ),
-                ],
+                    if (data != null &&
+                        (complete ||
+                            [
+                              "messages",
+                              "chats",
+                              "attachments",
+                              "skipped",
+                            ].any((key) => data[key] != 0)))
+                      TextButton(
+                        onPressed: disabled ? null : discard,
+                        child: const Text("Discard preview"),
+                      ),
+                  ],
+                ]),
               ],
             );
           },
