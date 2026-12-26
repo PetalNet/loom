@@ -674,8 +674,8 @@ class SwipeToReply extends HookWidget {
     final ValueNotifier<double> dx = useState<double>(0);
     final ObjectRef<double> from = useRef<double>(0);
     useEffect(() {
-      void tick() => dx.value =
-          from.value * (1 - Easing.emphasizedDecelerate.transform(back.value));
+      void tick() =>
+          dx.value = from.value * (1 - easeEnter.transform(back.value));
       back.addListener(tick);
       return () => back.removeListener(tick);
     }, const []);

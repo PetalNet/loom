@@ -82,13 +82,14 @@ curve.
 | **Tab change** | The marker's position | `moveSpring`. [Below](#the-bottom-bar) | At once; a finger still moves the marker |
 | **View of Chats** | One fade | `c.leaveMotion`, the swap, `c.enterMotion`; nothing slides, since the marker does not move | At once |
 | **Row swipe** | The row's offset | Follows the finger to 80 dp. The action's strip, icon, colour and scale come from the offset and are full at 48 dp, where it is armed. Goes back over `c.motion`, `easeEnter`. Both directions are the same | The offset follows the finger and goes back at once |
+| **Swipe to reply**, and the pull that shows the times | The offset | Follows the finger, and goes back over `c.motion`, `easeEnter` | The offset follows the finger and goes back at once |
 | **Menu** | The route's animation | The menu fades over `c.motion`, and one that opens out of a label also grows from 0.96 with `swift`. The item that was held is in place from the first frame | At once |
-| **Fold** (`Unfold`) | One value, 0 to 1 | `c.motion`, `easeEnter`, for height and opacity together. The content stays until it has closed | At once |
+| **Fold** (`Unfold`) | One value, 0 to 1 | `c.motion`, `easeEnter`, for height and opacity together. The content stays until it has closed. The chevron of a menu's More turns over with it | At once |
 | **Message arrival** | One value, 0 to 1 | `arrivalMotion`. The row opens on `Easing.standard` while the bubble fades in over the first 70% on `Easing.standardDecelerate`. A typing bubble leaves on the same value. More than three at once is a catch-up and shows at once | At once |
 | **List entry** | One value for each row | Opens and fades like a fold | At once |
 | **List exit** | The same value, reversed | Closes and fades like a fold. A row that was swiped away closes from where the finger left it | At once |
 | **List reorder** | One value for the whole move | Every row that changes place slides from its old one over `c.motion`, `swift`, and they land together. A row coming from off screen starts at the edge. Rows that enter or leave with it go on the same value. More than three rows entering or moving at once is a catch-up and shows at once | At once |
-| **Message bar panels** (emoji, attachments, reply, recording) | The panel's height | `c.motion`, `easeEnter`. The bar and the chat above ride the height. When the keyboard gives way to a panel, the total height does not dip. Based on OpenBubbles' 250 ms `AnimatedSize` (`conversation_text_field.dart`) | At once |
+| **Message bar panels** (emoji, attachments, reply, recording) | The panel's height | `c.motion`, `easeEnter`. The bar and the chat above ride the height. When the keyboard gives way to a panel, or a panel to the keyboard, the total height does not dip. Based on OpenBubbles' 250 ms `AnimatedSize` (`conversation_text_field.dart`) | At once |
 | **Reaction pills** | One value for each pill | A new pill grows from 0.6 over `c.springMotion`, `springy`, and is opaque by halfway. One that leaves shrinks and fades over `c.leaveMotion`, `easeLeave`. The line opens and closes like a fold on the same value. Your own tint changes over `c.motion` | At once |
 | **Pins, all or the first two rows** | One value for the grid | Folds like a fold: the rows, the button and the chats below it move together, and the button's icon and label turn with them. A drag shows all the pins the same way | At once |
 | **What a list is filtered by** (a chip in Search, a server in Channels) | One fade | As a view of Chats. The chips stay where they are and show the choice at once; typing a search does not fade | At once |
@@ -207,9 +208,10 @@ lets go. The droplet still follows a pull, and changes size and colour at once.
 #390 is the standing issue for animations that break the rule. When this was
 last changed these were still open there: a row that was swiped away, which
 slides back while it closes instead of closing from where the finger left it;
-channels that change places inside a server's card; the More chevron in the
-chat menu; the open conversation changing in a wide window; swipe to reply; and
-reaction pills, which appear without a motion of their own. The table above is
+channels that change places inside a server's card; and, in a chat, the corners
+of a bubble whose first reaction arrives, the line that offers a failed
+reaction again, the mention list, and the upload and error lines of the message
+bar, none of which have a motion of their own. The table above is
 what each should become.
 
 These have private times, and are not in the tables above:
