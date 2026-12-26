@@ -82,10 +82,21 @@ it, as if it had been sent on another device; text it has not synced yet stays.
 What it types reaches new builds, until it is updated.
 
 **What the homeserver can do with it.** It can bring back any old entry but the
-one in the note. Its text then shows once more, before whatever is in the chat.
-It removes nothing and is never sent by itself, and once the draft has changed
-or been cleared that entry is the one in the note. A homeserver that keeps
-bringing back different ones can keep showing them.
+one in the note, and it can serve two in turn, each of which is then new again.
+
+- A draft that still has their text doesn't grow: an old draft is only added if
+  the text isn't there already, on lines of its own or as the beginning. Nor
+  does it take the place of a reply.
+- Reading them writes nothing. A draft that is being sent takes in what is new
+  and is then written, once for each entry served at most.
+- After that text was sent or cleared it can show again, and with other entries
+  served in between, more than once.
+
+The last is accepted. It can only be what the same person once typed, from an
+old entry of the same chat, nothing is sent or removed by it, and it ends when
+the old entry is no longer read. To tell every entry apart the note would have
+to grow without end. A shorter one would have to guess about the entries it no
+longer has, and could take a draft nobody has read for one that is known.
 
 Another client that writes the new entry without knowing the note drops it. An
 old entry that is still there would then show once more.

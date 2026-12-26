@@ -135,10 +135,7 @@ class RoomDrafts {
   /// words it last saved, and the draft it doesn't show, without what that has
   /// of the bar's own, `known`. `joined` is as in an entry, for the two.
   static final _behind =
-      <
-        String,
-        ({_Draft shows, _Draft newer, List<_Known> known, List<int> joined})
-      >{};
+      <String, ({_Draft shows, _Draft newer, List<int> joined})>{};
 
   /// A bar opens on [room]. Until it is [closed], [show] is called with every
   /// newer draft from the account.
@@ -356,18 +353,12 @@ class RoomDrafts {
 
   /// Saves what a bar holds.
   void write(String room, String text, Event? reply) {
-    if (_behind[_key(room)]
-        case (:final shows, :final newer, :final known, :final joined)?) {
+    if (_behind[_key(room)] case (:final shows, :final newer, :final joined)?) {
       final _Draft now = (text: text, reply: reply);
       // Nothing was typed since, so the newer draft stands.
       if (_same(shows, now)) return;
       // Whoever typed on never saw the newer draft, so it is kept with this.
-      _behind[_key(room)] = (
-        shows: now,
-        newer: newer,
-        known: known,
-        joined: joined,
-      );
+      _behind[_key(room)] = (shows: now, newer: newer, joined: joined);
       _write(
         room,
         _both(text, newer.text),
@@ -610,20 +601,20 @@ class RoomDrafts {
       _behind.remove(key);
       return;
     }
-    final ({List<int> joined, List<_Known> known, _Draft newer, _Draft shows})?
-    was = _behind[key];
-    // One kept earlier is in what is here, which only an unsent draft keeps.
-    final _Draft? kept = mine?.synced ?? true ? null : was?.newer;
-    // The bar goes on from what it shows, not from what came since.
-    final List<_Known> known = was?.known ?? mine?.known ?? const [];
-    final _Draft beside = _without(theirs, known);
+    final ({List<int> joined, _Draft newer, _Draft shows})? was = _behind[key];
+    // One kept earlier is still wanted where the draft here was: that hasn't
+    // synced, or theirs has all of it.
+    final bool within =
+        mine != null && (!mine.synced || theirs.joined.contains(mine.ts));
+    final _Draft? kept = within ? was?.newer : null;
+    // The bar has its own part.
+    final _Draft beside = _without(theirs, mine?.known ?? const []);
     _behind[key] = (
       shows: was?.shows ?? had,
       newer: (
         text: _both(kept?.text ?? "", beside.text),
         reply: kept?.reply ?? beside.reply,
       ),
-      known: known,
       joined: kept == null && beside.text == theirs.text
           ? _after(theirs)
           : const [],

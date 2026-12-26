@@ -261,12 +261,21 @@ fn moved(ts: i64) -> String {
 
 /// The room's draft, of the entry new builds write and the one of old builds.
 /// An old build never saw the new entry, whatever the times say: what it typed
-/// is put before that draft, once. The result is later than the new entry, so
+/// is put before that draft, unless that has it already as lines of its own or
+/// goes on from it. The result is later than the new entry, so
 /// that every device takes it, but `replaces` no more than that did: a device
 /// whose own draft neither had read is to keep it.
 ///
 /// What an old build cleared was only its own. A device may still show that, so
 /// the draft without it is made later in the same way, once.
+///
+/// Only the last old entry is known by its time, so a homeserver that keeps
+/// several can serve them in turn and each is new again. A draft that still has
+/// their text doesn't grow by that, and reading writes nothing. After it was
+/// sent or cleared the text can show again. That is accepted: it is the user's
+/// own, from old entries only, nothing is sent or removed, and it ends when
+/// this is no longer read. Telling them all apart would take a list without
+/// end, or one that takes some draft nobody has read for a known one.
 fn merged(new: Option<Value>, old: Option<Value>) -> Option<Value> {
     let (new, old) = match (new, old) {
         (Some(new), Some(old)) => (new, old),
@@ -295,7 +304,8 @@ fn merged(new: Option<Value>, old: Option<Value>) -> Option<Value> {
         } else {
             format!("{mine}\n{theirs}").into()
         };
-        if replies_to(&old).is_some() {
+        // One brought back must not take the reply from this one.
+        if replies_to(&new).is_none() && replies_to(&old).is_some() {
             next["m.relates_to"] = old["m.relates_to"].clone();
         }
     }
@@ -763,6 +773,34 @@ mod tests {
         assert_eq!(merged(sent(5), sent(9)), Some(cleared));
         let alone = with(draft("", None, 0, 7), 7);
         assert_eq!(merged(None, sent(7)), Some(alone));
+    }
+
+    /// The homeserver keeps two old entries and serves them in turn, to devices
+    /// that write what they read or don't.
+    #[test]
+    fn old_entries_served_in_turn_do_not_make_a_draft_grow() {
+        let olds = [
+            draft("On my way", Some("$other"), 0, 5),
+            draft("Running late\nSorry", None, 0, 30),
+        ];
+        let new = draft("Bring chairs", Some("$dinner"), 3, 10);
+        let all = "Running late\nSorry\nOn my way\nBring chairs";
+        let mut entry = new.clone();
+        for turn in 0..50 {
+            let old = &olds[turn % 2];
+            let read = merged(Some(new.clone()), Some(old.clone())).unwrap();
+            let body = old["body"].as_str().unwrap();
+            assert_eq!(read["body"], format!("{body}\nBring chairs"));
+            entry = merged(Some(entry), Some(old.clone())).unwrap();
+            if turn > 0 {
+                assert_eq!(entry["body"], all);
+            }
+            assert_eq!(replies_to(&entry), Some("$dinner"));
+        }
+        // One nobody has read, from before them all, is still taken in.
+        let late = draft("Hello", None, 0, 1);
+        let read = merged(Some(entry), Some(late)).unwrap();
+        assert_eq!(read["body"], format!("Hello\n{all}"));
     }
 
     /// One that already ends with another's still does.

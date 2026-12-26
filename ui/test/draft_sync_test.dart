@@ -171,7 +171,17 @@ class _Mixed extends _Account {
     };
   }
 
-  String? get _json => read() == null ? null : jsonEncode(read());
+  /// The old entries a homeserver that keeps them serves in turn, and how
+  /// often it was asked.
+  List<Map<String, Object?>> turns = [];
+  int served = 0;
+
+  String? get _json {
+    if (turns.isNotEmpty) old = turns[served++ % turns.length];
+    if (served > 5000) throw StateError("Asked without end");
+    return read() == null ? null : jsonEncode(read());
+  }
+
   @override
   Future<String?> readDraft({required String roomId}) async => _json;
   @override
@@ -181,6 +191,7 @@ class _Mixed extends _Account {
     required String roomId,
     required String data,
   }) async {
+    writes++;
     await writing?.call();
     entry = jsonDecode(data) as Map<String, Object?>;
     if (clears && live && entry![taken] == old!["ts"]) {
@@ -841,6 +852,72 @@ void main() {
         check(account.read()!["body"]).equals(shown());
       },
     );
+
+    test("old entries served in turn neither grow a draft nor keep it busy", () async {
+      drafts.write(room, "Bring chairs", null);
+      await drafts.push(account, room);
+      final int now = _now();
+      for (final (int first, int second) in [
+        (5, 7),
+        (now + 50000, now + 90000),
+      ]) {
+        account.turns = [
+          {"text": "On my way", "reply": null, "ts": first},
+          {"text": "Running late", "reply": null, "ts": second},
+        ];
+        Future<void> synced() async {
+          await drafts.pull(account, room);
+          await drafts.sync(account, room);
+        }
+
+        // Syncs alone write nothing, and ask for nothing but what they brought.
+        int writes = account.writes;
+        int served = account.served;
+        for (var n = 0; n < 40; n++) {
+          await synced();
+          check("\n".allMatches(shown())).length.isLessOrEqual(2);
+        }
+        check(account.writes).equals(writes);
+        check(account.served).equals(served + 40);
+        // Nor does it end when a draft here is on its way.
+        for (var n = 0; n < 5; n++) {
+          drafts.write(room, "${shown()}!", null);
+          writes = account.writes;
+          served = account.served;
+          for (var again = 0; again < 20; again++) {
+            await synced();
+          }
+          check(account.writes - writes).isLessOrEqual(2);
+          check(account.served - served).isLessOrEqual(25);
+        }
+        // Only what was changed since is there again, and once.
+        final int length = shown().length;
+        for (var n = 0; n < 40; n++) {
+          await synced();
+        }
+        check(shown().length).isLessOrEqual(length + 25);
+        account.turns = [];
+      }
+    });
+
+    test("old entries served in turn stay out of a bar typed in", () async {
+      drafts.write(room, "Bring chairs", null);
+      await drafts.push(account, room);
+      bool touched(({String text, Event? reply}) _) => false;
+      drafts.opened(room, touched);
+      addTearDown(() => drafts.closed(room, touched));
+      account.turns = [
+        {"text": "On my way", "reply": null, "ts": 5},
+        {"text": "Running late", "reply": null, "ts": 7},
+      ];
+      for (var n = 0; n < 40; n++) {
+        await drafts.sync(account, room);
+        drafts.write(room, "Bring chairs $n", null);
+        await drafts.push(account, room);
+      }
+      check(shown().split("\n"))
+          .unorderedEquals(["Bring chairs 39", "On my way", "Running late"]);
+    });
 
     test("two devices take over at once", () async {
       account.types("On my way");
