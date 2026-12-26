@@ -591,7 +591,7 @@ final class ChatRoomsProvider
   }
 }
 
-String _$chatRoomsHash() => r'fa57240d7f3ad2b333be33d4588b0a6f85842f9f';
+String _$chatRoomsHash() => r'f6f387b366a95b388d32f52f62c4ca921aef2e07';
 
 /// Each of the chat's networks by the name to show, by room.
 
