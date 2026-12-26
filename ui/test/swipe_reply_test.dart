@@ -5,6 +5,48 @@ import "package:loom_ui_shell/src/features/conversation/presentation/message_par
 import "package:material_ui/material_ui.dart";
 
 void main() {
+  for (final still in [true, false]) {
+    testWidgets(
+      "let go, the bubble ${still ? "is back at once with reduced "
+                "motion" : "slides back"}",
+      (t) async {
+        var replies = 0;
+        const ValueKey<String> body = ValueKey("body");
+        await t.pumpWidget(
+          MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(disableAnimations: still),
+              child: Center(
+                child: SwipeToReply(
+                  own: false,
+                  onReply: () => replies++,
+                  child: const SizedBox(key: body, width: 160, height: 80),
+                ),
+              ),
+            ),
+          ),
+        );
+        final Rect rest = t.getRect(find.byKey(body));
+        final TestGesture drag = await t.startGesture(rest.center);
+        await drag.moveBy(const Offset(30, 0));
+        await drag.moveBy(const Offset(70, 0));
+        await t.pump();
+        check(t.getRect(find.byKey(body)).left).isGreaterThan(rest.left + 40);
+        await drag.up();
+        check(replies).equals(1);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 16));
+        final double left = t.getRect(find.byKey(body)).left;
+        still
+            ? check(left).equals(rest.left)
+            : check(left).isGreaterThan(rest.left);
+        check(t.hasRunningAnimations).equals(!still);
+        await t.pumpAndSettle();
+        check(t.getRect(find.byKey(body))).equals(rest);
+      },
+    );
+  }
+
   // In a channel every message is pulled left, theirs too (#466).
   for (final (own, channel) in [(false, false), (true, false), (false, true)]) {
     final bool left = own || channel;

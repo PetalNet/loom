@@ -697,6 +697,10 @@ class SwipeToReply extends HookWidget {
     void release() {
       if ((dx.value * sign) >= threshold) onReply?.call();
       if (dx.value == 0) return;
+      if (MediaQuery.disableAnimationsOf(c)) {
+        dx.value = 0;
+        return;
+      }
       from.value = dx.value;
       back.forward(from: 0);
     }
