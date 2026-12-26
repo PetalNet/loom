@@ -635,7 +635,8 @@ pub(crate) struct Choices {
     /// By the poll's event ID.
     open: watch::Sender<HashMap<String, Choice>>,
     tap: Mutex<()>,
-    turn: Mutex<()>,
+    /// By the poll's event ID: one vote at a time in each.
+    turns: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 #[derive(Default)]
@@ -647,6 +648,10 @@ pub(crate) struct Choice {
 }
 
 impl Choices {
+    /// How long a vote may take. The next one in its poll waits for it, and
+    /// the card shows it meanwhile.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
     pub fn changes(&self) -> watch::Receiver<HashMap<String, Choice>> {
         self.open.subscribe()
     }
@@ -663,20 +668,26 @@ impl Choices {
         });
     }
 
-    /// Sends the choice noted for `poll` with `send`, after any vote on its
-    /// way. One that a newer tap replaced meanwhile is left to that one, whose
+    /// Sends the choice noted for `poll` with `send`, after any vote of that
+    /// poll on its way. One that a newer tap replaced meanwhile is left to that one, whose
     /// vote has all of it. When the last one fails, the choice is what the
     /// server has again.
     pub async fn send<F>(&self, poll: &str, send: impl FnOnce(Vec<String>) -> F) -> Result<()>
     where
         F: Future<Output = Result<OwnedEventId>>,
     {
-        let _turn = self.turn.lock().await;
+        let turn = {
+            let mut turns = self.turns.lock().unwrap();
+            turns.entry(poll.to_owned()).or_default().clone()
+        };
+        let _turn = turn.lock().await;
         let wanted = self.open.borrow().get(poll).and_then(|c| c.wanted.clone());
         let Some(answers) = wanted else {
             return Ok(());
         };
-        let sent = send(answers.to_vec()).await;
+        let sent = send(answers.to_vec());
+        let sent = matrix_sdk_common::timeout::timeout(sent, Self::PATIENCE).await;
+        let sent = sent.unwrap_or_else(|_| Err(anyhow::anyhow!("the server did not answer")));
         let mut replaced = false;
         self.open.send_modify(|open| {
             let choice = open.entry(poll.to_owned()).or_default();
@@ -831,6 +842,41 @@ mod tests {
         assert!(new("Lunch?", &["Soup", "Tacos"], 3).is_err());
         // The one left out is not there to choose.
         assert!(new("Lunch?", &["Soup", " "], 2).is_err());
+    }
+
+    /// A vote the server never answers holds up no other poll, and gives up.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_vote_without_an_answer_ends_and_holds_up_no_other_poll() {
+        use std::time::Duration;
+        use tokio::time::timeout;
+        let choices = Choices::default();
+        let id = || matrix_sdk::ruma::owned_event_id!("$vote");
+        choices.note("$stuck", vec!["n".into()]);
+        choices.note("$other", vec!["t".into()]);
+        let mut stuck = std::pin::pin!(choices.send("$stuck", |_| std::future::pending()));
+        assert!(timeout(Duration::from_secs(1), &mut stuck).await.is_err());
+        let other = choices.send("$other", |_| async { Ok(id()) });
+        let other = timeout(Duration::from_secs(1), other).await;
+        other.expect("it waits for the other poll").unwrap();
+        // The next one in the same poll goes after it.
+        choices.note("$stuck", vec!["s".into()]);
+        let mut next = std::pin::pin!(choices.send("$stuck", |answers| async move {
+            assert_eq!(answers, ["s"]);
+            Ok(id())
+        }));
+        assert!(timeout(Duration::from_secs(1), &mut next).await.is_err());
+        // Replaced by that one, so its end is no failure.
+        let ended = timeout(Duration::from_secs(120), stuck).await;
+        ended.expect("it never ends").unwrap();
+        next.await.unwrap();
+
+        // One nothing replaced fails, and is no longer shown.
+        choices.note("$stuck", vec!["n".into()]);
+        let sent = choices.send("$stuck", |_| std::future::pending());
+        let sent = timeout(Duration::from_secs(120), sent).await;
+        assert!(sent.expect("it never ends").is_err());
+        assert!(choices.open.borrow()["$stuck"].wanted.is_none());
     }
 
     fn ev(kind: &str, sender: &str, ts: u64, content: Value) -> TimelineEvent {

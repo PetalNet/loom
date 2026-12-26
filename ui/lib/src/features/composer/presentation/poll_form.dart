@@ -5,7 +5,8 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         FlagProperty,
-        ObjectFlagProperty;
+        ObjectFlagProperty,
+        ValueListenable;
 import "package:flutter/services.dart" show LengthLimitingTextInputFormatter;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -29,19 +30,26 @@ PollLimits pollLimits(RoomSummary? room) => (
   },
 );
 
+/// What a chat's polls can be.
+typedef PollRules = ({bool canHide, PollLimits limits});
+
 /// Writes a poll (#237) and hands it to [onSend], which says whether it was
 /// taken: until it is, the form stays open with everything typed in it.
-/// [canHide] offers keeping the results back until the poll ends. What is
-/// past [limits] is said under its answer and cannot be sent: a bridge would
-/// refuse the poll only once this form is gone.
+/// `canHide` offers keeping the results back until the poll ends. What is
+/// past `limits` is said under its answer and cannot be sent: a bridge would
+/// refuse the poll only once this form is gone. The form follows both, which
+/// can change while it is written.
 Future<void> showPollForm(
   BuildContext context, {
-  required bool canHide,
-  required PollLimits limits,
+  required ValueListenable<PollRules> takes,
   required Future<bool> Function(PollDraft poll) onSend,
 }) => showLoomDialog<void>(
   context: context,
-  builder: (_) => PollForm(canHide: canHide, limits: limits, onSend: onSend),
+  builder: (_) => ValueListenableBuilder(
+    valueListenable: takes,
+    builder: (_, now, _) =>
+        PollForm(canHide: now.canHide, limits: now.limits, onSend: onSend),
+  ),
 );
 
 class PollForm extends StatefulWidget {
@@ -142,7 +150,7 @@ class _PollFormState extends State<PollForm> {
   }
 
   /// What is written, without its empty answers, or null while it lacks a
-  /// question or any answer, or has one the network would refuse.
+  /// question or any answer, or has more or others than the network takes.
   PollDraft? get _draft {
     final String question = _question.text.trim();
     final List<String> answers = [
@@ -150,12 +158,13 @@ class _PollFormState extends State<PollForm> {
         if (a.text.text.trim() case final text when text.isNotEmpty) text,
     ];
     if (question.isEmpty || answers.isEmpty) return null;
+    if (answers.length > widget.limits.answers) return null;
     if (_answers.any((a) => _wrong(a) != null)) return null;
     return (
       question: question,
       answers: answers,
       maxSelections: _several ? answers.length : 1,
-      disclosed: !_hidden,
+      disclosed: !(_hidden && widget.canHide),
     );
   }
 
@@ -251,7 +260,9 @@ class _PollFormState extends State<PollForm> {
                       "Polls $_where have up to "
                       "${widget.limits.answers} answers.",
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: _answers.length > widget.limits.answers
+                            ? theme.colorScheme.error
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   SwitchListTile(
