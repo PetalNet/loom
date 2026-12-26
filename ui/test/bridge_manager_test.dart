@@ -1185,6 +1185,33 @@ void main() {
       check(Control("@mina:example.org", prefs).addedBots).isEmpty();
     });
 
+    // #242: a room asked to join holds nothing Loom could send to.
+    testWidgets("is never a room this account only asks to join", (t) async {
+      _tall(t);
+      const asked = "!darkroom:example.org";
+      final _Bridged session = plain();
+      await session.askToJoin(roomId: asked, via: const []);
+      await _bridges(t, session);
+      await ProviderScope.containerOf(t.element(find.text("Add a bridge bot")))
+          .read(controlProvider(session))
+          .setAddedBot(asked, _botId);
+      await t.pumpAndSettle();
+      check(_marks().evaluate()).isEmpty();
+      // Kept from before, by the bot's ID and without buttons.
+      await t.tap(find.text(_botId));
+      await t.pumpAndSettle();
+      check(find.text("Log in").evaluate()).isEmpty();
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Add a bridge bot"));
+      await t.pumpAndSettle();
+      check(find.text(_botId).evaluate()).length.equals(1);
+      await t.enterText(find.byType(TextField), "darkroom");
+      await t.pumpAndSettle();
+      check(find.textContaining("Darkroom bookings").evaluate()).isEmpty();
+      check(find.text(asked).evaluate()).isEmpty();
+    });
+
     test("is that bot and no other", () {
       RoomSummary room({String? member = _botId}) =>
           _room(_bot, "Bot", host: null, member: member);

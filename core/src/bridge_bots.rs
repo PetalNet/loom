@@ -416,6 +416,42 @@ mod tests {
         (client, loom)
     }
 
+    /// A room this account only asks to join is no bot's chat, even one that
+    /// `m.direct` lists with the bot: nothing is sent there, and starting a
+    /// chat with the bot does not take it up (#242).
+    #[tokio::test]
+    async fn a_room_asked_to_join_is_no_bots_chat() {
+        const ASKED: &str = "!asked:loom.test";
+        let server = crate::tests::own_server().await;
+        let direct = json!({"type": "m.direct", "content": {BOT: [ASKED, ROOM]}});
+        let state = vec![member(BOT, "join"), encryption()];
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let knocked = json!({"knock": {ASKED: {"knock_state": {"events": [
+            {"type": "m.room.member", "state_key": BOT, "sender": BOT,
+             "content": {"membership": "join"}},
+            {"type": "m.room.member", "state_key": me, "sender": me,
+             "content": {"membership": "knock"}},
+        ]}}}});
+        crate::room_details::tests::sync(&server, &client, knocked).await;
+        let (client, loom) =
+            joined(client, &server, state, &[member(BOT, "join")], vec![direct]).await;
+        let asked = client
+            .get_room(matrix_sdk::ruma::room_id!("!asked:loom.test"))
+            .unwrap();
+        assert_eq!(asked.state(), RoomState::Knocked);
+        let row = crate::summarize(&asked, &Value::Null).await;
+        assert!(row.asked && !row.is_bridge_bot);
+        assert_eq!(row.lone_member, None);
+        assert_eq!(loom.bot_chat(BOT).await.unwrap(), ROOM);
+        assert_eq!(loom.start_direct_chat(BOT).await.unwrap(), ROOM);
+        assert!(!loom.only_bot_in(ASKED, BOT).await.unwrap());
+        assert!(!matches!(
+            loom.send_bot_command(ASKED, BOT, "login", true).await,
+            Ok(BotCommand::Sent)
+        ));
+    }
+
     /// Has the server say who may join any room and read its history. None
     /// is an answer that there is no such state.
     async fn access(server: &MatrixMockServer, rule: Option<&str>, history: Option<&str>) {
