@@ -44,6 +44,7 @@ class LiveSession
         ReadMarkers,
         RoomTrustSource,
         RoomStarter,
+        BridgeBots,
         RoomModerator,
         Threads {
   new(rust.LoomSession session, this._user)
@@ -762,6 +763,41 @@ class LiveSession
   }) => ready.then(
     (h) => h.createGroup(name: name, avatar: avatar, invite: invite),
   );
+
+  @override
+  BridgeBots get bridgeBots => this;
+
+  @override
+  Future<List<OwnBridgeBot>> ownBridgeBots() =>
+      ready.then((h) => h.ownBridgeBots());
+
+  @override
+  Future<bool> onlyBotIn({required String roomId, required String userId}) =>
+      ready.then((h) => h.onlyBotIn(roomId: roomId, userId: userId));
+
+  @override
+  Future<String> botChat({required String userId}) =>
+      ready.then((h) => h.botChat(userId: userId));
+
+  @override
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  }) async {
+    late final BotCommand result;
+    await _inTurn(
+      roomId,
+      (h) async => result = await h.sendBotCommand(
+        roomId: roomId,
+        userId: userId,
+        command: command,
+        encrypted: encrypted,
+      ),
+    );
+    return result;
+  }
 
   @override
   RoomModerator get moderator => this;

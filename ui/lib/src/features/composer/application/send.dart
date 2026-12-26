@@ -17,6 +17,9 @@ final editMessage = Mutation<void>();
 
 /// Returns false while the same route already has a send in flight, or when
 /// the core rejects it; the mutation state carries the error for the UI.
+///
+/// [via] takes the place of the plain send, for a message with conditions of
+/// its own, such as a command to a bridge's bot.
 Future<bool> submitText(
   MutationTarget target,
   LoomSession session,
@@ -24,13 +27,15 @@ Future<bool> submitText(
   String body, {
   RoomMessages? to,
   String? thread,
+  Future<void> Function()? via,
 }) async {
   final Mutation<void> mutation = sendMessage(sendKey(session, roomId, thread));
   if (target.container.read(mutation) is MutationPending) return false;
   try {
     await mutation.run(
       target,
-      (_) => (to ?? session).sendText(roomId: roomId, body: body),
+      (_) =>
+          via?.call() ?? (to ?? session).sendText(roomId: roomId, body: body),
     );
     return true;
   } on Object {

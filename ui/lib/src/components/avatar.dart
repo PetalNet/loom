@@ -118,8 +118,8 @@ class Avatar extends ConsumerWidget {
             addressBookProvider(session)
                 .select((book) => book.avatarSource(p.id)),
           );
-    // The management chat of one of this account's own bridges wears the
-    // mautrix mark, whatever photo the bot gave itself (#437); its network
+    // The management chat of one of this account's own bridges, or of a bot
+    // the person added to Settings > Bridges, wears the mautrix mark, whatever photo the bot gave itself (#437); its network
     // is on the badge. Only a photo chosen for it on this device comes
     // first. A member that only calls itself a bridge bot keeps its own.
     final (
@@ -136,7 +136,13 @@ class Avatar extends ConsumerWidget {
                   .nonNulls
                   .where((r) => !r.invite);
               return (
-                bot: linked.isNotEmpty && linked.every(ownBridgeBot),
+                bot:
+                    linked.isNotEmpty &&
+                    linked.every(
+                      (r) =>
+                          ownBridgeBot(r) ||
+                          managedBot(r, added: control?.addedBot(r.id)) != null,
+                    ),
                 avatar: linked.map((r) => r.avatar).nonNulls.firstOrNull,
                 faces: linked
                     .where((r) => r.faces.length >= 2)

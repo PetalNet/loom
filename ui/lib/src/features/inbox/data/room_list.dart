@@ -87,6 +87,7 @@ Map<String, Object?> _room(RoomSummary r) => {
   "ids": r.dmIdentifiers,
   "du": r.dmUser,
   "member": r.directMember,
+  "lone": r.loneMember,
   "mc": r.memberCount,
   "dm": r.isDirect,
   "mu": r.markedUnread,
@@ -147,6 +148,7 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   dmUser: m["du"] as String?,
   // Caches from before #434 lack it: no badge until the live list says.
   directMember: m["member"] as String?,
+  loneMember: m["lone"] as String?,
   memberCount: m["mc"] as int?,
   isDirect: m["dm"] as bool? ?? false,
   markedUnread: m["mu"] as bool? ?? false,

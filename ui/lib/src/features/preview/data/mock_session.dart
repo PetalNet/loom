@@ -118,6 +118,7 @@ class MockLoom
         PresenceSource,
         RoomInvites,
         AccountAlerts,
+        BridgeBots,
         ReadMarkers,
         Threads {
   new({
@@ -1574,6 +1575,29 @@ echo "$sheets sheets written to $out"''';
   DeviceVerification? get verification => null;
   @override
   RoomStarter? get roomStarter => null;
+  @override
+  BridgeBots get bridgeBots => this;
+  @override
+  Future<List<OwnBridgeBot>> ownBridgeBots() async => const [];
+  @override
+  Future<bool> onlyBotIn({
+    required String roomId,
+    required String userId,
+  }) async => true;
+  @override
+  Future<String> botChat({required String userId}) async =>
+      throw UnsupportedError("The preview has no homeserver.");
+  @override
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  }) async {
+    await sendText(roomId: roomId, body: command);
+    return BotCommand.sent;
+  }
+
   @override
   RoomModerator? get moderator => null;
   @override

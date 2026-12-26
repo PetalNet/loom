@@ -197,6 +197,35 @@ abstract interface class RoomStarter {
   });
 }
 
+/// The Matrix bots that bridges are managed by messaging (#437).
+///
+/// What a bot or anyone else says of itself decides nothing here. A bot is
+/// known by its Matrix ID, and that comes from this account's own bridge
+/// state or from the person.
+abstract interface class BridgeBots {
+  /// The bots of this account's own bridges, whether or not it has a chat
+  /// with them yet.
+  Future<List<OwnBridgeBot>> ownBridgeBots();
+
+  /// Whether the server says [roomId] holds nobody but this account and
+  /// [userId], invited people included. Throws when it can't be asked.
+  Future<bool> onlyBotIn({required String roomId, required String userId});
+
+  /// The room of the chat with [userId] alone: the one this account already
+  /// has, encrypted or not, or a new encrypted one.
+  Future<String> botChat({required String userId});
+
+  /// Sends [command], one line, to the bot [userId] exactly as it stands. The
+  /// server is asked first who is in the chat, and nothing is sent when
+  /// someone else is, or when the chat was shown as [encrypted] and is not.
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  });
+}
+
 /// Running a Matrix room (#245): who may join it and read its history, its
 /// address, people's roles, answering requests to join, and removing or
 /// banning someone. What this account may do comes from the room's power
@@ -420,6 +449,9 @@ abstract interface class LoomSession implements RoomMessages {
   /// Starting new Matrix chats and groups, or null when the session has no
   /// homeserver to create them on (the offline preview).
   RoomStarter? get roomStarter;
+
+  /// The bots of the bridges this account manages.
+  BridgeBots get bridgeBots;
 
   /// Room settings and moderation, or null when the session has no
   /// homeserver to change them on (the offline preview).
@@ -835,6 +867,17 @@ String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
 /// membership event, so anyone can; `bridgeHost` is set only where the core
 /// matched the bot to a bridge this account has.
 bool ownBridgeBot(RoomSummary r) => r.isBridgeBot && r.bridgeHost != null;
+
+/// The Matrix ID of the bridge bot whose chat [r] is, when Loom manages it:
+/// the bot of one of this account's own bridges ([ownBridgeBot], or one of
+/// [own], from [BridgeBots.ownBridgeBots]), or [added], the one the person
+/// added for this chat. Null as soon as anyone else is in the chat, or
+/// invited to it.
+String? managedBot(RoomSummary r, {String? added, Set<String> own = const {}}) {
+  final String? bot = r.loneMember;
+  if (bot == null || r.invite) return null;
+  return ownBridgeBot(r) || bot == added || own.contains(bot) ? bot : null;
+}
 
 /// A Matrix app someone is known to use: their Matrix chat wears its mark and
 /// name in place of Matrix's (#434).

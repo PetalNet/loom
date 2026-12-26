@@ -4,9 +4,23 @@
 /// chat, so the chat shows everything a button sent.
 library;
 
+/// Something typed after a command, as the bot's help names it.
+typedef BridgeParameter = ({
+  String name,
+
+  /// The command cannot go without it.
+  bool required,
+
+  /// It is the ID of one of the bridge's logins.
+  bool login,
+});
+
 typedef BridgeAction = ({
-  /// The message sent to the bot.
+  /// The message sent to the bot, before what is typed after it.
   String command,
+
+  /// What is asked for first, in order. Empty for a command sent as it is.
+  List<BridgeParameter> parameters,
 
   /// What the button says.
   String title,
@@ -29,9 +43,15 @@ typedef BridgeMenu = ({
   /// A button each.
   List<BridgeAction> actions,
 
-  /// The bot's commands that need something typed after them, as its help
-  /// writes them: sent from the chat.
+  /// Commands that act on the chat they are sent in, so they belong in a
+  /// bridged chat and never in the bot's own.
+  List<String> bridged,
+
+  /// The bot's other commands, as its help writes them: typed in the chat.
   List<String> typed,
+
+  /// The bridge's logins, or null while the bot has not listed them.
+  List<BridgeLogin>? logins,
 });
 
 /// Loom's own wording for the commands mautrix bridges share.
@@ -55,35 +75,150 @@ const _titles = {
 const _everywhere = ["login", "cancel", "version", "help"];
 
 /// Commands that take one of the bridge's logins, and what their button
-/// says for the login called `name`. `set-preferred-login` takes one too,
-/// but acts on the chat it is sent in, which is never the bot's own.
+/// says for the login called `name`.
 final _onLogin = <String, String Function(String name)>{
   "logout": (name) => "Log out of $name",
   "relogin": (name) => "Log in again as $name",
 };
 
+/// Commands that act on the bridged chat they are sent in.
+const _onChat = {
+  "sync-chat",
+  "sync-portal",
+  "set-preferred-login",
+  "set-relay",
+  "unset-relay",
+  "delete-portal",
+  "delete-chat",
+  "bridge",
+  "unbridge",
+  "create-group",
+};
+
+/// Commands that carry out another command given to them, as someone else or
+/// in another chat. A button could not tell what it would really do.
+const _wrappers = {"sudo", "doin"};
+
 final _risky = RegExp(
-  "^(logout|delete|unset|reset|wipe|clear|remove|leave|purge|drop)",
+  "(^|-)(logout|delete|unset|reset|wipe|clear|remove|leave|purge|drop)",
 );
 
-BridgeAction _action(String command, [String? described]) => (
+BridgeAction _action(
+  String command, {
+  String? described,
+  List<BridgeParameter> parameters = const [],
+  String? note,
+}) => (
   command: command,
+  parameters: parameters,
   title: _titles[command] ?? described ?? command,
   confirm: _risky.hasMatch(command),
-  note: null,
+  note: note,
 );
+
+/// What a bot calls something, as plain text to draw: one short line without
+/// the characters that hide or reorder others.
+String _plain(String text) {
+  final String line = text
+      .replaceAll(_unseen, "")
+      .replaceAll("`", "")
+      .replaceAll(_space, " ")
+      .trim();
+  return line.runes.length <= 80
+      ? line
+      : "${String.fromCharCodes(line.runes.take(79))}…";
+}
+
+final _unseen = RegExp(r"[\p{Cc}\p{Cf}\p{Co}]", unicode: true);
 
 /// A line of a bot's help reply: `**login** [_flow ID_] - Log in`.
 final _line = RegExp(
   r"^\s*(?:[-*•]\s+)?\*\*([a-z][a-z0-9-]*)\*\*\s*(.*?)\s+-\s+(.+?)\s*$",
 );
 
-/// A parameter the command cannot go without: `<_login ID_>`.
-final _required = RegExp("<([^>]*)>");
+/// A parameter: `<_login ID_>`, or `[_login ID_]` when it may be left out.
+final _parameter = RegExp(r"\s*(?:<([^<>\[\]]+)>|\[([^<>\[\]]+)\])");
+
+/// More than a form should ask for.
+const _maxParameters = 4;
+
+/// What [text], the part of a help line between the command and the dash,
+/// says is typed after the command. Null when it says it in any other way:
+/// what Loom cannot read it does not guess at.
+List<BridgeParameter>? parametersIn(String text) {
+  final found = <BridgeParameter>[];
+  var at = 0;
+  while (text.substring(at).trim().isNotEmpty) {
+    final Match? m = _parameter.matchAsPrefix(text, at);
+    if (m == null || found.length == _maxParameters) return null;
+    final String name = _plain((m[1] ?? m[2])!.replaceAll(_emphasis, ""));
+    if (name.isEmpty) return null;
+    found.add((
+      name: name,
+      required: m[1] != null,
+      login: name.toLowerCase() == "login id",
+    ));
+    at = m.end;
+  }
+  return found;
+}
+
+/// The underscores that put a parameter in italics, not those in its name.
+final _emphasis = RegExp(r"^\s*_+|_+\s*$");
+
+/// What stands in the way of sending what was typed for a command.
+enum BridgeInputProblem {
+  /// A field that is needed is empty.
+  missing,
+
+  /// A line break, or a character that does not show.
+  unseen,
+
+  /// Spaces in a field that is not the last: the bot would take the second
+  /// word for the next field.
+  spaces,
+
+  /// A field was filled in after one that was left empty: the bot would take
+  /// it for the empty one.
+  order,
+}
+
+/// The message that sends [action] with [values], one for each of its
+/// parameters, or what is wrong with them.
+({String? message, BridgeInputProblem? problem}) commandLine(
+  BridgeAction action,
+  List<String> values,
+) {
+  ({String? message, BridgeInputProblem? problem}) no(BridgeInputProblem p) =>
+      (message: null, problem: p);
+  final line = StringBuffer(action.command);
+  var skipped = false;
+  final List<String> typed = [for (final v in values) v.trim()];
+  for (final (i, p) in action.parameters.indexed) {
+    final String value = typed[i];
+    if (value.isEmpty) {
+      if (p.required) return no(BridgeInputProblem.missing);
+      skipped = true;
+      continue;
+    }
+    if (_unseen.hasMatch(value) || value.contains(_breaks)) {
+      return no(BridgeInputProblem.unseen);
+    }
+    if (skipped && !p.required) return no(BridgeInputProblem.order);
+    if (value.contains(_space) && typed.skip(i + 1).any((v) => v.isNotEmpty)) {
+      return no(BridgeInputProblem.spaces);
+    }
+    line.write(" $value");
+  }
+  return (message: line.toString(), problem: null);
+}
+
+final _breaks = RegExp("[\u2028\u2029]");
 
 /// A line of a bot's list of logins: ``* `1555` (Mina) - `CONNECTED` ``.
 final _login = RegExp(
-  r"^\s*[-*•]\s+`([^`\s]+)`\s+\((.*)\)\s+-\s+`[A-Z_]+`\s*$",
+  // An ID that can hide or reorder characters is not offered on a button.
+  r"^\s*[-*•]\s+`([!-_a-~]{1,255})`\s+\((.*)\)\s+-\s+`[A-Z_]+`\s*$",
 );
 
 /// The logins [body] lists, or null when it is not a list of them. A bot
@@ -93,7 +228,7 @@ List<BridgeLogin>? loginsIn(String body) {
   final List<({String id, String name})> found = [
     for (final line in body.split("\n"))
       if (_login.firstMatch(line) case final m?)
-        (id: m[1]!, name: m[2]!.trim().isEmpty ? m[1]! : m[2]!.trim()),
+        (id: m[1]!, name: _plain(m[2]!).isEmpty ? m[1]! : _plain(m[2]!)),
   ];
   return found.isEmpty ? null : found;
 }
@@ -101,15 +236,16 @@ List<BridgeLogin>? loginsIn(String body) {
 /// What a bot's help reply offers, or null when [body] is not one.
 ///
 /// A command that needs nothing typed after it is a button. One that takes
-/// a login ([_onLogin]) is a button for each of [logins]; while those are
-/// not known (null), the bot's own list of them is one tap away and says
-/// so. Anything else with a required `<parameter>` is typed in the chat. A
-/// bridge's `debug-` commands are left to the chat without a word.
+/// only a login ([_onLogin]) is a button for each of [logins]; while those
+/// are not known (null), the bot's own list of them is one tap away and says
+/// so. Any other command with a required parameter is a button that asks for
+/// it first. Commands for a bridged chat ([_onChat]) are named apart, and the
+/// rest, a bridge's `debug-` commands among them, are typed in the chat.
 BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
   final found = <String, BridgeAction>{};
+  final bridged = <String>[];
   final typed = <String>[];
-  final waiting = <String>[];
-  final usage = <String>[];
+  final waiting = <BridgeAction>[];
   var help = false;
   var listed = 0;
   for (final String line in body.split("\n")) {
@@ -117,34 +253,53 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
     if (m == null) continue;
     final String command = m[1]!;
     help |= command == "help";
-    if (command.startsWith("debug-")) continue;
     listed++;
-    final String parameters = m[2]!.replaceAll("_", "");
-    final List<String> required = [
-      for (final p in _required.allMatches(parameters))
-        p[1]!.trim().toLowerCase(),
-    ];
+    final String usage = _plain("$command ${m[2]!.replaceAll("_", "")}");
+    if (_onChat.contains(command)) {
+      bridged.add(usage);
+      continue;
+    }
+    final List<BridgeParameter>? parameters = parametersIn(m[2]!);
+    if (parameters == null ||
+        command.length > 40 ||
+        command.startsWith("debug-") ||
+        _wrappers.contains(command)) {
+      typed.add(usage);
+      continue;
+    }
+    final String described = _plain(m[3]!);
     final String Function(String name)? title = _onLogin[command];
-    if (required.isEmpty) {
-      found[command] ??= _action(command, m[3]);
-    } else if (title != null &&
-        required.length == 1 &&
-        required.single == "login id") {
+    if (!parameters.any((p) => p.required)) {
+      found[command] ??= _action(
+        command,
+        described: described,
+        note: parameters.isEmpty
+            ? null
+            : "In the chat it can also be typed with "
+                  "${parameters.map((p) => p.name).join(" and ")}.",
+      );
+    } else if (title != null && parameters.length == 1 && parameters[0].login) {
       if (logins == null) {
-        waiting.add(_titles[command] ?? m[3]!);
-        usage.add("$command $parameters");
+        waiting.add(
+          _action(command, described: described, parameters: parameters),
+        );
       }
       for (final BridgeLogin login in logins ?? const <BridgeLogin>[]) {
         final message = "$command ${login.id}";
         found[message] ??= (
           command: message,
+          parameters: const [],
           title: title(login.name),
           confirm: _risky.hasMatch(command),
           note: null,
         );
       }
     } else {
-      typed.add("$command $parameters");
+      found[command] ??= _action(
+        command,
+        described: described,
+        parameters: parameters,
+      );
     }
   }
   // Any message can hold one bold word and a dash; a help reply lists help.
@@ -152,15 +307,25 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
   if (found["list-logins"] case final list? when waiting.isNotEmpty) {
     found["list-logins"] = (
       command: list.command,
+      parameters: list.parameters,
       title: list.title,
       confirm: list.confirm,
-      note: "Each login then gets its own “${waiting.join("” and “")}” here.",
+      note:
+          "Each login then gets its own "
+          "“${waiting.map((a) => a.title).join("” and “")}” here.",
     );
   } else {
-    // A bot with no way to list its logins: the ID is typed.
-    typed.addAll(usage);
+    // A bot with no way to list its logins: the ID is asked for.
+    for (final action in waiting) {
+      found[action.command] ??= action;
+    }
   }
-  return (actions: found.values.toList(), typed: typed);
+  return (
+    actions: found.values.toList(),
+    bridged: bridged,
+    typed: typed,
+    logins: logins,
+  );
 }
 
 final _space = RegExp(r"\s+");
@@ -187,6 +352,11 @@ BridgeMenu bridgeMenu(Iterable<BridgeMessage> messages) {
     logins = loginsIn(body) ?? logins;
   }
   return help == null
-      ? (actions: [for (final c in _everywhere) _action(c)], typed: const [])
+      ? (
+          actions: [for (final c in _everywhere) _action(c)],
+          bridged: const [],
+          typed: const [],
+          logins: logins,
+        )
       : helpMenu(help, logins)!;
 }

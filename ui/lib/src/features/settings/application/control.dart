@@ -21,6 +21,9 @@ String _prefix(String user) =>
     "loom.controls.${base64Url.encode(utf8.encode(user))}.";
 const localApple = "local:imessage";
 
+/// Holds the bridge bots the person added, by room ([Control.addedBots]).
+const _botScope = "bridge-bots";
+
 /// Prefixes icon data that is a media source rather than a chosen icon.
 const mediaMark = "media:";
 
@@ -520,6 +523,26 @@ class Control extends ChangeNotifier {
         .where((hash) => RegExp(r"^[a-f0-9]{64}$").hasMatch(hash));
   }
 
+  /// The bridge bots the person added to Settings > Bridges (#437): the
+  /// bot's Matrix ID by the room of its chat. Kept on this device and for
+  /// this account only, so no server can add one.
+  Map<String, String> get addedBots => {
+    for (final MapEntry(:key, :value)
+        in _values[_botScope]?.entries ?? const <MapEntry<String, Object>>[])
+      if (value is String) key: value,
+  };
+
+  /// The bot added for the chat [room].
+  String? addedBot(String room) => switch (local(room, _botScope)) {
+    final String bot => bot,
+    _ => null,
+  };
+
+  /// Adds the bot [bot] with its chat [room], or with null removes it. Only
+  /// ever for the person's own choice, made with the bot's ID in view.
+  Future<void> setAddedBot(String room, String? bot) =>
+      set(room, bot, scope: _botScope);
+
   Iterable<String> get savedAccounts => _values.keys.where(
     (k) => k.startsWith("account:") && _values[k]!.isNotEmpty,
   );
@@ -626,7 +649,8 @@ class Control extends ChangeNotifier {
       items[key] = value;
     }
     if (items.isEmpty) _values.remove(s);
-    if (const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
+    if (s == _botScope ||
+        const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
       appearanceRevision++;
     }
     if (key == "assignment" || key == "inAll") inboxRevision++;

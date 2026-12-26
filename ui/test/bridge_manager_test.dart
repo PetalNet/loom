@@ -10,12 +10,15 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/domain/bridge_commands.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/bridge_manager.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:material_ui/material_ui.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 const _bot = "!bot-signal:example.org";
+const _botId = "@signalbot:example.org";
 
 /// What a bridgev2 bot answers `help` with.
 const _help = """
@@ -32,6 +35,9 @@ Parameters in [square brackets] are optional, while parameters in <angle bracket
 **list-logins** - List your logins
 **set-preferred-login** <_login ID_> - Set the preferred login for this chat
 #### Chats
+**start-chat** [_login ID_] <_identifier_> - Start a chat with someone
+**delete-contact** <_identifier_> - Forget a contact
+**sudo** <_user ID_> <_command_> - Run a command as someone else
 **sync-chat** - Sync the current portal room
 **delete-all-portals** - Delete all portals the bridge knows about
 **debug-account-data** - Dump account data""";
@@ -41,48 +47,60 @@ const _logins = """
 * `15550100` (Mina Okafor) - `CONNECTED`
 * `15550101` (Work phone) - `BAD_CREDENTIALS`""";
 
-RoomSummary _room(String id, String name, {String? host = "self"}) =>
-    RoomSummary(
-      id: id,
-      name: name,
-      unread: BigInt.zero,
-      faces: const [],
-      reactions: true,
-      previewSettled: true,
-      lastRead: true,
-      encrypted: true,
-      network: "signal",
-      bridgeHost: host,
-      dmIdentifiers: const [],
-      isDirect: true,
-      markedUnread: false,
-      invite: false,
-      isSpace: false,
-      isChannel: false,
-      isBridgeBot: true,
-      favourite: false,
-      lowPriority: false,
-      muted: false,
-      archived: false,
-    );
+RoomSummary _room(
+  String id,
+  String name, {
+  String? host = "self",
+  String? member = _botId,
+  bool flagged = true,
+  bool encrypted = true,
+  String network = "signal",
+}) => RoomSummary(
+  id: id,
+  name: name,
+  unread: BigInt.zero,
+  faces: const [],
+  reactions: true,
+  previewSettled: true,
+  lastRead: true,
+  encrypted: encrypted,
+  network: network,
+  bridgeHost: host,
+  loneMember: member,
+  dmIdentifiers: const [],
+  isDirect: true,
+  markedUnread: false,
+  invite: false,
+  isSpace: false,
+  isChannel: false,
+  isBridgeBot: flagged,
+  favourite: false,
+  lowPriority: false,
+  muted: false,
+  archived: false,
+);
 
-TimelineEntry _said(String id, String body, {bool own = false}) =>
-    TimelineEntry(
-      id: id,
-      sender: own ? "@me:example.org" : "@signalbot:example.org",
-      body: body,
-      ts: BigInt.from(1),
-      isOwn: own,
-      kind: "text",
-      edited: false,
-      reactions: const {},
-      myReactions: const [],
-      reactionStates: const {},
-      reactionBridge: const {},
-      tapbacks: const {},
-      readBy: const [],
-      readReceipts: const [],
-    );
+TimelineEntry _said(
+  String id,
+  String body, {
+  bool own = false,
+  String sender = _botId,
+}) => TimelineEntry(
+  id: id,
+  sender: own ? "@me:example.org" : sender,
+  body: body,
+  ts: BigInt.from(1),
+  isOwn: own,
+  kind: "text",
+  edited: false,
+  reactions: const {},
+  myReactions: const [],
+  reactionStates: const {},
+  reactionBridge: const {},
+  tapbacks: const {},
+  readBy: const [],
+  readReceipts: const [],
+);
 
 /// An account whose chats have yet to arrive.
 class _Arriving extends MockLoom {
@@ -95,7 +113,16 @@ class _Arriving extends MockLoom {
 
 /// The fixture account with one bridge bot's chat added.
 class _Bridged extends MockLoom {
-  new({this.said = const [], this.host = "self"});
+  new({
+    this.said = const [],
+    this.host = "self",
+    this.flagged = true,
+    this.encrypted = true,
+    this.network = "signal",
+    this.own = const [],
+    this.result = BotCommand.sent,
+    this.entries = const [],
+  });
 
   /// What the bot has already answered.
   final List<String> said;
@@ -103,12 +130,95 @@ class _Bridged extends MockLoom {
   /// Who the core says runs the bridge: null for a member that only calls
   /// itself a bridge bot.
   final String? host;
+
+  /// Who the synced state says is the only other member.
+  String? member = _botId;
+  final bool flagged;
+  final bool encrypted;
+  final String network;
+
+  /// Whether the chat exists yet.
+  bool started = true;
+
+  /// The bots this account's own bridge state names.
+  final List<OwnBridgeBot> own;
+
+  /// What the core says when a command is sent.
+  final BotCommand result;
+  final List<TimelineEntry> entries;
   final sent = <String>[];
 
+  /// Who each command was for, and whether the chat was shown as encrypted.
+  final sentTo = <(String, bool)>[];
+
+  /// The bots a chat was asked for.
+  final asked = <String>[];
+
+  /// Whether the server says the bot is alone in the chat.
+  bool alone = true;
+  final _again = StreamController<void>.broadcast();
+
+  void changed() => _again.add(null);
+
   @override
-  Stream<List<RoomSummary>> rooms() => super.rooms().map(
-    (rooms) => [...rooms, _room(_bot, "Signal bridge bot", host: host)],
-  );
+  Stream<List<RoomSummary>> rooms() => Stream.multi((sink) {
+    List<RoomSummary> all = const [];
+    void emit() => sink.add([
+      ...all,
+      if (started)
+        _room(
+          _bot,
+          "Signal bridge bot",
+          host: host,
+          member: member,
+          flagged: flagged,
+          encrypted: encrypted,
+          network: network,
+        ),
+    ]);
+    final StreamSubscription<List<RoomSummary>> mock = super.rooms().listen((
+      rooms,
+    ) {
+      all = rooms;
+      emit();
+    });
+    final StreamSubscription<void> again = _again.stream.listen((_) => emit());
+    sink.onCancel = () async {
+      await mock.cancel();
+      await again.cancel();
+    };
+  });
+
+  @override
+  Future<List<OwnBridgeBot>> ownBridgeBots() async => own;
+
+  @override
+  Future<bool> onlyBotIn({
+    required String roomId,
+    required String userId,
+  }) async => alone;
+
+  @override
+  Future<String> botChat({required String userId}) async {
+    asked.add(userId);
+    started = true;
+    changed();
+    return _bot;
+  }
+
+  @override
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  }) async {
+    sentTo.add((userId, encrypted));
+    if (result == BotCommand.sent) {
+      await sendText(roomId: roomId, body: command);
+    }
+    return result;
+  }
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
@@ -117,6 +227,7 @@ class _Bridged extends MockLoom {
       : Stream.multi(
           (sink) => sink.add([
             for (final (i, body) in said.indexed) _said("said$i", body),
+            ...entries,
           ]),
         );
 
@@ -127,11 +238,33 @@ class _Bridged extends MockLoom {
       : await super.sendText(roomId: roomId, body: body);
 }
 
-Future<void> _page(WidgetTester t, _Bridged session) async {
+/// A window tall enough for a whole page.
+void _tall(WidgetTester t) {
+  t.view.physicalSize = const Size(420, 3200);
+  t.view.devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+}
+
+Finder _marks() => find.byWidgetPredicate(
+  (w) =>
+      w is Image &&
+      w.image is AssetImage &&
+      (w.image as AssetImage).assetName == mautrixMark,
+);
+
+Future<void> _bridges(WidgetTester t, _Bridged session) async {
   await _settings(t, session);
   await t.tap(find.text("Bridges"));
   await t.pumpAndSettle();
-  await t.tap(find.text("Signal bridge"));
+}
+
+Future<void> _page(
+  WidgetTester t,
+  _Bridged session, {
+  String name = "Signal bridge",
+}) async {
+  await _bridges(t, session);
+  await t.tap(find.text(name));
   await t.pumpAndSettle();
 }
 
@@ -154,14 +287,22 @@ Future<void> _settings(WidgetTester t, _Bridged session) async {
 
 void main() {
   test("a bot's help reply becomes the buttons that need nothing typed", () {
-    final (:List<BridgeAction> actions, :List<String> typed) = helpMenu(_help)!;
+    final (
+      :List<BridgeAction> actions,
+      :List<String> bridged,
+      :List<String> typed,
+      logins: _,
+    ) = helpMenu(
+      _help,
+    )!;
     check(actions.map((a) => a.command)).deepEquals([
       "help",
       "cancel",
       "version",
       "login",
       "list-logins",
-      "sync-chat",
+      "start-chat",
+      "delete-contact",
       "delete-all-portals",
     ]);
     final Map<String, BridgeAction> by = {
@@ -169,14 +310,80 @@ void main() {
     };
     // Loom's wording where it has some, else the bot's own.
     check(by["login"]!.title).equals("Log in");
-    check(by["sync-chat"]!.title).equals("Sync the current portal room");
+    check(by["start-chat"]!.title).equals("Start a chat with someone");
     check(by["delete-all-portals"]!.confirm).isTrue();
     check(by["login"]!.confirm).isFalse();
     // Logging out needs a login, and the bot has not listed any: its list
     // is the way there, and says so.
     check(by["list-logins"]!.note).isNotNull().contains("Log out");
-    // The rest is named, for the chat.
-    check(typed).deepEquals(["set-preferred-login <login ID>"]);
+    // These act on the chat they are sent in, which is never the bot's own.
+    check(bridged).deepEquals(["set-preferred-login <login ID>", "sync-chat"]);
+    // The rest is named, for the chat: a command that carries another could
+    // hide what it does.
+    check(typed).deepEquals(["sudo <user ID> <command>", "debug-account-data"]);
+  });
+
+  test("what is typed after a command is read from the help line", () {
+    final BridgeAction start = helpMenu(_help)!.actions
+        .firstWhere((a) => a.command == "start-chat");
+    check(start.parameters).deepEquals([
+      (name: "login ID", required: false, login: true),
+      (name: "identifier", required: true, login: false),
+    ]);
+    // An underscore inside a name stays; anything unclear is not guessed at.
+    check(parametersIn("<_user_id_>"))
+        .isNotNull()
+        .single
+        .has((p) => p.name, "name")
+        .equals("user_id");
+    check(parametersIn("")).isNotNull().isEmpty();
+    check(parametersIn("<a> or <b>")).isNull();
+    check(parametersIn("<a> [<b>]")).isNull();
+    check(parametersIn("--flag <a>")).isNull();
+    check(parametersIn("<a> <b> <c> <d> <e>")).isNull();
+  });
+
+  test("a command is put together from what was typed, and nothing else", () {
+    final BridgeAction start = helpMenu(_help)!.actions
+        .firstWhere((a) => a.command == "start-chat");
+    check(commandLine(start, ["", " tomas.01 "]).message)
+        .equals("start-chat tomas.01");
+    check(commandLine(start, ["15550100", "tomas.01"]).message)
+        .equals("start-chat 15550100 tomas.01");
+    check(commandLine(start, ["", "+1 555 0100"]).message)
+        .equals("start-chat +1 555 0100");
+    check(commandLine(start, ["15550100", " "]).problem)
+        .equals(BridgeInputProblem.missing);
+    // The second word would be taken for the next field.
+    check(commandLine(start, ["1555 0100", "tomas"]).problem)
+        .equals(BridgeInputProblem.spaces);
+    // No second line, however it is written, and nothing that hides.
+    for (final gap in ["\n", "\r", "\u0085", "\u2028", "\u2029", "\u202e"]) {
+      check(commandLine(start, ["", "tomas${gap}logout 1"])).which(
+        (c) => c
+          ..has((l) => l.message, "message").isNull()
+          ..has((l) => l.problem, "problem").equals(BridgeInputProblem.unseen),
+      );
+    }
+    final BridgeAction two = helpMenu(
+      "$_help\n**find** [_name_] [_city_] <_id_> - Find",
+    )!.actions.firstWhere((a) => a.command == "find");
+    check(commandLine(two, ["", "Oslo", "1"]).problem)
+        .equals(BridgeInputProblem.order);
+  });
+
+  test("a bot's words can't hide what a button sends", () {
+    // A login's ID that would show as something else gets no button.
+    check(loginsIn("* `1\u202e2` (Mina) - `CONNECTED`")).isNull();
+    check(loginsIn("* `12` (Mi\u202ena\u200b) - `CONNECTED`"))
+        .isNotNull()
+        .single
+        .equals((id: "12", name: "Mina"));
+    final BridgeAction odd = helpMenu(
+      "$_help\n**nuke** - Log\u202e in\u200b ${"very " * 40}",
+    )!.actions.firstWhere((a) => a.command == "nuke");
+    check(odd.title.runes.length).isLessOrEqual(80);
+    check(odd.title).startsWith("Log in very");
   });
 
   test("a command that takes a login is a button for each login", () {
@@ -191,6 +398,7 @@ void main() {
     // Where the bot lists it, between login and list-logins.
     check(menu.actions.map((a) => a.command).toList().sublist(3, 6))
         .deepEquals(["login", "logout 15550100", "logout 15550101"]);
+    check(menu.logins).isNotNull().length.equals(2);
     // Logged out everywhere: nothing to log out of, so no button.
     check(helpMenu(_help, const [])!.actions.map((a) => a.command))
         .not((c) => c.any((c) => c.startsWith("logout")));
@@ -288,21 +496,13 @@ void main() {
   testWidgets("a member that only calls itself a bridge bot is not managed", (
     t,
   ) async {
-    await _settings(t, _Bridged(host: null));
-    await t.tap(find.text("Bridges"));
-    await t.pumpAndSettle();
+    await _bridges(t, _Bridged(host: null));
     check(find.text("Signal bridge").evaluate()).isEmpty();
     check(find.textContaining("No bridge bots yet").evaluate()).isNotEmpty();
-    check(
-      find
-          .byWidgetPredicate(
-            (w) =>
-                w is Image &&
-                w.image is AssetImage &&
-                (w.image as AssetImage).assetName == mautrixMark,
-          )
-          .evaluate(),
-    ).isEmpty();
+    // It says how to add one, and there is a way to.
+    check(find.textContaining("add its bot here").evaluate()).isNotEmpty();
+    check(find.text("Add a bridge bot").evaluate()).length.equals(1);
+    check(_marks().evaluate()).isEmpty();
   });
 
   testWidgets("a self-declared bot's chat does not wear the mautrix mark", (
@@ -342,6 +542,7 @@ void main() {
     await t.tap(find.text("Log in"));
     await t.pumpAndSettle();
     check(session.sent).deepEquals(["login"]);
+    check(session.sentTo).deepEquals([(_botId, true)]);
     check(find.byType(Conversation).evaluate()).length.equals(1);
   });
 
@@ -364,17 +565,329 @@ void main() {
   });
 
   testWidgets("the bot's help reply fills the list", (t) async {
-    t.view.physicalSize = const Size(420, 2400);
-    t.view.devicePixelRatio = 1;
-    addTearDown(t.view.reset);
+    _tall(t);
     await _page(t, _Bridged(said: [_help]));
     check(find.text("Show logins").evaluate()).length.equals(1);
     // Logging out needs a login: the row that lists them says it leads
     // there, and what can only be typed is named for the chat.
     check(find.textContaining("gets its own “Log out”").evaluate()).length
         .equals(1);
-    check(find.textContaining("set-preferred-login <login ID>").evaluate())
+    check(
+      find
+          .textContaining(
+            "in the bridged chat you mean: "
+            "set-preferred-login <login ID>, sync-chat.",
+          )
+          .evaluate(),
+    ).length.equals(1);
+    check(find.textContaining("debug-account-data").evaluate()).length
+        .equals(1);
+    check(find.textContaining("Sends “sync-chat”").evaluate()).isEmpty();
+  });
+
+  testWidgets("a command that needs something asks for it, then sends it", (
+    t,
+  ) async {
+    _tall(t);
+    final session = _Bridged(said: [_help]);
+    await _page(t, session);
+    await t.tap(find.text("Start a chat with someone"));
+    await t.pumpAndSettle();
+    FilledButton send() => t.widget<FilledButton>(find.byType(FilledButton));
+    check(send().onPressed).isNull();
+    await t.enterText(find.byType(TextField).last, "  ");
+    await t.pump();
+    check(send().onPressed).isNull();
+    await t.enterText(find.byType(TextField).last, "tomas.01");
+    await t.pump();
+    // The whole message is on show before it goes.
+    check(find.text("Sends “start-chat tomas.01”.").evaluate()).length
+        .equals(1);
+    await t.tap(find.byType(FilledButton));
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["start-chat tomas.01"]);
+    check(find.byType(Conversation).evaluate()).length.equals(1);
+  });
+
+  testWidgets("a login's ID is picked from those the bot listed", (t) async {
+    _tall(t);
+    final session = _Bridged(said: [_help, _logins]);
+    await _page(t, session);
+    await t.tap(find.text("Start a chat with someone"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Work phone"));
+    await t.enterText(find.byType(TextField), "tomas.01");
+    await t.pump();
+    await t.tap(find.byType(FilledButton));
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["start-chat 15550101 tomas.01"]);
+  });
+
+  testWidgets("a risky command with a value is asked about with that value", (
+    t,
+  ) async {
+    _tall(t);
+    final session = _Bridged(said: [_help]);
+    await _page(t, session);
+    await t.tap(find.text("Forget a contact"));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), "tomas.01");
+    await t.pump();
+    await t.tap(find.byType(FilledButton));
+    await t.pumpAndSettle();
+    check(session.sent).isEmpty();
+    check(find.textContaining("Sends “delete-contact tomas.01” to").evaluate())
         .length
         .equals(1);
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(session.sent).isEmpty();
+    // What was typed is still there.
+    await t.tap(find.byType(FilledButton));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Send").last);
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["delete-contact tomas.01"]);
+  });
+
+  testWidgets("nothing is sent when the core finds someone else there", (
+    t,
+  ) async {
+    final session = _Bridged(result: BotCommand.notAlone);
+    await _page(t, session);
+    await t.tap(find.text("Log in"));
+    await t.pumpAndSettle();
+    check(session.sent).isEmpty();
+    check(find.textContaining("someone else is in this chat").evaluate()).length
+        .equals(1);
+    check(find.byType(Conversation).evaluate()).isEmpty();
+  });
+
+  testWidgets("only the bot's own words make buttons", (t) async {
+    _tall(t);
+    await _page(
+      t,
+      _Bridged(
+        entries: [_said("other", _help, sender: "@mallory:example.org")],
+      ),
+    );
+    check(find.text("Forget a contact").evaluate()).isEmpty();
+    check(find.text("Log in").evaluate()).length.equals(1);
+  });
+
+  testWidgets("a chat that is not encrypted says so", (t) async {
+    await _page(t, _Bridged(encrypted: false));
+    check(find.textContaining("isn’t encrypted").evaluate()).length.equals(1);
+  });
+
+  testWidgets("a bot that never answers in an encrypted chat", (t) async {
+    _tall(t);
+    await _page(t, _Bridged(entries: [_said("mine", "help", own: true)]));
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+    check(find.textContaining("may not support encryption").evaluate()).length
+        .equals(1);
+  });
+
+  group("a bot added by hand", () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    Future<void> pick(WidgetTester t) async {
+      await t.tap(find.text("Add a bridge bot"));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), "signalbot");
+      await t.pumpAndSettle();
+      await t.tap(find.text(_botId));
+      await t.pumpAndSettle();
+    }
+
+    // No flag, no bridge state: a bot on someone's own homeserver.
+    _Bridged plain() => _Bridged(host: null, flagged: false, network: "matrix");
+
+    testWidgets("is managed once its whole ID was agreed to", (t) async {
+      _tall(t);
+      final _Bridged session = plain();
+      await _bridges(t, session);
+      check(_marks().evaluate()).isEmpty();
+      await pick(t);
+      // Asked first, with the ID in the question.
+      check(
+        find
+            .descendant(of: find.byType(Dialog), matching: find.text(_botId))
+            .evaluate(),
+      ).length.equals(1);
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      await t.tap(find.text(_botId));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Add"));
+      await t.pumpAndSettle();
+
+      check(find.textContaining(_botId).evaluate()).length.equals(1);
+      check(_marks().evaluate()).length.equals(1);
+      await t.tap(find.textContaining(_botId));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Log in"));
+      await t.pumpAndSettle();
+      check(session.sent).deepEquals(["login"]);
+      check(session.sentTo).deepEquals([(_botId, true)]);
+      check(find.byType(Conversation).evaluate()).length.equals(1);
+    });
+
+    testWidgets("is found or started by its Matrix ID", (t) async {
+      _tall(t);
+      final _Bridged session = plain()..started = false;
+      await _bridges(t, session);
+      await t.tap(find.text("Add a bridge bot"));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), _botId);
+      await t.pumpAndSettle();
+      check(session.asked).isEmpty();
+      await t.tap(find.text(_botId).last);
+      await t.pumpAndSettle();
+      check(session.asked).isEmpty();
+      await t.tap(find.text("Add"));
+      await t.pumpAndSettle();
+      check(session.asked).deepEquals([_botId]);
+      check(_marks().evaluate()).length.equals(1);
+    });
+
+    testWidgets("is not offered or added with someone else in the chat", (
+      t,
+    ) async {
+      _tall(t);
+      final _Bridged session = plain()..member = null;
+      await _bridges(t, session);
+      await t.tap(find.text("Add a bridge bot"));
+      await t.pumpAndSettle();
+      check(find.textContaining("Signal bridge bot").evaluate()).isEmpty();
+      // Synced state is behind, and the server knows better.
+      session
+        ..member = _botId
+        ..alone = false
+        ..changed();
+      await t.pumpAndSettle();
+      await t.tap(find.text(_botId));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Add"));
+      await t.pumpAndSettle();
+      check(find.textContaining("Someone else is in that chat").evaluate())
+          .length
+          .equals(1);
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      check(prefs.getKeys().where((k) => k.endsWith("bridge-bots"))).isEmpty();
+    });
+
+    testWidgets("loses its buttons and mark when someone joins", (t) async {
+      _tall(t);
+      final _Bridged session = plain();
+      await _bridges(t, session);
+      await pick(t);
+      await t.tap(find.text("Add"));
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining(_botId));
+      await t.pumpAndSettle();
+      check(find.text("Log in").evaluate()).length.equals(1);
+      session
+        ..member = null
+        ..changed();
+      await t.pumpAndSettle();
+      check(find.text("Log in").evaluate()).isEmpty();
+      check(find.textContaining("no longer a chat with the bot").evaluate())
+          .length
+          .equals(1);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(_marks().evaluate()).isEmpty();
+      // It can still be removed.
+      await t.tap(find.text(_botId));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Remove"));
+      await t.pumpAndSettle();
+      check(find.text(_botId).evaluate()).isEmpty();
+    });
+
+    testWidgets("can be removed from its page", (t) async {
+      _tall(t);
+      await _bridges(t, plain());
+      await pick(t);
+      await t.tap(find.text("Add"));
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining(_botId));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Remove from Bridges"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Remove"));
+      await t.pumpAndSettle();
+      check(find.textContaining("No bridge bots yet").evaluate()).length
+          .equals(1);
+      check(_marks().evaluate()).isEmpty();
+    });
+
+    test("is kept for one account, across a restart", () async {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await Control("@mina:example.org", prefs).setAddedBot(_bot, _botId);
+      check(Control("@mina:example.org", prefs).addedBots)
+          .deepEquals({_bot: _botId});
+      check(Control("@tomas:example.org", prefs).addedBots).isEmpty();
+      await Control("@mina:example.org", prefs).setAddedBot(_bot, null);
+      check(Control("@mina:example.org", prefs).addedBots).isEmpty();
+    });
+
+    test("is that bot and no other", () {
+      RoomSummary room({String? member = _botId}) =>
+          _room(_bot, "Bot", host: null, member: member);
+      check(managedBot(room())).isNull();
+      check(managedBot(room(), added: _botId)).equals(_botId);
+      check(managedBot(room(member: "@signalbot:far.test"), added: _botId))
+          .isNull();
+      check(managedBot(room(member: null), added: _botId)).isNull();
+      check(managedBot(room(), own: {_botId})).equals(_botId);
+    });
+  });
+
+  group("a bridge of this account's own without a bot chat", () {
+    const own = OwnBridgeBot(userId: _botId, network: "signal", host: "self");
+
+    testWidgets("gets one on a tap, and not before", (t) async {
+      _tall(t);
+      final session = _Bridged(own: [own], flagged: false, host: null)
+        ..started = false;
+      await _bridges(t, session);
+      check(find.text("Signal bridge · Self-hosted").evaluate()).length
+          .equals(1);
+      final Finder start = find.text("Start bot chat with $_botId");
+      check(start.evaluate()).length.equals(1);
+      check(session.asked).isEmpty();
+      await t.tap(start);
+      await t.pumpAndSettle();
+      check(session.asked).deepEquals([_botId]);
+      check(find.byType(Conversation).evaluate()).length.equals(1);
+      check(session.sent).isEmpty();
+    });
+
+    testWidgets("is not offered again once there is a chat", (t) async {
+      _tall(t);
+      for (final encrypted in [true, false]) {
+        await _bridges(
+          t,
+          _Bridged(
+            own: [own],
+            flagged: false,
+            host: null,
+            encrypted: encrypted,
+          ),
+        );
+        check(find.textContaining("Start bot chat").evaluate()).isEmpty();
+        check(find.textContaining(_botId).evaluate()).length.equals(1);
+        await t.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets("is not taken from a member's claim", (t) async {
+      _tall(t);
+      await _bridges(t, _Bridged(host: null));
+      check(find.textContaining("Start bot chat").evaluate()).isEmpty();
+    });
   });
 }
