@@ -340,8 +340,9 @@ void main() {
     await saved();
     await (await start()).recoverUnsent(route);
     final StagedMedia staged = await StagedDrafts.load(local, room);
-    check(staged.voiceMs).equals(4000);
-    check(staged.voiceBars).isNotNull().deepEquals([0, 1]);
+    final DraftVoice voice = staged.voices[staged.items.single.id]!;
+    check(voice.ms).equals(4000);
+    check(voice.bars).isNotNull().deepEquals([0, 1]);
   });
 
   test(

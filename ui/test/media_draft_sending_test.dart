@@ -12,6 +12,8 @@ import "package:loom_ui_shell/src/features/conversation/application/composer.dar
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
+import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/networks/chat_adapter.dart";
 import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
@@ -36,6 +38,9 @@ class _Uploads extends MockLoom {
   String userId() => _user;
 
   final started = <String>[];
+
+  /// How long each file that was started plays, for a voice note.
+  final lengths = <String, int?>{};
 
   /// Set to have each upload answered by itself, by its caption.
   Map<String, Completer<void>>? each;
@@ -63,6 +68,7 @@ class _Uploads extends MockLoom {
     String? replyTo,
   }) {
     started.add(filename);
+    lengths[filename] = durationMs;
     if (each case final each?) {
       final String id = caption ?? "";
       check(because: "$id is sent once", each.containsKey(id)).isFalse();
@@ -331,6 +337,77 @@ void main() {
     check(staged(t)).length.equals(2);
   });
 
+  testWidgets("a voice note beside another file is one still", (t) async {
+    final (_Uploads session, Widget page) = await run(t, Network.matrix);
+    await leave(t);
+    DraftItem item(String name, String mime, int? voiceMs) => (
+      id: name,
+      name: name,
+      mime: mime,
+      bytes: Uint8List(8),
+      caption: "",
+      voiceMs: voiceMs,
+      voiceBars: voiceMs == null ? null : Uint8List.fromList([0, 255]),
+    );
+    // As both come back from a send that failed.
+    await MediaDrafts.save(
+      session.userId(),
+      session.book.contacts
+          .firstWhere((p) => p.routes.first.network == Network.matrix)
+          .routes
+          .first
+          .roomId,
+      [
+        item("note.m4a", "audio/mp4", 4000),
+        item("a.pdf", "application/pdf", null),
+      ],
+    );
+    await open(t, page);
+    check(staged(t)).deepEquals([("note.m4a", ""), ("a.pdf", "")]);
+    // Saved again with a caption, and once more by the next start.
+    await t.enterText(find.byType(EditableText), "The lease");
+    await settle(t);
+    await leave(t);
+    final (_Uploads after, _) = await run(t, Network.matrix);
+    check(staged(t)).deepEquals([("note.m4a", "The lease"), ("a.pdf", "")]);
+    after.answer.complete();
+    await t.tap(find.byTooltip("Send message"));
+    await settle(t);
+    check(after.lengths).deepEquals({"note.m4a": 4000, "a.pdf": null});
+  });
+
+  testWidgets("a recording that comes back beside a photo is one still", (
+    t,
+  ) async {
+    final (_Uploads session, _) = await run(t, Network.matrix, early: true);
+    composer(t).show(
+      ComposerState(
+        voice: VoiceDraft(
+          file: XFile.fromData(
+            Uint8List(8),
+            path: "note.m4a",
+            name: "note.m4a",
+            mimeType: "audio/mp4",
+          ),
+          durationMs: 4000,
+        ),
+      ),
+    );
+    await settle(t);
+    unawaited(composer(t).sendMedia((_) async => true));
+    await settle(t);
+    composer(t).addPhotos([_pdf("a.pdf")]);
+    await settle(t);
+    session.answer.completeError(StateError("offline"));
+    await settle(t);
+    check(staged(t)).deepEquals([("a.pdf", ""), ("note.m4a", "")]);
+    final (_Uploads after, _) = await run(t, Network.matrix, early: true);
+    after.answer.complete();
+    await t.tap(find.byTooltip("Send message"));
+    await settle(t);
+    check(after.lengths).deepEquals({"a.pdf": null, "note.m4a": 4000});
+  });
+
   testWidgets("what is sent while nothing can be saved is saved after, under "
       "another bar too", (t) async {
     final (_, Widget page) = await run(t, Network.matrix);
@@ -510,19 +587,45 @@ void main() {
           switch (op) {
             case 0 || 1 || 2 when bars > 0 && !uploading() && slow == null:
               final Composer bar = composer(t);
-              final List<String> before = ids();
+              final List<DraftPick> before = bar.staged();
+              final XFile file;
               if (op == 2 && files.isNotEmpty) {
-                final XFile file = files[random.nextInt(files.length)];
+                file = files[random.nextInt(files.length)];
                 steps.add("toggle ${file.name}");
                 bar.togglePick(file);
               } else {
-                files.add(_pdf(random.nextBool() ? "a.pdf" : "b.pdf"));
+                file = _pdf(random.nextBool() ? "a.pdf" : "b.pdf");
+                files.add(file);
                 steps.add("pick");
-                bar.addPhotos([files.last]);
+                bar.addPhotos([file]);
               }
-              waiting
-                ..removeAll(before.toSet().difference(ids().toSet()))
-                ..addAll(ids().toSet().difference(before.toSet()));
+              // What is expected follows from the file that was picked, not
+              // from whatever the bar has now: that is what is checked.
+              final Set<String> had = {for (final f in before) f.id};
+              int at = before.indexWhere((f) => f.file == file);
+              // One that was saved and read again is known by its path.
+              if (at < 0) {
+                at = before.indexWhere((f) => f.file.path == file.path);
+              }
+              if (op == 2 && at >= 0) {
+                final String gone = before[at].id;
+                waiting.remove(gone);
+                check(ids()).not((it) => it.contains(gone));
+              } else {
+                final List<String> picked = [
+                  for (final f in bar.staged())
+                    if (f.file == file && !had.contains(f.id)) f.id,
+                ];
+                check(
+                  because: "seed $seed: ${steps.join(", ")}",
+                  picked,
+                ).length.equals(1);
+                final String id = picked.single;
+                // A new pick is a file no draft has held.
+                check({...waiting, ...sent, ...sending()})
+                    .not((it) => it.contains(id));
+                waiting.add(id);
+              }
               bar
                 ..review([
                   for (final f in bar.staged())
@@ -591,12 +694,16 @@ void main() {
               if (!early) waiting.addAll(sending().difference(sent));
               for (final batch in batches) {
                 batch.forEach((id, works) {
-                  if (works ?? false) waiting.remove(id);
+                  if (!(works ?? false)) return;
+                  waiting.remove(id);
+                  sent.add(id);
                 });
               }
               batches.clear();
               (session, page) = await run(t, Network.matrix, early: early);
-              session.each = {};
+              // What had no answer can go out again. What was sent can't,
+              // whichever run of the app sent it.
+              session.each = {for (final id in sent) id: Completer()};
               bars = 1;
             default:
               continue;

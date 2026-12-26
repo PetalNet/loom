@@ -138,8 +138,7 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await check(MediaDrafts.load(user, room)).throws<PlatformException>();
     }
-    await check(StagedDrafts.add(user, room, [], null))
-        .throws<PlatformException>();
+    await check(StagedDrafts.add(user, room, [])).throws<PlatformException>();
     check(aside).isEmpty();
     check((await MediaDrafts.load(user, room)).single.voiceMs).equals(1200);
 
@@ -165,7 +164,7 @@ void main() {
     storage[key] = Uint8List.fromList([0]);
     await StagedDrafts.add(user, room, [
       newPick(XFile.fromData(image.bytes, path: "b.png"), caption: "garden"),
-    ], null);
+    ]);
     check((await StagedDrafts.load(user, room)).items.single.caption)
         .equals("garden");
     check(aside[key]).isNotNull().deepEquals([0]);
@@ -198,12 +197,12 @@ void main() {
           caption: "Original",
         ),
       ];
-      final Future<void> write = StagedDrafts.save(user, room, picks, null);
+      final Future<void> write = StagedDrafts.save(user, room, picks);
       picks.clear();
       final Future<StagedMedia> restore = StagedDrafts.load(user, room);
       await write;
       final StagedMedia draft = await restore;
-      check(draft.voiceMs).isNull();
+      check(draft.voices).isEmpty();
       final DraftPick item = draft.items.single;
       check(item.file.name).equals("one.png");
       check(item.file.mimeType).isNull();
@@ -230,17 +229,29 @@ void main() {
       data.offsetInBytes,
       data.lengthInBytes,
     );
-    // Without a place to save them the draft waits, or a file would have
-    // another ID each time.
-    fail = true;
-    await check(StagedDrafts.load(user, room)).throws<PlatformException>();
-    fail = false;
-    Future<List<String>> ids() async => [
-      for (final item in (await StagedDrafts.load(user, room)).items) item.id,
+    final Uint8List old = storage.values.single;
+    Future<List<String>> ids([String of = room]) async => [
+      for (final item in (await StagedDrafts.load(user, of)).items) item.id,
     ];
+    // They open while nothing can be saved, with the same IDs each time.
+    fail = true;
     final List<String> first = await ids();
     check(first.toSet()).length.equals(2);
     check(await ids()).deepEquals(first);
+    fail = false;
+    // Every reader has those IDs, so one can be taken out, and the other
+    // keeps its own.
+    await StagedDrafts.remove(user, room, first.first);
+    check(await ids()).deepEquals([first.last]);
+    await StagedDrafts.add(user, room, [
+      newPick(XFile.fromData(image.bytes, path: "b.png")),
+    ]);
+    check((await ids()).first).equals(first.last);
+    // The bars go by ID in every room, so no other room has the same.
+    await MediaDrafts.save(user, "!other:example", [image, image]);
+    storage[storage.keys.last] = old;
+    check(first.toSet().intersection((await ids("!other:example")).toSet()))
+        .isEmpty();
   });
 
   test("a file is added once and removed alone, by its ID", () async {
@@ -253,7 +264,7 @@ void main() {
       [one, two],
       [two],
     ]) {
-      await StagedDrafts.add(user, room, picks, null);
+      await StagedDrafts.add(user, room, picks);
     }
     Future<List<String>> ids() async => [
       for (final item in (await StagedDrafts.load(user, room)).items) item.id,
@@ -265,9 +276,9 @@ void main() {
     check(storage).isEmpty();
   });
 
-  test("voice duration only belongs to a single recording", () async {
-    final DraftPick pick = (
-      id: "voice",
+  test("each recording keeps its own duration, beside anything", () async {
+    DraftPick pick(String id) => (
+      id: id,
       file: XFile.fromData(
         voice.bytes,
         path: voice.name,
@@ -276,30 +287,51 @@ void main() {
       ),
       caption: "",
     );
-    await StagedDrafts.save(user, room, [pick], 1200, [0.6, 1, 0.2]);
+    const DraftVoice note = (ms: 1200, bars: [0.6, 1, 0.2]);
+    await StagedDrafts.save(user, room, [pick("voice")], {"voice": note});
     final StagedMedia saved = await StagedDrafts.load(user, room);
-    check(saved.voiceMs).equals(1200);
+    check(saved.voices.keys).deepEquals(["voice"]);
+    check(saved.voices["voice"]!.ms).equals(1200);
     // The waveform the recorder drew comes back with the note.
-    check(saved.voiceBars).isNotNull().deepEquals([0.6, 1, 0.2]);
+    check(saved.voices["voice"]!.bars).isNotNull().deepEquals([0.6, 1, 0.2]);
     check(saved.items.single.file.mimeType).equals("audio/ogg");
     final DraftPick photo = (
       id: "photo",
       file: XFile.fromData(image.bytes, mimeType: image.mime),
       caption: "",
     );
-    await StagedDrafts.save(user, room, [photo], 1200, [0.5]);
-    check((await StagedDrafts.load(user, room)).voiceMs).isNull();
-    check((await StagedDrafts.load(user, room)).voiceBars).isNull();
-    await StagedDrafts.save(user, room, [pick, pick], 1200);
-    check((await StagedDrafts.load(user, room)).voiceMs).isNull();
-    await StagedDrafts.save(user, room, [], null);
+    // Only a recording has any.
+    await StagedDrafts.save(user, room, [photo], {"photo": note});
+    check((await StagedDrafts.load(user, room)).voices).isEmpty();
+    await StagedDrafts.save(
+      user,
+      room,
+      [pick("voice"), photo],
+      {"voice": note},
+    );
+    await StagedDrafts.add(
+      user,
+      room,
+      [pick("late"), pick("song")],
+      {"late": (ms: 900, bars: null)},
+    );
+    final Map<String, DraftVoice> all = (await StagedDrafts.load(
+      user,
+      room,
+    )).voices;
+    check({for (final e in all.entries) e.key: e.value.ms})
+        .deepEquals({"voice": 1200, "late": 900});
+    check(all["late"]!.bars).isNull();
+    await StagedDrafts.remove(user, room, "photo");
+    check((await StagedDrafts.load(user, room)).voices).length.equals(2);
+    await StagedDrafts.save(user, room, []);
     check(storage).isEmpty();
   });
 
   test("oversized staged files are rejected before reading any data", () async {
     final Future<void> tooLarge = StagedDrafts.save(user, room, [
       newPick(_Large()),
-    ], null);
+    ]);
     await check(tooLarge).throws<StateError>();
     check(storage).isEmpty();
   });

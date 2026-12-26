@@ -182,6 +182,10 @@ class _Bars {
   /// until it is certainly gone, in case the app is closed, but no bar stages
   /// it from there or sends it again. A file that comes back leaves this.
   final away = <String>{};
+
+  /// What the files that are voice notes play, by ID. One staged beside other
+  /// files is a pick like them, and says it nowhere else.
+  final voices = <String, DraftVoice>{};
 }
 
 final ProviderFamily<_Bars, LoomSession> _barsProvider = Provider.autoDispose
@@ -654,6 +658,7 @@ class Composer extends _$Composer {
     _returned.clear();
     _set(_now.copyWith(voice: null, picks: const .empty(), reply: words.reply));
     final List<_Returned> left = _missing(files);
+    _bars.voices.addAll(_voices(left));
     if (left case [(:final pick, :final voice?, failed: _)]) {
       stage([]);
       _stageVoice(voice, pick);
@@ -837,6 +842,21 @@ class Composer extends _$Composer {
   static DraftPick _captioned(DraftPick pick, String caption) =>
       (id: pick.id, file: pick.file, caption: caption);
 
+  /// The recording that [pick] is, if it is one.
+  VoiceDraft? _voiceOf(DraftPick pick) {
+    if (_now.voice case final voice? when pick.id == _voiceId) return voice;
+    final DraftVoice? kept = _bars.voices[pick.id];
+    return kept == null
+        ? null
+        : VoiceDraft(file: pick.file, durationMs: kept.ms, bars: kept.bars);
+  }
+
+  static Map<String, DraftVoice> _voices(List<_Returned> files) => {
+    for (final file in files)
+      if (file.voice case VoiceDraft(:final durationMs, :final bars))
+        file.pick.id: (ms: durationMs, bars: bars),
+  };
+
   void _stageVoice(VoiceDraft voice, DraftPick pick) {
     _voiceId = pick.id;
     _set(_now.copyWith(voice: voice));
@@ -883,7 +903,7 @@ class Composer extends _$Composer {
     final String text = _draft.text;
     _loadingMedia = true;
     try {
-      StagedMedia saved = (items: const [], voiceMs: null, voiceBars: null);
+      StagedMedia saved = (items: const [], voices: const {});
       try {
         if (_bars.adding(_filesOf(room)) case final adding?) await adding;
         saved = await StagedDrafts.load(_draftOwner, room);
@@ -900,25 +920,16 @@ class Composer extends _$Composer {
       _loadingMedia = false;
       final bool under = _outdated;
       if (saved.items.isNotEmpty) _storedMedia = true;
+      _bars.voices.addAll(saved.voices);
       final List<_Returned> files = _missing([
         for (final item in saved.items)
-          (
-            pick: item,
-            voice: switch (saved.voiceMs) {
-              final int ms => VoiceDraft(
-                file: item.file,
-                durationMs: ms,
-                bars: saved.voiceBars,
-              ),
-              _ => null,
-            },
-            failed: false,
-          ),
+          (pick: item, voice: _voiceOf(item), failed: false),
         // What couldn't be saved from the bar under this one.
         for (final bar in _bars.open)
           if (!identical(bar, this) && bar._route.roomId == room)
             ...bar._holding,
       ]);
+      _bars.voices.addAll(_voices(files));
       if (_holding.isNotEmpty ||
           _now.editing != null ||
           _now.recording ||
@@ -961,7 +972,7 @@ class Composer extends _$Composer {
   /// for it.
   List<_Returned> get _holding => [
     for (final pick in _sending ?? staged())
-      (pick: pick, voice: _now.voice, failed: false),
+      (pick: pick, voice: _voiceOf(pick), failed: false),
     ..._returned,
   ];
 
@@ -974,7 +985,7 @@ class Composer extends _$Composer {
         if (bar._route.roomId == room)
           for (final pick in bar._sending!)
             if (seen.add(pick.id))
-              (pick: pick, voice: bar._now.voice, failed: false),
+              (pick: pick, voice: bar._voiceOf(pick), failed: false),
       for (final bar in {
         if (!_bars.open.contains(this)) this,
         ..._bars.open.reversed,
@@ -1004,19 +1015,12 @@ class Composer extends _$Composer {
     final Object turn = _bars.saves[_filesOf(room)] = Object();
     final String owner = _draftOwner;
     final List<DraftPick> picks = [for (final file in files) file.pick];
-    // One recording by itself comes back as one.
-    final VoiceDraft? voice = files.singleOrNull?.voice;
+    final Map<String, DraftVoice> voices = _voices(files);
     Future<void> save() async {
       if (_drafts.ended || !identical(_bars.saves[_filesOf(room)], turn)) {
         return;
       }
-      await StagedDrafts.save(
-        owner,
-        room,
-        picks,
-        voice?.durationMs,
-        voice?.bars,
-      );
+      await StagedDrafts.save(owner, room, picks, voices);
       if (ref.mounted && _now.error == _unsavedMedia) report(null);
       _settle(room, owed, held);
       for (final copy in given) {
@@ -1705,6 +1709,7 @@ class Composer extends _$Composer {
     }
     final List<_Returned> files = [..._returned];
     _returned.clear();
+    _bars.voices.addAll(_voices(files));
     if (_now.picks.isEmpty) {
       // The field holds the first one's caption.
       final String joined = [
@@ -1735,19 +1740,13 @@ class Composer extends _$Composer {
   /// The network's [copies] of them can go then.
   void _keep(String room, List<_Returned> files, List<VoidCallback> copies) {
     if (!_persistMedia || files.isEmpty) return;
-    final VoiceDraft? voice = files.singleOrNull?.voice;
+    final Map<String, DraftVoice> voices = _voices(files);
     final List<DraftPick> picks = [for (final file in files) file.pick];
     final String owner = _chat(room).draftOwner;
     unawaited(
       _bars.add(_filesOf(room), () async {
         if (_drafts.ended) return;
-        await StagedDrafts.add(
-          owner,
-          room,
-          picks,
-          voice?.durationMs,
-          voice?.bars,
-        );
+        await StagedDrafts.add(owner, room, picks, voices);
         for (final copy in copies) {
           copy();
         }
@@ -1771,7 +1770,7 @@ class Composer extends _$Composer {
     final String? issue = adapter.mediaIssue(target.roomId, quoted);
     if (issue != null) return report(issue);
     final bool native = adapter.nativeVoice(target.network);
-    if (audio != null && !native) {
+    if (!native && staged().any((item) => _voiceOf(item) != null)) {
       if (!await confirmAudio(target.network) ||
           !ref.mounted ||
           target != _route ||
@@ -1787,6 +1786,7 @@ class Composer extends _$Composer {
     _typing.stop();
     final List<DraftPick> batch = staged();
     final remaining = [...batch];
+    final List<VoiceDraft?> voices = batch.map(_voiceOf).toList();
     saveDraft();
     _sending = remaining;
     _bars
@@ -1805,13 +1805,13 @@ class Composer extends _$Composer {
     // Every file is read and measured at once, so none waits on another's
     // upload; they still go out in pick order.
     final List<Future<ChatAttachment>> loads = [
-      for (final item in batch)
+      for (final (i, item) in batch.indexed)
         // A failed read is reported at its turn below.
         loadAttachment(
           _captioned(item, _controls.text.draft.toMarkdown(item.caption)),
-          voiceMs: native ? audio?.durationMs : null,
+          voiceMs: native ? voices[i]?.durationMs : null,
           // The same levels the recording bar drew, so both agree.
-          waveform: native ? audio?.bars : null,
+          waveform: native ? voices[i]?.bars : null,
         )..ignore(),
     ];
     for (final (i, item) in batch.indexed) {
@@ -1830,7 +1830,7 @@ class Composer extends _$Composer {
           unawaited(
             _confirmFile(target, answer, (
               pick: item,
-              voice: audio,
+              voice: voices[i],
               failed: true,
             ), () => adapter.handedBackFile(target.roomId, file)),
           );
@@ -1861,7 +1861,7 @@ class Composer extends _$Composer {
       if (remaining.isNotEmpty) {
         _handBack(target, [
           for (final pick in remaining)
-            (pick: pick, voice: audio, failed: true),
+            (pick: pick, voice: voices[batch.indexOf(pick)], failed: true),
         ], _now.error ?? "Attachment not sent.");
       }
       if (ref.mounted) {

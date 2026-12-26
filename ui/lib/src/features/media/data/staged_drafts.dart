@@ -19,11 +19,11 @@ String _newId() =>
 DraftPick newPick(XFile file, {String caption = ""}) =>
     (id: _newId(), file: file, caption: caption);
 
-typedef StagedMedia = ({
-  List<DraftPick> items,
-  int? voiceMs,
-  List<double>? voiceBars,
-});
+/// How long a recording plays, and the waveform its recorder drew.
+typedef DraftVoice = ({int ms, List<double>? bars});
+
+/// The files of a draft, and by ID what those that are voice notes play.
+typedef StagedMedia = ({List<DraftPick> items, Map<String, DraftVoice> voices});
 
 /// A recorder's waveform as drafts keep it, each level from 0 to 255.
 Uint8List? levels(List<double>? bars) => bars == null
@@ -32,27 +32,15 @@ Uint8List? levels(List<double>? bars) => bars == null
         for (final bar in bars) (bar.clamp(0, 1) * 255).round(),
       ]);
 
-DraftItem _withId(DraftItem item, String id) => (
-  id: id,
-  name: item.name,
-  mime: item.mime,
-  bytes: item.bytes,
-  caption: item.caption,
-  voiceMs: item.voiceMs,
-  voiceBars: item.voiceBars,
-);
-
 /// Snapshot list membership and captions immediately. Opening the files is
 /// ordered with saves, clears and restores, even when the route is gone.
 final class StagedDrafts {
-  new _(List<DraftPick> items, int? voiceMs, List<double>? voiceBars)
+  new _(List<DraftPick> items, Map<String, DraftVoice> voices)
     : _items = List.of(items),
-      _voiceMs = items.length == 1 ? voiceMs : null,
-      _voiceBars = levels(voiceBars);
+      _voices = Map.of(voices);
 
   final List<DraftPick> _items;
-  final int? _voiceMs;
-  final Uint8List? _voiceBars;
+  final Map<String, DraftVoice> _voices;
 
   // An absent MIME is valid for a recording from a native picker.
   static int? _voice(String? mime, int? duration) =>
@@ -65,25 +53,21 @@ final class StagedDrafts {
   static Future<void> save(
     String user,
     String room,
-    List<DraftPick> items,
-    int? voiceMs, [
-    List<double>? voiceBars,
-  ]) => MediaDrafts.savePrepared(
-    user,
-    room,
-    StagedDrafts._(items, voiceMs, voiceBars)._read,
-  );
+    List<DraftPick> items, [
+    Map<String, DraftVoice> voices = const {},
+  ]) =>
+      MediaDrafts.savePrepared(user, room, StagedDrafts._(items, voices)._read);
 
   /// Adds those of [items] the draft doesn't hold yet, with nothing saved in
   /// between. A damaged draft is kept apart.
   static Future<void> add(
     String user,
     String room,
-    List<DraftPick> items,
-    int? voiceMs, [
-    List<double>? voiceBars,
+    List<DraftPick> items, [
+    Map<String, DraftVoice> voices = const {},
   ]) {
     final snapshot = List<DraftPick>.of(items);
+    final spoken = Map<String, DraftVoice>.of(voices);
     return MediaDrafts.together((drafts) async {
       final List<DraftItem> saved = await drafts.readable(user, room);
       final Set<String?> held = {for (final item in saved) item.id};
@@ -94,7 +78,7 @@ final class StagedDrafts {
       if (more.isEmpty) return;
       await drafts.save(user, room, [
         ...saved,
-        ...await StagedDrafts._(more, voiceMs, voiceBars)._read(),
+        ...await StagedDrafts._(more, spoken)._read(),
       ]);
     });
   }
@@ -146,7 +130,8 @@ final class StagedDrafts {
       if (bytes.length != sizes[i]) {
         throw StateError("Attachment changed while saving");
       }
-      final int? voiceMs = _voice(file.mimeType, _voiceMs);
+      final DraftVoice? voice = _voices[item.id];
+      final int? voiceMs = _voice(file.mimeType, voice?.ms);
       result.add((
         id: item.id,
         name: file.name,
@@ -154,27 +139,14 @@ final class StagedDrafts {
         bytes: bytes,
         caption: item.caption,
         voiceMs: voiceMs,
-        voiceBars: voiceMs == null ? null : _voiceBars,
+        voiceBars: voiceMs == null ? null : levels(voice?.bars),
       ));
     }
     return result;
   }
 
   static Future<StagedMedia> load(String user, String room) async {
-    final List<DraftItem> saved = await MediaDrafts.together((drafts) async {
-      final List<DraftItem> held = await drafts.load(user, room);
-      if (held.every((item) => item.id != null)) return held;
-      // Saved before files had an ID. It is saved with them first, or it would
-      // get others the next time.
-      final List<DraftItem> named = [
-        for (final item in held) _withId(item, item.id ?? _newId()),
-      ];
-      await drafts.save(user, room, named);
-      return named;
-    });
-    final int? voiceMs = saved.length == 1
-        ? _voice(saved.single.mime, saved.single.voiceMs)
-        : null;
+    final List<DraftItem> saved = await MediaDrafts.load(user, room);
     return (
       items: [
         for (final item in saved)
@@ -191,12 +163,15 @@ final class StagedDrafts {
             caption: item.caption,
           ),
       ],
-      voiceMs: voiceMs,
-      voiceBars: switch (saved.singleOrNull?.voiceBars) {
-        final Uint8List levels? when voiceMs != null => [
-          for (final level in levels) level / 255,
-        ],
-        _ => null,
+      voices: {
+        for (final item in saved)
+          if (_voice(item.mime, item.voiceMs) case final ms?)
+            item.id!: (
+              ms: ms,
+              bars: item.voiceBars == null
+                  ? null
+                  : [for (final level in item.voiceBars!) level / 255],
+            ),
       },
     );
   }

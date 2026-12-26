@@ -11,7 +11,8 @@ import "media_drafts_native.dart"
 export "damaged_draft.dart";
 
 typedef DraftItem = ({
-  /// The staged file's own, or null in a draft saved before files had one.
+  /// The staged file's own. One read from a draft always has one: files saved
+  /// before they had any get one made from their place, the same each time.
   String? id,
   String name,
   String? mime,
@@ -105,6 +106,25 @@ List<DraftItem> _decode(Uint8List data) {
   throw const DamagedDraft();
 }
 
+/// [items] with an ID for each saved before files had one. It says which draft
+/// it is of, since IDs are compared across rooms, and is saved with the file
+/// the next time the draft is.
+List<DraftItem> _named(String scope, List<DraftItem> items) => [
+  for (final (i, item) in items.indexed)
+    if (item.id != null)
+      item
+    else
+      (
+        id: "$scope $i",
+        name: item.name,
+        mime: item.mime,
+        bytes: item.bytes,
+        caption: item.caption,
+        voiceMs: item.voiceMs,
+        voiceBars: item.voiceBars,
+      ),
+];
+
 /// Ordered across save/load/clear, including time spent encoding and sealing.
 /// A failed update leaves the previous committed snapshot intact.
 final class MediaDrafts {
@@ -191,7 +211,7 @@ final class DraftAccess {
           ? _decode(data)
           : await compute(_decode, data);
       MediaDrafts._damaged.remove(scope);
-      return items;
+      return _named(scope, items);
     } on DamagedDraft {
       MediaDrafts._damaged.add(scope);
       rethrow;
