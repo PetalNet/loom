@@ -58,14 +58,18 @@ Not confirmed:
   latest reply on the same line, cut to fit: at most 360 dp wide.
 - **The thread is the chat window, over the chat.** It opens and closes as any
   page does, and Back leaves the chat where it was. The bar over it says
-  "Thread" and when the original was sent. It stays on the original's own room,
+  "Thread", whose chat it is in and when the original was sent. A notification
+  or a link closes it first, whichever chat that leads to, so that an answer
+  never goes to somebody else. It stays on the original's own room,
   so a person on several networks has none to pick there. Where the network
   carries no threads it can still be read, without a message box.
 - **Reply in thread** is in a sent message's menu and beside it under the
   mouse, where the network has threads. A swipe still replies in the chat.
 - **What leads to a message leads to its thread.** A quote, a pin, a search
   hit or a tapped notification that names a reply in a thread opens the
-  thread; a pin, a quote or a search hit also scrolls to it. The app asks the
+  thread; a pin, a quote or a search hit also scrolls to it. A reply sent from
+  a notification goes to the thread its message is in, or to the chat if that
+  can't be told within a few seconds. The app asks the
   core which thread that is (`thread_of`). The core knows it for a message on
   this device and asks the server for any other, so without a connection such
   a reply may not be found.
@@ -82,8 +86,20 @@ Not confirmed:
   chats never do.
 - **Reading is simpler than Beeper's.** Loom has no list of unread threads, so
   a thread reply counts as unread in its chat, or it would show nowhere.
-  Marking the chat read covers its threads too. Opening a thread sends a
-  receipt for that thread alone, private when read receipts are private.
+  Marking the chat read covers its threads too. So there is one rule:
+  - **A thread is read** once it is in front at its newest reply. That sends a
+    receipt for the thread alone, private when read receipts are private.
+  - **A chat is read** once everything in it was seen: its newest message, in
+    the chat in front, and the latest reply of each of its threads, in the
+    thread, in its summary on screen, or by the chat saying "New reply in a
+    thread" over its messages. While anything is unseen the chat stays unread,
+    also when a thread of it is read. Your own replies need no seeing.
+  - "Unseen" goes by time: what is later than the chat was read to and later
+    than its thread was seen to. The app keeps both in `SeenUpTo`.
+- **A new reply out of sight is told of.** While the summary is not on screen,
+  "New reply in a thread" stands under the chat's header until the summary or
+  the thread is seen, and opens that thread. The pill for unread messages
+  counts and leads to the chat's own messages only.
 - **Answering in a thread reads nothing in the chat.** Someone who replies
   there may not have seen the chat, so they stay where they had read to.
 
@@ -132,7 +148,7 @@ What the core gives the app, all in `core/src/threads.rs`:
   replies when there are none yet. `Nothing` means nobody answered the
   message; `Unreachable` is to be tried again.
 - The chat's own unread count includes thread replies: call `mark_read` as
-  well when a reply arrives in an open thread and the chat was read before it.
+  well when a thread is read and nothing else in the chat is unseen.
 - `thread_of` says which thread a message is in, to open one that the chat
   leaves out.
 
