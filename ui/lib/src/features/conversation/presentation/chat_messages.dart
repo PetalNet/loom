@@ -165,6 +165,7 @@ class ChatMessages extends HookConsumerWidget {
             if (scroll.hasClients &&
                 keyboard != was &&
                 (panel > 0 || controls.panel > 0) &&
+                !controls.panelLifted &&
                 !history.pinned()) {
               scroll.position.correctBy(keyboard - was);
             }

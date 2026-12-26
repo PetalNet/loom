@@ -45,6 +45,9 @@ class ChatControls {
   double under = 0;
   double panel = 0;
 
+  /// The panel stands on the keyboard rather than giving way to it.
+  bool panelLifted = false;
+
   /// The whole chat, and its message bar.
   final GlobalKey page = GlobalKey();
   final GlobalKey bar = GlobalKey();
