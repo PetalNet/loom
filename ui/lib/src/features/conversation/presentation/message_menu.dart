@@ -668,9 +668,8 @@ class _HeldActionsState extends State<HeldActions> {
         toggle,
         trailing: paged
             ? Symbols.chevron_right_rounded
-            : more
-            ? Symbols.expand_less_rounded
             : Symbols.expand_more_rounded,
+        turned: !paged && more,
         last: paged || !more,
       ),
     ];
@@ -983,6 +982,7 @@ class MenuRow extends StatelessWidget {
     this.label,
     this.onTap, {
     this.trailing,
+    this.turned = false,
     this.danger = false,
     this.done = false,
     this.onHold,
@@ -997,6 +997,9 @@ class MenuRow extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final IconData? trailing;
+
+  /// Turns [trailing] over, in step with the [Unfold] it opened.
+  final bool turned;
   final bool danger;
   final bool done;
   final VoidCallback? onHold;
@@ -1059,7 +1062,16 @@ class MenuRow extends StatelessWidget {
                       ),
                     ),
                     if (trailing != null)
-                      Icon(trailing, size: 20, color: s.onSurfaceVariant),
+                      AnimatedRotation(
+                        turns: turned ? .5 : 0,
+                        duration: c.motion,
+                        curve: Unfold.curve,
+                        child: Icon(
+                          trailing,
+                          size: 20,
+                          color: s.onSurfaceVariant,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1078,6 +1090,7 @@ class MenuRow extends StatelessWidget {
       ..add(DiagnosticsProperty<String>("label", label))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<IconData?>("trailing", trailing))
+      ..add(FlagProperty("turned", value: turned, ifTrue: "turned"))
       ..add(DiagnosticsProperty<bool>("danger", danger))
       ..add(DiagnosticsProperty<bool>("done", done))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onHold", onHold))
