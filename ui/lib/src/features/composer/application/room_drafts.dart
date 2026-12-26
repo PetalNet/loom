@@ -40,12 +40,16 @@ class RoomDrafts {
 
   static final _ended = Expando<bool>();
 
-  /// The last sign-out this browser had, in any tab, when a login began here.
-  static final _began = Expando<({String? signOut})>();
+  /// What this browser calls a login that began here, and the last sign-out
+  /// it had of that one, in any tab.
+  static final _began = Expando<({String? name, String? signOut})>();
 
   /// Notes that [login] begins, for a sign-out in another tab to end it.
-  static void begin(LoomSession login) =>
-      _began[login] ??= (signOut: signOuts.last());
+  static void begin(LoomSession login) {
+    if (_began[login] != null) return;
+    final String? name = signOuts.login();
+    _began[login] = (name: name, signOut: signOuts.last(name));
+  }
 
   /// Signing out erases this [login]'s drafts from here on. A chat that closes
   /// or a send that fails after it writes none of them back, in this tab or
@@ -53,7 +57,8 @@ class RoomDrafts {
   static void end(LoomSession login) {
     _ended[login] = true;
     forgetPrefs((key) => isAccountDraft(key, login.userId()));
-    signOuts.note();
+    begin(login);
+    signOuts.note(_began[login]!.name);
   }
 
   /// Looked up each time: a tab in the background hears of nothing before it
@@ -63,7 +68,8 @@ class RoomDrafts {
     if (login == null) return false;
     if (_ended[login] ?? false) return true;
     begin(login);
-    if (_began[login]!.signOut == signOuts.last()) return false;
+    final (:String? name, :String? signOut) = _began[login]!;
+    if (signOut == signOuts.last(name)) return false;
     forgetPrefs((key) => isAccountDraft(key, login.userId()));
     return _ended[login] = true;
   }

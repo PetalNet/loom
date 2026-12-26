@@ -3,9 +3,12 @@
 class SignOuts {
   const new();
 
-  /// Names the last one, or null if there was none.
-  String? last() => null;
-  void note() {}
+  /// Names the login that is saved now, or null if there is none.
+  String? login() => null;
+
+  /// Names the last sign-out of [login], or null if there was none.
+  String? last(String? login) => null;
+  void note(String? login) {}
 }
 
 SignOuts signOuts = const SignOuts();

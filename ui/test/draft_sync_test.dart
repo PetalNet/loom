@@ -39,11 +39,15 @@ class _Account extends MockLoom {
 
 /// The storage all tabs of a browser have in common.
 class _Browser implements SignOuts {
-  int _count = 0;
+  /// The login whose session is saved.
+  String? saved = "first";
+  final _ended = <String?, int>{};
   @override
-  String? last() => _count == 0 ? null : "$_count";
+  String? login() => saved;
   @override
-  void note() => _count++;
+  String? last(String? login) => _ended[login]?.toString();
+  @override
+  void note(String? login) => _ended[login] = (_ended[login] ?? 0) + 1;
 }
 
 const room = "!garden:example.org";
@@ -241,12 +245,36 @@ void main() {
     check(mine.ended).isTrue();
     check(store.getKeys()).isEmpty();
     // Whoever signs in next here keeps theirs.
+    browser.saved = "second";
     final next = MockLoom();
     RoomDrafts.begin(next);
     final theirs = RoomDrafts(store, next.userId(), next)
       ..write(room, "Mine", null);
     check(theirs.read(room).text).equals("Mine");
     check(mine.ended).isTrue();
+  });
+
+  test("a tab left on an earlier login that signs out ends no other", () async {
+    final browser = _Browser();
+    final SignOuts own = signOuts;
+    signOuts = browser;
+    addTearDown(() => signOuts = own);
+    final stale = MockLoom();
+    RoomDrafts.begin(stale);
+    // Another tab signs in without that one having signed out.
+    browser.saved = "second";
+    final next = MockLoom();
+    final beside = MockLoom();
+    RoomDrafts.begin(next);
+    RoomDrafts.begin(beside);
+    RoomDrafts.end(stale);
+    final theirs = RoomDrafts(store, next.userId(), next)
+      ..write(room, "Mine", null);
+    check(theirs.ended).isFalse();
+    check(theirs.read(room).text).equals("Mine");
+    // Its own sign-out still reaches each of its tabs.
+    RoomDrafts.end(next);
+    check(RoomDrafts(store, beside.userId(), beside).ended).isTrue();
   });
 
   test("another login's drafts are left alone", () async {

@@ -2,27 +2,44 @@ import "dart:math";
 
 import "package:web/web.dart" as web;
 
+import "../../session/data/record_owner.dart";
+
 /// What this browser's tabs tell each other of signing out. It is in the
 /// page's storage itself, which every tab reads as it is now: the settings
 /// are a copy that each tab has of its own.
 class SignOuts {
   const new();
-  static const _key = "loom/signed-out";
+  static String _key(String? login) => "loom/signed-out/${login ?? ""}";
 
-  /// Names the last one, or null if there was none. It says nothing of whose
-  /// it was.
-  String? last() {
+  /// Names the login that is saved now, or null if there is none. It is the
+  /// name of its store, which every sign-in has one of, and which says
+  /// nothing of who it is.
+  String? login() {
     try {
-      return web.window.localStorage.getItem(_key);
+      return switch (web.window.localStorage.getItem("loom/session.json")) {
+        final String record => recordOwner(record).store,
+        null => null,
+      };
     } on Object {
       return null;
     }
   }
 
-  void note() {
+  /// Names the last sign-out of [login], or null if there was none. A tab
+  /// left open on an earlier login can sign that one out after a newer one
+  /// began, which goes on.
+  String? last(String? login) {
+    try {
+      return web.window.localStorage.getItem(_key(login));
+    } on Object {
+      return null;
+    }
+  }
+
+  void note(String? login) {
     try {
       web.window.localStorage.setItem(
-        _key,
+        _key(login),
         "${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 32)}",
       );
     } on Object {
