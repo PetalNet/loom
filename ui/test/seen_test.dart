@@ -95,6 +95,42 @@ void main() {
     check(seen.peekedReply(seeds)).isFalse();
   });
 
+  test("a late reply is new though a deletion made room for it", () {
+    final List<Event> two = [message("tools", 10, reply: 15, count: 2)];
+    final seen = SeenUpTo.of(MockLoom())
+      ..openChat(room, 20, two, all: true)
+      ..seeThread(threadNews(two, me).single);
+    bool saw(Event e) {
+      seen.follow([e]);
+      return seen.saw(threadNews([e], me).single);
+    }
+
+    check(saw(message("tools", 10, reply: 11, id: "older"))).isTrue();
+    check(saw(late)).isFalse();
+  });
+
+  test("a chat not known to be read yet has nothing new after a peek", () {
+    final seen = SeenUpTo.of(MockLoom());
+    final List<Event> events = [
+      message("tools", 10, reply: 30),
+      message("seeds", 20),
+    ];
+    seen.peekThread(threadNews(events, me).single);
+    check(seen.fresh(room, events, me)).isFalse();
+    check(seen.fresh(room, events, me)).isFalse();
+    check(seen.fresh(room, [...events, message("new", 50)], me)).isTrue();
+  });
+
+  test("reading the chat does not move what was there at a peek", () {
+    final List<Event> before = [message("tools", 10, reply: 30)];
+    final seen = SeenUpTo.of(MockLoom())
+      ..openChat(room, 40, before, all: true)
+      ..peekThread(threadNews(before, me).single);
+    final List<Event> after = [...before, message("new", 50)];
+    seen.readChat(room, after, me);
+    check(seen.fresh(room, after, me)).isTrue();
+  });
+
   test("how far a chat was read, from the marker or by counting back", () {
     final List<Event> events = [
       message("tools", 10, reply: 35),

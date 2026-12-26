@@ -85,6 +85,15 @@ class _Loom extends MockLoom {
   Future<String?> threadOf({required String roomId, required String eventId}) =>
       asked?.call(eventId) ?? super.threadOf(roomId: roomId, eventId: eventId);
 
+  /// Holds back how far the chat was read, until it completes.
+  Completer<void>? markers;
+
+  @override
+  Future<ReadMarker?> fullyRead({required String roomId}) async {
+    await markers?.future;
+    return super.fullyRead(roomId: roomId);
+  }
+
   /// What marking the chat read does besides, and how often that fails.
   VoidCallback? onMark;
   int refusals = 0;
@@ -1310,6 +1319,45 @@ void main() {
       await t.pumpAndSettle();
       check(loom.threadReads.last.$2).equals(other);
       check(loom.marked).isNotEmpty();
+    });
+
+    testWidgets("nor is one opened before the chat's read state is known", (
+      t,
+    ) async {
+      final (_Loom loom, _, _) = two();
+      loom.markers = Completer();
+      // Wide, for the test font.
+      await show(t, loom, window: const Size(1000, 800));
+      await ghost(t, loom, on: true);
+      await t.tap(find.text("1 reply"));
+      await t.pumpAndSettle();
+      loom.markers!.complete();
+      await ghost(t, loom, on: false);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(loom.threadReads).isEmpty();
+      check(loom.marked).isEmpty();
+      loom.post(_room, "Leaving now", own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).isNotEmpty();
+    });
+
+    testWidgets("a late reply is told of after another was deleted", (t) async {
+      final (_Loom loom, String root) = seed();
+      bury(loom);
+      await show(t, loom);
+      final String last = (await held(t, loom, root: root)).last.id;
+      await loom.hideForMe(roomId: _room, itemId: last);
+      await t.pumpAndSettle();
+      loom.post(
+        _room,
+        "Sent long ago",
+        thread: root,
+        own: false,
+        time: DateTime(2020),
+      );
+      await t.pumpAndSettle();
+      check(cue).findsOne();
     });
 
     for (final first in [true, false]) {

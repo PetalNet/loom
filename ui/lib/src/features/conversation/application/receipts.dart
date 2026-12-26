@@ -66,18 +66,20 @@ class Receipts extends _$Receipts {
     _seen = SeenUpTo.of(session);
     ref
       ..listen(newMessagesProvider, (_, _) {})
-      ..listen(shownTimelineProvider, (_, _) => _schedule())
+      ..listen(shownTimelineProvider, (_, shown) {
+        if (thread == null) _seen.follow(shown.events);
+        _schedule();
+      })
       // Receipts that failed or waited go out once the connection is back.
       ..listen(chatFailingProvider, (was, failing) {
         if ((was ?? false) && !failing) _schedule();
       });
     if (thread != null) {
       // What the chat has of this thread can come after the thread has it.
-      ref.listen(
-        timelineProvider(session, thread.room),
-        (_, _) => _schedule(),
-        onError: (_, _) {},
-      );
+      ref.listen(timelineProvider(session, thread.room), (_, chat) {
+        _seen.follow(chat.value ?? const IListConst([]));
+        _schedule();
+      }, onError: (_, _) {});
     } else {
       // A notification can open a chat before the rooms are here.
       ref

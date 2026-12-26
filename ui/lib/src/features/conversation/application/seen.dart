@@ -47,6 +47,11 @@ class _Look {
   /// was deleted, and then the thread has no more replies than before.
   bool has(ThreadNews news) =>
       ids.contains(news.id) || news.ts <= ts && news.count <= count;
+
+  _Look copy() => _Look()
+    ..ids.addAll(ids)
+    ..ts = ts
+    ..count = count;
 }
 
 /// Where a chat was at one time: [last] is its newest message from somebody
@@ -56,6 +61,9 @@ class _Mark {
   int to;
   String? last;
   final threads = <String, _Look>{};
+
+  _Mark copy() => _Mark(to, last)
+    ..threads.addAll(threads.map((root, look) => MapEntry(root, look.copy())));
 
   /// Notes the threads under [events] as they are.
   void note(Iterable<Event> events) {
@@ -94,8 +102,9 @@ class SeenUpTo {
   final _threads = <ThreadRef, _Look>{};
 
   /// The chats looked at under Ghost Mode, as they were then, and the
-  /// threads.
-  final _peeked = <String, _Mark>{};
+  /// threads. A chat is null when only a thread of it was looked at and it
+  /// isn't known how far the chat had been read.
+  final _peeked = <String, _Mark?>{};
   final _peekedThreads = <ThreadRef, _Look>{};
 
   static List<Event> _in(String room, Iterable<Event> events) =>
@@ -136,6 +145,29 @@ class SeenUpTo {
       ..to = math.max(to, mark.to)
       ..last = lastReceived(events, room)
       ..note(_in(room, events));
+  }
+
+  /// Keeps up with threads that lose replies: a late one can bring the count
+  /// back to what it was.
+  void follow(Iterable<Event> events) {
+    for (final e in events) {
+      final String? root = e.eventId;
+      if (root == null) continue;
+      final ThreadRef thread = (room: e.roomId, root: root);
+      final ThreadNews? news = _latest(e);
+      for (final _Look look in [
+        ?_threads[thread],
+        ?_peekedThreads[thread],
+        ?_read[e.roomId]?.threads[root],
+        ?_peeked[e.roomId]?.threads[root],
+      ]) {
+        if (e.thread == null) {
+          look.count = 0;
+        } else if (news != null && look.has(news)) {
+          look.add(news);
+        }
+      }
+    }
   }
 
   void seeThread(ThreadNews news) =>
@@ -184,7 +216,10 @@ class SeenUpTo {
   }
 
   /// Only a thread of [room] was looked at: the chat is as it was last read.
-  void _peekIn(String room) => _peeked[room] ??= _read[room] ?? _Mark(0, null);
+  void _peekIn(String room) => _peeked.putIfAbsent(room, () {
+    final _Mark? read = _read[room];
+    return read?.last == null ? null : read!.copy();
+  });
 
   bool peekedReply(ThreadNews news) =>
       _peekedThreads[news.thread]?.has(news) ?? false;
@@ -194,8 +229,13 @@ class SeenUpTo {
   /// Whether something came in since [room] was looked at under Ghost Mode
   /// that wasn't seen in a thread of its own.
   bool fresh(String room, List<Event> events, String me) {
+    if (!_peeked.containsKey(room)) return false;
     final _Mark? mark = _peeked[room];
-    if (mark == null) return false;
+    if (mark == null) {
+      // All that is there now was there: only what comes later is new.
+      peekChat(room, events, me);
+      return false;
+    }
     final String? last = lastReceived(events, room);
     return last != null && last != mark.last ||
         threadNews(
