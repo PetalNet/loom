@@ -707,6 +707,7 @@ void main() {
     final loom = _Stored();
     const room = "!theo-matrix:example.org";
     final String root = loom.post(room, "Where do we eat?", own: false);
+    final String other = loom.post(room, "Who drives?", own: false);
     final (
       session: _,
       :_Account account,
@@ -770,7 +771,23 @@ void main() {
       stage("lease.pdf");
       await settle();
     }
+    // Another thread, with only words in it.
+    pages
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => Conversation(
+              person: loom.book.contacts.firstWhere((p) => p.id == "theo"),
+              initialRoom: room,
+              thread: (room: room, root: other),
+            ),
+          ),
+        )
+        .ignore();
+    await settle();
+    await t.enterText(find.byType(EditableText), "Not me");
+    await settle();
     check(kept).length.equals(2);
+    check(store.getKeys()).any((it) => it.contains(other));
     // From Settings, over both.
     pages
         .push(

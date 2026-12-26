@@ -200,6 +200,13 @@ void main() {
         check(staged(t)).deepEquals([if (file) ("menu.pdf", "This one")]);
         await back(t);
       }
+      // Nor is it in what the app starts with again.
+      await chat(t, loom);
+      check(field(t)).isEmpty();
+      check(staged(t)).isEmpty();
+      await thread(t);
+      check(field(t)).equals("This one");
+      check(staged(t)).deepEquals([if (file) ("menu.pdf", "This one")]);
     });
   }
 }
