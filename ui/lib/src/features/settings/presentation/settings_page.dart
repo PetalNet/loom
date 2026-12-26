@@ -101,6 +101,12 @@ class SettingsPage extends HookConsumerWidget {
           in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network).label,
     };
+    final String needle = query.value.trim().toLowerCase();
+    // In groups, by what someone comes to change (#418):
+    // - the accounts chats come through, without which there is nothing else;
+    // - how chats look and alert, which is changed most often after that;
+    // - who sees and can reach the account, set once and then left;
+    // - this build of Loom, looked at rather than set, so it is last.
     final items = <_Category>[
       (
         id: "account",
@@ -146,6 +152,19 @@ class SettingsPage extends HookConsumerWidget {
         aliases: "alerts sound mute previews",
       ),
       (
+        id: "appearance",
+        title: "Appearance",
+        detail:
+            "${prefs.system
+                ? "System"
+                : prefs.night
+                ? "Dark"
+                : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
+        icon: Symbols.palette_rounded,
+        aliases:
+            "theme dark light system colors haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
+      ),
+      (
         id: "privacy",
         title: "Privacy",
         detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
@@ -168,19 +187,6 @@ class SettingsPage extends HookConsumerWidget {
             "encryption encrypted e2ee verification verify verified keys key backup recovery trust${hasDevices ? " devices sessions signed in sign out revoke" : ""}",
       ),
       (
-        id: "appearance",
-        title: "Appearance",
-        detail:
-            "${prefs.system
-                ? "System"
-                : prefs.night
-                ? "Dark"
-                : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
-        icon: Symbols.palette_rounded,
-        aliases:
-            "theme dark light system colors haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
-      ),
-      (
         id: "advanced",
         title: "About",
         detail: buildLabel,
@@ -189,7 +195,7 @@ class SettingsPage extends HookConsumerWidget {
             "advanced version build licenses open source"
             "${reporter.available ? " error reports crash bugs" : ""}",
       ),
-      if (query.value.isNotEmpty) ...[
+      if (needle.isNotEmpty) ...[
         if (transcripts)
           (
             id: "transcripts",
@@ -273,8 +279,10 @@ class SettingsPage extends HookConsumerWidget {
         ? const ["account"]
         : trail.value;
     final bool leaves = ModalRoute.of(c)?.canPop ?? false;
-    final String needle = query.value.trim().toLowerCase();
-    const startsSection = {"chats", "privacy"};
+    // The first page of each group after the first. Search results are one
+    // group: what is left of these would only look like stray gaps.
+    const startsGroup = {"chats", "privacy", "advanced"};
+    bool opens(_Category i) => needle.isEmpty && startsGroup.contains(i.id);
     final List<_Category> matches = items
         .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
         .toList();
@@ -292,14 +300,11 @@ class SettingsPage extends HookConsumerWidget {
         "account" ||
         "networks" ||
         "bridges" => (colors.primaryContainer, colors.onPrimaryContainer),
-        "privacy" || "notifications" => (
-          colors.tertiaryContainer,
-          colors.onTertiaryContainer,
-        ),
         "security" when unverified => (
           colors.errorContainer,
           colors.onErrorContainer,
         ),
+        "privacy" ||
         "security" => (colors.tertiaryContainer, colors.onTertiaryContainer),
         _ => (colors.secondaryContainer, colors.onSecondaryContainer),
       };
@@ -404,13 +409,8 @@ class SettingsPage extends HookConsumerWidget {
                   for (final (i, item) in matches.indexed)
                     category(
                       item,
-                      start:
-                          i == 0 ||
-                          needle.isEmpty && startsSection.contains(item.id),
-                      end:
-                          i == matches.length - 1 ||
-                          needle.isEmpty &&
-                              startsSection.contains(matches[i + 1].id),
+                      start: i == 0 || opens(item),
+                      end: i == matches.length - 1 || opens(matches[i + 1]),
                     ),
                 ],
               ),

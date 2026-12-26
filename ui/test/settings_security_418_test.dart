@@ -151,6 +151,78 @@ void main() {
     check(find.text("Couldn’t check. Open to verify or restore.")).findsOne();
   });
 
+  /// The list's rows, in groups: each starts and ends in the large corners.
+  List<List<String>> groups(WidgetTester t) {
+    final found = <List<String>>[];
+    double? under;
+    var ends = true;
+    for (final Element row in find.byType(ListTile).evaluate()) {
+      final Finder tile = find.byWidget(row.widget);
+      final Finder card = find
+          .ancestor(of: tile, matching: find.byType(Material))
+          .first;
+      final corners = t.widget<Material>(card).borderRadius! as BorderRadius;
+      final Rect at = t.getRect(card);
+      final starts = corners.topLeft.x == 22;
+      if (under != null) {
+        // The gap says the same as the corners on both its sides.
+        check(at.top - under).equals(starts ? 14 : 2);
+        check(ends).equals(starts);
+      }
+      under = at.bottom;
+      if (starts) found.add([]);
+      found.last.add(((row.widget as ListTile).title! as Text).data!);
+      ends = corners.bottomLeft.x == 22;
+    }
+    check(ends).isTrue();
+    return found;
+  }
+
+  testWidgets("the Settings list keeps its order and its groups", (t) async {
+    await _settings(t);
+    const order = [
+      ["Account & devices", "Chat accounts", "Bridges"],
+      ["Chats", "Notifications", "Appearance"],
+      ["Privacy", "Security"],
+      ["About"],
+    ];
+    check(groups(t)).deepEquals(order);
+    // Nothing to look for is not a search.
+    await t.enterText(find.byType(TextField).first, "  ");
+    await t.pumpAndSettle();
+    check(groups(t)).deepEquals(order);
+    // What a search finds is one group, with one start and one end.
+    for (final words in ["a", "privacy", "devices", "swipe"]) {
+      await t.enterText(find.byType(TextField).first, words);
+      await t.pumpAndSettle();
+      check(because: words, groups(t)).length.equals(1);
+    }
+  });
+
+  testWidgets("every page of its own can be found by its name", (t) async {
+    await _settings(t);
+    for (final page in [
+      "Account & devices",
+      "Chat accounts",
+      "Bridges",
+      "Chats",
+      "Notifications",
+      "Background delivery",
+      "Appearance",
+      "Privacy",
+      "Ignored people",
+      "Security",
+      "Device verification",
+      "Swipe actions",
+      "Reactions",
+      "About",
+    ]) {
+      await t.enterText(find.byType(TextField).first, page);
+      await t.pumpAndSettle();
+      check(because: page, _listed(page)).findsOne();
+    }
+  });
+
   testWidgets("Search finds the page that holds each security setting", (
     t,
   ) async {
