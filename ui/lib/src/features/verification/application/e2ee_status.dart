@@ -89,7 +89,7 @@ extension E2eeWords on E2eeStatus {
   /// or never on: this can't tell whether the account has encrypted chats.
   String? signOutRisk(KeyUpload upload) => switch (upload.state) {
     // [backup] isn't on, whatever was uploaded, so there's nothing to wait for.
-    _ when backup != "Enabled" => _riskNow,
+    _ when backup != "Enabled" => riskNow,
     KeyUploadState.done => null,
     KeyUploadState.uploading || KeyUploadState.unfinished =>
       "If you sign out before that’s done, some messages may never be "
@@ -97,9 +97,10 @@ extension E2eeWords on E2eeStatus {
     KeyUploadState.off ||
     KeyUploadState.gone ||
     KeyUploadState.replaced ||
-    KeyUploadState.unchecked => _riskNow,
+    KeyUploadState.unchecked => riskNow,
   };
 
-  static const _riskNow =
+  /// Also for when the status itself couldn't be had.
+  static const riskNow =
       "If you sign out now, some messages may never be readable again.";
 }

@@ -607,7 +607,8 @@ void main() {
         (
           "one that can't be checked",
           () async => throw StateError("offline"),
-          "Couldn’t check key backup and recovery",
+          "Couldn’t check key backup and recovery\n"
+              "If you sign out now, some messages may never be readable again.",
         ),
       ]) {
     testWidgets("the sign-out confirmation names the backup and recovery of "

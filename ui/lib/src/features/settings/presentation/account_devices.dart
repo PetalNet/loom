@@ -755,7 +755,8 @@ class _Recoverable extends ConsumerWidget {
                 it.words(upload),
                 ?it.signOutRisk(upload),
               ].join("\n"),
-              null => "Couldn’t check key backup and recovery",
+              null =>
+                "Couldn’t check key backup and recovery\n${E2eeWords.riskNow}",
             },
     );
   }
