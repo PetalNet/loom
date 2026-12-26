@@ -91,7 +91,8 @@ mod tests {
         let room = "!lobby:example.org";
         let data = r#"{"text":"Running ten minutes late","reply":null,"ts":7}"#;
         let sealed = serde_json::to_value(seal(&key(1, "pub"), room, data).unwrap()).unwrap();
-        assert!(!sealed.to_string().contains("late"));
+        // With a space, which sealed text has nowhere by chance.
+        assert!(!sealed.to_string().contains("minutes late"));
         // The same identity on a second device derives the same key.
         assert_eq!(
             open(&key(1, "pub"), room, &sealed).unwrap().as_deref(),

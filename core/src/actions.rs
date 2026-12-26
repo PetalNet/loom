@@ -2941,7 +2941,10 @@ fn thumbnail_refused(status: reqwest::StatusCode) -> bool {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod read_tests {
     use super::ReadMark;
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::{
+        ruma::owned_user_id,
+        test_utils::{client::MockClientBuilder, mocks::MatrixMockServer},
+    };
     use serde_json::json;
     use wiremock::{
         Mock, ResponseTemplate,
@@ -2954,8 +2957,24 @@ mod read_tests {
     /// tests share, whose open connection to a reused server ends with the
     /// test that opened it.
     async fn media_client() -> (MatrixMockServer, crate::LoomClient) {
+        media_client_as(|builder| builder).await
+    }
+
+    /// What a log is searched for. The SDK's own is "1234", which the time
+    /// at the start of a line can have in it.
+    const TOKEN: &str = "made_up_token_that_no_log_has";
+
+    /// [`media_client`], signed in with [`TOKEN`].
+    async fn logged_media_client() -> (MatrixMockServer, crate::LoomClient) {
+        let (me, device) = (owned_user_id!("@example:localhost"), "DEVICEID".into());
+        media_client_as(|builder| builder.logged_in_with_token(TOKEN.into(), me, device)).await
+    }
+
+    async fn media_client_as(
+        login: impl FnOnce(MockClientBuilder) -> MockClientBuilder,
+    ) -> (MatrixMockServer, crate::LoomClient) {
         let server = crate::tests::own_server().await;
-        let client = server.client_builder().build().await;
+        let client = login(server.client_builder()).build().await;
         let loom = crate::LoomClient::new(client, std::env::temp_dir());
         (server, loom)
     }
@@ -3115,14 +3134,16 @@ mod read_tests {
             (slow(), slow(), "timed out (thumbnail: timed out)"),
         ];
         for (thumbnail, file, reason) in cases {
-            let (server, loom) = media_client().await;
+            let (server, loom) = logged_media_client().await;
             server
                 .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+                .expect_access_token(TOKEN)
                 .respond_with(thumbnail)
                 .mount()
                 .await;
             server
                 .mock_authed_media_download()
+                .expect_access_token(TOKEN)
                 .respond_with(file)
                 .mount()
                 .await;
@@ -3156,6 +3177,7 @@ mod read_tests {
         );
         assert!(lines[0].contains("WARN loom_core"), "{log}");
         let token = loom.client().access_token().unwrap();
+        assert_eq!(token, TOKEN, "a token the log cannot have by chance");
         for private in ["mxc", "face", "loom.test", &loom.user_id(), &token] {
             assert!(!log.contains(private), "{private} is in {log}");
         }
@@ -3165,7 +3187,7 @@ mod read_tests {
     /// that is cut out of its line too.
     #[tokio::test]
     async fn a_picture_the_network_dropped_is_logged_without_its_address() {
-        let (server, loom) = media_client().await;
+        let (server, loom) = logged_media_client().await;
         Mock::given(path_regex("/media/"))
             .respond_with_err(|_: &wiremock::Request| {
                 std::io::Error::from(std::io::ErrorKind::ConnectionReset)
