@@ -16,15 +16,19 @@ import "package:loom_ui_shell/src/app/pane_switch.dart";
 import "package:loom_ui_shell/src/app/shell.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/components/unfold.dart";
+import "package:loom_ui_shell/src/features/composer/data/attachment_input.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart"
     show StagedPicks;
+import "package:loom_ui_shell/src/features/composer/presentation/emoji_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/bar_glass.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/panel_slot.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -309,6 +313,159 @@ void main() {
       }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     });
   }
+
+  for (final size in [const Size(1280, 800), const Size(900, 400)]) {
+    testWidgets("two panes of $size know how far the keyboard reaches", (
+      t,
+    ) async {
+      final loom = MockLoom();
+      await app(t, size: size, session: loom);
+      GoRouter.of(t.element(find.byType(Shell).last)).go(
+        "/room/${loom.book.contacts.firstWhere((p) => p.id == "theo").routes.first.roomId}",
+      );
+      await t.pumpAndSettle();
+      check(find.byType(Inbox).hitTestable()).findsOne();
+      final Composer composer = chatContainer(t)
+          .read(composerProvider.notifier);
+      final Finder box = find.descendant(
+        of: find.byType(BarGlass),
+        matching: find.byType(TextField),
+      );
+      double field() => t.getTopLeft(box.first).dy;
+      Future<List<double>> keyboard(double from, double to) async {
+        final seen = <double>[];
+        for (var i = 1; i <= 25; i++) {
+          t.view.viewInsets = FakeViewPadding(
+            bottom: from + (to - from) * i / 25,
+          );
+          await t.pump(const Duration(milliseconds: 10));
+          check(t.takeException()).isNull();
+          seen.add(field());
+        }
+        await t.pump(const Duration(milliseconds: 400));
+        await t.pumpAndSettle();
+        return seen;
+      }
+
+      final double rest = field();
+      composer.openEmoji(null, popover: false);
+      await t.pumpAndSettle();
+      final double open = field();
+      check(open).isLessThan(rest - 200);
+      // The keyboard rises behind the panel, not under it.
+      await t.tap(box.first);
+      await t.pump();
+      final List<double> rising = await keyboard(0, 220);
+      for (final y in rising) {
+        check(because: "$rising", y).isGreaterOrEqual(open - .01);
+      }
+      check(field()).isCloseTo(rest - 220, 9);
+
+      // Searching, the panel stands on it as far as there is room.
+      composer.openEmoji(null, popover: false);
+      await keyboard(220, 0);
+      await t.tap(find.widgetWithText(TextField, "Search emoji"));
+      await t.pump();
+      await keyboard(0, 220);
+      check(t.getBottomLeft(find.byType(PanelSlot)).dy)
+          .isCloseTo(size.height - 220, .01);
+      check(field()).isGreaterThan(0);
+      check(t.takeException()).isNull();
+      t.view.viewInsets = FakeViewPadding.zero;
+      await t.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  group("quickly from chat to chat", () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+    Future<ValueChanged<String>> open(WidgetTester t) async {
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel("com.llfbandit.record/messages"),
+        (_) async => null,
+      );
+      final loom = MockLoom();
+      await app(t, size: const Size(1280, 850), session: loom);
+      void go(String id) => GoRouter.of(t.element(find.byType(Shell).last)).go(
+        "/room/${loom.book.contacts.firstWhere((p) => p.id == id).routes.first.roomId}",
+      );
+      return go;
+    }
+
+    List<String> mounted(WidgetTester t) => [
+      for (final Conversation c in t.widgetList(
+        find.byType(Conversation, skipOffstage: false),
+      ))
+        c.person.id,
+    ];
+
+    testWidgets("only the last two are there", (t) async {
+      final ValueChanged<String> go = await open(t);
+      go("remy");
+      await t.pumpAndSettle();
+      for (final (String id, String before) in [
+        ("theo", "remy"),
+        ("ines", "theo"),
+        ("remy", "ines"),
+      ]) {
+        go(id);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 40));
+        check(mounted(t)..sort()).deepEquals([before, id]..sort());
+      }
+      await t.pumpAndSettle();
+      check(mounted(t)).deepEquals(["remy"]);
+      check(t.takeException()).isNull();
+    }, variant: linux);
+
+    testWidgets("and back, the message box has the focus", (t) async {
+      final ValueChanged<String> go = await open(t);
+      String? focused() =>
+          primaryFocus?.context
+                  ?.findAncestorWidgetOfExactType<EditableText>() ==
+              null
+          ? null
+          : primaryFocus!.context!
+                .findAncestorWidgetOfExactType<Conversation>()
+                ?.person
+                .id;
+      go("remy");
+      await t.pumpAndSettle();
+      check(focused()).equals("remy");
+      go("theo");
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 40));
+      check(focused()).equals("theo");
+      go("remy");
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 40));
+      check(mounted(t)).length.equals(2);
+      check(focused()).equals("remy");
+      await t.pumpAndSettle();
+      check(focused()).equals("remy");
+    }, variant: linux);
+
+    testWidgets("a dropped file goes to the one in front", (t) async {
+      final ValueChanged<String> go = await open(t);
+      go("remy");
+      await t.pumpAndSettle();
+      go("theo");
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 40));
+      check(attachmentListeners).length.equals(2);
+      final Offset over = t.getCenter(find.byType(BarGlass).last);
+      final List<AttachmentListener> taking = [
+        for (final l in attachmentListeners)
+          if (l.accepts(over)) l,
+      ];
+      check(taking).length.equals(1);
+      taking.single.onFiles([
+        XFile.fromData(Uint8List(8), name: "menu.pdf", path: "menu.pdf"),
+      ]);
+      await t.pumpAndSettle();
+      check(mounted(t)).deepEquals(["theo"]);
+      check(chatContainer(t).read(composerProvider).picks).length.equals(1);
+    }, variant: linux);
+  });
 
   testWidgets("a pane that comes back while it goes is the same one", (
     t,
@@ -960,6 +1117,88 @@ void main() {
         },
         variant: TargetPlatformVariant.only(TargetPlatform.android),
       );
+
+      for (final reacting in [false, true]) {
+        testWidgets("stands with the emoji on the keyboard of a search for one "
+            "to ${reacting ? "react with" : "write"}", (t) async {
+          await open(t);
+          final Finder search = find.widgetWithText(TextField, "Search emoji");
+          const high = 300.0;
+          // On the keyboard, all of it: the search, its results and the bar.
+          void stands(double keyboard) {
+            final Rect panel = t.getRect(find.byType(EmojiPanel));
+            check(panel.bottom).isCloseTo(900 - keyboard, .01);
+            check(search.hitTestable()).findsOne();
+            check(t.getBottomLeft(find.byType(BarGlass)).dy)
+                .isLessOrEqual(panel.top + .01);
+          }
+
+          Future<void> keyboard(
+            double from,
+            double to, {
+            void Function(double)? each,
+          }) async {
+            for (var i = 1; i <= 25; i++) {
+              final double at = from + (to - from) * i / 25;
+              t.view.viewInsets = FakeViewPadding(bottom: at);
+              await t.pump(const Duration(milliseconds: 10));
+              each?.call(at);
+            }
+          }
+
+          @Dependencies([Composer, shownTimeline])
+          Future<void> searching() async {
+            composer(t).openEmoji(reacting ? said(t) : null, popover: false);
+            await t.pumpAndSettle();
+            await t.tap(search);
+            await t.pump();
+            await keyboard(0, high, each: stands);
+            await t.enterText(search, "taco");
+            await t.pump();
+            stands(high);
+            check(find.text("🌮").hitTestable()).findsOne();
+          }
+
+          final double rest = field(t);
+          await searching();
+          // Back puts the keyboard away, and the panel comes down with it.
+          await keyboard(high, 0, each: stands);
+          await keyboard(0, high, each: stands);
+
+          // The message field takes the keyboard over: the panel folds away
+          // above it.
+          await t.tap(find.byType(TextField).first);
+          final List<double> down = await frames(t, field);
+          smooth(down);
+          check(down.last).isCloseTo(rest - high, 9);
+          check(find.byType(EmojiPanel)).findsNothing();
+          await keyboard(high, 0);
+          await t.pumpAndSettle();
+          check(field(t)).isCloseTo(rest, .01);
+
+          // Closed, it goes down with the keyboard and leaves nothing behind.
+          await searching();
+          if (reacting) {
+            await t.tap(find.text("🌮"));
+          } else {
+            composer(t).closePanels();
+          }
+          await t.pump();
+          double before = field(t);
+          await keyboard(
+            high,
+            0,
+            each: (_) {
+              check(field(t)).isGreaterOrEqual(before - .01);
+              before = field(t);
+            },
+          );
+          await t.pumpAndSettle();
+          check(field(t)).isCloseTo(rest, reacting ? 40 : .01);
+          check(find.byType(EmojiPanel)).findsNothing();
+          check(t.takeException()).isNull();
+        }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+      }
 
       testWidgets("a reaction opens its line, and closes it again", (t) async {
         await open(t);
