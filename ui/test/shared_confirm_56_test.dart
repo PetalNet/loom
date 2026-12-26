@@ -7,6 +7,7 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
@@ -150,6 +151,11 @@ void main() {
     await t.tapAt(const Offset(2, 2));
     await t.pumpAndSettle();
     check(find.byType(Dialog)).findsNothing();
+    await ask();
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    check(find.byType(Dialog)).findsNothing();
+    check(find.byType(LocalIMessagePage)).findsOne();
     check(commands).not((it) => it.contains("clearHistory"));
     await ask();
     await t.tap(find.text("Clear history"));
@@ -161,6 +167,20 @@ void main() {
     const backup = Backup(
       skipped: 0,
       chats: [BackupChat(id: "1", title: "Weekend", messages: [])],
+    );
+    HistoryStore.reset();
+    final saved = <String>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(_history, (
+      call,
+    ) async {
+      saved.add(call.method);
+      return null;
+    });
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        _history,
+        null,
+      ),
     );
     final network = OpenBubblesNetwork()..backup = backup;
     addTearDown(network.dispose);
@@ -187,6 +207,16 @@ void main() {
     await t.pumpAndSettle();
     check(network.backup).equals(backup);
     check(find.text("View history")).findsOne();
+    check(saved).not((it) => it.contains("clear"));
+    await t.tap(find.text("Remove from Loom"));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.text("Remove"));
+    await t.pumpAndSettle();
+    check(saved.where((m) => m == "clear")).length.equals(1);
+    check(network.backup).isNull();
+    check(find.text("View history")).findsNothing();
+    check(find.text("Import chat backup")).findsOne();
   });
 
   testWidgets("a preview is discarded only after a yes", (t) async {
@@ -227,6 +257,27 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    // What was found is in the tiles every settings page has.
+    final List<SettingsSurface> counts = t
+        .widgetList<SettingsSurface>(find.byType(SettingsSurface))
+        .toList();
+    check([for (final s in counts) (s.above, s.below)])
+        .deepEquals([(0, 1), (1, 1), (1, 1), (1, 0)]);
+    for (final (label, count) in [
+      ("Chats", "1"),
+      ("Messages", "2"),
+      ("Skipped records", "0"),
+    ]) {
+      check(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text(label),
+            matching: find.byType(SettingsSurface),
+          ),
+          matching: find.text(count),
+        ),
+      ).findsOne();
+    }
     for (final (String answer, int times) in [("Cancel", 0), ("Discard", 1)]) {
       final Finder button = find.text("Discard preview");
       await t.ensureVisible(button);

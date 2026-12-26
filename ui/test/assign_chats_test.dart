@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -124,5 +125,29 @@ void main() {
     await t.pumpAndSettle();
     check(control.account(chat)).equals(control.detected(chat));
     check(find.text("Harbour chat 1").evaluate()).isEmpty();
+  });
+
+  testWidgets("a chat to assign is a settings tile that is ticked", (t) async {
+    await _open(t, _Harbour());
+    SettingsSurface tile(String name) => t.widget<SettingsSurface>(
+      find.ancestor(
+        of: find.widgetWithText(CheckboxListTile, name),
+        matching: find.byType(SettingsSurface),
+      ),
+    );
+    double top(String name) => t.getTopLeft(find.byWidget(tile(name))).dy;
+    double bottom(String name) => t.getBottomLeft(find.byWidget(tile(name))).dy;
+    check(tile("Harbour chat 2").selected).isFalse();
+    check((tile("Harbour chat 2").above, tile("Harbour chat 2").below))
+        .equals((1, 1));
+    check(top("Harbour chat 3") - bottom("Harbour chat 2"))
+        .equals(SettingsSurface.gap);
+    await t.tap(find.text("Harbour chat 2"));
+    await t.pumpAndSettle();
+    check(tile("Harbour chat 2").selected).isTrue();
+    check((tile("Harbour chat 2").above, tile("Harbour chat 2").below))
+        .equals((0, 0));
+    check(tile("Harbour chat 3").selected).isFalse();
+    check(find.text("1 chat selected").evaluate()).isNotEmpty();
   });
 }
