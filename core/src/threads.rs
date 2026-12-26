@@ -805,6 +805,23 @@ impl LoomClient {
         crate::actions::read_mark(sent)
     }
 
+    /// The root of the thread a message is in, for an app about to open one the
+    /// chat leaves out. None for a message in no thread, and on a network
+    /// without threads, whose replies are all in the chat. A message this
+    /// device lacks is asked for from the server.
+    pub async fn thread_of(&self, room_id: &str, event_id: &str) -> Result<Option<String>> {
+        let room = self.room(room_id)?;
+        let id = EventId::parse(event_id)?;
+        if !crate::features(&room).await.threads {
+            return Ok(None);
+        }
+        let root = match root_of(&room, &id).await {
+            Some(root) => Some(root),
+            None => root_in(&room.load_or_fetch_event(&id, None).await.sdk()?),
+        };
+        Ok(root.filter(|root| *root != id).map(|root| root.to_string()))
+    }
+
     /// The view's events that this device holds, oldest first.
     pub(crate) async fn held_events(&self, view: ChatView<'_>) -> Result<Vec<TimelineEvent>> {
         let root = self.thread_root(view).await?;
@@ -2113,6 +2130,19 @@ mod tests {
         page(&home, "relations/", None, Vec::new(), None).await;
         assert_eq!(read().await.unwrap(), ReadMark::Nothing);
         home.sent(0).await;
+    }
+
+    #[tokio::test]
+    async fn a_message_says_which_thread_it_is_in() {
+        let home = Home::with_thread().await;
+        let of = |id| home.loom.thread_of(ROOM, id);
+        assert_eq!(of("$one").await.unwrap().as_deref(), Some("$root"));
+        assert_eq!(of("$root").await.unwrap(), None);
+        assert_eq!(of("$hello").await.unwrap(), None);
+        // One this device never had is the server's to say.
+        assert!(of("$older").await.is_err());
+        event(&home, message("$older", CARA, 1, "older", in_thread())).await;
+        assert_eq!(of("$older").await.unwrap().as_deref(), Some("$root"));
     }
 
     /// A server refuses a thread's receipt on what it does not count as in

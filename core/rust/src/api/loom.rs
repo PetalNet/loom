@@ -1156,6 +1156,14 @@ impl LoomSession {
         .map(read_mark)
     }
 
+    /// The event ID of the root of the thread a message is in, or None for a
+    /// message that is in the chat: what opens a message found by search, a
+    /// pin or a notification in the view that has it.
+    pub async fn thread_of(&self, room_id: String, event_id: String) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.thread_of(&room_id, &event_id).await }).await
+    }
+
     /// Asks the homeserver for messages containing `term` in `room_ids`,
     /// newest first (#256). Only joined rooms known not to be encrypted are
     /// asked about, and the page names them: a server cannot read the

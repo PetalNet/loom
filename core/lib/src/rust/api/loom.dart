@@ -582,6 +582,11 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<String> startSync();
 
+  /// The event ID of the root of the thread a message is in, or None for a
+  /// message that is in the chat: what opens a message found by search, a
+  /// pin or a notification in the view that has it.
+  Future<String?> threadOf({required String roomId, required String eventId});
+
   /// The room's chat or, with a message's event ID as `thread`, the thread
   /// under it (#236). A thread loads its newest replies by itself; its root
   /// comes with the oldest of them. In the calls below too, `thread` says
