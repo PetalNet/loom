@@ -49,6 +49,7 @@ void main() {
     double width = 600,
     bool still = false,
     List<Endpoint> typing = const [],
+    bool icons = false,
   }) async {
     picked = [];
     Endpoint current = routes.first;
@@ -74,6 +75,7 @@ void main() {
                     routes: [...routes],
                     current: current,
                     typing: typing,
+                    icons: icons,
                     unread: const {},
                     onPick: (r) {
                       picked.add(r);
@@ -172,6 +174,32 @@ void main() {
     check(picked).deepEquals([_discord]);
     check(selected(t, _discord)).isTrue();
     handle.dispose();
+  });
+
+  testWidgets("marks alone are held and slid across too, and name themselves "
+      "under a mouse", (t) async {
+    await pump(t, icons: true);
+    check(chip(_discord)).findsOne();
+    final TestGesture g = await t.startGesture(t.getCenter(chip(_matrix)));
+    await t.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.moveTo(t.getCenter(chip(_signal)));
+    await t.pumpAndSettle();
+    check(selected(t, _signal)).isTrue();
+    check(find.text(_matrix.network.label)).findsNothing();
+    await g.moveTo(t.getCenter(chip(_discord)));
+    await t.pumpAndSettle();
+    check(selected(t, _discord)).isTrue();
+    check(picked).isEmpty();
+    await g.up();
+    await t.pumpAndSettle();
+    check(picked).deepEquals([_discord]);
+
+    final TestGesture mouse = await t.createGesture(kind: .mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(t.getCenter(chip(_signal)));
+    await t.pumpAndSettle();
+    check(find.text(_signal.network.label)).findsOne();
   });
 
   testWidgets("sliding past the end of the row stays on the last chip", (
