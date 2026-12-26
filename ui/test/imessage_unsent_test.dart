@@ -322,6 +322,61 @@ void main() {
     check(await files()).isEmpty();
   });
 
+  test("words written for a second try are not lost with it", () async {
+    Future<void> send(OpenBubblesNetwork network, String id, String caption) =>
+        network.sendMedia(
+          route,
+          Uint8List(2),
+          name: "$id.pdf",
+          mime: "application/pdf",
+          caption: caption,
+          fileId: id,
+        );
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    // The first try is still unanswered.
+    for (final caption in ["The lease", "The new lease", "The new lease"]) {
+      unawaited(send(before, "a", caption));
+    }
+    await saved();
+    check(asked).deepEquals(["a.pdf"]);
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    // The file shows as unconfirmed, and is not there to be sent twice.
+    check(await files()).isEmpty();
+    check((await text()).$1).equals("The new lease");
+  });
+
+  test("words written for a file still in the draft join it", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    unawaited(before.send(route, "One"));
+    unawaited(
+      before.sendMedia(
+        route,
+        Uint8List(2),
+        name: "a.pdf",
+        mime: "application/pdf",
+        caption: "The new lease",
+        fileId: "a",
+      ),
+    );
+    await MediaDrafts.save(local, room, [
+      (
+        id: "a",
+        name: "a.pdf",
+        mime: "application/pdf",
+        bytes: Uint8List(2),
+        caption: "The lease",
+        voiceMs: null,
+        voiceBars: null,
+      ),
+    ]);
+    await saved();
+    await (await start()).recoverUnsent(route);
+    check(await files()).deepEquals([("a.pdf", "The new lease\nThe lease")]);
+  });
+
   test("a voice note comes back as one", () async {
     final OpenBubblesNetwork before = await start();
     silent = true;

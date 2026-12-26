@@ -410,8 +410,24 @@ class UnsentItems {
           1024 * 1024 -
           staged.fold(0, (n, item) => n + item.bytes.length);
       for (final UnsentItem item in room.before.where((i) => !i._handed)) {
-        // One that was handed over as well shows as unconfirmed already.
+        // One that was handed over as well shows as unconfirmed already. What
+        // was written anew for this try is nowhere else.
         if (back.contains(item.fileId) || handed.contains(item.fileId)) {
+          final bool said =
+              saved.any(
+                (file) => file.id == item.fileId && file.caption == item.text,
+              ) ||
+              room.before.any(
+                (other) =>
+                    other._handed &&
+                    other.fileId == item.fileId &&
+                    other.text == item.text,
+              ) ||
+              taken.any(
+                (other) =>
+                    other.fileId == item.fileId && other.text == item.text,
+              );
+          if (!said) words.add(item.text);
           taken.add(item);
           continue;
         }
