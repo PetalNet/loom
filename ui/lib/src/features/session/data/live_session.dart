@@ -98,8 +98,13 @@ class LiveSession
   }) async => await (await ready).threadOf(roomId: roomId, eventId: eventId);
 
   /// Replies in threads leave the chat for the thread's own view (#236).
-  static void _foldThreads(rust.LoomSession session) =>
-      Future.sync(() => session.setThreadRepliesHidden(hidden: true)).ignore();
+  static void _foldThreads(rust.LoomSession session) => unawaited(
+    Future.sync(() => session.setThreadRepliesHidden(hidden: true))
+        .catchError((Object _) {
+          // They then show in the chat, where nothing is lost.
+          consoleError("Threads: replies stay in the chat");
+        }),
+  );
 
   static void Function()? _stopKeeping;
 
