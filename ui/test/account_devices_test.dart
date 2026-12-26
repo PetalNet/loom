@@ -8,10 +8,13 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
@@ -28,7 +31,10 @@ import "package:loom_ui_shell/src/features/transcripts/application/transcripts.d
 import "package:loom_ui_shell/src/features/verification/application/e2ee_status.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "chat_scope.dart";
 
 const _saved = SavedAs(
   user: "@quill:example.org",
@@ -347,6 +353,7 @@ Future<_Account?> _open(
   return account;
 }
 
+@Dependencies([Composer])
 void main() {
   test("the sign-out confirmation is one full log out", () {
     final String plain = signOutNote(apple: false, text: 0, media: 0);
@@ -691,6 +698,107 @@ void main() {
     check(store.getKeys())
         .deepEquals({"openbubbles.engine", "alerts.generation"});
     check(record.existsSync()).isFalse();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("signing out leaves nothing of what a chat and its thread held", (
+    t,
+  ) async {
+    final loom = _Stored();
+    const room = "!theo-matrix:example.org";
+    final String root = loom.post(room, "Where do we eat?", own: false);
+    final (
+      session: _,
+      :_Account account,
+      phone: _,
+      :SharedPreferences store,
+      record: _,
+    ) = await _phone(
+      t,
+      loom: loom,
+    );
+    final kept = <Object?, Object?>{};
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("dev.petalnet.loom/media_drafts"),
+      (call) async {
+        switch (call.method) {
+          case "load":
+            return kept[call.arguments];
+          case "count":
+            return kept.length;
+          case "discardAll":
+            kept.clear();
+            return 0;
+        }
+        final [Object? key, Object? data] = call.arguments as List<Object?>;
+        data == null ? kept.remove(key) : kept[key] = data;
+        return null;
+      },
+    );
+    final NavigatorState pages = t.state(find.byType(Navigator).first);
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 500));
+      }
+    }
+
+    @Dependencies([Composer])
+    void stage(String name) => chatContainer(t)
+        .read(composerProvider.notifier)
+        .addPhotos([
+          XFile.fromData(
+            Uint8List(8),
+            path: name,
+            name: name,
+            mimeType: "application/pdf",
+          ),
+        ]);
+    // The chat, and the thread over it.
+    for (final ThreadRef? thread in [null, (room: room, root: root)]) {
+      pages
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => Conversation(
+                person: loom.book.contacts.firstWhere((p) => p.id == "theo"),
+                initialRoom: room,
+                thread: thread,
+              ),
+            ),
+          )
+          .ignore();
+      await settle();
+      stage("lease.pdf");
+      await settle();
+    }
+    check(kept).length.equals(2);
+    // From Settings, over both.
+    pages
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AccountDevices(service: account),
+          ),
+        )
+        .ignore();
+    await settle();
+    await t.tap(find.text("Sign out"));
+    for (var i = 0; i < 60; i++) {
+      await t.runAsync(() => Future<void>.delayed(Durations.short1));
+      await t.pump(Durations.medium2);
+      for (final agree in ["Continue", "Sign out"]) {
+        final Finder dialog = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text(agree),
+        );
+        if (dialog.evaluate().isNotEmpty) await t.tap(dialog);
+      }
+      if (account.log.contains("imessage")) break;
+    }
+    await settle();
+    check(account.log).contains("imessage");
+    check(find.byType(Conversation).evaluate()).isEmpty();
+    check(kept).isEmpty();
+    check(store.getKeys())
+        .deepEquals({"openbubbles.engine", "alerts.generation"});
     debugDefaultTargetPlatformOverride = null;
   });
 

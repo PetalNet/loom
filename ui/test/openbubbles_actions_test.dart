@@ -354,6 +354,14 @@ void main() {
   String bar(WidgetTester t) =>
       t.widget<EditableText>(find.byType(EditableText)).controller.text;
 
+  testWidgets("an iMessage chat offers no thread", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    await menu(t, "Theirs");
+    check(find.text("Reply")).findsOne();
+    check(find.text("Reply in thread")).findsNothing();
+  });
+
   testWidgets("sends that fail one after another all return to the bar", (
     t,
   ) async {
