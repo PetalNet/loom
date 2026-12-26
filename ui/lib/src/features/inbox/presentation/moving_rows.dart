@@ -268,10 +268,11 @@ class _MovingRowsState extends State<MovingRows>
                 ? _rows[s.id] ?? const SizedBox.shrink()
                 : _rows[s.id] = widget.row(s.id);
             // The same widgets at rest, so the row keeps its state. One that
-            // is leaving only shows: its chat has already gone elsewhere.
-            return IgnorePointer(
+            // is leaving only shows: its chat has already gone elsewhere. It
+            // still takes a tap, or that would open the row it shows over.
+            return AbsorbPointer(
               key: ValueKey(s.key),
-              ignoring: s.leaving,
+              absorbing: s.leaving,
               child: ExcludeFocus(
                 excluding: s.leaving,
                 child: ExcludeSemantics(
