@@ -24,6 +24,9 @@ const _walks = "!weekenders-matrix:example.org";
 class _Account extends MockLoom {
   bool refuse = false;
 
+  /// Holds the server's answer back until it completes.
+  Completer<void>? answer;
+
   /// Theo's chat says whose Matrix account he is, so he can be ignored.
   @override
   Stream<List<RoomSummary>> rooms() => super.rooms().map(
@@ -75,6 +78,7 @@ class _Account extends MockLoom {
 
   @override
   Future<void> setIgnored({required String userId, required bool on}) async {
+    await answer?.future;
     if (refuse) throw StateError("refused");
     await super.setIgnored(userId: userId, on: on);
   }
@@ -258,6 +262,7 @@ void main() {
     for (final Future<void> Function() no in [
       () => t.tap(find.text("Cancel")),
       () => t.tapAt(const Offset(4, 4)),
+      () => t.binding.handlePopRoute(),
     ]) {
       await _pick(t, "Remove from Loom");
       await t.pumpAndSettle();
@@ -455,5 +460,124 @@ void main() {
     await t.pump();
     await t.pump();
     check(height()).equals(before);
+  });
+
+  testWidgets("a result that no longer holds is not said any longer", (
+    t,
+  ) async {
+    final session = _Account();
+    final AddressBook book = await _open(t, session, _theo);
+    final String id = book.cards
+        .firstWhere((c) => c.routes.any((r) => r.roomId == _theo))
+        .id;
+    book.store.save(id);
+    await book.commit();
+    await t.pumpAndSettle();
+    await _pick(t, "Remove from Loom");
+    await t.pumpAndSettle();
+    await t.tap(find.text("Remove"));
+    await t.pumpAndSettle();
+    check(find.text("Removed from Loom")).findsOne();
+    // Looking at the editor changes nothing; saving there keeps them.
+    for (final answer in ["Cancel", "Done"]) {
+      await _pick(t, "Edit details");
+      await t.pumpAndSettle();
+      await t.tap(find.text(answer));
+      await t.pumpAndSettle();
+      check(find.byType(ContactEditPage)).findsNothing();
+      check(
+        because: answer,
+        find.text("Removed from Loom").evaluate().length,
+      ).equals(answer == "Cancel" ? 1 : 0);
+    }
+    check(book.store.saved(id)).isTrue();
+
+    // A failure goes by the name of now, and goes once it is done elsewhere.
+    session.refuse = true;
+    await _pick(t, "Ignore on Matrix");
+    await t.pumpAndSettle();
+    await t.tap(find.text("Ignore"));
+    await t.pumpAndSettle();
+    check(find.text("Could not ignore Theo Ellis")).findsOne();
+    book.store.put("name/$id", "Theo Garden");
+    await book.commit();
+    await t.pumpAndSettle();
+    check(find.text("Could not ignore Theo Garden")).findsOne();
+    session.refuse = false;
+    await session.setIgnored(userId: "@theo:example.org", on: true);
+    await t.pumpAndSettle();
+    check(find.textContaining("Could not ignore")).findsNothing();
+  });
+
+  testWidgets("a result leaves the page where somebody has moved it, and is "
+      "read out", (t) async {
+    final session = _Account()..refuse = true;
+    await _open(t, session, _theo, size: const Size(420, 420));
+    final ScrollPosition page = Scrollable.of(t.element(find.text("Networks")))
+        .position;
+    final Finder failed = find.text("Could not ignore Theo Ellis");
+    Future<void> ignore() async {
+      session.answer = Completer();
+      await _pick(t, "Ignore on Matrix");
+      await t.pumpAndSettle();
+      await t.tap(find.text("Ignore"));
+      await t.pumpAndSettle();
+      t.takeAnnouncements();
+    }
+
+    Future<void> refused() async {
+      session.answer!.complete();
+      await t.pump();
+      await t.pump();
+      check(t.takeAnnouncements().map((a) => a.message))
+          .deepEquals(["Could not ignore Theo Ellis"]);
+    }
+
+    Future<void> dismiss() async {
+      page.jumpTo(0);
+      await t.pumpAndSettle();
+      check(failed.hitTestable()).findsOne();
+      await t.tap(find.byTooltip("Dismiss"));
+      await t.pumpAndSettle();
+    }
+
+    // Scrolled away since.
+    await ignore();
+    await t.dragFrom(const Offset(210, 380), const Offset(0, -200));
+    await t.pumpAndSettle();
+    final double at = page.pixels;
+    check(at).isGreaterThan(50);
+    await refused();
+    await t.pumpAndSettle();
+    check(page.pixels).equals(at);
+    await dismiss();
+
+    // With a finger still moving the page.
+    await ignore();
+    final TestGesture finger = await t.startGesture(const Offset(210, 380));
+    await finger.moveBy(const Offset(0, -60));
+    await finger.moveBy(const Offset(0, -60));
+    await t.pump();
+    final double held = page.pixels;
+    await refused();
+    await t.pump(const Duration(milliseconds: 300));
+    check(page.pixels).equals(held);
+    await finger.up();
+    await t.pumpAndSettle();
+    await dismiss();
+
+    // On another page by then.
+    page.jumpTo(80);
+    await t.pump();
+    await ignore();
+    await _pick(t, "Edit details");
+    await t.pumpAndSettle();
+    check(find.byType(ContactEditPage)).findsOne();
+    await refused();
+    await t.pumpAndSettle();
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(page.pixels).equals(80);
+    await dismiss();
   });
 }

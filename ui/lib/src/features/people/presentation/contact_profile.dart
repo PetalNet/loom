@@ -10,6 +10,7 @@ import "package:flutter/foundation.dart"
         IntProperty,
         ObjectFlagProperty,
         StringProperty;
+import "package:flutter/semantics.dart" show SemanticsService;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -140,6 +141,18 @@ enum _TopAction {
 
 enum _ChannelKind { phone, handle, email }
 
+/// What a result can be about, as it is now.
+typedef _Now = ({bool saved, bool ignored});
+
+/// What came of an action: its words, a way to do it again when it went
+/// wrong, whether it still holds, and whether it was already read out.
+typedef _Result = ({
+  String Function() text,
+  VoidCallback? retry,
+  bool Function(_Now now)? holds,
+  bool said,
+});
+
 typedef _ChannelRoute = ({Endpoint route, String label, DateTime? lastTime});
 
 typedef _ChannelCard = ({
@@ -182,8 +195,8 @@ class _ProfileState extends ConsumerState<_Profile> {
   Timer? _copyTimer;
 
   /// What came of an action from the page's menu, under the name and photo
-  /// until it is dismissed or something else is done.
-  ({String text, VoidCallback? retry})? _notice;
+  /// until it is dismissed, something else is done or it no longer holds.
+  _Result? _notice;
 
   @override
   void dispose() {
@@ -192,19 +205,34 @@ class _ProfileState extends ConsumerState<_Profile> {
     super.dispose();
   }
 
+  /// What the person is called now: an edit can rename them while a result
+  /// that names them is on show.
+  String get _name {
+    final AddressBook book = ref.read(
+      addressBookProvider(ref.read(currentSessionProvider)),
+    );
+    final String id = book.store.root(widget.initial.id);
+    return (book.cards.where((c) => c.id == id).firstOrNull ?? widget.initial)
+        .name;
+  }
+
   /// Puts the person's Matrix account on the ignore list after asking, or
   /// takes it off. The menu row changes once the account's list has.
-  Future<void> _setIgnored(String user, String name, {required bool on}) async {
+  Future<void> _setIgnored(String user, {required bool on}) async {
     final LoomSession session = ref.read(currentSessionProvider);
-    if (on && !await context.confirmIgnore(name)) return;
+    if (on && !await context.confirmIgnore(_name)) return;
     _clearNotice();
+    final double? from = _place;
     try {
       await session.setIgnored(userId: user, on: on);
     } on Object {
       if (mounted) {
         _tell(
-          on ? "Could not ignore $name" : "$name is still ignored",
-          retry: () => unawaited(_setIgnored(user, name, on: on)),
+          () => on ? "Could not ignore $_name" : "$_name is still ignored",
+          from: from,
+          // It can still be done elsewhere, or on another device.
+          holds: (now) => now.ignored != on,
+          retry: () => unawaited(_setIgnored(user, on: on)),
         );
       }
     }
@@ -216,10 +244,10 @@ class _ProfileState extends ConsumerState<_Profile> {
     RoomControl control,
     Contact person,
     String roomId,
-    String name,
+    String Function() name,
   ) async {
     final bool sure = await context.confirm(
-      title: "Leave $name?",
+      title: "Leave ${name()}?",
       action: "Leave",
       icon: Symbols.logout_rounded,
       network: Network.matrix,
@@ -229,12 +257,14 @@ class _ProfileState extends ConsumerState<_Profile> {
     );
     if (!sure) return;
     _clearNotice();
+    final double? from = _place;
     try {
       await control.leaveRoom(roomId: roomId);
     } on Object {
       if (mounted) {
         _tell(
-          "Could not leave $name",
+          () => "Could not leave ${name()}",
+          from: from,
           retry: () => unawaited(_leaveRoom(control, person, roomId, name)),
         );
       }
@@ -245,20 +275,61 @@ class _ProfileState extends ConsumerState<_Profile> {
 
   Future<void> _changePhoto(RoomControl control, String roomId) async {
     _clearNotice();
+    final double? from = _place;
     final String? wrong = await changeRoomPhoto(
       context,
       control: control,
       roomId: roomId,
     );
     if (wrong == null || !mounted) return;
-    _tell(wrong, retry: () => unawaited(_changePhoto(control, roomId)));
+    _tell(
+      () => wrong,
+      from: from,
+      retry: () => unawaited(_changePhoto(control, roomId)),
+    );
   }
 
-  /// Says [text] in the page, and brings it into view. With [retry] it is
+  /// How far down the page is, to know later whether it was moved.
+  double? get _place => _scroll.hasClients ? _scroll.offset : null;
+
+  /// Says [text] in the page for as long as it [holds]. With [retry] it is
   /// something that went wrong, and offers to do it again.
-  void _tell(String text, {VoidCallback? retry}) {
-    setState(() => _notice = (text: text, retry: retry));
-    if (!_scroll.hasClients || _scroll.offset <= 0) return;
+  ///
+  /// It is brought into view only for somebody who still is where they were
+  /// at the action, [from]. Anyone who has moved on hears it where they are,
+  /// and finds it under the name and photo when they come back.
+  void _tell(
+    String Function() text, {
+    required double? from,
+    VoidCallback? retry,
+    bool Function(_Now now)? holds,
+  }) {
+    final double? at = _place;
+    final bool here = ModalRoute.of(context)?.isCurrent ?? true;
+    final bool stayed =
+        here &&
+        at == from &&
+        !(at != null && _scroll.position.isScrollingNotifier.value);
+    final bool seen = here && (at == null || at <= 0);
+    setState(
+      () => _notice = (
+        text: text,
+        retry: retry,
+        holds: holds,
+        said: !stayed && !seen,
+      ),
+    );
+    if (seen) return;
+    if (!stayed) {
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          text(),
+          Directionality.of(context),
+        ),
+      );
+      return;
+    }
     final Duration motion = context.motion;
     if (motion == Duration.zero) {
       _scroll.jumpTo(0);
@@ -529,10 +600,14 @@ class _ProfileState extends ConsumerState<_Profile> {
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
+    final double? from = _place;
     if (await removeFromLoom(context, book, p, id) && mounted) {
-      _tell("Removed from Loom");
+      _tellRemoved(from);
     }
   }
+
+  void _tellRemoved(double? from) =>
+      _tell(() => "Removed from Loom", from: from, holds: (now) => !now.saved);
 
   Future<void> _shareContact(Contact p, List<_ChannelCard> channels) {
     final lines = <String>[
@@ -717,11 +792,12 @@ class _ProfileState extends ConsumerState<_Profile> {
     }
 
     Future<void> openEdit() async {
+      final double? from = _place;
       final bool? kept = await context.openPage<bool>(
         ContactEditPage(contact: p),
       );
       // The editor can take the person out of Loom too.
-      if (kept == false && mounted) _tell("Removed from Loom");
+      if (kept == false && mounted) _tellRemoved(from);
     }
 
     void openLink() {
@@ -740,6 +816,11 @@ class _ProfileState extends ConsumerState<_Profile> {
         matrixUser != null &&
         (ref.watch(ignoredUsersProvider(session)).value?.contains(matrixUser) ??
             false);
+    // What has since changed is not said any longer, nor again later.
+    if (_notice?.holds case final holds?
+        when !holds((saved: saved, ignored: isIgnored))) {
+      _notice = null;
+    }
 
     final List<RoomSummary> commonGroups = person
         ? _commonGroups(p: p, book: book, handles: handles)
@@ -950,8 +1031,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                   UnfoldSlot(
                     child: switch (_notice) {
                       null => null,
-                      (:final String text, :final VoidCallback? retry) =>
-                        _Notice(text, onRetry: retry, onDismiss: _clearNotice),
+                      final _Result notice => _Notice(
+                        notice.text(),
+                        announce: !notice.said,
+                        onRetry: notice.retry,
+                        onDismiss: _clearNotice,
+                      ),
                     },
                   ),
 
@@ -1340,13 +1425,15 @@ class _ProfileState extends ConsumerState<_Profile> {
                           } else {
                             book.store.save(id);
                             unawaited(book.commit());
-                            _tell("Saved to Loom");
+                            _tell(
+                              () => "Saved to Loom",
+                              from: _place,
+                              holds: (now) => now.saved,
+                            );
                           }
                         case _TopAction.toggleIgnored:
                           if (matrixUser != null) {
-                            unawaited(
-                              _setIgnored(matrixUser, p.name, on: !isIgnored),
-                            );
+                            unawaited(_setIgnored(matrixUser, on: !isIgnored));
                           }
                         case _TopAction.people:
                           if (newestRoute != null) {
@@ -1404,7 +1491,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 control,
                                 p,
                                 directRoute!.roomId,
-                                "the Matrix chat with ${p.name}",
+                                () => "the Matrix chat with $_name",
                               ),
                             );
                           } else if (control != null && groupRoute != null) {
@@ -1413,7 +1500,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 control,
                                 p,
                                 groupRoute.roomId,
-                                groupRow?.name ?? p.name,
+                                () =>
+                                    book.rooms
+                                        .where((r) => r.id == groupRoute.roomId)
+                                        .firstOrNull
+                                        ?.name ??
+                                    _name,
                               ),
                             );
                           }
@@ -1564,9 +1656,17 @@ class _ProfileState extends ConsumerState<_Profile> {
 /// What came of an action on the whole contact or chat, in the page under its
 /// name and photo.
 class _Notice extends StatelessWidget {
-  const new(this.text, {required this.onRetry, required this.onDismiss});
+  const new(
+    this.text, {
+    required this.announce,
+    required this.onRetry,
+    required this.onDismiss,
+  });
 
   final String text;
+
+  /// Whether a screen reader still has to say it.
+  final bool announce;
 
   /// Set when it is something that went wrong.
   final VoidCallback? onRetry;
@@ -1598,7 +1698,7 @@ class _Notice extends StatelessWidget {
                   sized: true,
                   text,
                   style: type(14, FontWeight.w500, ink),
-                  announce: true,
+                  announce: announce,
                 ),
               ),
               if (onRetry case final retry?)
@@ -1624,6 +1724,7 @@ class _Notice extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("text", text))
+      ..add(FlagProperty("announce", value: announce, ifTrue: "announced"))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onRetry", onRetry))
       ..add(ObjectFlagProperty<VoidCallback>.has("onDismiss", onDismiss));
   }
