@@ -1652,7 +1652,7 @@ mod sending {
     use std::{
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+            atomic::{AtomicBool, AtomicU32, Ordering},
         },
         time::Duration,
     };
@@ -1724,8 +1724,9 @@ mod sending {
         refuse: Arc<AtomicBool>,
         /// Told of each event as the server gets it.
         came: Arc<tokio::sync::Notify>,
-        /// How long the server takes over an event, in milliseconds.
-        slow: Arc<AtomicU64>,
+        /// Given one, the server answers the next event only once the sender
+        /// is dropped.
+        hold: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
         batch: AtomicU32,
     }
 
@@ -1735,9 +1736,9 @@ mod sending {
             server.mock_room_state_encryption().plain().mount().await;
             let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
             let refuse = Arc::new(AtomicBool::new(false));
-            let slow = Arc::new(AtomicU64::new(0));
+            let hold = Arc::new(Mutex::new(None::<std::sync::mpsc::Receiver<()>>));
             let came = Arc::new(tokio::sync::Notify::new());
-            let (log, no, wait) = (sent.clone(), refuse.clone(), slow.clone());
+            let (log, no, held) = (sent.clone(), refuse.clone(), hold.clone());
             let tell = came.clone();
             Mock::given(method("PUT"))
                 .and(path_regex(r"/rooms/.*/send/"))
@@ -1747,12 +1748,17 @@ mod sending {
                             .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"}));
                     }
                     let kind = request.url.path().rsplit('/').nth(1).unwrap().to_owned();
-                    let mut log = log.lock().unwrap();
-                    log.push((kind, request.body_json().unwrap()));
+                    let count = {
+                        let mut log = log.lock().unwrap();
+                        log.push((kind, request.body_json().unwrap()));
+                        log.len()
+                    };
                     tell.notify_one();
+                    // The server has a thread of its own to wait on.
+                    let held = held.lock().unwrap().take();
+                    held.map(|answer| answer.recv());
                     ResponseTemplate::new(200)
-                        .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
-                        .set_delay(Duration::from_millis(wait.load(Ordering::SeqCst)))
+                        .set_body_json(json!({"event_id": format!("$sent{count}")}))
                 })
                 .mount(server.server())
                 .await;
@@ -1765,7 +1771,7 @@ mod sending {
                 sent,
                 refuse,
                 came,
-                slow,
+                hold,
                 batch: AtomicU32::new(0),
             };
             let levels = json!({"users": {HOST: 100, ME: level}, "redact": 50});
@@ -2292,7 +2298,8 @@ mod sending {
             |answers: &[&str]| ItemAction::Vote(answers.iter().map(ToString::to_string).collect());
 
         // The second tap comes while the server still has the first.
-        group.slow.store(400, Ordering::SeqCst);
+        let (answer, held) = std::sync::mpsc::channel();
+        *group.hold.lock().unwrap() = Some(held);
         let (first, second) = tokio::join!(group.act(&card, choose(&["noodles"])), async {
             let card = chat
                 .poll("first tap shows", |e| mine(e) == ["noodles"])
@@ -2300,14 +2307,20 @@ mod sending {
             // The card shows a tap before the server has heard of it.
             let came = tokio::time::timeout(Duration::from_secs(5), group.came.notified());
             came.await.expect("the first vote never came");
-            assert_eq!(group.sent.lock().unwrap().len(), 1);
-            group.act(&card, choose(&["noodles", "soup"])).await
+            let act = group.act(&card, choose(&["noodles", "soup"]));
+            let (second, ()) = tokio::join!(act, async {
+                chat.poll("second tap shows", |e| mine(e) == ["noodles", "soup"])
+                    .await;
+                assert_eq!(group.sent.lock().unwrap().len(), 1);
+                // Only now is the first one answered.
+                drop(answer);
+            });
+            second
         });
         assert!(first.unwrap() && second.unwrap());
         let sent = group.sent(2).await;
         assert_eq!(sent[0].1["m.selections"], json!(["noodles"]));
         assert_eq!(sent[1].1["m.selections"], json!(["noodles", "soup"]));
-        group.slow.store(0, Ordering::SeqCst);
 
         // One that fails leaves what the server took, synced or not.
         let both = |e: &TimelineEntry| mine(e) == ["noodles", "soup"];
