@@ -101,9 +101,11 @@ test("a few launches cannot fail a build", () => {
   assert.throws(() => compare([1], [1, 2], 1), /pairs/);
 });
 
-// How often jobs like CI's fail and how many launches they take, with noise at
-// least as bad as was seen there: loads that vary by 12%, one in forty taking
-// half as long again, and launches that favour one build by 6%.
+// How often jobs fail and how many launches they take, with assumed noise:
+// warm loads that vary by 12%, about as they did in CI, one in forty taking
+// half as long again, and launches that favour one build by 6%. That last one
+// is a guess, never measured in CI: at 3% a slowdown of 20% is caught 88% of
+// the time, at 6% 80%, and at 12% 58%.
 function simulate(slowdown, { jobs = 4000, launches = 12, runs = 4 } = {}) {
   let seed = 13;
   const random = () => {

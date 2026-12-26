@@ -20,10 +20,18 @@ import { fileURLToPath } from "node:url";
 export const workflow = ".github/workflows/ci.yml";
 export const job = "load-report";
 export const artifact = "loom-web";
-/// The step that only a build the check accepted gets to run.
+/// The step that only a build the check accepted gets to run, and what it
+/// uploads: one request lists a hundred of them, where asking each run whether
+/// it was accepted takes one each.
 export const acceptedStep = "Accept this build for later comparisons";
+export const acceptedArtifact = "load-accepted";
 /// The web job keeps its builds this long.
 export const keptDays = 14;
+/// A repository's jobs share 1,000 requests an hour, and an attestation or a
+/// deployment that is refused fails the whole run. So a search makes at most
+/// this many, and stops when no more than this many are left for the rest.
+export const mostRequests = 60;
+export const requestsLeft = 300;
 
 /// The newest accepted build before run [number] of [repository], as
 /// `{runId, revision}`, or `{revision: "none"}` or `{revision: "unknown", why}`.
@@ -34,34 +42,34 @@ export const keptDays = 14;
 /// by itself: once a run with the check is older than builds are kept and none
 /// since was accepted, no build can be compared any more, the answer is "none"
 /// whatever else is running, and the check starts over with the build that
-/// asked. Running the load-report job of the first run with the check again
-/// ends it sooner: nothing comes before that one.
+/// asked. How many builds were refused in between makes no difference: the
+/// runs and the accepted builds come in lists of a hundred.
 export async function findBuild({ get, repository, runId, number, now = Date.now() }) {
   const oldest = now - keptDays * 24 * 60 * 60 * 1000;
-  const runs = `repos/${repository}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100`;
-  let why = null;
-  const without = () => (why ? { revision: "unknown", why } : { revision: "none" });
+  const old = ({ created_at }) => Date.parse(created_at) < oldest;
+  const actions = `repos/${repository}/actions`;
+
+  // Anybody's pull request can upload something of this name, so it only says
+  // which of main's runs to look at.
+  const marked = new Set();
   for (let page = 1; ; page++) {
-    const { workflow_runs: listed } = await get(`${runs}&page=${page}`);
-    // Asked ten at a time: with a slow build standing for days there are
-    // hundreds to go through, and this step has two minutes.
-    const jobsOf = new Map();
-    const hasCheck = (run) => get(`repos/${repository}/contents/tool/load_baseline.mjs?ref=${run.head_sha}`);
-    const jobs = (run) => {
-      if (!jobsOf.has(run.id)) {
-        const next = listed.slice(listed.indexOf(run)).filter(({ status }) => status === "completed");
-        for (const { id } of next.slice(0, 10)) {
-          const answer = get(`repos/${repository}/actions/runs/${id}/jobs?per_page=100`);
-          // One that turns out not to be needed may fail.
-          answer.catch(() => {});
-          jobsOf.set(id, answer);
-        }
-      }
-      return jobsOf.get(run.id);
-    };
+    const { artifacts } = await get(`${actions}/artifacts?name=${acceptedArtifact}&per_page=100&page=${page}`);
+    for (const { name, workflow_run: run } of artifacts) if (name === acceptedArtifact && run) marked.add(run.id);
+    if (artifacts.length < 100 || artifacts.every(old)) break;
+  }
+
+  const hasCheck = (run) => get(`repos/${repository}/contents/tool/load_baseline.mjs?ref=${run.head_sha}`);
+  const report = async (run) => {
+    const { jobs } = await get(`${actions}/runs/${run.id}/jobs?per_page=100`);
+    return jobs.find(({ name }) => name === job)?.steps ?? [];
+  };
+
+  const recent = [];
+  search: for (let page = 1; ; page++) {
+    const { workflow_runs: listed } = await get(
+      `${actions}/workflows/ci.yml/runs?branch=main&event=push&per_page=100&page=${page}`,
+    );
     for (const run of listed) {
-      const expired = Date.parse(run.created_at) < oldest;
-      if (expired && !why) return without();
       // The query asked for these; a pull request's run, or a fork's branch
       // that is also called main, must not get through if it answers loosely.
       const ours =
@@ -73,50 +81,63 @@ export async function findBuild({ get, repository, runId, number, now = Date.now
       if (!ours || run.id === runId || !(run.run_number < number)) continue;
       if (!Number.isSafeInteger(run.id) || !/^[0-9a-f]{40}$/.test(run.head_sha)) continue;
 
-      if (run.status !== "completed") {
-        // Its jobs are not all listed yet, so its commit says whether it has
-        // the check. One from before the check has nothing to wait for.
-        if (!expired && (await hasCheck(run))) {
-          why ??= `run ${run.id} before this one is unfinished`;
-        }
-        continue;
+      if (old(run)) {
+        // The check has been here for as long as builds are kept: start over.
+        if (await hasCheck(run)) return { revision: "none" };
+        break search;
       }
-      // GitHub lists the steps that were skipped too, but none for a job that
-      // never started: that run built nothing to compare with.
-      const report = (await jobs(run)).jobs.find(({ name }) => name === job);
-      if (!report?.steps?.length) continue;
-      const accepted = report.steps.find(({ name }) => name === acceptedStep);
-      // This run is from before the check, and so is everything older. A job
-      // that was cut short may not list all its steps, so its commit says.
-      if (!accepted && (report.conclusion === "success" || !(await hasCheck(run)))) return without();
-      if (expired) return { revision: "none" };
-      why ??= `run ${run.id} before this one has no build that passed`;
-      if (run.conclusion !== "success" || accepted?.conclusion !== "success") continue;
-
-      const { artifacts } = await get(`repos/${repository}/actions/runs/${run.id}/artifacts?name=${artifact}&per_page=100`);
+      recent.push(run);
+      if (!marked.has(run.id) || run.status !== "completed" || run.conclusion !== "success") continue;
+      // The job may have been run again since, and refused the build.
+      const steps = await report(run);
+      if (!steps.some(({ name, conclusion }) => name === acceptedStep && conclusion === "success")) continue;
+      const { artifacts } = await get(`${actions}/runs/${run.id}/artifacts?name=${artifact}&per_page=100`);
       if (artifacts.some(({ name, expired }) => name === artifact && expired === false)) {
         return { runId: run.id, revision: run.head_sha };
       }
     }
-    if (listed.length < 100) return without();
+    if (listed.length < 100) break;
   }
+
+  // Nothing to compare with. Is that because the check is new?
+  for (const run of recent) {
+    // This run is from before the check, and so is everything older.
+    if (!(await hasCheck(run))) break;
+    if (run.status !== "completed") return { revision: "unknown", why: `run ${run.id} before this one is unfinished` };
+    // A job that never started has no steps: that run built nothing.
+    if ((await report(run)).length > 0) {
+      return { revision: "unknown", why: `run ${run.id} before this one has no build that passed` };
+    }
+  }
+  return { revision: "none" };
 }
 
-/// Reads GitHub's API with [token], trying three times. Null for a 404.
-export function github(token, api = "https://api.github.com") {
+/// Reads GitHub's API with [token], trying three times. Null for a 404. Fails
+/// for good after [mostRequests], or once GitHub says that no more than
+/// [requestsLeft] are left, or does not say how many.
+export function github(token, api = "https://api.github.com", { request = fetch, pause = 2000 } = {}) {
+  let made = 0;
+  let stopped = null;
   return async (path) => {
     for (let attempt = 1; ; attempt++) {
+      if (made === mostRequests) stopped ??= `${mostRequests} requests were not enough`;
+      if (stopped) throw new Error(stopped);
+      made++;
       try {
-        const response = await fetch(`${api}/${path}`, {
+        const response = await request(`${api}/${path}`, {
           headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(20000),
         });
+        const left = response.headers.get("x-ratelimit-remaining");
+        if (!/^\d+$/.test(left ?? "")) stopped = `GitHub answered ${response.status} and not how many requests are left`;
+        else if (Number(left) <= requestsLeft) stopped = `only ${left} requests are left for the repository's other jobs`;
+        if (stopped) throw new Error(stopped);
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
         return await response.json();
       } catch (error) {
-        if (attempt === 3) throw error;
-        await new Promise((done) => setTimeout(done, attempt * 2000));
+        if (stopped || attempt === 3) throw error;
+        await new Promise((done) => setTimeout(done, attempt * pause));
       }
     }
   };

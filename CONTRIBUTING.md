@@ -201,6 +201,13 @@ new build is over 10% slower even at the low end of that error (one-sided
 several small ones in a row: read the change, not only the result. A build that
 is plainly fast enough is done after 6 launches; one in doubt gets 12.
 
+How much it catches depends on the runner's noise. In simulations with warm
+loads that vary by 12%, as they did in CI, and some much slower ones, a warm
+reload that is 20% slower fails the job 80% of the time if a launch favours one
+build by 6%, and 58% if by 12%. How much launches do so in CI has not been
+measured. Cold loads vary less, so a slowdown there is caught more often. A
+build that is no slower failed at most about 1 time in 5,000.
+
 - **Somebody has to look at the job.** A failure turns it red and leaves the
   run green, so nobody is told. It doesn't hold back the Android release or
   Pages, though a release waits for the run, this job included, to finish.
@@ -211,8 +218,11 @@ is plainly fast enough is done after 6 launches; one in doubt gets 12.
   After that, a build whose predecessor can't be found or fetched, or is still
   being checked, passes with a warning, but later ones are not compared with
   it. If no build passes the check for 14 days, it starts over with the next
-  one. To start over sooner when the very first one failed, run that run's
-  `load-report` job again.
+  one. When the very first run with the check has no accepted build, its
+  successors have nothing to be compared with until then, unless that whole run
+  goes green with its build accepted: run its `load-report` job again if that
+  one failed, and any other job that did. If another job can't pass on that
+  commit, only the 14 days help.
 
 The runner has no account, so its loads end on the sign-in screen. To time a
 signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
