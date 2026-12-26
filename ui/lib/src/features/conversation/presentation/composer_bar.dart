@@ -56,6 +56,7 @@ import "chat_visuals.dart";
 import "composer_text.dart";
 import "mention_menu.dart";
 import "message_parts.dart";
+import "network_swipe.dart";
 import "send_label.dart";
 import "voice_bar.dart";
 
@@ -257,34 +258,30 @@ class ComposerBar extends HookConsumerWidget {
         // Beside a rail the header's chips never scroll off, and the field
         // names the network.
         if (p.routes.length > 1 && !c.hasRail)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              // Each room's newest message, watched here: the label
-              // rebuilds when one changes, not with every snapshot.
-              child: Consumer(
-                builder: (_, ref, _) => SendLabel(
-                  swipe: controls.swipe,
-                  locked: !canSwitch,
-                  wide: wideSwipe,
-                  names: names,
-                  routes: chips,
-                  current: route,
-                  last: ref
-                      .watch(
-                        mergedConversationProvider(session, p.id).select(
-                          (s) => IMap({
-                            for (final e
-                                in s.value ?? const IListConst<Event>([]))
-                              if (e.delivery != Delivery.system)
-                                e.roomId: e.time,
-                          }),
-                        ),
-                      )
-                      .unlockView,
-                  onPick: composer.pickRoute,
-                ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            // Each room's newest message, watched here: the label
+            // rebuilds when one changes, not with every snapshot.
+            child: Consumer(
+              builder: (_, ref, _) => SendLabel(
+                swipe: controls.swipe,
+                locked: !canSwitch,
+                wide: wideSwipe,
+                names: names,
+                routes: chips,
+                current: route,
+                last: ref
+                    .watch(
+                      mergedConversationProvider(session, p.id).select(
+                        (s) => IMap({
+                          for (final e
+                              in s.value ?? const IListConst<Event>([]))
+                            if (e.delivery != Delivery.system) e.roomId: e.time,
+                        }),
+                      ),
+                    )
+                    .unlockView,
+                onPick: composer.pickRoute,
               ),
             ),
           ),
@@ -296,7 +293,11 @@ class ComposerBar extends HookConsumerWidget {
         SizedBox(
           key: controls.bar,
           width: double.infinity,
-          child: Padding(
+          // A sideways drag anywhere on the bar or beside it, the buttons too,
+          // switches network while the box is empty (#389).
+          child: NetworkSwipeArea(
+            swipe: controls.swipe,
+            enabled: wideSwipe,
             padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
             // With a hardware keyboard, Enter sends and Shift+Enter
             // adds a line.
@@ -345,7 +346,6 @@ class ComposerBar extends HookConsumerWidget {
                     : KeyEventResult.ignored,
                 child: composerSurface(
                   c,
-                  swipe: wideSwipe ? controls.swipe : null,
                   leave: () => !wideSwipe && controls.swipe.idle.value,
                   button: ListenableBuilder(
                     // While an edit is on its way, Send is for other words

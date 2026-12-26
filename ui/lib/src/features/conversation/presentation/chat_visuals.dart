@@ -117,37 +117,30 @@ Widget messageBubble(
 /// The message bar: one Material 3 surfaceContainer pill with [button] beside
 /// it, level with its bottom however tall it grows (#457). History fades
 /// through the pill's top edge (#392), so its fill is [BarGlass], not a flat
-/// colour. With [swipe], a sideways drag anywhere on the bar, the button too,
-/// switches network while the box is empty (#389). Where [leave] says so, a
-/// channel's leave drag may start on it instead (#466).
+/// colour. Where [leave] says so, a channel's leave drag may start on it (#466).
 Widget composerSurface(
   BuildContext c, {
   required Widget child,
   required Widget button,
-  NetworkSwipe? swipe,
   bool Function()? leave,
 }) => LeaveSwipeArea(
   when: leave ?? () => false,
-  child: NetworkSwipeArea(
-    swipe: swipe,
-    enabled: swipe != null,
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      spacing: 8,
-      children: [
-        Expanded(
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
-            clipBehavior: Clip.antiAlias,
-            child: BarGlass(child: child),
-          ),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.end,
+    spacing: 8,
+    children: [
+      Expanded(
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(24)),
+          clipBehavior: Clip.antiAlias,
+          child: BarGlass(child: child),
         ),
-        // Part of the field for taps: pressing it keeps the field's focus,
-        // which the web and desktops drop on a tap anywhere else.
-        TextFieldTapRegion(child: button),
-      ],
-    ),
+      ),
+      // Part of the field for taps: pressing it keeps the field's focus,
+      // which the web and desktops drop on a tap anywhere else.
+      TextFieldTapRegion(child: button),
+    ],
   ),
 );
 Widget composerField(

@@ -1,12 +1,15 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/network_swipe.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/voice_bar.dart";
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart" show newPick;
 import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -18,12 +21,13 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "chat_scope.dart";
 
-@Dependencies([Composer])
+@Dependencies([Composer, shownTimeline])
 void main() {
   Future<void> open(
     WidgetTester t, {
     bool still = false,
     bool haptics = true,
+    EdgeInsets gestures = EdgeInsets.zero,
   }) async {
     SharedPreferences.setMockInitialValues({"preferences.haptics": haptics});
     final SharedPreferences store = await SharedPreferences.getInstance();
@@ -39,7 +43,9 @@ void main() {
         ],
         child: MaterialApp(
           builder: (c, child) => MediaQuery(
-            data: MediaQuery.of(c).copyWith(disableAnimations: still),
+            data: MediaQuery.of(
+              c,
+            ).copyWith(disableAnimations: still, systemGestureInsets: gestures),
             child: child!,
           ),
           home: Conversation(
@@ -155,6 +161,107 @@ void main() {
     check(late.dy).equals(rest.dy);
     // It came the way the finger went, and never past its resting place.
     check((mid.dx - rest.dx).sign).equals(-dir);
+  });
+
+  final Finder bar = find.byWidgetPredicate(
+    (w) => w is NetworkSwipeArea && w.padding.bottom > 0,
+  );
+
+  /// Beside the Send via strip, and in the gap below the bar.
+  final Map<String, Offset Function(WidgetTester t)> edges = {
+    "beside the strip": (t) => Offset(6, t.getCenter(label).dy),
+    "past the other end of the strip": (t) =>
+        Offset(t.getRect(bar).right - 6, t.getCenter(label).dy),
+    "below the bar": (t) => t.getRect(bar).bottomCenter - const Offset(0, 4),
+    "beside the bar": (t) => Offset(5, t.getCenter(bar).dy),
+  };
+
+  for (final MapEntry(key: where, value: at) in edges.entries) {
+    testWidgets("a swipe that starts $where switches network, and moves no "
+        "button", (t) async {
+      await open(t);
+      final (Endpoint target, double dir) = other(t);
+      List<Rect> buttons() => [
+        for (final tip in ["Attachments", "Record voice"])
+          t.getRect(find.byTooltip(tip)),
+      ];
+      final List<Rect> rest = buttons();
+      final TestGesture g = await t.startGesture(at(t));
+      await g.moveBy(Offset(dir * 20, 0));
+      for (var i = 0; i < 4; i++) {
+        await g.moveBy(Offset(dir * 40, 0));
+        await t.pump(const Duration(milliseconds: 16));
+        check(buttons()).deepEquals(rest);
+      }
+      check(shown(t).length).equals(2);
+      await g.up();
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+        check(buttons()).deepEquals(rest);
+      }
+      await t.pumpAndSettle();
+      check(current(t)).equals(target);
+      check(buttons()).deepEquals(rest);
+    });
+
+    testWidgets("one that starts $where is left alone while the box is used", (
+      t,
+    ) async {
+      await open(t);
+      final Endpoint before = current(t);
+      final (_, double dir) = other(t);
+      Future<void> nothing() async {
+        await t.dragFrom(at(t), Offset(dir * 200, 0));
+        await t.pump(const Duration(milliseconds: 300));
+        check(current(t)).equals(before);
+        check(shown(t)).deepEquals([1.0]);
+      }
+
+      await t.enterText(box, "On my way");
+      await t.pump(typingPause * 2);
+      await nothing();
+      await t.enterText(box, "");
+      await t.pump();
+      await nothing();
+      await t.pump(typingPause);
+      final Composer composer = chatContainer(t)
+          .read(composerProvider.notifier);
+      for (final ComposerState busy in [
+        const ComposerState(uploading: true),
+        ComposerState(
+          picks: [
+            newPick(XFile.fromData(Uint8List(3), name: "menu.pdf")),
+          ].lock,
+        ),
+        ComposerState(
+          editing: chatContainer(t).read(shownTimelineProvider).events.last,
+        ),
+      ]) {
+        composer.show(busy);
+        await t.pump(const Duration(milliseconds: 300));
+        await nothing();
+      }
+      composer.show(const ComposerState());
+      await t.pump(typingPause * 2);
+    });
+  }
+
+  testWidgets("a swipe that starts where the system has its own is the "
+      "system's", (t) async {
+    await open(t, gestures: const EdgeInsets.only(left: 24, right: 24));
+    final Endpoint before = current(t);
+    final (_, double dir) = other(t);
+    for (final Offset at in [
+      Offset(10, t.getCenter(bar).dy),
+      Offset(t.getRect(bar).right - 10, t.getCenter(bar).dy),
+    ]) {
+      await t.dragFrom(at, Offset(dir * 200, 0));
+      await t.pumpAndSettle();
+      check(current(t)).equals(before);
+    }
+    await t.drag(box, Offset(dir * 200, 0));
+    await t.pumpAndSettle();
+    check(current(t)).not((it) => it.equals(before));
   });
 
   // One inside the field and the one beside it.
