@@ -1129,6 +1129,42 @@ abstract interface class ReadMarkers {
   Future<ReadMarker?> fullyRead({required String roomId});
 }
 
+/// Chats of a network that runs on this device, which the core keeps as
+/// Matrix rooms (see `docs/local-networks.md`).
+abstract interface class DeviceChats {
+  /// Has this phone's own iMessage chats stand among the others, kept with
+  /// [key]. [engine] does what is asked of iMessage and answers with what
+  /// came of it, or with null when nobody knows.
+  Future<void> openImessage({
+    required Uint8List key,
+    required Future<({String answer, Uint8List file})?> Function(
+      String question,
+      Uint8List file,
+    )
+    engine,
+  });
+
+  /// What iMessage's engine says.
+  Future<void> imessageNews(String news);
+
+  /// The room of a chat under [login] between [me] and [peer], made if there
+  /// is none.
+  Future<String> imessageChat({
+    required String login,
+    required String me,
+    required String peer,
+  });
+
+  /// Hides messages of a chat here, by the IDs iMessage has for them.
+  Future<void> hideImessages(String roomId, List<String> messages);
+
+  /// Takes a chat from [imessageChat] away again if nothing was done in it.
+  Future<void> dropUnusedImessageChat(String roomId);
+
+  /// Takes all of iMessage's chats off this device.
+  Future<void> eraseImessage();
+}
+
 abstract interface class EventAnnotations {
   DateTime? readTime(String room, String event);
 }

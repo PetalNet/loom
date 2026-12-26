@@ -181,7 +181,6 @@ Future<MessageChoice?> showMessageMenu(
 
   /// The network takes reactions; without, the reaction bar is left out (#35).
   bool reactions = true,
-  bool hide = true,
 
   /// The sender can be ignored: a Matrix account other than this one.
   bool ignore = false,
@@ -237,7 +236,7 @@ Future<MessageChoice?> showMessageMenu(
         MessageAction.delete,
         danger: true,
       )
-    else if (!own && hide)
+    else if (!own)
       const MenuEntry(
         Symbols.delete_rounded,
         "Delete for me",

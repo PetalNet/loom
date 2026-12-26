@@ -36,6 +36,7 @@ import "../features/networks/registry.dart"
         roomMapProvider,
         unifiedRoomsProvider;
 import "../features/onboarding/presentation/onboarding_page.dart";
+import "../features/openbubbles/application/contacts.dart" show isLocalRoom;
 import "../features/people/application/address_book.dart";
 import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
@@ -382,7 +383,7 @@ class _Started extends HookConsumerWidget {
     }
     final bool missing =
         room != null &&
-        !room!.startsWith("local:") &&
+        !isLocalRoom(room!) &&
         status.value == "synced" &&
         rooms.hasValue &&
         !rooms.isLoading &&

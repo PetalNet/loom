@@ -156,6 +156,7 @@ impl LoomClient {
         for id in room_ids {
             if let Ok(room) = self.room(id)
                 && !rooms.contains_key(room.room_id())
+                && !matrix_sdk::local_rooms::is_local(room.room_id())
                 && server_readable(&room).await
             {
                 rooms.insert(room.room_id().to_owned(), room);

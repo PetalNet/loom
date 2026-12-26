@@ -126,6 +126,9 @@ typedef ChatRooms = ({
   /// elsewhere (#146).
   String? local,
 
+  /// Saved history, which nothing can be sent in.
+  bool readOnly,
+
   /// More than one other reader is possible.
   bool group,
   bool direct,
@@ -160,6 +163,7 @@ ChatRooms chatRooms(Ref ref) {
           RoomSummary(localBridge: true, :final String network) => network,
           _ => null,
         },
+        readOnly: all.value?[room]?.readOnly ?? false,
         group: routes.any((r) => all.value?[r.roomId]?.isDirect == false),
         direct: routes.every((r) => all.value?[r.roomId]?.isDirect == true),
         inGroup: all.value?[room]?.isDirect == false,

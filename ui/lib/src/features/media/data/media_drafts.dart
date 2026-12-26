@@ -3,6 +3,7 @@ import "dart:convert";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 
+import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "damaged_draft.dart";
 import "media_drafts_native.dart"
     if (dart.library.js_interop) "media_drafts_web.dart"
@@ -153,6 +154,7 @@ final class MediaDrafts {
 
   /// Whether iMessage was signed out of this phone and not set up since.
   static bool _appleErased = false;
+  static bool get appleErased => _appleErased;
 
   /// Runs iMessage's [erase], which takes its drafts with it. The chat that
   /// was open, or a send that failed with the sign-out, saves its words as it
@@ -229,7 +231,7 @@ final class DraftAccess {
 
   Future<void> save(String user, String room, List<DraftItem> items) async {
     final String scope = _scope(user, room);
-    if (MediaDrafts._appleErased && user.startsWith("local:imessage")) return;
+    if (MediaDrafts._appleErased && isLocalRoom(room)) return;
     // Having nothing to save is no reason to lose the damaged one.
     final bool apart = MediaDrafts._damaged.contains(scope);
     if (apart && items.isEmpty) return;

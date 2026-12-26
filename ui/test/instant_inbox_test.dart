@@ -15,6 +15,7 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const user = "@sam:example.org";
   test(
     "absent, malformed and incomplete native records do not select a cache",

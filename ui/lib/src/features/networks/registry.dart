@@ -2,25 +2,26 @@ import "dart:async";
 import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/widgets.dart";
+import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 
 import "../conversation/domain/room_events.dart";
-import "../ghost/ghost_store.dart";
 import "../inbox/data/room_list.dart";
+import "../openbubbles/application/alerts.dart";
 import "../openbubbles/application/contacts.dart";
 import "../openbubbles/application/network.dart";
-import "../openbubbles/application/unified_rooms.dart";
+import "../openbubbles/application/rooms.dart";
 import "../session/application/account.dart";
 import "../session/application/sync.dart";
 import "../session/domain/session.dart";
 import "../settings/application/control.dart";
 import "chat_adapter.dart";
 import "matrix_chat.dart";
-import "openbubbles_chat.dart";
 
+part "imessage_adapter.dart";
 part "matrix_adapter.dart";
-part "openbubbles_adapter.dart";
 
 typedef ReceiptPreference = ({String key, String label, bool fallback});
 
@@ -28,8 +29,9 @@ typedef ReceiptPreference = ({String key, String label, bool fallback});
 /// capabilities and commands, never for native protocol objects.
 abstract interface class NetworkAdapter {
   bool owns(String id);
+
+  /// The device's own network, not one of the login's server.
   bool get deviceOnly;
-  bool get readOnly;
   ChatAdapter get chat;
   String? senderLabel(String id);
   ReceiptPreference get receiptPreference;
@@ -59,7 +61,7 @@ typedef NewChatTarget = ({
   Network service,
   String sender,
   String recipient,
-  String? Function() begin,
+  Future<String?> Function() begin,
   void Function() release,
 });
 
@@ -126,7 +128,7 @@ class NetworkRegistry {
 }
 
 /// The sole registration site. A Matrix bridge shares its login's adapter;
-/// local adapters own their state independently of the login's sync cache.
+/// a network that runs on this device adds only what differs from it.
 final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
     Provider.autoDispose.family<NetworkRegistry, LoomSession>((ref, session) {
       ref.retainSession(session);
@@ -135,15 +137,13 @@ final ProviderFamily<NetworkRegistry, LoomSession> networkRegistryProvider =
       );
       return NetworkRegistry([
         MatrixAdapter(session, prefs),
-        if (ref.watch(localIMessageProvider)) ...[
-          for (final archive in [false, true])
-            OpenBubblesAdapter(
-              session,
-              prefs,
-              ref.watch(openBubblesProvider),
-              readOnly: archive,
-            ),
-        ],
+        if (ref.watch(localIMessageProvider))
+          ImessageAdapter(
+            session,
+            prefs,
+            ref.watch(openBubblesProvider),
+            ref.watch(imessageRoomsProvider(session)),
+          ),
       ]);
     });
 
@@ -192,7 +192,8 @@ extension RoomFeatures on AsyncValue<Map<String, RoomSummary>> {
   /// (#402). What it cannot carry is left out of the chat, not disabled.
   bool carries(String room, bool Function(RoomSummary) feature) =>
       switch (value?[room]) {
-        final RoomSummary r? => feature(r),
+        // Nothing can be done in saved history.
+        final RoomSummary r? => !r.readOnly && feature(r),
         null => true,
       };
 }

@@ -24,13 +24,18 @@ Future<void> deleteUnfinishedRecords(Directory folder) async {
 
 final _storeName = RegExp(r"^store(-[-0-9]*)?$");
 
+/// The chats of a network on this device, as the core keeps them.
+final _localStore = RegExp(r"^local-[a-z]+\.sqlite3(-wal|-shm)?$");
+
 /// Deletes every store in [folder], keys and all: the one the session used,
 /// and any that a sign-in which never finished, or an older version, left.
-/// The core gives them their names (`OpenStore`).
+/// The core gives them their names (`OpenStore`). The chats kept on this
+/// device were in the session's rooms, and go with them.
 Future<void> deleteStores(Directory folder) async {
   await for (final FileSystemEntity entry in folder.list(followLinks: false)) {
     final String last = entry.path.split(Platform.pathSeparator).last;
-    if (entry is Directory && _storeName.hasMatch(last)) {
+    if (entry is Directory && _storeName.hasMatch(last) ||
+        entry is File && _localStore.hasMatch(last)) {
       await entry.delete(recursive: true);
     }
   }

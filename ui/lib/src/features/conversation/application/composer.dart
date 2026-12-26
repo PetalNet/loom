@@ -215,9 +215,11 @@ class Composer extends _$Composer {
   /// The root of the thread this is the message bar of, or null in a chat.
   String? _thread;
 
-  /// The rooms of on-device bridges. Kept here because the draft is saved
-  /// while the chat closes, when no provider can be read.
-  late ISet<String> _onDevice;
+  /// The rooms nothing can be sent in from here: saved history, and those of
+  /// an on-device bridge, whose messages never pass through the server
+  /// (#146). Kept here because the draft is saved while the chat closes, when
+  /// no provider can be read.
+  late ISet<String> _closed;
   late RoomDrafts _drafts;
   late _Bars _bars;
   late bool _persistMedia;
@@ -247,11 +249,11 @@ class Composer extends _$Composer {
         roomMapProvider(_session).select(
           (rooms) => ISet({
             for (final r in rooms.value?.values ?? const <RoomSummary>[])
-              if (r.localBridge) r.id,
+              if (r.localBridge || r.readOnly) r.id,
           }),
         ),
         fireImmediately: true,
-        (_, next) => _onDevice = next,
+        (_, next) => _closed = next,
       );
     // Opened again on another room, or the person's routes changed. Providers
     // can't change while widgets build.
@@ -367,11 +369,7 @@ class Composer extends _$Composer {
   String _staged(String room) =>
       _thread == null ? room : "$room thread $_thread";
   bool get _readOnly => _cannotSend(_route.roomId);
-
-  /// Imported history, or an on-device bridge's room: that bridge's messages
-  /// never pass through the server, so nothing can be sent from here (#146).
-  bool _cannotSend(String room) =>
-      _chat(room).readOnly || _onDevice.contains(room);
+  bool _cannotSend(String room) => _closed.contains(room);
   void _tick() => ref.read(preferencesProvider.notifier).tick();
 
   bool _carries(String room, bool Function(RoomSummary) feature) =>
@@ -521,16 +519,14 @@ class Composer extends _$Composer {
     _draftTimer = Timer(const Duration(seconds: 2), saveDraft);
   }
 
-  /// Saves the bar. When it is just [sent], failing to is nothing to tell or
-  /// to try again: it is cleared next.
-  void saveDraft({bool sent = false}) {
+  void saveDraft() {
     _draftTimer?.cancel();
     if (_now.editing != null || _outdated) return;
     // The words wait for the files, which are saved until they are gone.
     if (_now.uploading) return unawaited(_storeMedia());
     final String room = _route.roomId;
     if (_cannotSend(room)) return;
-    _saveWords(sent: sent);
+    _saveWords();
     if (!_loadingDraft) {
       _unsynced.add(room);
       _syncTimer?.cancel();
@@ -554,7 +550,7 @@ class Composer extends _$Composer {
   }
 
   /// Saves [_words], or first reads the draft they would replace.
-  void _saveWords({bool sent = false}) {
+  void _saveWords() {
     final String room = _route.roomId;
     final ChatDraft words = _words;
     if (!_loadingDraft) {
@@ -566,7 +562,6 @@ class Composer extends _$Composer {
         words.text,
         words.reply,
         apart ? null : _owed,
-        sent,
       );
     } else if (_draftFailed && _says(words)) {
       _draftFailed = false;
@@ -773,7 +768,6 @@ class Composer extends _$Composer {
     String text,
     Event? reply, [
     List<String>? owed,
-    bool sent = false,
   ]) async {
     final held = <String>[...?owed];
     final Object turn = _bars.saves[room] = Object();
@@ -786,7 +780,6 @@ class Composer extends _$Composer {
     try {
       await save();
     } on Object {
-      if (sent) return;
       if (ref.mounted && _route.roomId == room) {
         report("Could not save this draft.");
       } else if (_bars.at(room) case final bar?) {
@@ -1618,8 +1611,6 @@ class Composer extends _$Composer {
       return report("Choose the original network to reply.");
     }
     final ChatAdapter chat = _chat(target.roomId);
-    // Nothing waits for this: it only has its place before the copy.
-    if (chat.keepsUnsent) saveDraft(sent: true);
     // The field stays editable during a send (#120): clear it now, so text
     // typed meanwhile starts the next message, and put it back on failure.
     _setReply(null);

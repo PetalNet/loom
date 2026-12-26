@@ -766,21 +766,22 @@ class _ProfileState extends ConsumerState<_Profile> {
     }
 
     Future<void> startTarget(NewChatTarget target) async {
-      final String? room = target.begin();
+      final String? room = await target.begin();
       if (room == null) return;
-      try {
-        await WidgetsBinding.instance.endOfFrame;
-        if (!context.mounted) return;
-        final Contact? created = ref
+      Contact? created;
+      // The room is made, and the room list says so in a moment.
+      for (var i = 0; created == null && i < 40 && context.mounted; i++) {
+        created = ref
             .read(contactsProvider(session))
             .value
             ?.where((card) => card.routes.any((r) => r.roomId == room))
             .firstOrNull;
-        if (created == null) return;
-        openChat(context, created, room: room);
-      } finally {
-        target.release();
+        if (created == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
       }
+      if (created == null || !context.mounted) return target.release();
+      openChat(context, created, room: room);
     }
 
     Future<void> openEdit() async {

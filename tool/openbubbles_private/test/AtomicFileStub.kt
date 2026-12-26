@@ -10,6 +10,7 @@ class AtomicFile(val baseFile: File) {
     private val fresh = File(baseFile.path + ".new")
 
     fun openRead() = FileInputStream(baseFile)
+    fun readFully() = baseFile.readBytes()
     fun startWrite() = FileOutputStream(fresh)
     fun failWrite(out: FileOutputStream) {
         out.close()

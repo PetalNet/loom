@@ -23,6 +23,7 @@ import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
 import "../../conversation/application/offline.dart";
+import "../../inbox/data/room_list.dart" show roomCacheKey;
 import "../../media/application/media.dart" show ownAvatarProvider;
 import "../../media/data/link_preview_cache.dart" show isLinkPreviewKey;
 import "../../media/data/media_drafts.dart";
@@ -45,6 +46,7 @@ import "../application/control.dart";
 import "account_sessions.dart";
 
 bool isAccountCache(String key, String user) =>
+    key == "cache.${roomCacheKey(user)}" ||
     key == "cache.rooms.$user" ||
     key == "cache.people.$user" ||
     key == "cache.reads.$user" ||
@@ -389,6 +391,8 @@ class _Devices extends ConsumerState<AccountDevices> {
         }
       }
     }
+    // Its chats go with the account's, whose rooms they are.
+    local.detachAll();
     await purgeStore(await _service!.savedAs());
     // One sign-out covers every account chats come through. iMessage has no
     // server step: its login and messages only exist on this phone. Until

@@ -218,6 +218,13 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
                 val row = project(original)
                 val id = row.getString("id")
                 val previous = saved[id]
+                if (previous != null) {
+                    // Apple can deliver a message again to a new worker, as if
+                    // it was sent just now. It stays where it was.
+                    val time = previous.getLong("time")
+                    row.put("time", time)
+                    original.put("time", time)
+                }
                 if (previous != null && !previous.optBoolean("restored")) {
                     // A GUID may update only its own route, and a replay must
                     // never resurrect text hidden by a completed unsend.
@@ -380,7 +387,10 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             return result
         }
         if (unsent) return result.put("unsent", true)
-        if (row.optBoolean("edited")) result.put("edited", true)
+        if (row.optBoolean("edited")) {
+            result.put("edited", true)
+            row.optInt("editCount").takeIf { it > 0 }?.let { result.put("editCount", it) }
+        }
         (row.opt("faceTimeInvitation") as? Boolean)?.let { result.put("faceTimeInvitation", it) }
         val receipt = row.optString("receipt")
         if (receipt == "delivered" || receipt == "read") result.put("receipt", receipt)

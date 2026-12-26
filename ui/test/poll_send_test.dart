@@ -14,8 +14,9 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline.dar
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/poll_card.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/networks/chat_adapter.dart";
 import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
-import "package:loom_ui_shell/src/features/networks/openbubbles_chat.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/people/application/room_admin.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -23,9 +24,12 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "imessage_fake.dart";
 
 RoomSummary _room({
   String id = "!lunch:example.org",
@@ -269,14 +273,21 @@ void main() {
     // iMessage and read-only chats have no polls to start or end.
     final network = OpenBubblesNetwork();
     addTearDown(network.dispose);
-    for (final readOnly in [true, false]) {
-      final local = OpenBubblesChatAdapter(
-        network,
-        MockLoom(),
-        readOnly: readOnly,
-      );
-      check(local.canPoll(_room())).isFalse();
-      check(local.canEndPoll(_poll(), _room())).isFalse();
+    final session = MockLoom();
+    final prefs = Control(session.userId(), null);
+    addTearDown(prefs.dispose);
+    final ChatAdapter local = ImessageAdapter(
+      session,
+      prefs,
+      network,
+      null,
+    ).chat;
+    for (final RoomSummary room in [
+      appleRoom(robin),
+      archiveRoom("!a", "The hike"),
+    ]) {
+      check(local.canPoll(room)).isFalse();
+      check(local.canEndPoll(_poll(), room)).isFalse();
     }
   });
 

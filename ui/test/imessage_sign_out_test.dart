@@ -6,7 +6,7 @@ import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
@@ -82,7 +82,6 @@ void main() {
     addTearDown(network.dispose);
     await network.request("restore");
     check(network.connected).isTrue();
-    check(network.chats[route]!.length).equals(1);
     calls.clear();
 
     await network.signOut();
@@ -92,7 +91,6 @@ void main() {
     check(calls)
         .deepEquals(["alerts.alertsConfigure", "signOut", "history.clear"]);
     check(network.connected).isFalse();
-    check(network.chats).isEmpty();
     check(network.handles).isEmpty();
     check(network.historyScope).isNull();
     check(network.backup).isNull();
@@ -150,7 +148,11 @@ void main() {
   });
 
   group("a draft saved as iMessage signs out", () {
-    const room = "local:imessage:room";
+    final String room = localRoomId(route, "2" * 32);
+    Future<void> save(String id) =>
+        MediaDrafts.save("@lena:test", room, [_note(id)]);
+    Future<Iterable<String?>> held() async =>
+        (await MediaDrafts.load("@lena:test", room)).map((item) => item.id);
     late Map<Object?, Object?> saved;
     late Completer<bool> erase;
 
@@ -171,7 +173,7 @@ void main() {
             if (!await erase.future) {
               throw PlatformException(code: "erase_failed");
             }
-            saved.removeWhere((key, _) => "$key".contains("local:imessage"));
+            saved.removeWhere((key, _) => "$key".contains(room));
             return true;
           }
           return jsonEncode({
@@ -190,28 +192,28 @@ void main() {
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
       await network.request("restore");
-      await saveAppleDraft(room, "Before", null);
-      await MediaDrafts.save("@lena:test", "!room:test", [_note]);
+      await save("before");
+      await MediaDrafts.save("@lena:test", "!room:test", [_note("a")]);
       check(saved).length.equals(2);
 
       final Future<void> gone = network.signOut();
       await Future<void>.delayed(Duration.zero);
       // The open chat saves what its bar holds while the phone erases.
-      final Future<void> late = saveAppleDraft(room, "During", null);
+      final Future<void> late = save("during");
       erase.complete(true);
       await gone;
       await late;
-      await saveAppleDraft(room, "After", null);
-      check(saved.keys.single).isA<String>().contains("@lena:test");
-      check((await loadAppleDraft(room)).text).isEmpty();
+      await save("after");
+      check(saved.keys.single).isA<String>().contains("!room:test");
+      check(await held()).isEmpty();
       // Matrix drafts go on being kept.
-      await MediaDrafts.save("@lena:test", "!other:test", [_note]);
+      await MediaDrafts.save("@lena:test", "!other:test", [_note("a")]);
       check(saved).length.equals(2);
 
       // Set up again, the next login keeps its own.
       await network.request("restore");
-      await saveAppleDraft(room, "New login", null);
-      check((await loadAppleDraft(room)).text).equals("New login");
+      await save("new");
+      check(await held()).deepEquals(["new"]);
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -223,19 +225,18 @@ void main() {
       await network.request("restore");
       erase.complete(false);
       await check(network.signOut()).throws<PlatformException>();
-      await saveAppleDraft(room, "Still here", null);
-      check((await loadAppleDraft(room)).text).equals("Still here");
+      await save("still");
+      check(await held()).deepEquals(["still"]);
       // The worker may already be gone, so nothing still reads as connected.
       check(network.connected).isFalse();
-      check(network.chats).isEmpty();
       check(network.error).isNull();
       debugDefaultTargetPlatformOverride = null;
     });
   });
 }
 
-final DraftItem _note = (
-  id: "a",
+DraftItem _note(String id) => (
+  id: id,
   name: "a.txt",
   mime: "text/plain",
   bytes: Uint8List.fromList([1]),

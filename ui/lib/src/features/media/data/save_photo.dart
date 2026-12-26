@@ -5,7 +5,6 @@ import "package:path_provider/path_provider.dart";
 import "package:share_plus/share_plus.dart" show XFile;
 
 import "../../session/domain/session.dart";
-import "../application/source_resolver.dart";
 import "download_name.dart";
 
 /// Saves the original file of a photo, as it was sent, among the downloads.
@@ -14,7 +13,7 @@ Future<String> savePhoto(LoomSession session, MediaInfo media) async {
   try {
     String name = downloadName(media.filename);
     final file = XFile.fromData(
-      Uint8List.fromList(await session.resolveMediaBytes(source: media.source)),
+      Uint8List.fromList(await session.mediaBytes(source: media.source)),
       mimeType: media.mimetype ?? "image/jpeg",
       name: name,
     );

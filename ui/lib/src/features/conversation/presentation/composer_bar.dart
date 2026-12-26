@@ -131,7 +131,7 @@ class ComposerBar extends HookConsumerWidget {
       });
       return null;
     }, [controls, state.attaching, popovers]);
-    if (adapter.readOnly) {
+    if (ref.watch(chatRoomsProvider.select((r) => r.readOnly))) {
       return const ListTile(
         leading: Icon(Symbols.lock_rounded),
         title: Text("Read-only history"),

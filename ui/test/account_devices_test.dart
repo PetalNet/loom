@@ -15,6 +15,7 @@ import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
@@ -248,7 +249,7 @@ _phone(
   final phone = _Phone(account.log);
   addTearDown(phone.dispose);
   SharedPreferences.setMockInitialValues({
-    "cache.rooms.$user": "[]",
+    "cache.${roomCacheKey(user)}": "[]",
     "draft.${jsonEncode([user, _room])}": jsonEncode({
       "text": "Bring the folding chairs",
       "reply": null,
@@ -398,7 +399,7 @@ void main() {
   test("cache cleanup selects only that login’s keys", () {
     const user = "@me:example.org";
     for (final key in [
-      "cache.rooms.$user",
+      "cache.${roomCacheKey(user)}",
       "cache.people.$user",
       "cache.reads.$user",
       "cache.links.$user",

@@ -9,6 +9,7 @@ import "package:shared_preferences/shared_preferences.dart";
 import "../../../shared/storage.dart";
 import "../../ghost/ghost_store.dart";
 import "../../inbox/data/room_list.dart";
+import "../../openbubbles/application/contacts.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/domain/session.dart";
@@ -138,8 +139,6 @@ class Control extends ChangeNotifier {
 
   int appearanceRevision = 0;
   int inboxRevision = 0;
-  int localRoomsRevision = 0;
-  int localTimelineRevision = 0;
   StreamSubscription<void>? _events;
   Future<void> _refresh() async {
     try {
@@ -154,8 +153,6 @@ class Control extends ChangeNotifier {
     if (_disposed) return;
     appearanceRevision++;
     inboxRevision++;
-    localRoomsRevision++;
-    localTimelineRevision++;
     notifyListeners();
   }
 
@@ -227,6 +224,7 @@ class Control extends ChangeNotifier {
   }
 
   void observe(RoomSummary room) {
+    if (isLocalRoom(room.id)) return _observeLocal(room);
     // A bridge bot's chat says which bridge its bot is, but is with no login.
     final String? id = room.isBridgeBot && _loginless(room.bridgeAccount)
         ? null
@@ -280,6 +278,26 @@ class Control extends ChangeNotifier {
     }
     _followAccount(room.id);
   }
+
+  void _observeLocal(RoomSummary room) {
+    _services[room.id] = networkOf(room.network).name;
+    _rooms[room.id] = localApple;
+    _addresses[room.id] = (
+      own: switch (room.bridgeAccount) {
+        final String pair => (jsonDecode(pair) as List).last as String,
+        null => null,
+      },
+      peer: room.isDirect ? room.dmIdentifiers.firstOrNull : null,
+    );
+  }
+
+  /// Who the chats of this device's own iMessage are between.
+  final _addresses = <String, ({String? own, String? peer})>{};
+  String? ownAddress(String id) => _addresses[id]?.own;
+  String? peerAddress(String id) => _addresses[id]?.peer;
+
+  /// Whether the last room list had [id].
+  bool present(String id) => _present.contains(id);
 
   /// A chat assigned by hand to an account that was renamed (see
   /// [_renameAccount]) follows it to the new name.
@@ -387,6 +405,18 @@ class Control extends ChangeNotifier {
       );
     }
     _present = present;
+    if (present.any(isLocalRoom)) {
+      final List<String> muted = [
+        for (final room in rooms)
+          // One muted before it was a Matrix room is until that has moved.
+          if (room.muted || local("muted", roomScope(room.id)) == true)
+            ?localRoomHash(room.id),
+      ]..sort();
+      if (!listEquals(muted, _mutedApple)) {
+        _mutedApple = muted;
+        redraw = true;
+      }
+    }
     // A bridge that was removed takes its rooms with it; they must stop
     // counting, or the bridge that is left keeps its "· Beeper" for good.
     _hosts.removeWhere((id, _) => !present.contains(id));
@@ -563,10 +593,7 @@ class Control extends ChangeNotifier {
       _rooms[id]?.isEmpty ?? true ? null : _rooms[id];
   String? assigned(String id) => local("assignment", roomScope(id)) as String?;
   String? account(String id) {
-    if (id.startsWith("local:")) {
-      final int end = id.indexOf(":", 6);
-      return end < 0 ? id : id.substring(0, end);
-    }
+    if (isLocalRoom(id)) return localApple;
     final String? auto = detected(id);
     final String? manual = assigned(id);
     if (auto != null && manual != null && auto != manual) return null;
@@ -592,15 +619,17 @@ class Control extends ChangeNotifier {
     return null;
   }
 
-  Iterable<String> get mutedAppleRooms {
-    final String prefix = roomScope("$localApple:");
-    return _values.keys
-        .where(
-          (scope) => scope.startsWith(prefix) && local("muted", scope) == true,
-        )
-        .map((scope) => scope.substring(prefix.length))
-        .where((hash) => RegExp(r"^[a-f0-9]{64}$").hasMatch(hash));
-  }
+  /// What Android's own iMessage notifications know the muted chats by. Null
+  /// until the chats are here, and with them which are muted.
+  List<String>? get mutedAppleRooms => _mutedApple;
+  List<String>? _mutedApple;
+
+  /// The settings kept here for the chats of this device's own networks.
+  Iterable<(String, Map<String, Object>)> get localRooms => [
+    for (final MapEntry(:key, :value) in _values.entries)
+      if (key.startsWith("room:") && isLocalRoom(key.substring(5)))
+        (key.substring(5), value),
+  ];
 
   /// The bridge bots the person added to Settings > Bridges (#437): the
   /// bot's Matrix ID by the room of its chat. Kept on this device and for
@@ -786,26 +815,20 @@ class Control extends ChangeNotifier {
       appearanceRevision++;
     }
     if (key == "assignment" || key == "inAll") inboxRevision++;
-    if (s.startsWith("room:local:")) {
-      if (key.startsWith("hidden.")) localTimelineRevision++;
-      if (key.startsWith("hidden.") ||
-          const {
-            "readThrough",
-            "markedUnread",
-            "favourite",
-            "archived",
-            "archiveThrough",
-            "muted",
-            "lowPriority",
-          }.contains(key)) {
-        localRoomsRevision++;
-      }
-    }
     final Future<bool>? write = items.isEmpty
         ? store?.remove(_key(s))
         : store?.setString(_key(s), jsonEncode(items));
     if (!_disposed) notifyListeners();
     if (await write == false) {
+      throw StateError("Could not save this device preference");
+    }
+  }
+
+  /// Forgets every setting of [scope].
+  Future<void> clear(String scope) async {
+    if (_values.remove(scope) == null) return;
+    if (!_disposed) notifyListeners();
+    if (await store?.remove(_key(scope)) == false) {
       throw StateError("Could not save this device preference");
     }
   }

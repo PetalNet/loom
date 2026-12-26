@@ -10,7 +10,7 @@ NewChatTarget _target(String recipient, {String sender = "+15550100001"}) => (
   service: Network.imessage,
   sender: sender,
   recipient: recipient,
-  begin: () => null,
+  begin: () async => null,
   release: () {},
 );
 

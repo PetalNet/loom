@@ -20,7 +20,9 @@ private fun appleState(directory: File) = File(directory, "local-bridges/openbub
  * of iMessage erases them with everything else of that login. */
 internal fun isAppleDraft(scope: String): Boolean {
     val parts = JSONArray(scope)
-    return parts.optString(0) == "loom.media.v1" &&
+    if (parts.optString(0) != "loom.media.v1") return false
+    return parts.optString(2).endsWith(":imessage.loom.localhost") ||
+        // From before these chats were Matrix rooms.
         parts.optString(1) in setOf("local:imessage", "local:imessage:text", "local:imessage:unsent") &&
         parts.optString(2).startsWith("local:imessage:")
 }
@@ -54,6 +56,7 @@ internal fun eraseAppleDrafts(directory: File, keys: KeyStore) = synchronized(dr
  * can be tried again for as long as any of them remains. */
 internal fun eraseAppleLogin(directory: File, keys: KeyStore) {
     EngineKeyAliases.eraseAll(keys)
+    eraseChatKey(directory, keys)
     eraseLiveSnapshots(directory, keys)
     eraseAppleDrafts(directory, keys)
     for (suffix in listOf("", ".new", ".bak")) {
@@ -73,5 +76,6 @@ internal fun hasAppleData(directory: File): Boolean {
     return appleState(directory).walk().any(File::isFile) ||
         liveScopes(names).isNotEmpty() ||
         appleDrafts(names).isNotEmpty() ||
+        chatKeyFiles(directory).isNotEmpty() ||
         names.any { it in setOf("openbubbles-history", "openbubbles-history.bak", "openbubbles-history.new") }
 }

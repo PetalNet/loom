@@ -206,10 +206,11 @@ class ChatPage extends HookConsumerWidget {
       () => listenForAttachments(
         accepts: (point) {
           final ComposerState state = ref.read(composerProvider);
+          final ChatRooms rooms = ref.read(chatRoomsProvider);
           // One that is on its way out leaves them to the chat coming in.
           if (!FrontPane.isFront(c) ||
-              ref.read(chatAdapterProvider).readOnly ||
-              ref.read(chatRoomsProvider).local != null ||
+              rooms.readOnly ||
+              rooms.local != null ||
               state.busy ||
               state.voice != null ||
               state.editing != null ||
@@ -229,7 +230,7 @@ class ChatPage extends HookConsumerWidget {
     // already open over it. So is one that comes back while it was leaving.
     final bool front = FrontPane.of(c);
     useEffect(() {
-      if (!front || !c.canHover || ref.read(chatAdapterProvider).readOnly) {
+      if (!front || !c.canHover || ref.read(chatRoomsProvider).readOnly) {
         return null;
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {

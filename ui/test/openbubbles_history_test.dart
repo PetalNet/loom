@@ -1,4 +1,8 @@
+import "dart:convert";
+import "dart:typed_data" show BytesBuilder;
+
 import "package:checks/checks.dart";
+import "package:crypto/crypto.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
@@ -7,16 +11,70 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/history.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
-import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
+
+import "imessage_fake.dart";
+
+/// The ID the core gives a message of an imported chat.
+String _event(String room, String message) {
+  final parts = BytesBuilder();
+  for (final part in [room, "message", message]) {
+    final List<int> bytes = utf8.encode(part);
+    parts
+      ..add((ByteData(8)..setUint64(0, bytes.length)).buffer.asUint8List())
+      ..add(bytes);
+  }
+  final List<int> hash = sha256.convert(parts.takeBytes()).bytes;
+  return "\$${base64UrlEncode(hash).replaceAll("=", "")}";
+}
+
+/// A login whose core has the chats of [backup].
+class _Archives extends DeviceLoom {
+  new(this.backup) {
+    list = [
+      for (final chat in backup.chats)
+        if (chat.messages.isNotEmpty)
+          archiveRoom(archiveRoomId(chat), chat.title),
+    ];
+  }
+  final Backup backup;
+
+  @override
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      Stream.value([
+        for (final chat in backup.chats)
+          if (archiveRoomId(chat) == roomId)
+            for (final m in chat.messages)
+              TimelineEntry(
+                id: _event(roomId, m.id),
+                eventId: _event(roomId, m.id),
+                sender: m.mine
+                    ? userId()
+                    : "@imessage_sam:imessage.loom.localhost",
+                senderName: m.mine ? null : m.sender,
+                body: m.hasAttachments ? "Attachment unavailable" : m.text,
+                ts: BigInt.from(m.time.millisecondsSinceEpoch),
+                isOwn: m.mine,
+                kind: "text",
+                edited: false,
+                reactions: const {},
+                myReactions: const [],
+                reactionStates: const {},
+                reactionBridge: const {},
+                tapbacks: const {},
+                readBy: const [],
+                readReceipts: const [],
+              ),
+      ]);
+}
 
 void main() {
   final backup = Backup(
@@ -48,7 +106,7 @@ void main() {
   Future<void> show(WidgetTester t, {bool night = false}) async {
     await t.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    final session = MockLoom();
+    final session = _Archives(backup);
     final network = OpenBubblesNetwork()..backup = backup;
     addTearDown(network.dispose);
     const record = MethodChannel("com.llfbandit.record/messages");
@@ -77,7 +135,7 @@ void main() {
             final Control prefs = ref.read(controlProvider(session));
             return NetworkRegistry([
               MatrixAdapter(session, prefs),
-              OpenBubblesAdapter(session, prefs, network, readOnly: true),
+              ImessageAdapter(session, prefs, network, null),
             ]);
           }),
           openBubblesProvider.overrideWithValue(network),
@@ -144,8 +202,11 @@ void main() {
     check(find.text("Weekend")).findsOne();
     await search(t, "ave");
     check(find.text("Weekend")).findsNothing();
+    check(find.text("Avery")).findsOne();
+    // There is no chat to open where nothing was said.
     await t.tap(find.text("Avery"));
     await t.pumpAndSettle();
-    check(find.text("No messages")).findsOne();
+    check(find.byType(BackupHistory)).findsOne();
+    check(find.byType(Conversation)).findsNothing();
   });
 }

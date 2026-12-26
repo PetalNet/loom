@@ -104,6 +104,7 @@ Map<String, Object?> _room(RoomSummary r) => {
   "mute": r.muted,
   "arch": r.archived,
   "local": r.localBridge,
+  "ro": r.readOnly,
   "react": r.reactions,
   "fmt": r.formatting,
   "reply": r.replies,
@@ -167,6 +168,7 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   archived: m["arch"] as bool? ?? false,
   // Older caches have the bridge's network here.
   localBridge: m["local"] == true || m["local"] is String,
+  readOnly: m["ro"] == true,
   reactions: m["react"] as bool? ?? true,
   // Caches from before #402 lack these; the live list corrects them.
   formatting: m["fmt"] as bool? ?? true,

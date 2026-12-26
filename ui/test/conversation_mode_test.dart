@@ -102,7 +102,7 @@ void main() {
     () async {
       final prefs = Control("test-user", null);
       addTearDown(prefs.dispose);
-      const local = "local:imessage:example";
+      const local = "!example:imessage.loom.localhost";
       final String scope = roomScope(local);
       await applyRouteSettings(
         prefs,

@@ -32,7 +32,6 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/arrival.dart";
 import "../application/media.dart";
-import "../application/source_resolver.dart";
 import "../application/viewable.dart";
 import "../data/copy_image.dart";
 import "../data/save_photo.dart";
@@ -439,7 +438,7 @@ class Lightbox extends HookConsumerWidget {
   Future<Uint8List> _bytes(WidgetRef ref, Event e) async {
     final LoomSession session = ref.read(currentSessionProvider);
     return Uint8List.fromList(
-      await session.resolveMediaBytes(source: e.media!.source),
+      await session.mediaBytes(source: e.media!.source),
     );
   }
 

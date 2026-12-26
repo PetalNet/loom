@@ -112,6 +112,29 @@ class LocalIMessageChannel(private val activity: Activity) {
                     }
                     return@setMethodCallHandler
                 }
+                if (call.method == "repeat") {
+                    // What takes the messages in has missed some.
+                    io.execute {
+                        refreshRequired = true
+                        activity.runOnUiThread { result.success(null) }
+                    }
+                    return@setMethodCallHandler
+                }
+                if (call.method == "chatKey") {
+                    // On the same thread as the erase, so neither gets between
+                    // the other's steps.
+                    io.execute {
+                        val key = runCatching {
+                            ChatKey(app.noBackupFilesDir, {
+                                KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                            }).get()
+                        }
+                        activity.runOnUiThread {
+                            key.fold(result::success) { result.error("unreadable", null, null) }
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method == "signOut") {
                     // Signing out of Loom covers iMessage. Success means the
                     // worker is gone and nothing of the login is left here.

@@ -25,7 +25,6 @@ import "../../../components/avatar.dart" show initials;
 import "../../../components/small_image.dart";
 import "../../../shared/debug.dart";
 import "../../../shared/storage.dart";
-import "../../media/application/source_resolver.dart";
 import "../../openbubbles/application/alert_people.dart";
 import "../../people/application/address_book.dart"
     show addressKey, profilesKey;
@@ -699,7 +698,7 @@ Future<({String? path, bool fetched})> _cache(
               field,
             )
           : await session
-                .resolveMediaBytes(source: source, width: size, height: size)
+                .mediaBytes(source: source, width: size, height: size)
                 .timeout(const Duration(seconds: 2));
       if (bytes == null) return (path: null, fetched: false);
       // Android decodes the file whole, wherever it shows it.

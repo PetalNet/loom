@@ -210,7 +210,6 @@ class MessageDialogs extends _$MessageDialogs {
           e.delivery == Delivery.received && (powers?.canDeleteOthers ?? false),
       endPoll:
           _actions.canEndPoll(e) && (own || (powers?.canDeleteOthers ?? false)),
-      hide: !adapter.readOnly,
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
       pinned: _actions.pinned(e),
       save: isAudio(e),

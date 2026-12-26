@@ -15,6 +15,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../shared/storage.dart";
 import "../../conversation/application/room_move.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
@@ -598,8 +599,8 @@ class AddressBook extends ChangeNotifier {
   void _import() {
     final List<RoomSummary> entries =
         rooms.where((r) => r.favourite && !r.isSpace).toList()..sort((a, b) {
-          final int localOrder = (a.id.startsWith("local:") ? 1 : 0).compareTo(
-            b.id.startsWith("local:") ? 1 : 0,
+          final int localOrder = (isLocalRoom(a.id) ? 1 : 0).compareTo(
+            isLocalRoom(b.id) ? 1 : 0,
           );
           if (localOrder != 0) return localOrder;
           final int order = (a.pinOrder ?? double.infinity).compareTo(
@@ -616,7 +617,8 @@ class AddressBook extends ChangeNotifier {
       for (final card in cards)
         if (channelMoves.containsKey(card.id))
           for (final route in card.routes)
-            if (route.roomId.startsWith("!")) route.roomId,
+            if (route.roomId.startsWith("!") && !isLocalRoom(route.roomId))
+              route.roomId,
   ];
 
   /// New rooms by the room each replaced, once both sides confirm it.
@@ -698,7 +700,7 @@ class AddressBook extends ChangeNotifier {
       if (r.isSpace || r.invite) continue;
       final String seed = local.putIfAbsent(
         r.id,
-        () => r.id.startsWith("local:")
+        () => isLocalRoom(r.id)
             ? ContactStore.id()
             : ContactStore.key(session.userId(), r.id),
       );
@@ -719,7 +721,7 @@ class AddressBook extends ChangeNotifier {
           "handles/$id",
           jsonEncode(
             r.dmIdentifiers
-                .where((h) => !r.id.startsWith("local:") || mergeKey(h) != null)
+                .where((h) => !isLocalRoom(r.id) || mergeKey(h) != null)
                 .toList(),
           ),
         );
@@ -861,7 +863,7 @@ class AddressBook extends ChangeNotifier {
     // Beeper's pins come over once the first sync has delivered the Matrix
     // rooms and their tags. Contact sync may still be locked: the import
     // lands in this device's copy and merges when it unlocks.
-    if (ready && rooms.any((r) => r.id.startsWith("!"))) {
+    if (ready && rooms.any((r) => r.id.startsWith("!") && !isLocalRoom(r.id))) {
       try {
         _import();
       } on Object {

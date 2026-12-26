@@ -16,7 +16,6 @@ import "../../../shared/storage.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../data/link_preview_cache.dart";
-import "source_resolver.dart";
 
 part "media.g.dart";
 
@@ -64,7 +63,7 @@ Future<Uint8List> mediaBytes(
     final cancellation = Completer<void>();
     stopCancelling = ref.onDispose(cancellation.complete);
     final bytes = Uint8List.fromList(
-      await session.resolveMediaBytes(
+      await session.mediaBytes(
         source: source,
         width: width,
         height: height,

@@ -9,10 +9,6 @@ import "package:loom_ui_shell/src/features/conversation/domain/sender_label.dart
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/pinned_banner.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -253,108 +249,6 @@ void main() {
           peerName: "Weekenders",
         ),
       ).equals("+15551234567");
-    },
-  );
-
-  test(
-    "OpenBubbles localEvents populates reply senderName without tel:/mailto:",
-    () {
-      const me = "@me:example.org";
-      const ({String peer, String sender}) phoneRoute = (
-        sender: "mailto:me@example.org",
-        peer: "tel:+15551234567",
-      );
-      const ({String peer, String sender}) emailRoute = (
-        sender: "mailto:me@example.org",
-        peer: "mailto:alex@example.org",
-      );
-      final rows = <String, Wire>{
-        "peer-msg": {
-          "mine": false,
-          "time": 1,
-          "text": "I'm doing cross stitch",
-        },
-        "own-msg": {"mine": true, "time": 2, "text": "Nice!"},
-        "reply-to-peer": {
-          "mine": true,
-          "time": 3,
-          "text": "Show me!",
-          "replyTo": "peer-msg",
-        },
-        "reply-to-own": {
-          "mine": false,
-          "time": 4,
-          "text": "Thanks!",
-          "replyTo": "own-msg",
-        },
-      };
-
-      final List<Event> phoneEvents = localEvents(
-        me,
-        localRoomId(phoneRoute, null),
-        phoneRoute,
-        rows,
-      );
-      check(phoneEvents[2].reply!.sender).equals("tel:+15551234567");
-      check(phoneEvents[2].reply!.senderName).equals("+15551234567");
-      check(phoneEvents[3].reply!.sender).equals(me);
-      check(phoneEvents[3].reply!.senderName).isNull();
-
-      // One saved without its link finds it in the backup.
-      final backup = Backup(
-        skipped: 0,
-        chats: [
-          BackupChat(
-            id: "iMessage;-;+15551234567",
-            title: "+15551234567",
-            messages: [
-              for (final (id, answers) in [
-                ("OWN-MSG", null),
-                ("LOST", "OWN-MSG"),
-              ])
-                BackupMessage(
-                  id: id,
-                  sender: "+15551234567",
-                  text: id,
-                  mine: false,
-                  time: DateTime.utc(2026),
-                  hasAttachments: false,
-                  replyTo: answers,
-                ),
-            ],
-          ),
-        ],
-      );
-      final Event found = localEvents(
-        me,
-        localRoomId(phoneRoute, null),
-        phoneRoute,
-        {
-          ...rows,
-          "lost": {"mine": false, "time": 5, "text": "Any time"},
-        },
-        replies: backupReplies(backup),
-      ).last;
-      check(found.reply!.eventId).equals("own-msg");
-      check(found.reply!.body).equals("Nice!");
-      final network = OpenBubblesNetwork()..backup = backup;
-      addTearDown(network.dispose);
-      final Event archived = archiveEvents(
-        network,
-        me,
-        archiveRoomId(backup.chats.single),
-      ).last;
-      check(archived.reply!.eventId).equals("OWN-MSG");
-      check(archived.reply!.body).equals("OWN-MSG");
-
-      final List<Event> emailEvents = localEvents(
-        me,
-        localRoomId(emailRoute, null),
-        emailRoute,
-        rows,
-      );
-      check(emailEvents[2].reply!.sender).equals("mailto:alex@example.org");
-      check(emailEvents[2].reply!.senderName).equals("alex@example.org");
     },
   );
 

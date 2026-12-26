@@ -11,6 +11,8 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/composer/data/sign_outs.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -18,6 +20,8 @@ import "package:loom_ui_shell/src/features/settings/presentation/account_devices
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "imessage_fake.dart";
 
 /// An account whose server can be made unreachable, and that counts writes.
 class _Account extends MockLoom {
@@ -239,6 +243,72 @@ void main() {
     final int ts = DateTime.now().millisecondsSinceEpoch + 60000;
     account.accountDrafts[room] = jsonEncode({"body": text, "ts": ts});
   }
+
+  group("a chat that is on this device alone", () {
+    final String own = localRoomId((
+      sender: "mailto:me@example.org",
+      peer: "tel:+14155550123",
+    ), "a" * 32);
+    setUp(ApplePhone.new);
+    tearDown(() {
+      MediaDrafts.reset();
+      RoomDrafts.reset();
+    });
+
+    test("never has its draft sent to the account", () async {
+      drafts
+        ..write(own, "Only here", null)
+        ..write(room, "Bring the folding chairs", null);
+      await drafts.push(account, own);
+      check(account.writes).equals(0);
+      // Nor does it count as one that is still to go there.
+      check(drafts.unsynced).equals(1);
+      check(await drafts.flush(account)).equals(0);
+      check(account.writes).equals(1);
+      check(account.accountDrafts.keys).deepEquals([room]);
+      // Cleared, there is nothing to tell the account either.
+      drafts.write(own, "", null);
+      await drafts.push(account, own);
+      check(await drafts.flush(account)).equals(0);
+      check(account.writes).equals(1);
+      check(store.getKeys().where((key) => key.contains(own))).isEmpty();
+    });
+
+    test("never takes a draft from the account", () async {
+      account
+        ..accountDrafts[own] = jsonEncode({
+          "text": "From elsewhere",
+          "reply": null,
+          "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+        })
+        // Reading it would wait for good.
+        ..restoring = Completer();
+      drafts.write(own, "Only here", null);
+      check((await drafts.pull(account, own)).text).equals("Only here");
+    });
+
+    test("loses its draft with its network, and no other does", () async {
+      drafts
+        ..write(own, "Only here", null)
+        ..write(room, "Bring the folding chairs", null);
+      final other = RoomDrafts(store, "@lena:example.org")
+        ..write(own, "Another login's", null);
+      await drafts.eraseLocal();
+      check(drafts.read(own).text).isEmpty();
+      check(drafts.read(room).text).equals("Bring the folding chairs");
+      check(other.read(own).text).isEmpty();
+      // A chat still open as that happens saves its words too late.
+      await MediaDrafts.eraseApple(() async {});
+      drafts
+        ..write(own, "Too late", null)
+        ..write(room, "Bring chairs", null);
+      check(drafts.read(own).text).isEmpty();
+      check(drafts.read(room).text).equals("Bring chairs");
+      MediaDrafts.keepApple();
+      drafts.write(own, "Another login", null);
+      check(drafts.read(own).text).equals("Another login");
+    });
+  });
 
   test("a draft survives signing out and back in", () async {
     drafts.write(room, "Bring the folding chairs", null);

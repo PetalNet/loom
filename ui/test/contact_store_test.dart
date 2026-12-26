@@ -187,7 +187,7 @@ void main() {
       final book = AddressBook(MockLoom(), null, noLinks);
       addTearDown(book.dispose);
       final RoomSummary local = _room(
-        "local:imessage:x",
+        "!x:imessage.loom.localhost",
         "Ana",
         "tel:+15550002",
       );
@@ -314,14 +314,14 @@ void main() {
       addTearDown(book.dispose);
       book.store.phone("primary", "Maya", ["tel:+15550001"]);
       final RoomSummary chat = _room(
-        "local:imessage:private",
+        "!private:imessage.loom.localhost",
         "Maya",
         "tel:+15550001",
       );
       book.update([chat]);
       check(book.cards.single.id).equals("primary");
       await book.pin("primary", true);
-      check(book.store.encode().contains("local:imessage:")).isFalse();
+      check(book.store.encode().contains("loom.localhost")).isFalse();
       book.detach("primary", book.sources[chat.id]!);
       book.update([chat]);
       check(book.cards).length.equals(2);

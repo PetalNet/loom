@@ -141,6 +141,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final bool local = adapter.deviceOnly;
     final ReceiptPreference receipt = adapter.receiptPreference;
     final RoomSummary? room = ref.watch(roomMapProvider(session)).value?[id];
+    final bool readOnly = room?.readOnly ?? false;
     final bool protected = ref.watch(
       ghostProvider(session).select((g) => g.isRoomProtected(id)),
     );
@@ -233,9 +234,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       });
     }
 
-    final bool? muted = local
-        ? prefs.value("muted", false, scope: scope)
-        : room?.muted;
+    final bool? muted = room?.muted;
     final NoticePreview preview = NoticePreview.parse(
       values["notificationPreview"]! as String,
     );
@@ -273,7 +272,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
             ]),
             SettingsGroup("On this device", [
-              if (adapter.readOnly)
+              if (readOnly)
                 const SettingsRow(
                   "Read-only history",
                   detail: "This source only contains imported messages.",
@@ -306,7 +305,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                         }),
                 ),
               ],
-              if (!adapter.readOnly && (room?.reactions ?? true))
+              if (!readOnly && (room?.reactions ?? true))
                 SettingsRow(
                   "Tapbacks",
                   parts: [
@@ -324,7 +323,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   "Tapbacks",
                   detail: "Unavailable for this chat",
                 ),
-              if (room != null && !adapter.readOnly)
+              if (room != null && !readOnly)
                 if (limitsNotice(
                       switch (routes[id]) {
                         final Endpoint r => prefs.networkLabel(
@@ -378,7 +377,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                 ),
               if (_result case final result?) SettingsRow(result),
             ]),
-            if (!adapter.readOnly) followNote(scope),
+            if (!readOnly) followNote(scope),
             SettingsGroup(local ? "On this device" : "Across devices", [
               SettingsRow(
                 "Mute chat",
