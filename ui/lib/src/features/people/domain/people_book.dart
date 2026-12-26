@@ -62,6 +62,17 @@ String invitedTo(RoomSummary invite) {
   return name.isEmpty ? "Invite to a $to" : "Invite to a $to called “$name”";
 }
 
+/// Whether Loom put [room] in Channels by itself and may be wrong about it: a
+/// Matrix space's room or a Telegram broadcast channel (#42). Discord and
+/// Slack say outright that a room is a server's channel.
+bool placedByLoom(RoomSummary? room) =>
+    room != null &&
+    room.isChannel &&
+    switch (networkOf(room.network)) {
+      Network.matrix || Network.telegram => true,
+      _ => false,
+    };
+
 /// Whether two names read the same: case, spacing and punctuation aside.
 bool sameName(String a, String b) {
   final gaps = RegExp(r"[^\p{L}\p{N}]+", unicode: true);

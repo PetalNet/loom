@@ -61,6 +61,101 @@ abstract class _$SelectedChat extends $Notifier<Selection?> {
   }
 }
 
+/// Whether a channel that isn't muted has something unread: what the dot on
+/// the Channels tab says. Rows are made for the channels alone, and only a
+/// change of the answer reaches the dot.
+
+@ProviderFor(channelsUnread)
+final channelsUnreadProvider = ChannelsUnreadFamily._();
+
+/// Whether a channel that isn't muted has something unread: what the dot on
+/// the Channels tab says. Rows are made for the channels alone, and only a
+/// change of the answer reaches the dot.
+
+final class ChannelsUnreadProvider extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether a channel that isn't muted has something unread: what the dot on
+  /// the Channels tab says. Rows are made for the channels alone, and only a
+  /// change of the answer reaches the dot.
+  ChannelsUnreadProvider._({
+    required ChannelsUnreadFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: null,
+         name: r'channelsUnreadProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$channelsUnreadHash();
+
+  @override
+  String toString() {
+    return r'channelsUnreadProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  bool create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return channelsUnread(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ChannelsUnreadProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$channelsUnreadHash() => r'fccd2f21d84499a91d9b4fed902d22c13a721949';
+
+/// Whether a channel that isn't muted has something unread: what the dot on
+/// the Channels tab says. Rows are made for the channels alone, and only a
+/// change of the answer reaches the dot.
+
+final class ChannelsUnreadFamily extends $Family
+    with $FunctionalFamilyOverride<bool, LoomSession> {
+  ChannelsUnreadFamily._()
+    : super(
+        retry: null,
+        name: r'channelsUnreadProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Whether a channel that isn't muted has something unread: what the dot on
+  /// the Channels tab says. Rows are made for the channels alone, and only a
+  /// change of the answer reaches the dot.
+
+  ChannelsUnreadProvider call(LoomSession session) =>
+      ChannelsUnreadProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'channelsUnreadProvider';
+}
+
 @ProviderFor(inboxRows)
 final inboxRowsProvider = InboxRowsFamily._();
 

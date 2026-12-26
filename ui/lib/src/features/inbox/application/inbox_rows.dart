@@ -30,6 +30,27 @@ class SelectedChat extends _$SelectedChat {
   void open(Selection? s) => state = s;
 }
 
+/// Whether a channel that isn't muted has something unread: what the dot on
+/// the Channels tab says. Rows are made for the channels alone, and only a
+/// change of the answer reaches the dot.
+@riverpod
+bool channelsUnread(Ref ref, LoomSession session) {
+  final IList<RoomSummary>? rooms = ref
+      .watch(unifiedRoomsProvider(session))
+      .value;
+  final PeopleBook book = ref.peopleBookOf(session);
+  final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
+  if (rooms == null) return false;
+  return book
+      .inbox(
+        session.userId(),
+        rooms.unlockView,
+        readRooms: reads.keys.toSet(),
+        people: book.contacts.where((p) => p.kind == Kind.channels),
+      )
+      .any((r) => r.folder == Folder.inbox && !r.muted && r.unread > 0);
+}
+
 @riverpod
 AsyncValue<IList<ThreadRow>> inboxRows(
   Ref ref,

@@ -39,7 +39,12 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
           final IList<RoomSummary>? rows = next.value;
           if (rows == null) return;
           prefs.updateRooms(rows);
+          final List<Contact> before = book.cards;
           book.update(rows.toList());
+          if (prefs.local(chatsLeftKey, null) == null &&
+              book.leftChats(before)) {
+            unawaited(prefs.set(chatsLeftKey, "due"));
+          }
         }, fireImmediately: true)
         ..listen(syncStatusProvider(session), (prev, next) {
           if (next.value == "synced") {
@@ -58,6 +63,10 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
       book.start();
       return book;
     });
+
+/// Where this device keeps whether chats have left Chats by themselves (#42):
+/// nothing until they do, then "due", and "said" once Chats has said so.
+const chatsLeftKey = "channels.left";
 
 /// Who each account is, for every screen that shows one ([Profiles]).
 final ProviderFamily<Profiles, LoomSession> profilesProvider = Provider
@@ -582,6 +591,30 @@ class AddressBook extends ChangeNotifier {
           return order != 0 ? order : a.id.compareTo(b.id);
         });
     store.importPins(entries.map((r) => sources[r.id]).nonNulls);
+  }
+
+  /// Whether a chat of [before] has since gone from Chats to Channels by
+  /// itself: neither the user's choice, nor a chat that has just come.
+  bool leftChats(List<Contact> before) {
+    final Set<String> chats = {
+      for (final p in before)
+        if (p.kind == Kind.chats && p.routes.isNotEmpty) p.id,
+    };
+    if (chats.isEmpty) return false;
+    final Map<String, RoomSummary> byId = {for (final r in rooms) r.id: r};
+    return cards.any((p) {
+      if (p.kind != Kind.channels ||
+          !chats.contains(p.id) ||
+          channelMoves.containsKey(p.id)) {
+        return false;
+      }
+      final Iterable<RoomSummary> group = p.routes
+          .map((r) => byId[r.roomId])
+          .nonNulls;
+      // An archived or low priority chat was not in the list it left.
+      return group.every(placedByLoom) &&
+          group.any((r) => !r.archived && !r.lowPriority);
+    });
   }
 
   void update(List<RoomSummary> next, {bool notify = true}) {

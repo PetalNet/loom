@@ -49,6 +49,7 @@ import "../../../components/section.dart";
 import "../../../components/side_scroll.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
+import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart";
@@ -60,6 +61,7 @@ import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/people_book.dart" show placedByLoom;
 import "../../people/presentation/contact_link_page.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../people/presentation/directory_page.dart";
@@ -69,6 +71,7 @@ import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/chat_preferences.dart";
 import "../../settings/presentation/open_settings.dart";
+import "../application/channels_notice.dart";
 import "../application/inbox_actions.dart";
 import "../application/inbox_rows.dart";
 import "../application/inbox_view.dart";
@@ -1666,6 +1669,12 @@ class _Toolbar extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (tabs[i] == "Channels")
+                  Positioned(
+                    left: inset + 15,
+                    top: 6,
+                    child: const _ChannelsDot(),
+                  ),
                 // The label comes in over the second half, once the slot
                 // has room for most of it.
                 if (labelled && on > 0.5)
@@ -1703,5 +1712,24 @@ class _Toolbar extends StatelessWidget {
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
       ..add(ObjectFlagProperty<VoidCallback>.has("onGrab", onGrab))
       ..add(ObjectFlagProperty<VoidCallback>.has("onNewChat", onNewChat));
+  }
+}
+
+/// The dot on the Channels tab while a channel that isn't muted is unread
+/// (#42): chats go there by themselves, and Chats' Unread leaves them out.
+/// It takes no room of its own, so a tab is the same size with and without.
+class _ChannelsDot extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final bool unread = ref.watch(
+      channelsUnreadProvider(ref.watch(currentSessionProvider)),
+    );
+    return AnimatedOpacity(
+      opacity: unread ? 1 : 0,
+      duration: c.motion,
+      child: const UnreadDot(),
+    );
   }
 }

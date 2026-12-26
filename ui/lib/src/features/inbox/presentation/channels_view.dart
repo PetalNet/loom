@@ -767,18 +767,7 @@ class _PinChip extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (unread)
-                      Semantics(
-                        label: "Unread",
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: cs.primary,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
+                    if (unread) const UnreadDot(),
                   ],
                 ),
               ),
