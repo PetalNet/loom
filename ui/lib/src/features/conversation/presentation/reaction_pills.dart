@@ -2,6 +2,7 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
         FlagProperty,
         IterableProperty,
         ObjectFlagProperty,
@@ -22,7 +23,10 @@ import "sender_face.dart";
 import "tapback.dart";
 
 /// Resolves reactor avatars lazily only for rows that actually have reactions.
-class ReactionPills extends ConsumerWidget {
+///
+/// It is there for a row without any too: a first reaction then opens its
+/// line, and the last one closes it. The [padding] is that of the line.
+class ReactionPills extends ConsumerStatefulWidget {
   const new({
     super.key,
     required this.roomId,
@@ -32,6 +36,7 @@ class ReactionPills extends ConsumerWidget {
     required this.own,
     required this.onInspect,
     required this.onToggle,
+    this.padding = EdgeInsets.zero,
   });
 
   final String roomId;
@@ -41,9 +46,58 @@ class ReactionPills extends ConsumerWidget {
   final bool own;
   final ValueChanged<String> onInspect;
   final ValueChanged<String>? onToggle;
+  final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ReactionPills> createState() => _ReactionPillsState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("roomId", roomId))
+      ..add(StringProperty("personId", personId))
+      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
+      ..add(IterableProperty<TapbackEntry>("entries", entries))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
+      ..add(
+        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
+      )
+      ..add(ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle))
+      ..add(DiagnosticsProperty<EdgeInsetsGeometry>("padding", padding));
+  }
+}
+
+class _ReactionPillsState extends ConsumerState<ReactionPills> {
+  late bool _shown;
+
+  /// There were reactions from the start: those do not come in.
+  late bool _already;
+
+  @override
+  void initState() {
+    super.initState();
+    _already = _shown = widget.entries.isNotEmpty;
+  }
+
+  @override
+  void didUpdateWidget(ReactionPills old) {
+    super.didUpdateWidget(old);
+    _shown = _shown || widget.entries.isNotEmpty;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_shown) return const SizedBox.shrink();
+    final ReactionPills(
+      :String roomId,
+      :String personId,
+      :bool loadMembers,
+      :List<TapbackEntry> entries,
+      :bool own,
+      :ValueChanged<String> onInspect,
+      :ValueChanged<String>? onToggle,
+    ) = widget;
     final LoomSession session = ref.watch(currentSessionProvider);
     final IList<Typer>? members = loadMembers
         ? ref.watch(shownMembersProvider((session, roomId)))
@@ -72,43 +126,31 @@ class ReactionPills extends ConsumerWidget {
         );
       }
     }
-    return Tapbacks(
-      entries: entries,
-      own: own,
-      label: (k) => tapbacks[k] ?? k,
-      onInspect: onInspect,
-      onToggle: onToggle,
-      avatar: (id, size) {
-        final AppProfile? profile = profiles[id];
-        final ({String? avatar, String name})? info =
-            byId[id] ??
-            (profile == null
-                ? null
-                : (name: profile.name, avatar: profile.avatar));
-        final String display = id == session.userId()
-            ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
-            : (info?.name.isNotEmpty ?? false
-                  ? info!.name
-                  : formatSenderId(id));
-        return SenderFace(name: display, avatar: info?.avatar, size: size);
-      },
+    return Padding(
+      padding: widget.padding,
+      child: Tapbacks(
+        arriving: !_already,
+        onGone: () => setState(() => _already = _shown = false),
+        entries: entries,
+        own: own,
+        label: (k) => tapbacks[k] ?? k,
+        onInspect: onInspect,
+        onToggle: onToggle,
+        avatar: (id, size) {
+          final AppProfile? profile = profiles[id];
+          final ({String? avatar, String name})? info =
+              byId[id] ??
+              (profile == null
+                  ? null
+                  : (name: profile.name, avatar: profile.avatar));
+          final String display = id == session.userId()
+              ? (info?.name.isNotEmpty ?? false ? info!.name : "You")
+              : (info?.name.isNotEmpty ?? false
+                    ? info!.name
+                    : formatSenderId(id));
+          return SenderFace(name: display, avatar: info?.avatar, size: size);
+        },
+      ),
     );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(StringProperty("roomId", roomId))
-      ..add(StringProperty("personId", personId))
-      ..add(FlagProperty("loadMembers", value: loadMembers, ifTrue: "members"))
-      ..add(IterableProperty<TapbackEntry>("entries", entries))
-      ..add(FlagProperty("own", value: own, ifTrue: "own"))
-      ..add(
-        ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
-      )
-      ..add(
-        ObjectFlagProperty<ValueChanged<String>?>.has("onToggle", onToggle),
-      );
   }
 }

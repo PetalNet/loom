@@ -390,29 +390,24 @@ class _MessageRow extends ConsumerWidget {
               ),
             ),
             // A stack shows each of its photos' reactions under it.
-            for (final (m, pills) in [
-              for (final m in stack ?? [e]) (m, tapbacksOf(m)),
-            ])
-              if (pills.isNotEmpty)
-                Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    own ? 15 : (face ? 51 : 15),
-                    4,
-                    own ? 4 : 15,
-                    0,
-                  ),
-                  child: ReactionPills(
-                    roomId: m.roomId,
-                    personId: personId,
-                    loadMembers: actions.chat(m.roomId).members,
-                    entries: pills,
-                    own: own,
-                    onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
-                    onToggle: actions.reacts(m)
-                        ? (k) => unawaited(actions.react(m, k))
-                        : null,
-                  ),
+            for (final m in stack ?? [e])
+              ReactionPills(
+                key: ValueKey(("reactions", m.id)),
+                // Each pill has its own gaps, the one beside it included.
+                padding: EdgeInsetsDirectional.only(
+                  start: own ? 15 - Tapbacks.beside : (face ? 51 : 15),
+                  end: own ? 4 : 15 - Tapbacks.beside,
                 ),
+                roomId: m.roomId,
+                personId: personId,
+                loadMembers: actions.chat(m.roomId).members,
+                entries: tapbacksOf(m),
+                own: own,
+                onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
+                onToggle: actions.reacts(m)
+                    ? (k) => unawaited(actions.react(m, k))
+                    : null,
+              ),
             if (below.retry case (:final on, :final reaction))
               TapbackRetry(
                 bad: reaction,
