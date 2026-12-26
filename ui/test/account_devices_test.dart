@@ -650,9 +650,7 @@ void main() {
             check(keys.signOutRisk(upload) != null).equals(
               state == KeyUploadState.gone ||
                   state == KeyUploadState.replaced ||
-                  (backup == "Enabled" &&
-                      state != KeyUploadState.done &&
-                      state != KeyUploadState.off),
+                  (backup == "Enabled" && state != KeyUploadState.done),
             );
           }
         }
@@ -701,6 +699,9 @@ void main() {
     );
     uploads.add(const KeyUpload(state: KeyUploadState.unchecked));
     await says("Key backup couldn’t be checked", risk: true);
+    // It was on when this opened, and is off by now.
+    uploads.add(const KeyUpload(state: KeyUploadState.off));
+    await says("Key backup isn’t on for this device", risk: true);
     uploads.addError(StateError("closed"));
     await says("Some message keys may not be backed up yet", risk: true);
     await t.tap(find.text("Cancel"));

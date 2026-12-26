@@ -85,12 +85,13 @@ extension E2eeWords on E2eeStatus {
   };
 
   /// What signing out can do while keys are missing from the backup, or the
-  /// backup may be, or null.
+  /// backup may be, or null. A backup that was on and is off by now was found
+  /// gone by the upload.
   String? signOutRisk(KeyUpload upload) => switch (upload.state) {
     KeyUploadState.gone || KeyUploadState.replaced => _riskNow,
     _ when backup != "Enabled" => null,
-    KeyUploadState.done || KeyUploadState.off => null,
-    KeyUploadState.unchecked => _riskNow,
+    KeyUploadState.done => null,
+    KeyUploadState.off || KeyUploadState.unchecked => _riskNow,
     KeyUploadState.uploading || KeyUploadState.unfinished =>
       "If you sign out before that’s done, some messages may never be "
           "readable again.",
