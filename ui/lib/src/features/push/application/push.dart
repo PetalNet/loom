@@ -31,7 +31,8 @@ import "../../people/application/address_book.dart"
     show addressKey, profilesKey;
 import "../../people/domain/app_profile.dart";
 import "../../session/data/live_session.dart";
-import "../../session/domain/session.dart" show LoomSession, RoomSummary;
+import "../../session/domain/session.dart"
+    show LoomSession, RoomMessages, RoomSummary, Threads;
 import "../../settings/application/control.dart";
 import "../data/web_notify.dart" show closeAllNotices, closeNotices;
 import "notice_policy.dart";
@@ -1003,6 +1004,7 @@ Future<void> notificationAction(NotificationResponse r) async {
   final int startedAtMs = DateTime.now().millisecondsSinceEpoch;
   await performNotificationAction(
     roomId: roomId,
+    event: eventForNotice(r.payload, generation),
     action: r.actionId!,
     input: r.input,
     restore: () async {
@@ -1053,6 +1055,9 @@ Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
   }
 }
 
+/// Runs a notification's button. A reply to [event] goes to the thread that is
+/// in, if any, and reads only that.
+///
 /// Leave the notification available if restoration or the action fails.
 /// Once a reply is accepted, a failed receipt must not invite a second send.
 Future<void> performNotificationAction({
@@ -1062,6 +1067,7 @@ Future<void> performNotificationAction({
   required Future<LoomSession?> Function() restore,
   required Future<void> Function() dismiss,
   Future<NoticePolicy> Function(LoomSession session)? policy,
+  String? event,
 }) async {
   if (roomId.isEmpty || !const {"reply", "read", "mute"}.contains(action)) {
     return;
@@ -1071,10 +1077,28 @@ Future<void> performNotificationAction({
   try {
     final LoomSession? session = await restore();
     if (session == null) return;
+    // An answer goes where the message is (#236). When that can't be told,
+    // it goes to the chat, which is better than nowhere.
+    RoomMessages? thread;
+    if ((action, event, session) case (
+      "reply",
+      final event?,
+      final Threads t,
+    )) {
+      try {
+        final String? root = await t
+            .threadOf(roomId: roomId, eventId: event)
+            .timeout(const Duration(seconds: 5));
+        if (root != null) thread = t.inThread(root);
+      } on Object {
+        trace("notification reply: thread unknown");
+      }
+    }
+    final RoomMessages to = thread ?? session;
     Future<bool> read() async {
       final NoticePolicy? current = await policy?.call(session);
       if (current != null && !current.allowRead) return false;
-      await session.markRead(
+      await to.markRead(
         roomId: roomId,
         private: current?.privateReceipt ?? false,
       );
@@ -1083,7 +1107,7 @@ Future<void> performNotificationAction({
 
     switch (action) {
       case "reply":
-        await session.sendText(roomId: roomId, body: text);
+        await to.sendText(roomId: roomId, body: text);
         try {
           await read();
         } on Object {
