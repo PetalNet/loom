@@ -54,7 +54,7 @@ extension E2eeWords on E2eeStatus {
     _ when upload.state == KeyUploadState.gone =>
       "The key backup is gone from the server",
     _ when upload.state == KeyUploadState.replaced =>
-      "Your account has a new key backup, which this device doesn’t use",
+      "Your account has another key backup, which this device doesn’t use",
     "Enabled" => switch (upload) {
       KeyUpload(state: KeyUploadState.done) => "Key backup is up to date",
       KeyUpload(state: KeyUploadState.off) =>

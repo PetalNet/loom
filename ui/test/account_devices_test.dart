@@ -694,7 +694,7 @@ void main() {
     await says("The key backup is gone from the server", risk: true);
     uploads.add(const KeyUpload(state: KeyUploadState.replaced));
     await says(
-      "Your account has a new key backup, which this device doesn’t use",
+      "Your account has another key backup, which this device doesn’t use",
       risk: true,
     );
     uploads.add(const KeyUpload(state: KeyUploadState.unchecked));
