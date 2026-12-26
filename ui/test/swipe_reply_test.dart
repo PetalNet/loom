@@ -20,7 +20,12 @@ void main() {
                 child: SwipeToReply(
                   own: false,
                   onReply: () => replies++,
-                  child: const SizedBox(key: body, width: 160, height: 80),
+                  child: const SizedBox(
+                    key: body,
+                    width: 160,
+                    height: 80,
+                    child: ColoredBox(color: Colors.blue),
+                  ),
                 ),
               ),
             ),

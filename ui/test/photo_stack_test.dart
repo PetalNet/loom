@@ -237,10 +237,10 @@ void main() {
 
   /// [e] with a reaction of yours that [step] says how far it got.
   Event reacted(Event e, Tapback step) => e.copyWith(
-    reactions: IMap(const {
-      "👍": IListConst(["@me:example.org"]),
-    }),
-    tapbacks: IMap({"👍": step}),
+    reactions: {
+      "👍": ["@me:example.org"],
+    },
+    tapbacks: {"👍": step},
   );
   const failed = Tapback(step: "failed", retry: false);
   const stuck = Tapback(step: "sent", retry: true);
