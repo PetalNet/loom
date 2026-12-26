@@ -3591,6 +3591,7 @@ impl LoomClient {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
+                send_own_signature(&self.client).await?;
                 set_keys_unsent(&self.client, None).await?;
             }
             Some(_) => {
@@ -4141,7 +4142,14 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
         match server_master_key(client).await? {
             // Sent after all, by a setup that ended before it could say so;
             // or another device's, which undo only this check's own mark.
-            Some(theirs) if mine || theirs == ours => set_keys_unsent(client, None).await?,
+            Some(theirs) if mine || theirs == ours => {
+                // That setup may have ended before the last thing it sends.
+                // The mark stays until that is there too.
+                if marked && theirs == ours {
+                    send_own_signature(client).await?;
+                }
+                set_keys_unsent(client, None).await?;
+            }
             // A setup's mark, which names these keys and ends with them.
             Some(_) if !open => {}
             // None, or another device's beside a mark that names no key:
@@ -4174,6 +4182,27 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
         .set_custom_value_no_read(KEYS_CHECKED, CHECKED.to_vec())
         .await
         .sdk()?;
+    Ok(())
+}
+
+/// Sends the signature that makes this device one of the account's, if the
+/// server is not known to have it. New signing keys go first, so a setup can
+/// end with them taken and this refused or lost. Only for keys that are both
+/// this device's and the server's.
+async fn send_own_signature(client: &Client) -> Result<()> {
+    let enc = client.encryption();
+    let device = enc.get_own_device().await?;
+    let device = device.context("this device is not known")?;
+    let status = enc.cross_signing_status().await;
+    // Without the private key that signs devices there is nothing to send.
+    if device.is_cross_signed_by_owner() || !status.is_some_and(|s| s.has_self_signing) {
+        return Ok(());
+    }
+    device.verify().await.sdk()?;
+    // The store learns of it from the server, now or with the next sync.
+    if let Some(me) = client.user_id() {
+        let _ = enc.request_user_identity(me).await;
+    }
     Ok(())
 }
 

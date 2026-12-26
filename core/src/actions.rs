@@ -4538,6 +4538,53 @@ mod recovery_tests {
         assert!(crate::signs_people(&loom.client).await);
     }
 
+    /// The server took the new keys and not the signature that makes this
+    /// device one of theirs (#257). Setup sends it when tried again, and so
+    /// does the next run by itself.
+    #[tokio::test]
+    async fn a_device_signature_that_was_not_taken_is_sent_again() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        const SIGN: &str = "/keys/signatures/upload";
+        for by in ["setup", "check"] {
+            let (server, loom) = fresh_account(false).await;
+            let refuse = Arc::new(AtomicBool::new(true));
+            let refused = refuse.clone();
+            Mock::given(method("POST"))
+                .and(path_regex(SIGN))
+                .and(move |_: &wiremock::Request| refused.load(Ordering::SeqCst))
+                .respond_with(
+                    ResponseTemplate::new(403).set_body_json(json!({"errcode": "M_FORBIDDEN"})),
+                )
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+            assert!(loom.setup_recovery(None).await.is_err());
+            let ours = master_key(&loom.client).await;
+            assert_eq!(uploads(&server).await.len(), 1);
+            // Still refused: nothing says it is set up.
+            assert!(loom.setup_recovery(None).await.is_err(), "{by}");
+            assert!(crate::check_keys_sent(&loom.client).await.is_err(), "{by}");
+            assert!(!checked(&loom).await);
+            assert_reads_not_set_up(&loom).await;
+            refuse.store(false, Ordering::SeqCst);
+
+            if by == "setup" {
+                let done = loom.setup_recovery(None).await.unwrap();
+                assert!(matches!(done, crate::RecoverySetup::Done(_)));
+            } else {
+                crate::check_keys_sent(&loom.client).await.unwrap();
+            }
+            assert!(!crate::keys_unsent(&loom.client).await);
+            assert_reads_set_up(&loom).await;
+            // With the keys the server has, which were not sent twice.
+            assert_eq!(master_key(&loom.client).await, ours);
+            assert_eq!(uploads(&server).await.len(), 1);
+        }
+    }
+
     #[tokio::test]
     async fn a_server_that_approves_keys_elsewhere_stays_not_set_up() {
         let (server, loom) = fresh_account(false).await;
