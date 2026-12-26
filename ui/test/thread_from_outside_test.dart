@@ -6,13 +6,17 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/open_chat.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/thread_header.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/thread_summary.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/shared/storage.dart";
+import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
+import "package:shared_preferences/shared_preferences.dart";
 
 // A notification or a link opens a chat while a thread of another, or of the
 // same one, is in front (#236). The thread must not stay there: the answer
@@ -21,6 +25,11 @@ import "package:riverpod_annotation/experimental/scope.dart";
 void main() {
   const theirs = "!theo-matrix:example.org";
   final Finder header = find.byType(ThreadHeader);
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
 
   for (final wide in [false, true]) {
     final where = wide ? "a wide window" : "a phone";
@@ -38,7 +47,10 @@ void main() {
       addTearDown(t.platformDispatcher.clearDefaultRouteNameTestValue);
       await t.pumpWidget(
         ProviderScope(
-          overrides: [accountProvider.overrideWithBuild((_, _) => loom)],
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => loom),
+            deviceSettingsProvider.overrideWithValue(prefs),
+          ],
           child: const LoomApp(),
         ),
       );
@@ -87,6 +99,27 @@ void main() {
       inFront(t, theirs);
     });
 
+    testWidgets("$where: what was being written in the thread is kept", (
+      t,
+    ) async {
+      final (MockLoom loom, _, Contact other) = await open(t);
+      await t.enterText(find.byType(EditableText).last, "Noodles, and");
+      final String room = other.routes.first.roomId;
+      for (final to in [room, theirs]) {
+        tappedNotice.value = (
+          room: to,
+          event: loom.post(to, "Are you there?", own: false),
+        );
+        await t.pumpAndSettle();
+        inFront(t, to);
+        check(find.text("Noodles, and")).findsNothing();
+      }
+      await t.tap(find.text("1 reply"));
+      await t.pumpAndSettle();
+      check(header).findsOne();
+      check(find.text("Noodles, and")).findsOne();
+    });
+
     testWidgets("$where: one for a reply leads to its own thread", (t) async {
       final (MockLoom loom, _, _) = await open(t);
       final String second = loom.post(theirs, "Who drives?", own: false);
@@ -124,6 +157,27 @@ void main() {
         inFront(t, room);
       }
     });
+
+    if (!wide) {
+      testWidgets("$where: a thread under another chat is closed as well", (
+        t,
+      ) async {
+        final (MockLoom loom, _, Contact other) = await open(t);
+        openChat(t.element(header), other);
+        await t.pumpAndSettle();
+        inFront(t, other.routes.first.roomId);
+        tappedNotice.value = (
+          room: theirs,
+          event: loom.post(theirs, "Never mind", own: false),
+        );
+        await t.pumpAndSettle();
+        inFront(t, theirs);
+        check(find.byType(ThreadHeader, skipOffstage: false)).findsNothing();
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        check(header).findsNothing();
+      });
+    }
 
     testWidgets("$where: the thread says whose it is", (t) async {
       final (MockLoom loom, _, _) = await open(t);

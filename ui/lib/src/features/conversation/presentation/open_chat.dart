@@ -159,7 +159,8 @@ void closeLeft(BuildContext c, Contact p, String room) {
   open.length > 1 ? router.pop() : router.go("/");
 }
 
-/// Heard by each chat's page while it is there, for [leavePagesAboveChats].
+/// Heard by the page of each chat and thread while it is there, for
+/// [leavePagesAboveChats].
 final class _Leaving extends ChangeNotifier {
   void leave() => notifyListeners();
 }
@@ -172,11 +173,15 @@ final _leaving = _Leaving();
 /// in front, where an answer would go to somebody else.
 void leavePagesAboveChats() => _leaving.leave();
 
-/// Has the chat whose page [c] is follow [leavePagesAboveChats]. Returns what
-/// ends that.
-VoidCallback followLeaving(BuildContext c) {
+/// Has the chat or [thread] whose page [c] is follow [leavePagesAboveChats].
+/// Returns what ends that.
+VoidCallback followLeaving(BuildContext c, {required bool thread}) {
   void leave() {
-    if (c.mounted) _leavePagesAbove(c);
+    if (!c.mounted) return;
+    if (!thread) return _leavePagesAbove(c);
+    // Another chat was opened from this thread, and is what was left to.
+    final ModalRoute<Object?>? page = ModalRoute.of(c);
+    if (page != null && page.isActive) Navigator.of(c).removeRoute(page);
   }
 
   _leaving.addListener(leave);

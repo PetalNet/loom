@@ -254,7 +254,7 @@ class ChatPage extends HookConsumerWidget {
                 !selection.isCollapsed);
       },
     );
-    useEffect(() => thread == null ? followLeaving(c) : null, const []);
+    useEffect(() => followLeaving(c, thread: thread != null), const []);
     final ValueNotifier<double> behind = useValueNotifier(0);
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
