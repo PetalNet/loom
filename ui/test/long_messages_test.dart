@@ -72,20 +72,57 @@ void main() {
     cutOff(t);
   });
 
-  testWidgets("a long run of replies to one message shows every reply", (
-    t,
-  ) async {
-    await open(t, const Size(390, 9000));
-    final Finder ask = find.textContaining(
-      "what do we cut first?",
-      findRichText: true,
-    );
-    // The message itself, and a small copy of it over each reply but the
-    // one right under it.
-    check(ask).findsExactly(12);
-    check(find.textContaining("It goes out tonight.", findRichText: true))
-        .findsOne();
-  });
+  for (final window in [const Size(390, 9000), const Size(3840, 9000)]) {
+    testWidgets("a long thread is one line in the chat and whole when opened, "
+        "${window.width.round()} wide", (t) async {
+      await open(t, window);
+      Finder said(String s) => find.textContaining(s, findRichText: true);
+      // The message, with no copy of it over any reply.
+      check(said("what do we cut first?")).findsOne();
+      final Finder pill = find.ancestor(
+        of: find.text("12 replies"),
+        matching: find.byType(InkWell),
+      );
+      check(pill).findsOne();
+      // Only the summary has any of the replies: the latest.
+      check(said("The second colour on the inside pages.")).findsNothing();
+      check(said("I will tell Pell before the meeting.")).findsNothing();
+      check(find.descendant(of: pill, matching: said("It goes out tonight.")))
+          .findsOne();
+      check(said("It goes out tonight.")).findsOne();
+
+      // A latest reply that runs long takes no more room than a short one.
+      final Finder long = find.ancestor(
+        of: find.text("1 reply"),
+        matching: find.byType(InkWell),
+      );
+      check(said("She did, at length.")).findsOne();
+      check(t.getSize(long).height).equals(t.getSize(pill).height);
+      check(t.getSize(long).width).isLessOrEqual(360);
+      check(t.getSize(long).height).isLessThan(60);
+
+      await t.tap(find.text("12 replies"));
+      await t.pumpAndSettle();
+      check(find.text("Thread")).findsOne();
+      check(said("what do we cut first?")).findsOne();
+      for (final reply in [
+        "The second colour on the inside pages.",
+        "Not the colour. Cut the heavier cover stock first.",
+        "The cover is what people pick it up for.",
+        "Then four pages. Twenty is still five sheets.",
+        "Which four, though? Nobody will give theirs up.",
+        "The listings. They are out of date by the launch anyway.",
+        "Fine by me. The listings go on a loose slip instead.",
+        "A slip costs almost nothing on the offcuts.",
+        "Agreed. Listings out, slip in, colour and cover stay.",
+        "I will tell Pell before the meeting.",
+        "Tell the printer too. The sheet count changes the quote.",
+        "It goes out tonight.",
+      ]) {
+        check(because: reply, said(reply)).findsOne();
+      }
+    });
+  }
 
   testWidgets("every long-message case is cut off, the caption included", (
     t,
