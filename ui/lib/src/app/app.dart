@@ -26,6 +26,8 @@ import "../features/conversation/application/codes.dart";
 import "../features/conversation/application/message_search.dart"
     show noticedMessageProvider;
 import "../features/conversation/application/offline.dart";
+import "../features/conversation/presentation/open_chat.dart"
+    show leavePagesAboveChats;
 import "../features/networks/registry.dart"
     show
         NetworkAdapter,
@@ -97,6 +99,7 @@ class LoomApp extends HookConsumerWidget {
     // A tapped notification opens its room (#123), and there the thread its
     // message is in (#236).
     void opened(TappedNotice notice) {
+      leavePagesAboveChats();
       if (notice.event case final event?) {
         ref
             .read(noticedMessageProvider.notifier)
@@ -105,6 +108,13 @@ class LoomApp extends HookConsumerWidget {
       router.go(Uri(pathSegments: ["", "room", notice.room]).toString());
     }
 
+    // A link too. This hears of one before the router does, which observes
+    // from when it is first built.
+    useEffect(() {
+      final links = _RoomLinks();
+      WidgetsBinding.instance.addObserver(links);
+      return () => WidgetsBinding.instance.removeObserver(links);
+    }, const []);
     useEffect(() {
       void open() {
         final TappedNotice? notice = tappedNotice.value;
@@ -276,6 +286,18 @@ class LoomApp extends HookConsumerWidget {
           ? ThemeMode.dark
           : ThemeMode.light,
     );
+  }
+}
+
+/// Hears of the addresses the system opens the app at, and leaves them to the
+/// router.
+class _RoomLinks with WidgetsBindingObserver {
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) {
+    if (routeInformation.uri.pathSegments case ["room", _]) {
+      leavePagesAboveChats();
+    }
+    return Future.syncValue(false);
   }
 }
 

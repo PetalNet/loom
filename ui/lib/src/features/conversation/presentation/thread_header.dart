@@ -20,8 +20,8 @@ import "../application/chat.dart";
 import "../application/timeline.dart";
 import "chat_visuals.dart";
 
-/// Over a thread (#236), in place of the chat's header: that it is one, and
-/// when the message it is under was sent.
+/// Over a thread (#236), in place of the chat's header: that it is one,
+/// whose chat it is in, and when the message it is under was sent.
 @Dependencies([currentChat, shownTimeline])
 class ThreadHeader extends ConsumerWidget implements PreferredSizeWidget {
   const new(
@@ -44,25 +44,29 @@ class ThreadHeader extends ConsumerWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String person = ref.watch(
-      currentChatProvider.select((c) => c.person.id),
+    final Contact person = ref.watch(
+      currentChatProvider.select((c) => c.person),
     );
-    DateTime? sent(IList<Event>? events) =>
+    DateTime? timeOf(IList<Event>? events) =>
         events?.where((e) => e.eventId == thread.root).firstOrNull?.time;
     // A long thread opens at its latest replies, before its original is here.
     // The chat it was opened from mostly has that.
     final DateTime? time =
-        ref.watch(shownTimelineProvider.select((s) => sent(s.events))) ??
+        ref.watch(shownTimelineProvider.select((s) => timeOf(s.events))) ??
         ref.watch(
-          timelineProvider(session, thread.room).select((s) => sent(s.value)),
+          timelineProvider(session, thread.room).select((s) => timeOf(s.value)),
         );
     final DateTime? at = time?.toLocal();
+    final String? sent = at == null
+        ? null
+        : "${dayLabel(at, ref.watch(nowProvider(Tick.day)))}, "
+              "${DateFormat.jm().format(at)}";
     return ValueListenableBuilder(
       valueListenable: behind,
       builder: (c, behind, title) => AppBar(
         toolbarHeight: _height,
         backgroundColor: headerSurface(c, behind),
-        flexibleSpace: GhostHeaderTint(target: person, rooms: [thread.room]),
+        flexibleSpace: GhostHeaderTint(target: person.id, rooms: [thread.room]),
         titleSpacing: compact ? 14 : 0,
         title: title,
       ),
@@ -71,14 +75,13 @@ class ThreadHeader extends ConsumerWidget implements PreferredSizeWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text("Thread", style: compact ? type(17, FontWeight.w500) : type(20)),
-          if (at != null)
-            Text(
-              "${dayLabel(at, ref.watch(nowProvider(Tick.day)))}, "
-              "${DateFormat.jm().format(at)}",
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type(12.5, FontWeight.w400, c.muted),
-            ),
+          // Whose chat first: that is where an answer goes.
+          Text(
+            [person.name, ?sent].join(" · "),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: type(12.5, FontWeight.w400, c.muted),
+          ),
         ],
       ),
     );

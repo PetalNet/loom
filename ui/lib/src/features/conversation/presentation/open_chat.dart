@@ -159,6 +159,30 @@ void closeLeft(BuildContext c, Contact p, String room) {
   open.length > 1 ? router.pop() : router.go("/");
 }
 
+/// Heard by each chat's page while it is there, for [leavePagesAboveChats].
+final class _Leaving extends ChangeNotifier {
+  void leave() => notifyListeners();
+}
+
+final _leaving = _Leaving();
+
+/// Closes what was opened on top of any chat, a thread or a contact's page,
+/// before one is opened from outside: by a notification or a link. The router
+/// only turns the chat's page to another room, with whatever is over it still
+/// in front, where an answer would go to somebody else.
+void leavePagesAboveChats() => _leaving.leave();
+
+/// Has the chat whose page [c] is follow [leavePagesAboveChats]. Returns what
+/// ends that.
+VoidCallback followLeaving(BuildContext c) {
+  void leave() {
+    if (c.mounted) _leavePagesAbove(c);
+  }
+
+  _leaving.addListener(leave);
+  return () => _leaving.removeListener(leave);
+}
+
 /// Closes what was opened on top of the chat that is showing, such as its
 /// contact page: on the app's navigator, and on the chat pane's own in a wide
 /// window. Pages opened in the sidebar stay, as the chat is beside them.

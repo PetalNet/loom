@@ -45,6 +45,7 @@ import "composer_bar.dart";
 import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
+import "open_chat.dart" show followLeaving;
 import "pinned_banner.dart";
 import "select_text.dart";
 import "thread_header.dart";
@@ -253,6 +254,7 @@ class ChatPage extends HookConsumerWidget {
                 !selection.isCollapsed);
       },
     );
+    useEffect(() => thread == null ? followLeaving(c) : null, const []);
     final ValueNotifier<double> behind = useValueNotifier(0);
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
