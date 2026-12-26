@@ -1,5 +1,7 @@
 import "dart:ui" show lerpDouble;
 
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, FlagProperty;
 import "package:material_ui/material_ui.dart";
 
 import "theme.dart";
@@ -7,7 +9,7 @@ import "theme.dart";
 /// Crosses from one [child] to the next as its key changes, on one fade
 /// (#390). The one that goes stays built until it has gone, but takes no input
 /// and no focus, and is hidden from screen readers. One that comes back while
-/// it is still going is the same one.
+/// it is still going is the same one. No more than two are there at a time.
 class PaneSwitch extends StatefulWidget {
   const new({required this.child, super.key});
   final Widget child;
@@ -49,11 +51,16 @@ class _PaneSwitchState extends State<PaneSwitch>
     for (final _Pane pane in _panes) {
       pane.from = _opacity(pane);
     }
+    final _Pane before = _front;
     final _Pane? going = _panes
         .where((p) => p.child.key == widget.child.key)
         .firstOrNull;
     _front = (going ?? _Pane(widget.child, from: 0))..child = widget.child;
-    if (going == null) _panes = [..._panes, _front];
+    _panes = [
+      for (final _Pane pane in _panes)
+        if (pane == before || pane == _front) pane,
+      if (going == null) _front,
+    ];
     _fade
       ..value = 0
       ..animateTo(1, duration: context.motion);
@@ -79,7 +86,7 @@ class _PaneSwitchState extends State<PaneSwitch>
               excluding: pane != _front,
               child: AnimatedBuilder(
                 animation: _fade,
-                child: pane.child,
+                child: FrontPane(front: pane == _front, child: pane.child),
                 builder: (_, child) =>
                     Opacity(opacity: _opacity(pane), child: child),
               ),
@@ -88,6 +95,31 @@ class _PaneSwitchState extends State<PaneSwitch>
         ),
     ],
   );
+}
+
+/// Tells what is in a [PaneSwitch] whether it is the pane in front, or on its
+/// way out.
+class FrontPane extends InheritedWidget {
+  const new({required this.front, required super.child, super.key});
+  final bool front;
+
+  /// Whether [c] is in front, now and as that changes. Always, outside of a
+  /// [PaneSwitch].
+  static bool of(BuildContext c) =>
+      c.dependOnInheritedWidgetOfExactType<FrontPane>()?.front ?? true;
+
+  /// The same, only now.
+  static bool isFront(BuildContext c) =>
+      c.getInheritedWidgetOfExactType<FrontPane>()?.front ?? true;
+
+  @override
+  bool updateShouldNotify(FrontPane oldWidget) => front != oldWidget.front;
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("front", value: front, ifTrue: "front"));
+  }
 }
 
 /// One of the children on screen, and how opaque it was when the fade began.

@@ -184,6 +184,9 @@ class Shell extends HookConsumerWidget {
     return HeroMode(
       enabled: false,
       child: Scaffold(
+        // The pages in it make room for the keyboard themselves: the chat has
+        // to know how far it reaches.
+        resizeToAvoidBottomInset: false,
         body: Stack(
           fit: StackFit.expand,
           children: [

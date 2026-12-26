@@ -20,6 +20,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/leave_swipe.dart";
+import "../../../app/pane_switch.dart";
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
@@ -205,7 +206,9 @@ class ChatPage extends HookConsumerWidget {
       () => listenForAttachments(
         accepts: (point) {
           final ComposerState state = ref.read(composerProvider);
-          if (ref.read(chatAdapterProvider).readOnly ||
+          // One that is on its way out leaves them to the chat coming in.
+          if (!FrontPane.isFront(c) ||
+              ref.read(chatAdapterProvider).readOnly ||
               ref.read(chatRoomsProvider).local != null ||
               state.busy ||
               state.voice != null ||
@@ -223,11 +226,14 @@ class ChatPage extends HookConsumerWidget {
       [controls],
     );
     // A chat opened at a keyboard is ready to type in, unless something is
-    // already open over it.
+    // already open over it. So is one that comes back while it was leaving.
+    final bool front = FrontPane.of(c);
     useEffect(() {
-      if (!c.canHover || ref.read(chatAdapterProvider).readOnly) return null;
+      if (!front || !c.canHover || ref.read(chatAdapterProvider).readOnly) {
+        return null;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!c.mounted) return;
+        if (!c.mounted || !FrontPane.isFront(c)) return;
         final BuildContext around = Navigator.of(c).context;
         if ((ModalRoute.of(c)?.isCurrent ?? true) &&
             (ModalRoute.of(around)?.isCurrent ?? true)) {
@@ -235,7 +241,7 @@ class ChatPage extends HookConsumerWidget {
         }
       });
       return null;
-    }, [controls]);
+    }, [controls, front]);
     // Coming back to this route sends the receipts held while covered.
     final bool current = ModalRoute.isCurrentOf(c) ?? true;
     useEffect(() {
@@ -311,14 +317,26 @@ class ChatPage extends HookConsumerWidget {
                     ),
             ),
             Expanded(
-              child: ChatMessages(behind: behind, keyboard: keyboard),
-            ),
-            LaidOutHeight(
-              onHeight: (height) => controls.under = height,
-              child: ComposerBar(
-                padding: below,
-                keyboard: keyboard,
-                onReact: (e, emoji) => unawaited(actions.react(e, emoji)),
+              child: LayoutBuilder(
+                builder: (_, room) => Column(
+                  children: [
+                    Expanded(
+                      child: ChatMessages(behind: behind, keyboard: keyboard),
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: room.maxHeight),
+                      child: LaidOutHeight(
+                        onHeight: (height) => controls.under = height,
+                        child: ComposerBar(
+                          padding: below,
+                          keyboard: keyboard,
+                          onReact: (e, emoji) =>
+                              unawaited(actions.react(e, emoji)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
