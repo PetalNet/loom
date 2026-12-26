@@ -51,9 +51,10 @@ confirmed; end-to-end delivery requires a physical-device test.
 
 With a signed-in Matrix account, Loom also runs direct sync as a foreground
 service alongside UnifiedPush. Both paths share one process-wide sync client,
-deduplication and notification policy. **Settings → Background delivery** has
-a single **Keep accounts connected** switch that pauses persistent services
-across restarts while keeping each account's preferences.
+deduplication and notification policy. **Settings → Notifications →
+Background delivery** has a single **Keep accounts connected** switch that
+pauses persistent services across restarts while keeping each account's
+preferences.
 
 A physical-device test should check that a single alert arrives with Loom in
 the background and both paths enabled; repeat with the distributor

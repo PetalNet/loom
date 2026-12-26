@@ -102,8 +102,20 @@ void main() {
         ..setMockMethodCallHandler(channel, null);
     });
     await _settings(t);
-    await t.enterText(find.byType(TextField).first, "battery");
+    // One way in by browsing, on Notifications (#418), and it is searchable.
+    check(find.text("Background delivery").evaluate()).isEmpty();
+    await _tap(t, "Notifications");
+    check(find.text("Background delivery").evaluate()).length.equals(1);
+    await t.pageBack();
     await t.pumpAndSettle();
+    for (final words in ["background", "battery"]) {
+      await t.enterText(find.byType(TextField).first, words);
+      await t.pumpAndSettle();
+      check(
+        because: words,
+        find.text("Background delivery").evaluate(),
+      ).length.equals(1);
+    }
     await _tap(t, "Background delivery");
     check(find.text("Notification permission").evaluate()).length.equals(1);
     check(
@@ -128,6 +140,10 @@ void main() {
           )
           .value,
     ).equals(true);
+    // What mute does is said there, not in a row that does nothing.
+    check(find.text("Chat mute").evaluate()).isEmpty();
+    check(find.textContaining("Muted chats stay quiet").evaluate()).length
+        .equals(1);
   });
 
   testWidgets(
@@ -271,18 +287,18 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Chats");
-    await _tap(t, "Read receipts");
-    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    await _tap(t, "Appearance");
+    await _tap(t, "Combine networks");
+    check(find.text("Show chat changes").evaluate()).isNotEmpty();
     await t.tap(find.byTooltip("Back"));
-    // Part-way through, Chats is what sits behind, never the Settings menu.
+    // Part-way through, Appearance is what sits behind, never the Settings menu.
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
     check(find.text("Search settings").evaluate()).isEmpty();
     await t.pumpAndSettle();
-    check(find.text("Combine networks").evaluate()).isNotEmpty();
-    check(find.text("Private Matrix receipts").evaluate()).isEmpty();
+    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
+    check(find.text("Show chat changes").evaluate()).isEmpty();
     await t.pageBack();
     await t.pumpAndSettle();
     check(find.text("Search settings").evaluate()).isNotEmpty();
@@ -292,15 +308,15 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Chats");
-    await _tap(t, "Read receipts");
+    await _tap(t, "Appearance");
+    await _tap(t, "Combine networks");
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     check(find.text("Search settings").evaluate()).isNotEmpty();
-    check(find.text("Combine networks").evaluate()).isEmpty();
+    check(find.text("Haptic feedback").evaluate()).isEmpty();
   });
 
   // A page a settings page opens itself, such as one chat account.
@@ -355,31 +371,32 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Chats");
-    await t.tap(find.text("Read receipts"));
+    await _tap(t, "Appearance");
+    await t.tap(find.text("Combine networks"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(find.text("Combine networks").evaluate()).isNotEmpty();
-    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
+    check(find.text("Show chat changes").evaluate()).isNotEmpty();
     await t.pumpAndSettle();
-    check(find.text("Combine networks").evaluate()).isEmpty();
+    check(find.text("Haptic feedback").evaluate()).isEmpty();
   });
 
   testWidgets("On a wide window a linked page has a way back", (t) async {
     await _settings(t, width: 1100);
     // Pages picked from the list have nothing to go back to.
     check(find.byTooltip("Back").evaluate()).isEmpty();
-    await _tap(t, "Chats");
+    await _tap(t, "Appearance");
     check(find.byTooltip("Back").evaluate()).isEmpty();
-    await _tap(t, "Read receipts");
-    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
+    await _tap(t, "Combine networks");
+    check(find.text("Show chat changes").evaluate()).isNotEmpty();
     check(find.byTooltip("Back").evaluate()).length.equals(1);
     await t.tap(find.byTooltip("Back"));
     await t.pumpAndSettle();
-    check(find.text("Combine networks").evaluate()).isNotEmpty();
-    check(find.text("Private Matrix receipts").evaluate()).isEmpty();
+    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
+    check(find.text("Show chat changes").evaluate()).isEmpty();
     check(find.byTooltip("Back").evaluate()).isEmpty();
     // Picking from the list starts over: no trail left behind.
+    await _tap(t, "Chats");
     await _tap(t, "Swipe actions");
     check(find.byTooltip("Back").evaluate()).length.equals(1);
     await _tap(t, "Appearance");
@@ -409,9 +426,9 @@ void main() {
     );
     await _tap(t, "Open settings");
     check(find.byTooltip("Back").evaluate()).length.equals(1);
-    await _tap(t, "Chats");
-    await _tap(t, "Read receipts");
-    for (final shown in ["Combine networks", "Search settings"]) {
+    await _tap(t, "Appearance");
+    await _tap(t, "Combine networks");
+    for (final shown in ["Haptic feedback", "Search settings"]) {
       await t.pageBack();
       await t.pumpAndSettle();
       check(find.text(shown).evaluate()).isNotEmpty();
@@ -465,6 +482,8 @@ void main() {
       await _settings(t);
       await _tap(t, "Chats");
       check(find.text("Read behavior").evaluate()).isEmpty();
+      // Read receipts are a Privacy setting; Chats does not link to it.
+      check(find.text("Read receipts").evaluate()).isEmpty();
       // Every row on the page does something.
       for (final SettingsRow row in t.widgetList<SettingsRow>(
         find.byType(SettingsRow),
@@ -577,33 +596,29 @@ void main() {
     await _settings(t);
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
-    await _tap(t, "Chats");
-    await t.tap(find.text("Read receipts"));
+    await _tap(t, "Appearance");
+    await t.tap(find.text("Notification previews"));
     await t.pump();
     // It arrives tinted with the page: no fade in after the slide.
     await t.pump(const Duration(milliseconds: 60));
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.secondaryContainer);
-    check(surface(t, "Share typing activity")).equals(colors.surfaceContainer);
+    check(surface(t, "Sender only")).equals(colors.secondaryContainer);
+    check(surface(t, "Message alerts")).equals(colors.surfaceContainer);
     await t.pump(const Duration(milliseconds: 2000));
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.secondaryContainer);
+    check(surface(t, "Sender only")).equals(colors.secondaryContainer);
     // Then one fade, part-way between the two colours.
     await t.pump(const Duration(milliseconds: 640));
-    final Color mid = surface(t, "Private Matrix receipts");
+    final Color mid = surface(t, "Sender only");
     check(mid).not((c) => c.equals(colors.secondaryContainer));
     check(mid).not((c) => c.equals(colors.surfaceContainer));
     await t.pumpAndSettle();
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.surfaceContainer);
+    check(surface(t, "Sender only")).equals(colors.surfaceContainer);
     // Following the link again points it out again.
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.tap(find.text("Read receipts"));
+    await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.secondaryContainer);
+    check(surface(t, "Sender only")).equals(colors.secondaryContainer);
     await t.pumpAndSettle();
   });
 
@@ -660,15 +675,13 @@ void main() {
     await _settings(t);
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
-    await _tap(t, "Chats");
-    await t.tap(find.text("Read receipts"));
+    await _tap(t, "Appearance");
+    await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 2900));
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.secondaryContainer);
+    check(surface(t, "Sender only")).equals(colors.secondaryContainer);
     await t.pump(const Duration(milliseconds: 200));
-    check(surface(t, "Private Matrix receipts"))
-        .equals(colors.surfaceContainer);
+    check(surface(t, "Sender only")).equals(colors.surfaceContainer);
   });
 
   testWidgets("A linked setting below the fold is scrolled into view", (

@@ -99,9 +99,10 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
               SettingsGroup(scope == null ? "On this device" : "Alerts", [
                 SettingsRow(
                   "Message alerts",
-                  detail: scope == null
-                      ? "Default for this login on this device"
-                      : null,
+                  detail: [
+                    if (scope == null) "Default for this login on this device.",
+                    "Muted chats stay quiet. ${context.hold} a chat to mute it across Matrix clients.",
+                  ].join(" "),
                   source: alertsFrom?.label,
                   own: alertsFrom?.own ?? false,
                   value: prefs.value<bool>("notifications", true, scope: scope),
@@ -109,11 +110,6 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                 ),
                 if (alertsFrom != null)
                   followRow(alertsFrom, () => alerts(null)),
-                SettingsRow(
-                  "Chat mute",
-                  detail:
-                      "${context.hold} a chat to mute it across Matrix clients. Turning alerts on here keeps muted chats quiet.",
-                ),
               ]),
             SettingsGroup("Notification previews", [
               for (final p in NoticePreview.values)

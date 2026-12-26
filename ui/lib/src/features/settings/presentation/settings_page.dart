@@ -145,14 +145,6 @@ class SettingsPage extends HookConsumerWidget {
         icon: Symbols.notifications_rounded,
         aliases: "alerts sound mute previews",
       ),
-      if (pushSupported)
-        (
-          id: "delivery",
-          title: "Background delivery",
-          detail: "Connections, permissions and battery",
-          icon: Symbols.sync_rounded,
-          aliases: "background battery permission test diagnostics sync keep connected",
-        ),
       (
         id: "privacy",
         title: "Privacy",
@@ -205,6 +197,14 @@ class SettingsPage extends HookConsumerWidget {
             detail: "Chats",
             icon: Symbols.lyrics_rounded,
             aliases: "voice note transcript transcribe text speech model audio lyrics",
+          ),
+        if (pushSupported)
+          (
+            id: "delivery",
+            title: "Background delivery",
+            detail: "Notifications",
+            icon: Symbols.sync_rounded,
+            aliases: "background battery connections permission test diagnostics sync keep connected",
           ),
         (
           id: "swipes",
@@ -468,11 +468,6 @@ class SettingsPage extends HookConsumerWidget {
               detail: "Text worked out on this phone",
               onTap: () => open("transcripts"),
             ),
-          SettingsRow(
-            "Read receipts",
-            detail: "Privacy",
-            onTap: () => open("privacy", row: "Private Matrix receipts"),
-          ),
         ]),
         SettingsGroup("In a chat", [
           SettingsRow(
