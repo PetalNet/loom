@@ -781,6 +781,9 @@ pub(crate) struct SyncPresence {
 struct Told {
     /// It may have this account down as online.
     online: bool,
+    /// It has answered what it was last told. Without an answer it may or may
+    /// not have taken it.
+    heard: bool,
     /// A /sync is on its way.
     asking: bool,
 }
@@ -846,7 +849,10 @@ impl SyncPresence {
             told.asking = true;
             // Not cleared by a /sync that says offline: servers take that as
             // saying nothing, and have the account online a while longer.
-            told.online |= online;
+            if online {
+                told.online = true;
+                told.heard = true;
+            }
         });
         Asked(self, online)
     }
@@ -878,7 +884,7 @@ impl SyncPresence {
             let told = *server.borrow_and_update();
             // The next /sync says online well enough, if none is on its way.
             let news = if now {
-                told.asking && !told.online
+                told.asking && !(told.online && told.heard)
             } else {
                 told.online
             };
@@ -888,9 +894,20 @@ impl SyncPresence {
                     _ = online.changed() => {},
                     _ = server.changed() => {},
                 }
-            } else if tell_presence(client, now).await {
-                self.server.send_modify(|told| told.online = now);
             } else {
+                // Before it is sent: the request can arrive and its answer be
+                // lost, and leaving has to be told after that too.
+                self.server.send_modify(|told| {
+                    told.online |= now;
+                    told.heard = false;
+                });
+                if tell_presence(client, now).await {
+                    self.server.send_modify(|told| {
+                        told.online = now;
+                        told.heard = true;
+                    });
+                    continue;
+                }
                 tokio::select! {
                     _ = online.changed() => {},
                     () = sleep(pause) => {},
@@ -922,9 +939,10 @@ async fn tell_presence(client: &Client, online: bool) -> bool {
     request.status_msg = before.ok().and_then(|now| now.status_msg);
     match client.send(request).with_request_config(once(10)).await {
         Ok(_) => true,
-        Err(e) => e
-            .as_client_api_error()
-            .is_some_and(|e| e.status_code.is_client_error() && e.status_code.as_u16() != 429),
+        Err(e) => e.as_client_api_error().is_some_and(|e| {
+            let code = e.status_code;
+            code.is_client_error() && code.as_u16() != 429 || code.as_u16() == 501
+        }),
     }
 }
 
@@ -8249,6 +8267,75 @@ mod tests {
         loom.set_ghost_presence(false).await.unwrap();
         eventually(async || told().await == ["offline", "offline", "online"]).await;
         loom.stop().await;
+    }
+
+    /// What the server was told while it answers each PUT of a presence with
+    /// `answer`, during a /sync that said offline.
+    #[cfg(not(target_family = "wasm"))]
+    async fn presence_puts(
+        answer: wiremock::ResponseTemplate,
+        go: impl AsyncFnOnce(&super::SyncPresence, &dyn Fn() -> Vec<String>),
+    ) {
+        use std::sync::{Arc, Mutex};
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(server.server())
+            .await;
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let log = puts.clone();
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("PUT"))
+            .respond_with(move |r: &wiremock::Request| {
+                let body = r.body_json::<serde_json::Value>().unwrap();
+                let said = body["presence"].as_str().unwrap().to_owned();
+                log.lock().unwrap().push(said);
+                answer.clone()
+            })
+            .mount(server.server())
+            .await;
+        let presence = super::SyncPresence::default();
+        let _asked = presence.ask();
+        let told = || puts.lock().unwrap().clone();
+        tokio::select! {
+            () = presence.keep_told(&client) => {},
+            () = go(&presence, &told) => {},
+        }
+    }
+
+    /// The request can arrive and its answer be lost, and then the server has
+    /// the account online for good unless it hears that it left.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn leaving_is_told_after_an_online_nobody_answered() {
+        let lost = wiremock::ResponseTemplate::new(502);
+        presence_puts(lost, async |presence, puts| {
+            presence.set(true);
+            eventually(async || puts() == ["online"]).await;
+            presence.set(false);
+            eventually(async || puts() == ["online", "offline"]).await;
+            // And coming back, after an offline that may have arrived.
+            presence.set(true);
+            eventually(async || puts() == ["online", "offline", "online"]).await;
+        })
+        .await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_server_without_presence_is_not_asked_again() {
+        for (code, again) in [(501, false), (502, true)] {
+            let server = own_server().await;
+            let client = server.client_builder().build().await;
+            wiremock::Mock::given(wiremock::matchers::path_regex("/presence/"))
+                .respond_with(wiremock::ResponseTemplate::new(code))
+                .mount(server.server())
+                .await;
+            assert_eq!(super::tell_presence(&client, true).await, !again, "{code}");
+        }
     }
 
     /// Every answer is taken, whenever the presence changes: here again and
