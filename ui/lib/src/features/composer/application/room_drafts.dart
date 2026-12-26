@@ -513,7 +513,20 @@ class RoomDrafts {
             !_empty(theirs) &&
             ((theirs.ts > seen && theirs.ts != mine.sent) ||
                 // Or it has one of an older build, and none was noted here.
-                (mine.old == null && theirs.old != null && theirs.old != seen));
+                (mine.old == null &&
+                    theirs.old != null &&
+                    theirs.old != seen) ||
+                // Or it has the time of the one read here, but what an older
+                // build wrote was joined with a draft that wasn't. That is the
+                // last it names. What is here already isn't new again.
+                (theirs.ts == seen &&
+                    theirs.joined.isNotEmpty &&
+                    !mine.known.any(
+                      (k) =>
+                          k.ts == theirs.joined.last ||
+                          (k.ts == theirs.ts && k.text == theirs.text),
+                    ) &&
+                    !_holds(mine.text, _without(theirs, mine.known).text)));
       }
       return theirs.ts > mine.ts ||
           !_same(

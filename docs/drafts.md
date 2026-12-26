@@ -50,6 +50,11 @@ it, only where it was put, at the end after a line break, and only if named.
 The same words anywhere else are somebody's own and stay. If the text was
 changed after joining, what was sent stays in it and has to be deleted by hand.
 
+A device that only ever saw the joined draft sends all of it. If an old build
+changes its own part meanwhile, that comes back joined with the other part
+again, though both were sent: this device never had the other part by itself, so
+it can't tell it apart.
+
 ## Builds before 2027
 
 Until December 2026 Loom wrote `dev.petalnet.loom.draft.v1`: the app's own JSON
@@ -66,6 +71,8 @@ read:
   one old entry per room, so one with that time is known and one with any other
   is new, earlier or later. A cleared draft keeps the note. A device notes only
   what it has read.
+- If both drafts have a reply, the one in the new entry stays and the old
+  draft's is dropped. Its text is kept.
 - Once the new entry is written, the old one is replaced by a cleared draft,
   sealed as before and dated just after the one it held, with `"moved": true`.
   Deleting it wouldn't do: an old build takes `{}` for no entry and keeps its

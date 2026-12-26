@@ -900,6 +900,32 @@ void main() {
       }
     });
 
+    test(
+      "old entries served in turn end where only joined drafts were seen",
+      () async {
+        final int now = _now();
+        account
+          ..entry = {"body": "Bring chairs", "replaces": 0, "ts": now}
+          ..turns = [
+            {"text": "On my way", "reply": null, "ts": 5},
+            {"text": "Running late", "reply": null, "ts": 7},
+          ];
+        await drafts.pull(account, room);
+        drafts.write(room, "${shown()}, please", null);
+        await drafts.push(account, room);
+        check(account.writes).equals(1);
+        check(account.served).isLessThan(8);
+        final int length = shown().length;
+        for (var n = 0; n < 40; n++) {
+          await drafts.pull(account, room);
+          await drafts.sync(account, room);
+        }
+        check(account.writes).equals(1);
+        check(shown().length).isLessOrEqual(length + 25);
+        check(shown()).contains("Bring chairs, please");
+      },
+    );
+
     test("old entries served in turn stay out of a bar typed in", () async {
       drafts.write(room, "Bring chairs", null);
       await drafts.push(account, room);
@@ -918,6 +944,37 @@ void main() {
       check(shown().split("\n"))
           .unorderedEquals(["Bring chairs 39", "On my way", "Running late"]);
     });
+
+    for (final updated in [true, false]) {
+      test("a new draft dated before its own is not written over unread, "
+          "${updated ? "after the update" : "when it lands late"}", () async {
+        account.types("On my way");
+        final ts = account.old!["ts"]! as int;
+        if (updated) {
+          // This device had that build, which couldn't see the other draft.
+          await store.setString(
+            "draft.${jsonEncode([account.userId(), room])}",
+            jsonEncode({
+              "text": "On my way",
+              "reply": null,
+              "ts": ts,
+              "synced": true,
+              "remote": true,
+            }),
+          );
+        } else {
+          await drafts.pull(account, room);
+        }
+        account.entry = {"body": "Bring chairs", "replaces": 0, "ts": ts - 10};
+        drafts.write(room, "On my way!", null);
+        await drafts.push(account, room);
+        check(shown())
+          ..startsWith("On my way!")
+          ..endsWith("\nBring chairs");
+        check(account.entry!["body"]).equals(shown());
+        check(account.live).isFalse();
+      });
+    }
 
     test("two devices take over at once", () async {
       account.types("On my way");
