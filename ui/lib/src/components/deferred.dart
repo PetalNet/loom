@@ -15,7 +15,7 @@ import "empty_state.dart";
 /// is already in the app and loads at once.
 class DeferredLibrary {
   new(this._fetch);
-  final Future<void> Function() _fetch;
+  Future<void> Function() _fetch;
   Future<void>? _loading;
 
   /// Whether the library's code can be used now, without waiting.
@@ -34,6 +34,21 @@ class DeferredLibrary {
       _loading = null;
       rethrow;
     }
+  }
+
+  /// Makes the library one that is not in yet and downloads through
+  /// [network], until the function this returns puts the real one back.
+  @visibleForTesting
+  void Function() replace(Future<void> Function() network) {
+    final Future<void> Function() real = _fetch;
+    void use(Future<void> Function() fetch) {
+      _fetch = fetch;
+      _loading = null;
+      _ready = false;
+    }
+
+    use(network);
+    return () => use(real);
   }
 }
 

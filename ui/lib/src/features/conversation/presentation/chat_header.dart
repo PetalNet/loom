@@ -13,6 +13,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -31,7 +32,6 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
-import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -137,7 +137,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                 case _MenuAction.settings:
                   unawaited(
                     c.openPage<void>(
-                      RouteSettingsPage(person: p, selected: route.roomId),
+                      routeSettingsPage(person: p, selected: route.roomId),
                     ),
                   );
               }

@@ -8,8 +8,7 @@ import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
-import "../../settings/presentation/route_settings_page.dart"
-    show combinedChat, senderLabels;
+import "../../settings/application/sender_labels.dart";
 import "derived.dart";
 import "offline.dart";
 

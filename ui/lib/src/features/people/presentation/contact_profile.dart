@@ -17,6 +17,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -42,7 +43,6 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
-import "../../settings/presentation/route_settings_page.dart";
 import "../../verification/presentation/verify_person.dart";
 import "../application/address_book.dart";
 import "../application/ignored.dart";
@@ -1397,7 +1397,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                       icon: const Icon(Symbols.settings_rounded),
                       onPressed: () => unawaited(
                         context.openPage<void>(
-                          RouteSettingsPage(
+                          routeSettingsPage(
                             person: p,
                             selected: newestRoute.route.roomId,
                           ),

@@ -400,7 +400,9 @@ class _Started extends HookConsumerWidget {
     // The screens left out of the first download (#73) follow once a session is
     // open, behind the first sync.
     useEffect(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => warmScreens());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(warmScreens()),
+      );
       return null;
     }, const []);
     final bool failed =

@@ -157,10 +157,17 @@ void main() {
     check(library.ready).isTrue();
   });
 
-  test("warming fetches the settings and photo viewer screens", () async {
-    warmScreens();
-    await (settingsLibrary.load(), lightboxLibrary.load()).wait;
-    check(settingsLibrary.ready).isTrue();
-    check(lightboxLibrary.ready).isTrue();
+  test("warming fetches every deferred screen", () async {
+    final List<DeferredLibrary> all = [
+      settingsLibrary,
+      lightboxLibrary,
+      chatSettingsLibrary,
+    ];
+    final fetched = <DeferredLibrary>[];
+    for (final library in all) {
+      addTearDown(library.replace(() async => fetched.add(library)));
+    }
+    await warmScreens();
+    check(fetched).deepEquals(all);
   });
 }

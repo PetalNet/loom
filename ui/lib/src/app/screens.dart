@@ -10,6 +10,8 @@ import "../components/deferred.dart";
 import "../features/media/application/arrival.dart";
 import "../features/media/presentation/lightbox.dart" deferred as lightbox;
 import "../features/session/domain/session.dart";
+import "../features/settings/presentation/route_settings_page.dart"
+    deferred as route_settings;
 import "../features/settings/presentation/settings_page.dart"
     deferred as settings;
 import "theme.dart";
@@ -21,20 +23,34 @@ final settingsLibrary = DeferredLibrary(settings.loadLibrary);
 /// The photo and video viewer, with its video player.
 final lightboxLibrary = DeferredLibrary(lightbox.loadLibrary);
 
+/// One chat's settings, with the alerts and reactions pages under it.
+final chatSettingsLibrary = DeferredLibrary(route_settings.loadLibrary);
+
 /// Fetches every deferred screen in the background once the inbox is up, so
 /// each is there by the time it is asked for. A failure here is silent: the
 /// screen loads again when it is opened.
-void warmScreens() {
-  for (final DeferredLibrary library in [settingsLibrary, lightboxLibrary]) {
-    unawaited(library.load().catchError((Object _) {}));
-  }
-}
+Future<void> warmScreens() => Future.wait([
+  for (final DeferredLibrary library in [
+    settingsLibrary,
+    lightboxLibrary,
+    chatSettingsLibrary,
+  ])
+    library.load().catchError((Object _) {}),
+]);
 
 /// The Settings screen, open at [initialPage] if given.
 Widget settingsPage({String? initialPage}) => Deferred(
   library: settingsLibrary,
   builder: (_) => settings.SettingsPage(initialPage: initialPage),
 );
+
+/// The settings of [person]'s chats, open at the one in [selected].
+Widget routeSettingsPage({required Contact person, required String selected}) =>
+    Deferred(
+      library: chatSettingsLibrary,
+      builder: (_) =>
+          route_settings.RouteSettingsPage(person: person, selected: selected),
+    );
 
 /// Opens the photo viewer over [items] at [at]. Its page opens on the tap
 /// whether or not the viewer has downloaded, so a second tap cannot open a
