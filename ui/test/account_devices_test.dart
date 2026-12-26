@@ -23,6 +23,7 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/account_service.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_devices.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/account_sessions.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/security_page.dart";
 import "package:loom_ui_shell/src/features/transcripts/application/transcripts.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
@@ -384,12 +385,9 @@ void main() {
     }
   });
 
-  testWidgets("preview keeps verification and hides real session operations", (
-    t,
-  ) async {
+  testWidgets("preview hides real session operations", (t) async {
     await _open(t, signedIn: false);
     check(find.text(MockLoom().userId()).evaluate()).length.equals(1);
-    check(find.text("This device isn’t verified").evaluate()).isNotEmpty();
     // The preview account can still be left (#337); what it has no server
     // for stays hidden.
     check(find.text("Sign out").evaluate()).length.equals(1);
@@ -398,6 +396,22 @@ void main() {
       check(find.byTooltip(hidden).evaluate()).isEmpty();
     }
     check(find.byTooltip("Change profile photo").evaluate()).isEmpty();
+  });
+
+  // #418: these are on Settings › Security alone.
+  testWidgets("the account page has no verification or devices", (t) async {
+    await _open(t);
+    for (final moved in [
+      "Security",
+      "Device verification",
+      "This device is verified",
+      "This device isn’t verified",
+      "Devices",
+    ]) {
+      check(because: moved, find.text(moved).evaluate()).isEmpty();
+    }
+    check(find.textContaining("Key backup").evaluate()).isEmpty();
+    check(find.textContaining("signed in").evaluate()).isEmpty();
   });
 
   testWidgets("the header shows the profile, with sign out beside it and no "
@@ -767,7 +781,7 @@ void main() {
 
     // Fetching the profile and devices for this page is not syncing.
     await contacts(pending: false);
-    check(find.text("Checking…").evaluate()).isNotEmpty();
+    check(find.text("Wren Okafor").evaluate()).isEmpty();
     check(shown()).equals("Synced");
     loading.complete();
     await t.pump();
@@ -839,7 +853,17 @@ void main() {
   });
 
   testWidgets("devices have their own short page", (t) async {
-    final _Account account = (await _open(t))!;
+    final account = _Account();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...previewOverrides(MockLoom()),
+          accountServiceProvider.overrideWith((_, _) => account),
+        ],
+        child: const MaterialApp(home: SecurityPage()),
+      ),
+    );
+    await t.pumpAndSettle();
     check(find.text("3 signed in").evaluate()).length.equals(1);
     await t.tap(find.text("Devices"));
     await t.pumpAndSettle();

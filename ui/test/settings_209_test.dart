@@ -445,18 +445,6 @@ void main() {
     check(find.byType(AccountDevices).evaluate()).isEmpty();
   });
 
-  testWidgets("Device verification is only under Account & devices", (t) async {
-    await _settings(t);
-    await _tap(t, "Privacy");
-    check(find.text("Private Matrix receipts").evaluate()).isNotEmpty();
-    check(find.text("Device verification").evaluate()).isEmpty();
-    await t.pageBack();
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).first, "verification");
-    await t.pumpAndSettle();
-    check(find.text("Device verification").evaluate()).isNotEmpty();
-  });
-
   testWidgets("Privacy opens the Ghost Mode timers", (t) async {
     await _settings(t);
     await _tap(t, "Privacy");

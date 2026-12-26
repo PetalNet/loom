@@ -15,6 +15,7 @@ import "package:hooks_riverpod/misc.dart"
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/settings_rows.dart";
@@ -24,7 +25,6 @@ import "../../../shared/untrusted_text.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
-import "../../verification/presentation/verification_page.dart";
 import "../../verification/presentation/verify_sheet.dart";
 import "../domain/chat_trust.dart";
 
@@ -419,8 +419,15 @@ class _TrustCard extends HookConsumerWidget {
                       onTap: () {
                         Navigator.pop(c);
                         if (page.mounted) {
+                          // Over the whole window: beside the inbox, a
+                          // chat's own pane is too narrow for Settings.
                           unawaited(
-                            page.openPage<void>(const VerificationPage()),
+                            Navigator.of(
+                              page,
+                              rootNavigator: true,
+                            ).context.openPage<void>(
+                              settingsPage(initialPage: "security"),
+                            ),
                           );
                         }
                       },

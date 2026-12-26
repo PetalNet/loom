@@ -9,9 +9,13 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/legacy.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/chat_trust.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/security_page.dart";
+import "package:loom_ui_shell/src/features/verification/presentation/verification_page.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -156,6 +160,14 @@ class _LateSession extends _Session {
     yield null;
     yield* changes.stream;
   }
+}
+
+/// The preview's account, on a device that could be verified.
+class _Verifiable extends MockLoom implements DeviceVerification {
+  @override
+  DeviceVerification get verification => this;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 final _shown = StateProvider<RoomSummary?>((_) => null);
@@ -1430,6 +1442,56 @@ void main() {
     check(find.text("ed25519fingerprint")).findsOne();
     check(find.text("@ines:far.test")).findsOne();
   });
+
+  // #418: Security has one page, and the card's link goes to it.
+  for (final width in [420.0, 1200.0]) {
+    testWidgets("the card's Security settings opens the Security page and "
+        "Back returns to the chat, at $width wide", (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = Size(width, 1400);
+      addTearDown(t.view.reset);
+      final session = _Verifiable();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...previewOverrides(session),
+            _shown.overrideWith((_) => _room("matrix")),
+          ],
+          child: MaterialApp(
+            // The chat has a navigator of its own, as beside the inbox.
+            home: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(
+                    title: const Text("Chat"),
+                    actions: [TrustLock(room: _shown, cached: _saved)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byType(TrustLock));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Security settings"));
+      await t.pumpAndSettle();
+      check(find.byType(SecurityPage)).findsOne();
+      check(t.getSize(find.byType(SecurityPage)).width).isGreaterThan(400);
+      await t.tap(find.text("This device isn’t verified").last);
+      await t.pumpAndSettle();
+      check(find.byType(VerificationPage)).findsOne();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      check(find.byType(VerificationPage)).findsNothing();
+      check(find.byType(SecurityPage)).findsOne();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      check(find.byType(SecurityPage)).findsNothing();
+      check(find.byType(TrustLock)).findsOne();
+    });
+  }
 
   testWidgets("a bridged chat's card offers no person to verify", (t) async {
     await t.binding.setSurfaceSize(const Size(420, 1400));

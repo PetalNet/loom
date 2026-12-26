@@ -39,7 +39,6 @@ import "../../session/data/purge.dart"
     if (dart.library.js_interop) "../../session/data/purge_web.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
-import "../../verification/presentation/verification_page.dart";
 import "../application/account_service.dart";
 import "../application/control.dart";
 import "account_sessions.dart";
@@ -144,13 +143,13 @@ String _appleSync(OpenBubblesNetwork local) =>
         ? "Not connected"
         : "Finish setting up");
 
-/// The account page: who you are, the accounts your chats come through, and
-/// this device's security. Devices have their own page ([AccountSessions]),
-/// and what syncs sits behind the header's sync indicator.
+/// The account page: who you are and the accounts your chats come through.
+/// What syncs sits behind the header's sync indicator, and what protects the
+/// account is on the Security page (#418).
 class AccountDevices extends ConsumerStatefulWidget {
   const new({this.service, super.key});
 
-  /// The account's profile and devices. Left out, a signed-in session
+  /// The account's profile and sign-out. Left out, a signed-in session
   /// supplies its own and the offline preview has none.
   final AccountService? service;
 
@@ -170,15 +169,10 @@ class _Devices extends ConsumerState<AccountDevices> {
   late final LoomSession _session = ref.read(currentSessionProvider);
   LiveSession get _live => _session as LiveSession;
   late final AccountService? _service =
-      widget.service ??
-      (_session is LiveSession ? LiveAccountService(_live) : null);
+      widget.service ?? ref.read(accountServiceProvider(_session));
   final _name = TextEditingController();
   AccountRow? _profile;
-  List<AccountRow>? _devices;
-  E2eeStatus? _trust;
   bool _profileFailed = false;
-  bool _devicesFailed = false;
-  bool _trustFailed = false;
   bool _busy = false;
   int _saving = 0;
   bool _editing = false;
@@ -225,34 +219,14 @@ class _Devices extends ConsumerState<AccountDevices> {
   }
 
   Future<void> reload() async {
-    await Future.wait([
-      () async {
-        try {
-          _trust = await _session.e2EeStatus();
-          _trustFailed = false;
-        } on Object {
-          _trustFailed = true;
-        }
-      }(),
-      if (_service case final service?) ...[
-        () async {
-          try {
-            _profile = await service.profile();
-            _profileFailed = false;
-          } on Object {
-            _profileFailed = true;
-          }
-        }(),
-        () async {
-          try {
-            _devices = await service.devices();
-            _devicesFailed = false;
-          } on Object {
-            _devicesFailed = true;
-          }
-        }(),
-      ],
-    ]);
+    final AccountService? service = _service;
+    if (service == null) return;
+    try {
+      _profile = await service.profile();
+      _profileFailed = false;
+    } on Object {
+      _profileFailed = true;
+    }
   }
 
   Future<void> run(Future<void> Function() fn) async {
@@ -685,7 +659,6 @@ class _Devices extends ConsumerState<AccountDevices> {
     final OpenBubblesNetwork? local = apple
         ? ref.watch(openBubblesProvider)
         : null;
-    final bool? verified = _trust?.deviceVerified;
     final server = _profile?["server"] as String?;
     return PopScope(
       canPop: !_signingOut && !_remoteDone,
@@ -737,61 +710,6 @@ class _Devices extends ConsumerState<AccountDevices> {
                         onTap: () =>
                             context.openPage<void>(const LocalIMessagePage()),
                       ),
-                    ),
-                ]),
-                SettingsGroup("Security", [
-                  SettingsRow(
-                    _trustFailed || verified == null
-                        ? "Device verification"
-                        : verified
-                        ? "This device is verified"
-                        : "This device isn’t verified",
-                    leading: CircleAvatar(
-                      radius: 18,
-                      backgroundColor: verified ?? false
-                          ? colors.primaryContainer
-                          : colors.errorContainer,
-                      foregroundColor: verified ?? false
-                          ? colors.onPrimaryContainer
-                          : colors.onErrorContainer,
-                      child: Icon(
-                        verified ?? false
-                            ? Symbols.verified_user_rounded
-                            : Symbols.gpp_maybe_rounded,
-                        size: 20,
-                      ),
-                    ),
-                    detail: _trustFailed
-                        ? "Couldn’t check. Open to verify or restore."
-                        : _trust == null
-                        ? "Checking…"
-                        : "Key backup ${_trust!.backup} · Recovery ${_trust!.recovery}",
-                    onTap: () async {
-                      await context.openPage<void>(const VerificationPage());
-                      if (mounted) await refresh();
-                    },
-                  ),
-                  if (_service case final service?)
-                    SettingsRow(
-                      "Devices",
-                      leading: CircleAvatar(
-                        radius: 18,
-                        backgroundColor: colors.secondaryContainer,
-                        foregroundColor: colors.onSecondaryContainer,
-                        child: const Icon(Symbols.devices_rounded, size: 20),
-                      ),
-                      detail: switch (_devices?.length) {
-                        null when _devicesFailed => "Couldn’t load",
-                        null => "Checking…",
-                        1 => "Only this device is signed in",
-                        final int n => "$n signed in",
-                      },
-                      onTap: () async {
-                        await context.openPage<void>(
-                          AccountSessions(service: service, initial: _devices),
-                        );
-                        if (mounted) await refresh();
-                      },
                     ),
                 ]),
               ],

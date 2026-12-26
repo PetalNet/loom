@@ -1,6 +1,8 @@
 import "dart:convert";
 import "dart:typed_data";
 
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 // The generated FRB binding lives in the sibling package, as in
 // live_session.dart.
 // ignore: implementation_imports
@@ -8,6 +10,7 @@ import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
 
 import "../../push/application/matrix_delivery.dart";
 import "../../session/data/live_session.dart";
+import "../../session/domain/session.dart";
 
 typedef AccountRow = Map<String, Object?>;
 
@@ -48,6 +51,13 @@ abstract class AccountService {
   /// Which saved session record is this session's own.
   Future<SavedAs> savedAs();
 }
+
+/// A signed-in session's own service, or null for the offline preview.
+final ProviderFamily<AccountService?, LoomSession> accountServiceProvider =
+    Provider.autoDispose.family<AccountService?, LoomSession>(
+      (_, session) =>
+          session is LiveSession ? LiveAccountService(session) : null,
+    );
 
 class LiveAccountService implements AccountService {
   const new(this.session);

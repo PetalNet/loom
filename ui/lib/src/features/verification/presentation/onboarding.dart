@@ -292,8 +292,7 @@ class _VerifyStep extends HookConsumerWidget {
                         child: const Text("Skip for now"),
                       ),
                       Text(
-                        "You can do this later in Settings › Device "
-                        "verification.",
+                        "You can do this later in Settings › Security.",
                         textAlign: TextAlign.center,
                         style: type(13, FontWeight.w400, c.muted),
                       ),

@@ -24,7 +24,9 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_note_settings.dart";
+import "../../verification/application/e2ee_status.dart";
 import "../../verification/presentation/verification_page.dart";
+import "../application/account_service.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
 import "account_devices.dart";
@@ -32,6 +34,7 @@ import "bridge_manager.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
 import "ignored_people.dart";
+import "security_page.dart";
 
 typedef _Category = ({
   String id,
@@ -88,6 +91,10 @@ class SettingsPage extends HookConsumerWidget {
       ignoredUsersProvider(session)
           .select((list) => list.derive((l) => l.length)),
     );
+    final AsyncValue<E2eeStatus> e2ee = ref.watch(e2eeStatusProvider(session));
+    final bool unverified =
+        !e2ee.hasError && e2ee.value?.deviceVerified == false;
+    final hasDevices = ref.watch(accountServiceProvider(session)) != null;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
       for (final r
@@ -98,9 +105,9 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "account",
         title: "Account & devices",
-        detail: "Profile, sync, security and devices",
+        detail: "Profile, sync and signing out",
         icon: Symbols.manage_accounts_rounded,
-        aliases: "profile avatar photo name edit rename revoke logout sign out recovery devices sessions trust matrix imessage sync contacts import",
+        aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import",
       ),
       (
         id: "networks",
@@ -152,6 +159,21 @@ class SettingsPage extends HookConsumerWidget {
         detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
         icon: Symbols.lock_rounded,
         aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
+      ),
+      (
+        id: "security",
+        title: "Security",
+        // Said here, so it is noticed without opening the page.
+        detail: unverified
+            ? "This device isn’t verified"
+            : e2ee.hasError
+            ? "Couldn’t check this device"
+            : hasDevices
+            ? "Verification, recovery and devices"
+            : "Verification and recovery",
+        icon: Symbols.security_rounded,
+        aliases:
+            "encryption encrypted e2ee verification verify verified keys key backup recovery trust${hasDevices ? " devices sessions signed in sign out revoke" : ""}",
       ),
       (
         id: "appearance",
@@ -208,16 +230,25 @@ class SettingsPage extends HookConsumerWidget {
         (
           id: "verification",
           title: "Device verification",
-          detail: "Account & devices",
+          detail: "Security",
           icon: Symbols.verified_user_rounded,
-          aliases: "keys backup trust recovery",
+          aliases: "encryption keys backup trust recovery",
         ),
       ],
     ];
+    void go(List<String> to) {
+      // The verification page may have changed what the Security row says.
+      if (trail.value.contains("verification") &&
+          !to.contains("verification")) {
+        ref.invalidate(e2eeStatusProvider(session));
+      }
+      trail.value = to;
+    }
+
     // A row in the Settings list starts a new trail.
     void pick(String id) {
       lit.value = null;
-      trail.value = [id];
+      go([id]);
     }
 
     // A link on a page. A page already on the trail is returned to, not
@@ -226,9 +257,7 @@ class SettingsPage extends HookConsumerWidget {
     void open(String id, {String? row}) {
       lit.value = row == null ? null : (page: id, row: row);
       final int at = trail.value.indexOf(id);
-      trail.value = at < 0
-          ? [...trail.value, id]
-          : trail.value.sublist(0, at + 1);
+      go(at < 0 ? [...trail.value, id] : trail.value.sublist(0, at + 1));
     }
 
     // Leaving by the bar's arrow or a swipe has already removed the page.
@@ -237,7 +266,7 @@ class SettingsPage extends HookConsumerWidget {
         ValueKey<String>(:final String value) => trail.value.indexOf(value),
         _ => -1,
       };
-      if (at >= 0 && c.mounted) trail.value = trail.value.sublist(0, at);
+      if (at >= 0 && c.mounted) go(trail.value.sublist(0, at));
     }
 
     final List<String> shown = wide && trail.value.isEmpty
@@ -267,6 +296,11 @@ class SettingsPage extends HookConsumerWidget {
           colors.tertiaryContainer,
           colors.onTertiaryContainer,
         ),
+        "security" when unverified => (
+          colors.errorContainer,
+          colors.onErrorContainer,
+        ),
+        "security" => (colors.tertiaryContainer, colors.onTertiaryContainer),
         _ => (colors.secondaryContainer, colors.onSecondaryContainer),
       };
       return Padding(
@@ -396,6 +430,7 @@ class SettingsPage extends HookConsumerWidget {
     );
     Widget detail(String active) => switch (active) {
       "account" => const AccountDevices(),
+      "security" => const SecurityPage(),
       "networks" => const ChatAccounts(),
       "bridges" => const BridgeManager(),
       "delivery" => const BackgroundDeliveryPage(),

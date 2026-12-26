@@ -249,7 +249,7 @@ class _VerifySheet extends HookWidget {
               final VerifyPerson p? =>
                 "Couldn't ask ${p.name}. Check your connection.",
               null when unset =>
-                "Set up recovery first, in Settings › Device verification.",
+                "Set up recovery first, in Settings › Security.",
               null => "Couldn't reach your other devices.",
             };
           }
