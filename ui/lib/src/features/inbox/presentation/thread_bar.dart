@@ -880,43 +880,22 @@ class ThreadPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// Where [x] is while a knot is pulled tight, and how much of its height is
-  /// left.
-  (double, double) _tightened(ThreadTrack t, double x) {
-    final double tight = _bar._tight.value;
-    if (tight == 0 || x < ThreadTrack.pinned) return (x, 1);
-    final double s = 1 - .24 * tight;
-    final double middle = (t.wordLeft + t.wordRight) / 2;
-    final double a = middle + (t.wordLeft - middle) * s;
-    final double b = middle + (t.wordRight - middle) * s;
-    if (x < t.wordLeft) {
-      return (
-        ThreadTrack.pinned +
-            (x - ThreadTrack.pinned) *
-                (a - ThreadTrack.pinned) /
-                (t.wordLeft - ThreadTrack.pinned),
-        s,
-      );
-    }
-    if (x <= t.wordRight) return (middle + (x - middle) * s, s);
-    if (x >= t.dipEnd) return (x, 1);
-    return (
-      t.dipEnd - (t.dipEnd - x) * (t.dipEnd - b) / (t.dipEnd - t.wordRight),
-      s,
-    );
-  }
+  /// How tight the tangles of [t] are.
+  double _pulled(ThreadTrack t) =>
+      t == _bar._now?.track ? _bar._tight.value : 0;
 
   /// Where point [i] of [t] is now: past its end it goes round the search bar.
   Offset _spot(ThreadTrack t, int i, double width) {
     if (i < 0) return Offset(12 + i * threadStep, _base);
     if (i <= t.last) {
       var (double x, double up, _) = t.points[i];
+      if (t.rope?.spot(i, _pulled(t)) case (final double to, final double at)) {
+        x = to;
+        up = at;
+      }
       if (t == _bar._now?.track && i < t.ringAt) {
         final double hold = 1 - threadBend(0, .5, _now.at);
         up += _bar._lift(t, x) * hold;
-        final (double to, double s) = _tightened(t, x);
-        x = to;
-        up *= s;
       }
       return Offset(x, _base - up + t.drop(x, _now.depth));
     }
@@ -1049,6 +1028,36 @@ class ThreadPainter extends CustomPainter {
         draw(j - 5 - id.first, j + 6 - id.first, top: true);
       }
     }
+    if (t.rope case final rope?) {
+      // What lies below stops short of what goes over it. The gap opens as the
+      // thread gets there, and closes as it leaves.
+      final int start = id.first;
+      for (final (int i, int j) in rope.crossings(_pulled(t))) {
+        final double open = math.min(
+          ((tip - math.max(i, j) - 5) / 12).clamp(0, 1),
+          ((math.min(i, j) - start - 5) / 12).clamp(0, 1),
+        );
+        if (open == 0) continue;
+        Path over(int by) => Path()
+          ..addPolygon(at.sublist(j - by - start, j + by + 2 - start), false);
+        canvas
+          ..drawPath(
+            over(2),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.4 + 2 * open
+              ..blendMode = BlendMode.clear,
+          )
+          ..drawPath(
+            over(4),
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.4
+              ..strokeJoin = StrokeJoin.round
+              ..color = hue(j, 0),
+          );
+      }
+    }
     canvas.restore();
   }
 
@@ -1077,37 +1086,43 @@ class ThreadPainter extends CustomPainter {
     };
   }
 
-  /// Each knot in its network's colour, the thread red on both its sides, and
-  /// the rest quiet.
+  /// Each knot in its network's colour, and the thread that leads to it red.
+  /// The rest is quiet. The red spreads as the knot is pulled tight.
   Color Function(int i) _knots(ThreadTrack t, IList<Network> knots) {
     final List<Color> colors = [
       for (final n in knots) _legible(strandOf(n), _cs),
     ];
-    final Color red = _legible(const Color(0xffe53935), _cs);
-    final double each = (t.wordRight - t.wordLeft) / knots.length;
+    final Color red = _legible(const Color(0xffff1717), _cs);
+    final double tight = _pulled(t);
+    final List<(int, int)> at = t.rope!.knots;
     return (i) {
-      if (i < t.from || i >= t.ringAt) return _cs.outlineVariant;
-      final (double x, double up, _) = t.points[i];
-      final double off = math.max(t.wordLeft - x, x - t.wordRight);
-      final Color side = Color.lerp(
-        red,
-        _cs.outlineVariant,
-        threadWave((off - _alarm) / 40),
+      double off = double.infinity;
+      var knot = 0;
+      for (final (int k, (int a, int b)) in at.indexed) {
+        final double far = math.max(math.max(a - i, i - b), 0) * threadStep;
+        if (far < off) {
+          off = far;
+          knot = k;
+        }
+      }
+      final Color own = colors[knot];
+      if (off == 0) return own;
+      final Color quiet = _cs.outlineVariant;
+      // What will slip out of the knot is still part of it.
+      final Color loose = Color.lerp(
+        own,
+        quiet,
+        threadWave(off / threadStep / ThreadRope.slip),
       )!;
-      final int n = ((x - t.wordLeft) / each).floor().clamp(
-        0,
-        colors.length - 1,
-      );
-      return Color.lerp(
-        side,
-        colors[n],
-        up > 3 ? 1 : threadWave((4 - off) / 8),
-      )!;
+      final Color jammed = off < 4
+          ? Color.lerp(own, red, threadWave(off / 4))!
+          : Color.lerp(red, quiet, threadWave((off - _alarm) / 40))!;
+      return Color.lerp(loose, jammed, tight)!;
     };
   }
 
   /// How far from a knot the thread is red.
-  static const _alarm = 24.0;
+  static const _alarm = 64.0;
 
   // It is only made again for a new frame of the thread.
   @override

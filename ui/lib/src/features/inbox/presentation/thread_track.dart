@@ -3,6 +3,7 @@ import "dart:typed_data" show Float32List;
 
 import "../domain/thread_lines.dart";
 import "thread_letters.dart";
+import "thread_tangle.dart";
 
 /// Where a point of the thread is, how far above the line, and whether it lies
 /// behind the rest (1) or not (0).
@@ -130,6 +131,18 @@ List<ThreadPoint> _strokes(String s) {
   return [for (final part in l) ...part];
 }
 
+/// How wide the tangle is, with what leads to it.
+const _tangleWide = 96.0;
+
+/// The tangle as it is in one of [tangleFrames].
+List<ThreadPoint> _tangled(int frame) {
+  final List<int> f = tangleFrames[frame];
+  return [
+    for (var i = 0; i < f.length; i += 3)
+      (_tangleWide / 2 + f[i] / 10, f[i + 1] / 10, 0),
+  ];
+}
+
 /// How wide it is, its stroke, and whether its crossings stay plain, as they
 /// do in letters that go over themselves.
 typedef _Glyph = (double wide, List<ThreadPoint> stroke, bool plain);
@@ -152,18 +165,7 @@ _Glyph _glyph(String c) {
         false,
       );
     case tangle:
-      // Pulled together any old way: no two of its loops are alike.
-      return (
-        70,
-        _through(const [
-          (0, 0), (9, .2), (20, 2), (34, 9), (47, 22), (47, 35), (37, 37), //
-          (31, 26), (34, 11), (45, 5), (58, 11), (57, 22), (43, 25), //
-          (25, 22), (11, 24), (9, 33), (20, 35), (33, 25), (42, 11), //
-          (38, 3.5), (26, 5), (21, 15), (29, 28), (43, 31), (53, 24), //
-          (48, 10), (46, 2.5), (56, .4), (70, 0),
-        ], 10),
-        false,
-      );
+      return (_tangleWide, _tangled(tangleFrames.length - 1), true);
     case dots:
       return (
         3 * dotGap,
@@ -347,7 +349,7 @@ class ThreadTrack {
         ? null
         : [for (final r in text.runes) _glyph(String.fromCharCode(r))];
     var busy = <(double, double)>[];
-    List<ThreadPoint> script() {
+    List<ThreadPoint> script([List<_Glyph>? other]) {
       busy = [];
       if (read == null) {
         return [
@@ -362,7 +364,7 @@ class ThreadTrack {
       }
       var x = 0.0;
       final o = <ThreadPoint>[];
-      for (final (double w, List<ThreadPoint> p, bool plain) in read) {
+      for (final (double w, List<ThreadPoint> p, bool plain) in other ?? read) {
         for (final (double a, double up, double u) in p) {
           o.add((x + a, up, u));
         }
@@ -379,6 +381,7 @@ class ThreadTrack {
 
     List<ThreadPoint> line() =>
         _even([(_left, 0, 0), ...script(), (end, 0, 0)]);
+    final int knots = text.startsWith(tangle) ? text.length : 0;
     (double, double) box() {
       double a = double.infinity;
       double b = -double.infinity;
@@ -419,8 +422,23 @@ class ThreadTrack {
           44 /
           _deep,
     );
-    List<ThreadPoint> word = line();
-    final int soft = ((busy.isEmpty ? 9 : 5) * shrink * shrink).round();
+    List<ThreadPoint> word;
+    if (knots == 0) {
+      word = line();
+    } else {
+      // Every point keeps where on the rope it is.
+      word = _even([
+        for (final (int i, ThreadPoint q) in [
+          (_left, 0.0, 0.0),
+          ...script(),
+          (end, 0.0, 0.0),
+        ].indexed)
+          (q.$1, q.$2, i.toDouble()),
+      ]);
+    }
+    final int soft = knots > 0
+        ? 0
+        : ((busy.isEmpty ? 9 : 5) * shrink * shrink).round();
     for (var n = 0; n < soft; n++) {
       final w = word;
       word = [
@@ -435,7 +453,7 @@ class ThreadTrack {
             ),
       ];
     }
-    word = _even(word);
+    if (knots == 0) word = _even(word);
     final List<ThreadPoint> ring = _even([
       for (var j = 0; j <= 180; j++)
         (
@@ -444,13 +462,29 @@ class ThreadTrack {
           0,
         ),
     ]);
+    if (knots > 0) {
+      rope = ThreadRope._(
+        [
+          for (var f = 0; f < tangleFrames.length; f++)
+            [
+              (_left, 0, 0),
+              ...script(List.filled(knots, (_tangleWide, _tangled(f), false))),
+              (end, 0, 0),
+            ],
+        ],
+        [for (final q in word) q.$3],
+        _baby.length - 1,
+        knots,
+      );
+      word = [for (final (double x, double up, _) in word) (x, up, 0)];
+    }
     points = [..._baby, ...word.skip(1), ...ring.skip(1)];
     from = _baby.length - 1;
     ringAt = from + word.length - 1;
     last = points.length - 1;
     behind = Float32List(points.length);
     over = Float32List(points.length);
-    _cross(busy);
+    if (rope == null) _cross(busy);
   }
 
   /// Where the small loops end, and where a pull starts to bend the thread:
@@ -474,6 +508,9 @@ class ThreadTrack {
 
   final double width;
   late final List<ThreadPoint> points;
+
+  /// The tangles in it, if it has any.
+  ThreadRope? rope;
 
   /// The first point of the word, of the loop round the picture, and the last.
   late final int from;
@@ -579,5 +616,106 @@ class ThreadTrack {
       m = math.max(m, o - n);
     }
     return m + 24;
+  }
+}
+
+/// A thread with tangles in it: where it is while they are pulled tight.
+class ThreadRope {
+  new _(this._frames, this._at, this.from, int knots)
+    : knots = [
+        for (var k = 0; k < knots; k++)
+          (
+            _first(_at, 1 + k * _each + tangleKnot.$1) + from,
+            _first(_at, 1 + k * _each + tangleKnot.$2) + from,
+          ),
+      ];
+
+  static int _first(List<double> at, double place) =>
+      at.indexWhere((a) => a >= place);
+  static final int _each = tangleFrames.first.length ~/ 3;
+
+  final List<List<ThreadPoint>> _frames;
+
+  /// Where on the rope each point is.
+  final List<double> _at;
+
+  /// The thread's first point that is in it.
+  final int from;
+
+  /// The first and last point of each knot.
+  final List<(int, int)> knots;
+
+  /// How far it slips out of a knot at each side, in points.
+  static const slip = 20;
+
+  double _tight = -1;
+  List<ThreadPoint> _pose = const [];
+  List<(int, int)> _crossings = const [];
+
+  /// Where point [i] is while it is pulled this [tight], from 0 to 1. Null
+  /// for one that is not in it.
+  (double, double)? spot(int i, double tight) {
+    if (i < from || i >= from + _at.length) return null;
+    _pull(tight);
+    final (double x, double up, _) = _pose[i - from];
+    return (x, up);
+  }
+
+  /// Where it goes over itself: the point below and the one above.
+  List<(int, int)> crossings(double tight) {
+    _pull(tight);
+    return _crossings;
+  }
+
+  void _pull(double tight) {
+    if (tight == _tight) return;
+    _tight = tight;
+    final double frame = tight * (_frames.length - 1);
+    final int f = math.min(frame.floor(), _frames.length - 2);
+    ThreadPoint mix(ThreadPoint a, ThreadPoint b, double t) => (
+      a.$1 + (b.$1 - a.$1) * t,
+      a.$2 + (b.$2 - a.$2) * t,
+      a.$3 + (b.$3 - a.$3) * t,
+    );
+    ThreadPoint on(List<ThreadPoint> line, double at) {
+      final int i = math.min(at.floor(), line.length - 2);
+      return mix(line[i], line[i + 1], at - i);
+    }
+
+    _pose = [
+      for (final at in _at)
+        mix(on(_frames[f], at), on(_frames[f + 1], at), frame - f),
+    ];
+    double front(int i) {
+      final double at = _at[i] - 1;
+      final int knot = at ~/ _each;
+      final int point = (at - knot * _each).round().clamp(0, _each - 1);
+      final int a = tangleFrames[f][point * 3 + 2];
+      return a + (tangleFrames[f + 1][point * 3 + 2] - a) * (frame - f);
+    }
+
+    final found = <(int, int)>[];
+    for (final (int first, int last) in knots) {
+      final int a = first - from - 6;
+      final int b = last - from + 6;
+      for (var i = a; i < b; i++) {
+        final (double x, double y, _) = _pose[i];
+        final (double x2, double y2, _) = _pose[i + 1];
+        for (int j = i + 5; j < b; j++) {
+          final (double u, double v, _) = _pose[j];
+          if ((x - u).abs() > 3 || (y - v).abs() > 3) continue;
+          final (double u2, double v2, _) = _pose[j + 1];
+          final double turn = (x2 - x) * (v2 - v) - (y2 - y) * (u2 - u);
+          if (turn.abs() < 1e-6) continue;
+          final double s = ((u - x) * (v2 - v) - (v - y) * (u2 - u)) / turn;
+          final double t = ((u - x) * (y2 - y) - (v - y) * (x2 - x)) / turn;
+          if (s < 0 || s >= 1 || t < 0 || t >= 1) continue;
+          found.add(front(i) > front(j) ? (j, i) : (i, j));
+        }
+      }
+    }
+    // The nearest is drawn last.
+    found.sort((a, b) => front(a.$2).compareTo(front(b.$2)));
+    _crossings = [for (final (int i, int j) in found) (i + from, j + from)];
   }
 }

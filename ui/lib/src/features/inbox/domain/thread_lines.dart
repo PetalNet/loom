@@ -103,7 +103,7 @@ class Line {
 // The drawings. Each is one stroke of the thread, in thread_letters.dart.
 const logo = "◈";
 
-/// A tangle, for a network that is down.
+/// The logo jammed into a tangle, for a network that is down.
 const tangle = "※";
 const bow = "⋈";
 const heart = "♥";

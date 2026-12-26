@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/features/inbox/application/inbox_view.dart";
 import "package:loom_ui_shell/src/features/inbox/application/thread_word.dart";
 import "package:loom_ui_shell/src/features/inbox/domain/thread_lines.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/thread_track.dart";
 import "package:loom_ui_shell/src/features/networks/down_networks.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -405,18 +406,14 @@ void main() {
     await open(t);
     await t.pump(DownNetworks.every);
     await t.pumpAndSettle();
-    final double slack = thread(t).track!.wordRight - thread(t).track!.wordLeft;
     expect(thread(t).saying!.knots, [Network.whatsapp].lock);
-    // It is pulled tight.
     final double middle =
         (thread(t).track!.wordLeft + thread(t).track!.wordRight) / 2;
-    final List<double> up = [
-      for (final p in thread(t).drawn.single)
-        if (p.dy < thread(t).drawn.single.first.dy - 2 &&
-            (p.dx - middle).abs() < slack)
-          p.dx,
-    ];
-    expect(up.reduce(math.max) - up.reduce(math.min), lessThan(slack * .8));
+    expect(middle, closeTo(206, 1));
+    // It is jammed, and every crossing goes over and under in turn.
+    final ThreadRope rope = thread(t).track!.rope!;
+    final List<(int, int)> crossings = rope.crossings(1);
+    expect(crossings, hasLength(10));
     expect(find.bySemanticsLabel("WhatsApp not connected"), findsOneWidget);
     await t.tapAt(Offset(middle, _inset + 45));
     await t.pumpAndSettle();

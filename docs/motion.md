@@ -275,8 +275,9 @@ never makes it jump.
 colour wheel. One whose mark was changed for another picture, emoji or symbol
 takes the colour that stands out most in that.
 
-**Knots.** While a network is down, a tangle takes the word's place in that
-network's colour. The thread is red on both its sides, and quiet further out. A
+**Knots.** While a network is down, the logo takes the word's place in that
+network's colour. Both its ends are pulled until it jams, as in the loading
+animation when it fails, and the thread turns red on both its sides. A
 tap opens the page that says what is wrong and puts it right.
 
 ### Adding a word
