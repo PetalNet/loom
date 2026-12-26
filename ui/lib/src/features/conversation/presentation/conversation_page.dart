@@ -2,6 +2,7 @@
 // ConversationTextField adapted from OpenBubbles / BlueBubbles (Apache-2.0).
 // Loom supplies projected Matrix events and composer routes; see third_party/openbubbles/NOTICE.
 import "dart:async";
+import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
@@ -9,9 +10,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         IntProperty,
-        StringProperty,
-        defaultTargetPlatform,
-        kIsWeb;
+        StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
@@ -46,6 +45,7 @@ import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
 import "open_chat.dart" show followLeaving;
+import "panel_slot.dart";
 import "pinned_banner.dart";
 import "select_text.dart";
 import "thread_header.dart";
@@ -262,16 +262,17 @@ class ChatPage extends HookConsumerWidget {
       networkRegistryProvider(session),
     );
     final String? shown = ref.watch(shownRoomProvider);
-    final bool inlineTray =
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        !c.isWide &&
-        ref.watch(composerProvider.select((s) => s.attaching));
+    final EdgeInsets around = MediaQuery.viewPaddingOf(c);
+    final double below = math.max(
+      around.bottom,
+      MediaQuery.paddingOf(c).bottom,
+    );
+    final double keyboard = math.max(
+      0,
+      MediaQuery.viewInsetsOf(c).bottom - below,
+    );
     return Scaffold(
       key: controls.page,
-      // The inline tray already occupies the keyboard's space. Android can
-      // still report the old inset for several frames after unfocus().
-      resizeToAvoidBottomInset: !inlineTray,
       appBar: thread == null
           ? ChatHeader(behind: behind, compact: c.hasRail)
           : ThreadHeader(thread, behind: behind, compact: c.hasRail),
@@ -309,11 +310,16 @@ class ChatPage extends HookConsumerWidget {
                       ],
                     ),
             ),
-            Expanded(child: ChatMessages(behind: behind)),
-            ComposerBar(
-              padding: MediaQuery.paddingOf(c).bottom,
-              keyboard: MediaQuery.viewInsetsOf(c).bottom,
-              onReact: (e, emoji) => unawaited(actions.react(e, emoji)),
+            Expanded(
+              child: ChatMessages(behind: behind, keyboard: keyboard),
+            ),
+            LaidOutHeight(
+              onHeight: (height) => controls.under = height,
+              child: ComposerBar(
+                padding: below,
+                keyboard: keyboard,
+                onReact: (e, emoji) => unawaited(actions.react(e, emoji)),
+              ),
             ),
           ],
         ),

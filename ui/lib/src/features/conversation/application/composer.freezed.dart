@@ -22,7 +22,7 @@ mixin _$ComposerState {
  bool get capturing;/// Sending attachments, [processed] of [total] done; [retry] offers the
 /// ones that failed again.
  bool get uploading; int get processed; int get total; bool get retry;/// The attach panel (stock2b, 5) in the keyboard's place.
- bool get attaching;/// The attach panel just closed for the keyboard, which is still on its
+ bool get attaching;/// A panel just closed for the keyboard, which is still on its
 /// way: its space is kept, so a second tap still hits the toggle.
  bool get handoff;/// The emoji panel in the keyboard's place (stock1, 3). When [reactTo]
 /// is set, it picks a reaction for that message instead of typing.
@@ -313,7 +313,7 @@ class _ComposerState extends ComposerState {
 @override@JsonKey() final  bool retry;
 /// The attach panel (stock2b, 5) in the keyboard's place.
 @override@JsonKey() final  bool attaching;
-/// The attach panel just closed for the keyboard, which is still on its
+/// A panel just closed for the keyboard, which is still on its
 /// way: its space is kept, so a second tap still hits the toggle.
 @override@JsonKey() final  bool handoff;
 /// The emoji panel in the keyboard's place (stock1, 3). When [reactTo]

@@ -7,7 +7,6 @@ import "../../../app/leave_swipe.dart";
 import "../../../app/theme.dart";
 import "bar_glass.dart";
 import "bubble_style.dart";
-import "network_swipe.dart";
 
 const _messageWidth = 480.0;
 

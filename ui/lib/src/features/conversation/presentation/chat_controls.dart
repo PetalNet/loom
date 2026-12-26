@@ -39,6 +39,12 @@ class ChatControls {
   final attachMenu = MenuController();
   final attachFocus = FocusNode(debugLabel: "attach popover");
 
+  /// How tall the message bar and all with it is, and the panel in it alone:
+  /// as of this frame's layout, so that the timeline laid out after them moves
+  /// on the same frame.
+  double under = 0;
+  double panel = 0;
+
   /// The whole chat, and its message bar.
   final GlobalKey page = GlobalKey();
   final GlobalKey bar = GlobalKey();

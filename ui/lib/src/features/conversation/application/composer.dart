@@ -72,7 +72,7 @@ abstract class ComposerState with _$ComposerState {
     /// The attach panel (stock2b, 5) in the keyboard's place.
     @Default(false) bool attaching,
 
-    /// The attach panel just closed for the keyboard, which is still on its
+    /// A panel just closed for the keyboard, which is still on its
     /// way: its space is kept, so a second tap still hits the toggle.
     @Default(false) bool handoff,
 
@@ -1291,24 +1291,15 @@ class Composer extends _$Composer {
 
   /// The add button opens the attach panel; with the panel open it is the
   /// keyboard button that closes it (stock2b, 5). A computer shows the
-  /// panel as a popover over the add button. [inline] keeps the panel's
-  /// space until Android's keyboard takes it.
-  void attach({required bool inline}) {
+  /// panel as a popover over the add button.
+  void attach() {
     if (_readOnly) return;
     _tick();
-    _handoff?.cancel();
     if (_now.attaching) {
-      // A second tap should still hit the toggle before Android delivers
-      // its first IME inset. Release the space even without a soft keyboard.
-      if (inline) {
-        _handoff = Timer(
-          kDoubleTapTimeout,
-          () => _set(_now.copyWith(handoff: false)),
-        );
-      }
-      _set(_now.copyWith(attaching: false, handoff: inline));
+      _toKeyboard();
       _field.requestFocus();
     } else {
+      _handoff?.cancel();
       _field.unfocus();
       _set(
         _now.copyWith(
@@ -1322,6 +1313,23 @@ class Composer extends _$Composer {
   }
 
   void closePanels() => _set(_now.copyWith(panel: false, attaching: false));
+
+  /// The field was tapped: an open panel gives way to the keyboard.
+  void tapped() {
+    if (_now.panel || _now.attaching) _toKeyboard();
+  }
+
+  /// Closes the panel but keeps its space until the keyboard takes it. A
+  /// second tap then still hits the toggle before Android delivers its first
+  /// IME inset. The space goes even without a soft keyboard.
+  void _toKeyboard() {
+    _handoff?.cancel();
+    _handoff = Timer(
+      kDoubleTapTimeout,
+      () => _set(_now.copyWith(handoff: false)),
+    );
+    _set(_now.copyWith(panel: false, attaching: false, handoff: true));
+  }
 
   /// The attach popover closed: typing goes on in the field.
   void closeAttach() {
@@ -1337,7 +1345,7 @@ class Composer extends _$Composer {
       _controls.emojiMenu.close();
       _field.requestFocus();
     } else if (_now.panel) {
-      _set(_now.copyWith(panel: false));
+      _toKeyboard();
       _field.requestFocus();
     } else {
       openEmoji(null, popover: popover);
@@ -1348,7 +1356,15 @@ class Composer extends _$Composer {
   /// On a computer the picker is a [popover], beside [at] when given.
   void openEmoji(Event? e, {required bool popover, Rect? at}) {
     _field.unfocus();
-    _set(_now.copyWith(panel: !popover, attaching: false, reactTo: e));
+    _handoff?.cancel();
+    _set(
+      _now.copyWith(
+        panel: !popover,
+        attaching: false,
+        handoff: false,
+        reactTo: e,
+      ),
+    );
     if (popover) _controls.openEmojiMenu(at);
     _controls.focusEmoji();
   }

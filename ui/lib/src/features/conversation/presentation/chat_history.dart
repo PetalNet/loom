@@ -916,6 +916,9 @@ class ChatHistory extends _$ChatHistory {
   /// the times in (#400): what it is on must not move under it.
   bool _touching = false;
 
+  /// The chat is at its newest message and stays there as things change size.
+  bool pinned() => _pinned && !_touching;
+
   void holdBottom() {
     if (!_pinned || !_scroll.hasClients) return;
     final ScrollPosition p = _scroll.position;
