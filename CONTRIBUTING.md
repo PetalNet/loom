@@ -182,7 +182,32 @@ Every main build reports how fast it loads: the CI run's summary has a "Load
 report" with the cold and warm time to the first screen, the requests each
 load makes and the bytes transferred, and the numbers are kept in the run's
 `load-report` artifact. The budgets are a cold load under 5 s and a warm
-reload of about 0.2 s, never over 0.5 s.
+reload of about 0.2 s, never over 0.5 s. They are only reported.
+
+Each time is a mean with its standard error, such as `0.61 s ± 4 ms`: the mean
+of very many loads would be within one standard error of this one about two
+times in three, and within two about 19 times in 20. A single load can't say
+how far off it is, so its error is `unknown`. The first load of each kind after
+Chrome starts is slower, cold often by more than half, and is left out. Loads in one
+launch of Chrome are alike in ways the next launch's are not, so the runner
+starts Chrome several times and takes the error from how much the launches
+differ. The two builds are always timed on the same runner, because runners
+differ from each other by far more than any error shown.
+
+The `load-report` job also loads the last main build that passed, in turn with
+the new one, and gives the change in percent with its error. It fails when the
+new build is over 10% slower even at the low end of that error (one-sided
+95%), cold or warm. So a slowdown of a little over 10% can pass, and so can
+several small ones in a row: read the change, not only the result.
+
+- A failure turns the job red and leaves the run green. It holds back neither
+  the Android release nor Pages, so look for it.
+- Later builds are still compared with the last one that passed, so the job
+  stays red until the load is fast again. A slowdown that is meant to stay is
+  accepted once that build expires, after 14 days.
+- With no earlier build to compare with, the report says so and passes. If
+  there may be one but it couldn't be fetched, the build passes too, but later
+  ones are not compared with it.
 
 The runner has no account, so its loads end on the sign-in screen. To time a
 signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
@@ -191,6 +216,7 @@ newer, and Chrome):
 ```bash
 node tool/load_report.mjs --site ui/build/web                     # a local build
 node tool/load_report.mjs --url https://loom.example/ --profile ~/loom-perf
+node tool/load_report.mjs --site ui/build/web --baseline ../before --launches 10   # two builds
 ```
 
 `--profile` keeps Chrome's profile in that folder. Sign in once by opening
