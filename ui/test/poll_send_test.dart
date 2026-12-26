@@ -605,10 +605,6 @@ void main() {
     await t.tap(find.text("Add answer"));
     await _beat(t);
     await t.enterText(_field("Answer 3"), "Soup");
-    await t.ensureVisible(find.text("Hide results until it ends"));
-    await _beat(t);
-    await t.tap(find.text("Hide results until it ends"));
-    await _beat(t);
     check(_enabled(t, "Send")).isTrue();
 
     // A bridge joins, or says what it takes only now.
@@ -625,7 +621,6 @@ void main() {
     await _beat(t);
     check(find.text("Polls on WhatsApp have up to 2 answers.")).findsOne();
     check(find.text("Each answer must be different on WhatsApp.")).findsOne();
-    check(find.text("Hide results until it ends")).findsNothing();
     check(_enabled(t, "Send")).isFalse();
     await t.enterText(_field("Answer 2"), "Tacos");
     await _beat(t);
@@ -639,6 +634,99 @@ void main() {
     final PollDraft poll = session.started.single;
     check(poll.answers).deepEquals(["Tacos", "Soup"]);
     check(poll.disclosed).isTrue();
+  });
+
+  testWidgets("results that can't be hidden any more are sent open only once "
+      "the person knows", (t) async {
+    final session = _Polling();
+    final Finder choice = find.text("Hide results until it ends");
+    final Finder news = find.textContaining(
+      "The results can't be hidden on WhatsApp.",
+    );
+    final Finder again = find.textContaining("Press Send again");
+    void hides(bool on) => session.become(
+      ({id = ""}) => _room(id: id, network: "whatsapp", hides: on),
+    );
+    await _open(t, session);
+    await _openForm(t);
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Noodles");
+    await t.enterText(_field("Answer 2"), "Soup");
+    // Someone who never hid them is told nothing.
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsNothing();
+    check(news).findsNothing();
+    hides(true);
+    await _beat(t);
+    await _beat(t);
+    await t.ensureVisible(choice);
+    await _beat(t);
+    await t.tap(choice);
+    await _beat(t);
+    check(news).findsNothing();
+
+    // Said at once, beside the button, and the first press only asks.
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsNothing();
+    check(news.hitTestable()).findsOne();
+    check(again).findsNothing();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    check(again.hitTestable()).findsOne();
+
+    // They can be hidden after all, as was asked. That it changes once more
+    // is news again.
+    hides(true);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsOne();
+    check(news).findsNothing();
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started.single.disclosed).isTrue();
+  });
+
+  testWidgets("a poll that failed hidden doesn't go out open unsaid", (
+    t,
+  ) async {
+    final session = _Polling()..refuses = true;
+    await _open(t, session);
+    await _openForm(t);
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Soup");
+    await t.ensureVisible(find.text("Hide results until it ends"));
+    await _beat(t);
+    await t.tap(find.text("Hide results until it ends"));
+    await _beat(t);
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(find.text("Poll not sent. Try again.")).findsOne();
+    session
+      ..refuses = false
+      ..become(({id = ""}) => _room(id: id, hides: false));
+    await _beat(t);
+    await _beat(t);
+    const news = "The results can't be hidden here.";
+    check(find.text("Poll not sent. $news")).findsOne();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    check(find.text("$news Press Send again to let everyone see them."))
+        .findsOne();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started.single.disclosed).isTrue();
   });
 
   testWidgets("a sent poll shows at once in its chat", (t) async {
