@@ -31,15 +31,23 @@ class _SecurityState extends ConsumerState<SecurityPage> {
   List<AccountRow>? _devices;
   bool _devicesFailed = false;
 
+  /// Counts the requests for the devices, to tell the latest one's answer.
+  int _request = 0;
+
+  /// The answer there is was given before this page opened.
+  bool _asking = false;
+
   @override
   void initState() {
     super.initState();
     unawaited(_loadDevices());
     // Answered already, for the Settings list, maybe a while ago. Asked again
     // once this page is built: a provider can't change while widgets are.
-    if (!ref.read(e2eeStatusProvider(_session)).isLoading) {
+    if (_asking = !ref.read(e2eeStatusProvider(_session)).isLoading) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) ref.invalidate(e2eeStatusProvider(_session));
+        if (!mounted) return;
+        ref.invalidate(e2eeStatusProvider(_session));
+        setState(() => _asking = false);
       });
     }
   }
@@ -47,13 +55,18 @@ class _SecurityState extends ConsumerState<SecurityPage> {
   Future<void> _loadDevices() async {
     final AccountService? service = _service;
     if (service == null) return;
+    final int request = ++_request;
+    List<AccountRow>? devices;
     try {
-      _devices = await service.devices();
-      _devicesFailed = false;
+      devices = await service.devices();
     } on Object {
-      _devicesFailed = true;
+      // The last list there was stays.
     }
-    if (mounted) setState(() {});
+    if (!mounted || request != _request) return;
+    setState(() {
+      _devices = devices ?? _devices;
+      _devicesFailed = devices == null;
+    });
   }
 
   /// Opens [page], and asks afresh for what it may have changed.
@@ -70,7 +83,7 @@ class _SecurityState extends ConsumerState<SecurityPage> {
     final AsyncValue<E2eeStatus> status = ref.watch(
       e2eeStatusProvider(_session),
     );
-    final E2eeStatus? trust = status.value;
+    final E2eeStatus? trust = _asking ? null : status.latest;
     final bool? verified = trust?.deviceVerified;
     return Scaffold(
       appBar: AppBar(title: const Text("Security")),
@@ -80,7 +93,7 @@ class _SecurityState extends ConsumerState<SecurityPage> {
           children: [
             SettingsGroup(null, [
               SettingsRow(
-                status.hasError || verified == null
+                verified == null
                     ? "Device verification"
                     : verified
                     ? "This device is verified"
@@ -100,10 +113,10 @@ class _SecurityState extends ConsumerState<SecurityPage> {
                     size: 20,
                   ),
                 ),
-                detail: status.hasError
-                    ? "Couldn’t check. Open to verify or restore."
-                    : trust == null
+                detail: _asking || status.isLoading
                     ? "Checking…"
+                    : trust == null
+                    ? "Couldn’t check. Open to verify or restore."
                     : "Key backup ${trust.backup} · Recovery ${trust.recovery}",
                 onTap: () => _open(const VerificationPage()),
               ),

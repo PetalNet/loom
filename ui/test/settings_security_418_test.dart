@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -11,6 +13,7 @@ import "package:loom_ui_shell/src/features/settings/presentation/account_session
 import "package:loom_ui_shell/src/features/settings/presentation/security_page.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:loom_ui_shell/src/features/verification/presentation/verification_page.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 /// A session whose device the test verifies, or whose check it breaks.
@@ -18,25 +21,41 @@ class _Session extends MockLoom {
   bool verified = false;
   bool broken = false;
 
+  /// While set and unfinished, a check has no answer.
+  Completer<void>? slow;
+
   @override
-  Future<E2eeStatus> e2EeStatus() async => broken
-      ? throw StateError("offline")
-      : E2eeStatus(
-          deviceId: "WRENPHONE",
-          recovery: "Enabled",
-          backup: "Enabled",
-          crossSigningComplete: verified,
-          deviceVerified: verified,
-          hasIdentity: true,
-        );
+  Future<E2eeStatus> e2EeStatus() async {
+    await slow?.future;
+    if (broken) throw StateError("offline");
+    return E2eeStatus(
+      deviceId: "WRENPHONE",
+      recovery: "Enabled",
+      backup: "Enabled",
+      crossSigningComplete: verified,
+      deviceVerified: verified,
+      hasIdentity: true,
+    );
+  }
 }
 
 class _Service extends Fake implements AccountService {
-  @override
-  Future<List<AccountRow>> devices() async => [
+  static const List<AccountRow> both = [
     {"id": "WRENPHONE", "name": "Pocket phone", "current": true, "seen": null},
     {"id": "WRENDESK", "name": "Desk laptop", "current": false, "seen": null},
   ];
+
+  /// When set, each request for the devices waits here for its answer.
+  List<Completer<List<AccountRow>>>? asked;
+
+  @override
+  Future<List<AccountRow>> devices() async {
+    final List<Completer<List<AccountRow>>>? waiting = asked;
+    if (waiting == null) return both;
+    final answer = Completer<List<AccountRow>>();
+    waiting.add(answer);
+    return await answer.future;
+  }
 
   @override
   Future<Map<String, String?>> devicePages(List<String> ids) async => {};
@@ -46,6 +65,7 @@ Future<void> _settings(
   WidgetTester t, {
   _Session? session,
   bool service = true,
+  _Service? account,
   double width = 390,
 }) async {
   t.view.devicePixelRatio = 1;
@@ -56,7 +76,8 @@ Future<void> _settings(
     ProviderScope(
       overrides: [
         ...previewOverrides(shown),
-        if (service) accountServiceProvider.overrideWith((_, _) => _Service()),
+        if (service)
+          accountServiceProvider.overrideWith((_, _) => account ?? _Service()),
       ],
       child: const MaterialApp(home: SettingsPage()),
     ),
@@ -221,6 +242,106 @@ void main() {
       await t.pumpAndSettle();
       check(because: page, _listed(page)).findsOne();
     }
+  });
+
+  /// Whether [row]'s icon says that this device is verified.
+  bool green(WidgetTester t, Finder row) {
+    final Icon icon = t.widget(
+      find.descendant(of: row, matching: find.byType(Icon)).first,
+    );
+    return icon.icon == Symbols.verified_user_rounded;
+  }
+
+  testWidgets("a check that fails after a verified answer is not green", (
+    t,
+  ) async {
+    final session = _Session()..verified = true;
+    await _settings(t, session: session);
+    // The list was told that it is verified; the page's own check fails.
+    session.broken = true;
+    await _tap(t, _listed("Security"));
+    check(find.text("Couldn’t check. Open to verify or restore.")).findsOne();
+    check(green(t, _row("Device verification"))).isFalse();
+
+    // The same on coming back from verifying.
+    session.broken = false;
+    await _tap(t, _row("Device verification"));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(green(t, _row("This device is verified"))).isTrue();
+    await _tap(t, _row("This device is verified"));
+    session.broken = true;
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(green(t, _row("Device verification"))).isFalse();
+  });
+
+  testWidgets("Security says it is checking, never what it knew before", (
+    t,
+  ) async {
+    final session = _Session()..verified = true;
+    await _settings(t, session: session);
+    session.slow = Completer<void>();
+    await t.tap(_listed("Security"));
+    // From the page's first frame on.
+    for (var i = 0; i < 40; i++) {
+      await t.pump(const Duration(milliseconds: 20));
+      check(find.text("This device is verified")).findsNothing();
+    }
+    final Finder row = _row("Device verification");
+    check(find.descendant(of: row, matching: find.text("Checking…")))
+        .findsOne();
+    check(green(t, row)).isFalse();
+    session.slow!.complete();
+    await t.pumpAndSettle();
+    check(green(t, _row("This device is verified"))).isTrue();
+  });
+
+  testWidgets("the Settings list keeps its warning colour when an unverified "
+      "device can't be checked again", (t) async {
+    final session = _Session();
+    await _settings(t, session: session);
+    Color? fill() => t
+        .widget<CircleAvatar>(
+          find.descendant(
+            of: _listed("Security"),
+            matching: find.byType(CircleAvatar),
+          ),
+        )
+        .backgroundColor;
+    final Color warning = Theme.of(t.element(find.byType(SettingsPage)))
+        .colorScheme
+        .errorContainer;
+    check(fill()).equals(warning);
+    session.broken = true;
+    await _tap(t, _listed("Security"));
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.text("Couldn’t check this device")).findsOne();
+    check(fill()).equals(warning);
+  });
+
+  testWidgets("a late answer never brings back devices that are gone", (
+    t,
+  ) async {
+    final asked = <Completer<List<AccountRow>>>[];
+    await _settings(t, account: _Service()..asked = asked);
+    await _tap(t, _listed("Security"));
+    // The page's own request is still out as the devices page asks too.
+    await t.tap(_row("Devices"));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    asked[1].complete(_Service.both);
+    await t.pumpAndSettle();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(asked).length.equals(3);
+    asked[2].complete([_Service.both.first]);
+    await t.pumpAndSettle();
+    check(find.text("Only this device is signed in")).findsOne();
+    asked[0].complete(_Service.both);
+    await t.pumpAndSettle();
+    check(find.text("Only this device is signed in")).findsOne();
   });
 
   testWidgets("Search finds the page that holds each security setting", (

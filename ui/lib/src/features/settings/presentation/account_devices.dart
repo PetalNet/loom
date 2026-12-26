@@ -39,6 +39,7 @@ import "../../session/data/purge.dart"
     if (dart.library.js_interop) "../../session/data/purge_web.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
+import "../../verification/application/e2ee_status.dart";
 import "../application/account_service.dart";
 import "../application/control.dart";
 import "account_sessions.dart";
@@ -299,6 +300,8 @@ class _Devices extends ConsumerState<AccountDevices> {
       return;
     }
     if (!_remoteDone) {
+      // Asked now, for the confirmation to show; nothing waits for it.
+      ref.invalidate(e2eeStatusProvider(login));
       final AddressBook book = ref.read(addressBookProvider(login));
       if (book.pending) {
         if (!await context.confirm(
@@ -329,7 +332,11 @@ class _Devices extends ConsumerState<AccountDevices> {
             title: "Sign out of Loom?",
             action: "Sign out",
             icon: Symbols.logout_rounded,
-            subject: Text(user),
+            subject: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [Text(user), _Recoverable(login)],
+            ),
             note: signOutNote(
               apple: apple,
               text: text,
@@ -648,6 +655,8 @@ class _Devices extends ConsumerState<AccountDevices> {
 
   @override
   Widget build(BuildContext context) {
+    // Under way from when the page opens, so that signing out has it to show.
+    ref.listen(e2eeStatusProvider(_session), (_, _) {});
     final ColorScheme colors = Theme.of(context).colorScheme;
     final AsyncValue<String> sync = ref.watch(syncStatusProvider(_session));
     final NetworkConnection connection = _matrixConnection(ref, _session);
@@ -718,6 +727,35 @@ class _Devices extends ConsumerState<AccountDevices> {
         ),
       ),
     );
+  }
+}
+
+/// Whether the encrypted history can be had again after signing out, as far
+/// as it is known: the confirmation is never held up for it.
+class _Recoverable extends ConsumerWidget {
+  const new(this.session);
+  final LoomSession session;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final AsyncValue<E2eeStatus> status = ref.watch(
+      e2eeStatusProvider(session),
+    );
+    return Text(
+      status.isLoading
+          ? "Checking key backup and recovery…"
+          : switch (status.latest) {
+              final E2eeStatus it? =>
+                "Key backup ${it.backup} · Recovery ${it.recovery}",
+              null => "Couldn’t check key backup and recovery",
+            },
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(DiagnosticsProperty<LoomSession>("session", session));
   }
 }
 

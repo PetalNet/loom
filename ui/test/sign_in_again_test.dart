@@ -17,6 +17,21 @@ class _Account extends MockLoom {
   Stream<String> startSync() => status.stream;
 }
 
+/// Signed in on this device, with no recovery to read its history again.
+class _Unbacked extends _Account {
+  @override
+  bool get storesOnDevice => true;
+  @override
+  Future<E2eeStatus> e2EeStatus() async => const E2eeStatus(
+    deviceId: "WRENPHONE",
+    recovery: "Disabled",
+    backup: "Unknown",
+    crossSigningComplete: true,
+    deviceVerified: true,
+    hasIdentity: true,
+  );
+}
+
 void main() {
   testWidgets("sync stopped on stale keys is not taken for a lost connection", (
     t,
@@ -83,6 +98,45 @@ void main() {
     check(find.textContaining("Stopped · sign out and back in").evaluate())
         .isNotEmpty();
     check(find.text("Sign out of Loom?").evaluate()).isEmpty();
+  });
+
+  // On a phone the account page is all of Settings that this opens.
+  testWidgets("signing out from there says what state recovery is in", (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    addTearDown(t.view.reset);
+    final session = _Unbacked();
+    addTearDown(session.status.close);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: const MaterialApp(
+          home: SignInAgainPrompt(child: Scaffold(body: Text("Chats"))),
+        ),
+      ),
+    );
+    session.status.add(staleKeys);
+    await t.pump();
+    await t.pumpAndSettle();
+    await t.tap(find.text("Continue"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign out"));
+    // Counting media drafts reads the disk, which fake time can't wait on.
+    for (
+      var i = 0;
+      i < 40 && find.text("Sign out of Loom?").evaluate().isEmpty;
+      i++
+    ) {
+      await t.runAsync(() => Future<void>.delayed(Durations.short2));
+      await t.pump(Durations.medium2);
+      final Finder contacts = find.text("Continue");
+      if (contacts.evaluate().isNotEmpty) await t.tap(contacts);
+    }
+    check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
+    check(find.text("Key backup Unknown · Recovery Disabled").evaluate()).length
+        .equals(1);
   });
 
   testWidgets("a session the server ended asks too, and says what is lost", (

@@ -144,6 +144,24 @@ class _Stored extends MockLoom {
   bool get storesOnDevice => true;
 }
 
+/// Its key backup and recovery are what the test says, once it answers.
+class _Backed extends _Stored {
+  new(this.answer);
+  final Future<E2eeStatus> Function() answer;
+  @override
+  Future<E2eeStatus> e2EeStatus() => answer();
+}
+
+E2eeStatus _keys({required String backup, required String recovery}) =>
+    E2eeStatus(
+      deviceId: "AAAAAAAA",
+      recovery: recovery,
+      backup: backup,
+      crossSigningComplete: true,
+      deviceVerified: true,
+      hasIdentity: true,
+    );
+
 /// Its photo is "before" until [account] has been given another.
 class _Pictured extends _Stored {
   _Account? account;
@@ -209,9 +227,10 @@ _phone(
   WidgetTester t, {
   Completer<void>? slow,
   OpenBubblesNetwork? imessage,
+  MockLoom? loom,
 }) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.android;
-  final session = _Stored();
+  final MockLoom session = loom ?? _Stored();
   final String user = session.userId();
   final account = _Account()..slow = slow;
   final phone = _Phone(account.log);
@@ -520,8 +539,11 @@ void main() {
     check(find.widgetWithText(SettingsRow, "Contacts").evaluate()).isNotEmpty();
   });
 
-  testWidgets("signing out still asks first", (t) async {
-    await _open(t);
+  /// Taps sign out on the page and waits for its confirmation.
+  Future<void> askToSignOut(WidgetTester t) async {
+    // The drafts' queue may still hold the last test's work, whose clock has
+    // stopped.
+    MediaDrafts.reset();
     await t.tap(find.text("Sign out"));
     await t.pumpAndSettle();
     // The preview's contacts never finish syncing, which asks first too.
@@ -539,11 +561,83 @@ void main() {
       await t.pumpAndSettle();
     }
     check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
+  }
+
+  testWidgets("signing out still asks first", (t) async {
+    await _open(t);
+    await askToSignOut(t);
     await t.tap(find.text("Cancel"));
     await t.pumpAndSettle();
     check(find.text("Sign out of Loom?").evaluate()).isEmpty();
     check(find.text("Wren Okafor").evaluate()).length.equals(1);
   });
+
+  // Whether the history can be read again is for the person to see there.
+  for (final (String name, Future<E2eeStatus> Function() answer, String says)
+      in [
+        (
+          "verified with a backup",
+          () async => _keys(backup: "Enabled", recovery: "Enabled"),
+          "Key backup Enabled · Recovery Enabled",
+        ),
+        (
+          "missing a backup",
+          () async => _keys(backup: "Unknown", recovery: "Disabled"),
+          "Key backup Unknown · Recovery Disabled",
+        ),
+        (
+          "one that can't be checked",
+          () async => throw StateError("offline"),
+          "Couldn’t check key backup and recovery",
+        ),
+      ]) {
+    testWidgets("the sign-out confirmation names the backup and recovery of "
+        "an account $name", (t) async {
+      await _open(t, session: _Backed(answer));
+      await askToSignOut(t);
+      check(find.descendant(of: find.byType(Dialog), matching: find.text(says)))
+          .findsOne();
+    });
+  }
+
+  testWidgets("the sign-out confirmation doesn't wait for a slow check, and "
+      "takes its answer", (t) async {
+    final slow = Completer<E2eeStatus>();
+    await _open(t, session: _Backed(() => slow.future));
+    await askToSignOut(t);
+    check(find.text("Checking key backup and recovery…")).findsOne();
+    slow.complete(_keys(backup: "Enabled", recovery: "Incomplete"));
+    await t.pumpAndSettle();
+    check(find.text("Key backup Enabled · Recovery Incomplete")).findsOne();
+  });
+
+  testWidgets("the sign-out confirmation asks afresh, not from when the page "
+      "opened", (t) async {
+    var backup = "Enabled";
+    await _open(
+      t,
+      session: _Backed(() async => _keys(backup: backup, recovery: "Enabled")),
+    );
+    backup = "Unknown";
+    await askToSignOut(t);
+    check(find.text("Key backup Unknown · Recovery Enabled")).findsOne();
+  });
+
+  for (final (String name, Future<E2eeStatus> Function() answer) in [
+    ("never answers", () => Completer<E2eeStatus>().future),
+    ("fails", () async => throw StateError("offline")),
+  ]) {
+    testWidgets("a recovery check that $name doesn't hold back signing out", (
+      t,
+    ) async {
+      final (session: _, :_Account account, phone: _, store: _, :File record) =
+          await _phone(t, loom: _Backed(answer));
+      await _signOut(t, "Sign out");
+      check(account.log).deepEquals(["server", "media", "imessage"]);
+      check(record.existsSync()).isFalse();
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 
   testWidgets("signing out wipes the Matrix data, then iMessage", (t) async {
     final (

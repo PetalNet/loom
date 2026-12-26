@@ -92,8 +92,8 @@ class SettingsPage extends HookConsumerWidget {
           .select((list) => list.derive((l) => l.length)),
     );
     final AsyncValue<E2eeStatus> e2ee = ref.watch(e2eeStatusProvider(session));
-    final bool unverified =
-        !e2ee.hasError && e2ee.value?.deviceVerified == false;
+    // The last answer there was: a check that fails doesn't take it back.
+    final unverified = e2ee.value?.deviceVerified == false;
     final hasDevices = ref.watch(accountServiceProvider(session)) != null;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
@@ -175,10 +175,10 @@ class SettingsPage extends HookConsumerWidget {
         id: "security",
         title: "Security",
         // Said here, so it is noticed without opening the page.
-        detail: unverified
-            ? "This device isn’t verified"
-            : e2ee.hasError
+        detail: e2ee.hasError
             ? "Couldn’t check this device"
+            : unverified
+            ? "This device isn’t verified"
             : hasDevices
             ? "Verification, recovery and devices"
             : "Verification and recovery",
