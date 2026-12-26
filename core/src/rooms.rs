@@ -172,11 +172,14 @@ impl LoomClient {
     /// started here is encrypted, so one that is not is passed over for a
     /// new one. The exception is someone on a bridge's own server, which
     /// has no other chat to offer. Fails when it can't be told, for the
-    /// same reasons as [`only_with`].
-    async fn reopens(&self, room: &Room, user: &UserId) -> Result<bool> {
+    /// same reasons as [`only_with`]. That exception is not made for a
+    /// `guarded` chat that people outside it could come to read.
+    async fn reopens(&self, room: &Room, user: &UserId, guarded: bool) -> Result<bool> {
         let server = user.server_name().as_str();
         if server == "beeper.local" || server.ends_with(".localhost") {
-            return Ok(true);
+            return Ok(!guarded
+                || room.latest_encryption_state().await.sdk()?.is_encrypted()
+                || !self.open_to_others(room).await?);
         }
         match room.latest_encryption_state().await {
             Ok(state) if state.is_encrypted() => Ok(true),
@@ -344,6 +347,12 @@ impl LoomClient {
     /// Fails when the new chat can't be added to `m.direct`. It exists all
     /// the same, and trying again takes it up instead of making another.
     pub async fn start_direct_chat(&self, user_id: &str) -> Result<String> {
+        self.direct_chat(user_id, false).await
+    }
+
+    /// [`Self::start_direct_chat`]; `guarded` passes over an unencrypted chat
+    /// that people outside it could come to read.
+    pub(crate) async fn direct_chat(&self, user_id: &str, guarded: bool) -> Result<String> {
         let user = strict_user_id(user_id)?;
         ensure!(
             self.client.user_id() != Some(&*user),
@@ -366,7 +375,9 @@ impl LoomClient {
         for room in self.client.get_dm_rooms(&user) {
             // Sync lists it now, so it is a chat like any other.
             started.retain(|id| id != room.room_id());
-            if only_with(&room, &user, &accounts).await? && self.reopens(&room, &user).await? {
+            if only_with(&room, &user, &accounts).await?
+                && self.reopens(&room, &user, guarded).await?
+            {
                 return Ok(room.room_id().to_string());
             }
         }
@@ -374,7 +385,7 @@ impl LoomClient {
             if let Some(room) = self.client.get_room(id)
                 && room.state() == RoomState::Joined
                 && only_with(&room, &user, &accounts).await?
-                && self.reopens(&room, &user).await?
+                && self.reopens(&room, &user, guarded).await?
             {
                 self.listed_direct(id, &user, DIRECT_PATIENCE).await?;
                 return Ok(id.to_string());

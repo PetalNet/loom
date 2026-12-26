@@ -202,7 +202,7 @@ impl LoomClient {
                 return Ok(room.room_id().to_string());
             }
         }
-        let id = self.start_direct_chat(user_id).await?;
+        let id = self.direct_chat(user_id, true).await?;
         ensure!(
             self.only_bot_in(&id, user_id).await?,
             "someone else is in the chat with the bot"
@@ -270,23 +270,32 @@ impl LoomClient {
 
     /// Whether someone who is not in `room`, and whom nobody in it lets in,
     /// can come to read what is sent there unencrypted: anyone at all, or the
-    /// members of another room. True as well when the server has no such
-    /// rule, or one Loom does not know. Fails when it can't be asked.
-    async fn open_to_others(&self, room: &Room) -> Result<bool> {
-        for (kind, key, closed) in [
+    /// members of another room. True as well for a rule Loom does not know.
+    /// A room without the rule has the Matrix spec's default, which is not
+    /// open. Only the server can say that there is none: to the SDK it is the
+    /// same as one that sync has not brought. Fails when it does not say.
+    pub(crate) async fn open_to_others(&self, room: &Room) -> Result<bool> {
+        for (kind, key, default, closed) in [
             (
                 StateEventType::RoomJoinRules,
                 "join_rule",
+                "invite",
                 &["invite", "knock", "private"][..],
             ),
             (
                 StateEventType::RoomHistoryVisibility,
                 "history_visibility",
+                "shared",
                 &["shared", "invited", "joined"][..],
             ),
         ] {
             let content = self.server_state(room, kind, "").await?;
-            if !content[key].as_str().is_some_and(|v| closed.contains(&v)) {
+            let rule = if content.is_null() {
+                Some(default)
+            } else {
+                content[key].as_str()
+            };
+            if !rule.is_some_and(|v| closed.contains(&v)) {
                 return Ok(true);
             }
         }
@@ -584,9 +593,10 @@ mod tests {
             (Some("public"), Some("shared")),
             (Some("restricted"), Some("shared")),
             (Some("invite"), Some("world_readable")),
-            // Not said, or not known to be safe.
-            (None, Some("shared")),
-            (Some("invite"), None),
+            // Without the one rule, the other still counts.
+            (None, Some("world_readable")),
+            (Some("public"), None),
+            // Not known to be safe.
             (Some("test.new"), Some("shared")),
             (Some("invite"), Some("test.new")),
         ] {
@@ -605,6 +615,79 @@ mod tests {
             // Nor is it the chat to use.
             let _ = loom.bot_chat(BOT).await;
             assert_eq!(created.lock().unwrap().len(), 1, "{rule:?} {history:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_the_room_does_not_have_is_the_specs_default() {
+        // Without them a room is invite-only, and its history its members'.
+        for (rule, history) in [(None, Some("shared")), (Some("invite"), None), (None, None)] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            access(&server, rule, history).await;
+            let there = [member(BOT, "join")];
+            let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+            let sent = sends(&server).await;
+
+            let result = loom.send_bot_command(ROOM, BOT, "login", false).await;
+
+            assert_eq!(result.unwrap(), BotCommand::Sent, "{rule:?} {history:?}");
+            assert_eq!(sent.lock().unwrap().len(), 1);
+            assert_eq!(loom.bot_chat(BOT).await.unwrap(), ROOM);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rule_that_cannot_be_found_out_is_no_missing_rule() {
+        for answer in [
+            // Neither a server that has no such call nor something in
+            // between says that the room has no such rule.
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"errcode": "M_UNRECOGNIZED", "error": "no"})),
+            ResponseTemplate::new(404).set_body_string("not found"),
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            Mock::given(method("GET"))
+                .and(path_regex(
+                    "/state/m.room.(join_rules|history_visibility)/?$",
+                ))
+                .respond_with(answer)
+                .mount(server.server())
+                .await;
+            let there = [member(BOT, "join")];
+            let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+            let sent = sends(&server).await;
+
+            let result = loom.send_bot_command(ROOM, BOT, "login", false).await;
+
+            assert_eq!(result.unwrap(), BotCommand::NotChecked);
+            assert!(sent.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_chat_with_an_own_bridges_bot_is_not_taken_up_after_all() {
+        // Starting a chat with someone on `beeper.local` opens an old
+        // unencrypted one again.
+        const OWN: &str = "@sh-signalbot:beeper.local";
+        for (rule, history) in [("public", "shared"), ("invite", "world_readable")] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            access(&server, Some(rule), Some(history)).await;
+            let there = [member(OWN, "join")];
+            let direct = json!({"type": "m.direct", "content": {OWN: [ROOM]}});
+            let (_, loom) = account(&server, there.to_vec(), &there, vec![direct]).await;
+            let created = creates(&server).await;
+
+            let found = loom.bot_chat(OWN).await;
+
+            assert_ne!(found.ok().as_deref(), Some(ROOM));
+            let created = created.lock().unwrap();
+            assert_eq!(created.len(), 1);
+            assert_eq!(created[0]["invite"], json!([OWN]));
         }
     }
 

@@ -52,6 +52,9 @@ typedef BridgeMenu = ({
 
   /// The bridge's logins, or null while the bot has not listed them.
   List<BridgeLogin>? logins,
+
+  /// The bot listed more than is offered or named here.
+  bool more,
 });
 
 /// Loom's own wording for the commands mautrix bridges share.
@@ -155,14 +158,18 @@ final _command = RegExp(r"^[a-z][a-z0-9-]*$");
 final _bullet = RegExp(r"[-*•]\s");
 final _dash = RegExp(r"\s-\s");
 
-/// A line of a bot's help reply, `**login** [_flow ID_] - Log in`, with or
-/// without a bullet. Null when it is not one. Each part is looked for once,
-/// so the time it takes grows only with the line.
-({String command, String usage, String described})? _helpLine(String text) {
-  if (text.length > _maxLine) return null;
+/// [text] without its bullet, when it begins as a command in a bot's help
+/// reply does.
+String? _bold(String text) {
   String line = text.trim();
   if (line.startsWith(_bullet)) line = line.substring(1).trimLeft();
-  if (!line.startsWith("**")) return null;
+  return line.startsWith("**") ? line : null;
+}
+
+/// A line of a bot's help reply, `**login** [_flow ID_] - Log in`, as [_bold]
+/// gives it. Null when it is not one. Each part is looked for once, so the
+/// time it takes grows only with the line.
+({String command, String usage, String described})? _helpLine(String line) {
   final int end = line.indexOf("**", 2);
   if (end < 0) return null;
   final String command = line.substring(2, end);
@@ -271,18 +278,20 @@ List<BridgeLogin>? loginsIn(String body) {
         if (_login.firstMatch(line) case final m?)
           (id: m[1]!, name: _plain(m[2]!).isEmpty ? m[1]! : _plain(m[2]!)),
   ];
-  return found.isEmpty ? null : found.take(_maxLogins).toList();
+  return found.isEmpty ? null : found;
 }
 
 /// What a bot's help reply offers, or null when [body] is not one.
 ///
 /// A command that needs nothing typed after it is a button. One that takes
-/// only a login ([_onLogin]) is a button for each of [logins]; while those
+/// only a login ([_onLogin]) is a button for each of its logins, [all]; while those
 /// are not known (null), the bot's own list of them is one tap away and says
 /// so. Any other command with a required parameter is a button that asks for
 /// it first. Commands for a bridged chat ([_onChat]) are named apart, and the
 /// rest, a bridge's `debug-` commands among them, are typed in the chat.
-BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
+BridgeMenu? helpMenu(String body, [List<BridgeLogin>? all]) {
+  final List<BridgeLogin>? logins = all?.take(_maxLogins).toList();
+  bool more = all != null && all.length > _maxLogins;
   final found = <String, BridgeAction>{};
   final bridged = <String>[];
   final typed = <String>[];
@@ -290,11 +299,20 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
   var help = false;
   var listed = 0;
   for (final String line in body.split("\n")) {
-    if (listed == _maxCommands) break;
+    final String? bold = _bold(line);
+    if (bold == null) continue;
+    if (bold.length > _maxLine) {
+      more = true;
+      continue;
+    }
     final ({String command, String described, String usage})? read = _helpLine(
-      line,
+      bold,
     );
     if (read == null) continue;
+    if (listed == _maxCommands) {
+      more = true;
+      break;
+    }
     final String command = read.command;
     help |= command == "help";
     listed++;
@@ -369,6 +387,7 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
     bridged: bridged,
     typed: typed,
     logins: logins,
+    more: more,
   );
 }
 
@@ -401,6 +420,7 @@ BridgeMenu bridgeMenu(Iterable<BridgeMessage> messages) {
           bridged: const [],
           typed: const [],
           logins: logins,
+          more: false,
         )
       : helpMenu(help, logins)!;
 }

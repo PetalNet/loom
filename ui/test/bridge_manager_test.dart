@@ -113,6 +113,30 @@ class _Arriving extends MockLoom {
   Stream<String> startSync() => status.stream;
 }
 
+/// Says who may join a room, and no more.
+class _Rules implements RoomModerator {
+  const new(this.joinRule);
+  final String joinRule;
+
+  @override
+  Future<RoomPowers> roomPowers({required String roomId}) async => RoomPowers(
+    native: true,
+    joinRule: joinRule,
+    joinRuleChoices: const [],
+    restrictedSpaces: const [],
+    historyVisibility: "shared",
+    canSetHistory: false,
+    canSetAlias: false,
+    canEdit: true,
+    canDeleteOwn: true,
+    canDeleteOthers: false,
+    canUnban: false,
+  );
+
+  @override
+  Object? noSuchMethod(Invocation _) => throw UnimplementedError();
+}
+
 /// The fixture account with one bridge bot's chat added.
 class _Bridged extends MockLoom {
   new({
@@ -125,7 +149,11 @@ class _Bridged extends MockLoom {
     this.result = BotCommand.sent,
     this.entries = const [],
     this.twin = false,
+    this.joinRule = "invite",
   });
+
+  /// Who may join the chat.
+  String joinRule;
 
   /// Whether there is a second, unencrypted chat with the bot.
   final bool twin;
@@ -168,6 +196,18 @@ class _Bridged extends MockLoom {
   final _again = StreamController<void>.broadcast();
 
   void changed() => _again.add(null);
+
+  final _events = StreamController<void>.broadcast();
+  final _later = <TimelineEntry>[];
+
+  /// Adds [entry] to the bot's chat.
+  void arrives(TimelineEntry entry) {
+    _later.add(entry);
+    _events.add(null);
+  }
+
+  @override
+  RoomModerator? get moderator => _Rules(joinRule);
 
   @override
   Stream<List<RoomSummary>> rooms() => Stream.multi((sink) {
@@ -235,12 +275,18 @@ class _Bridged extends MockLoom {
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
       roomId != _bot
       ? super.timeline(roomId: roomId)
-      : Stream.multi(
-          (sink) => sink.add([
+      : Stream.multi((sink) {
+          void emit() => sink.add([
             for (final (i, body) in said.indexed) _said("said$i", body),
             ...entries,
-          ]),
-        );
+            ..._later,
+          ]);
+          emit();
+          final StreamSubscription<void> again = _events.stream.listen(
+            (_) => emit(),
+          );
+          sink.onCancel = again.cancel;
+        });
 
   @override
   Future<void> sendText({required String roomId, required String body}) async =>
@@ -308,6 +354,7 @@ void main() {
       :List<String> bridged,
       :List<String> typed,
       logins: _,
+      more: _,
     ) = helpMenu(
       _help,
     )!;
@@ -442,13 +489,80 @@ void main() {
     final List<BridgeLogin> logins = loginsIn(
       [for (var i = 0; i < 5000; i++) "* `$i` (Mina) - `CONNECTED`"].join("\n"),
     )!;
-    check(logins.length).isLessOrEqual(20);
-    check(helpMenu("$_help\n$many", logins)!.actions.length).isLessOrEqual(120);
+    final BridgeMenu full = helpMenu("$_help\n$many", logins)!;
+    check(full.logins).isNotNull().length.equals(20);
+    check(full.actions.length).isLessOrEqual(120);
 
     final String long = "x" * 500;
     check(helpMenu("$_help\n**find** - $long")!.actions.map((a) => a.command))
         .not((c) => c.contains("find"));
     check(loginsIn("* `1` ($long) - `CONNECTED`")).isNull();
+  });
+
+  test("what was left out of the list is told", () {
+    String finds(int count) =>
+        [for (var i = 0; i < count; i++) "**find$i** - Find"].join("\n");
+    final int own = _help.split("\n").where((l) => l.startsWith("**")).length;
+    check(helpMenu(_help)!.more).isFalse();
+    check(helpMenu("$_help\n${finds(80 - own)}")!.more).isFalse();
+    check(helpMenu("$_help\n${finds(81 - own)}")!.more).isTrue();
+    // A long command is one more; a long remark is not.
+    final String long = "x" * 500;
+    check(helpMenu("$_help\n**find** - $long")!.more).isTrue();
+    check(helpMenu("$_help\n* **find** - $long")!.more).isTrue();
+    check(helpMenu("$_help\n$long")!.more).isFalse();
+    List<BridgeLogin> logins(int count) => [
+      for (var i = 0; i < count; i++) (id: "$i", name: "Mina"),
+    ];
+    check(helpMenu(_help, logins(20))!.more).isFalse();
+    check(helpMenu(_help, logins(21))!.more).isTrue();
+  });
+
+  testWidgets("a row leads to the commands that were left out", (t) async {
+    _tall(t);
+    final long = "**find** - ${"x" * 500}";
+    await _page(t, _Bridged(said: [_help]));
+    check(find.text("More commands in the chat").evaluate()).isEmpty();
+    await t.pumpWidget(const SizedBox());
+    await _page(t, _Bridged(said: ["$_help\n$long"]));
+    await t.tap(find.text("More commands in the chat"));
+    await t.pumpAndSettle();
+    check(find.byType(Conversation).evaluate()).length.equals(1);
+  });
+
+  testWidgets("a chat people can join without an invite says so", (t) async {
+    _tall(t);
+    for (final (rule, open) in [
+      ("public", true),
+      ("restricted", true),
+      ("test.new", true),
+      ("invite", false),
+      ("knock", false),
+    ]) {
+      await _page(t, _Bridged(joinRule: rule));
+      check(
+        because: rule,
+        find
+            .textContaining("People can join this chat without an invite")
+            .evaluate(),
+      ).length.equals(open ? 1 : 0);
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets("a chat opened to others while its page is open says so", (
+    t,
+  ) async {
+    _tall(t);
+    final session = _Bridged();
+    await _page(t, session);
+    final Finder warning = find.textContaining("without an invite");
+    check(warning.evaluate()).isEmpty();
+    session
+      ..joinRule = "public"
+      ..arrives(_said("rule", "Anyone can join now"));
+    await t.pumpAndSettle();
+    check(warning.evaluate()).length.equals(1);
   });
 
   test("only commands known to be harmless go out on one tap", () {

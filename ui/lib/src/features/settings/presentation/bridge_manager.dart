@@ -17,6 +17,7 @@ import "../../composer/application/send.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/presentation/open_chat.dart";
 import "../../people/application/new_chat.dart";
+import "../../people/application/room_admin.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/bridge_bots.dart";
@@ -398,6 +399,12 @@ class _BridgePage extends HookConsumerWidget {
               const <Event>[])
         if (e.delivery != Delivery.system) e,
     ];
+    // Who may join comes with the chat's other events.
+    final (LoomSession, String) room = (session, roomId);
+    ref.listen(
+      timelineProvider(session, roomId),
+      (_, _) => ref.invalidate(roomPowersProvider(room)),
+    );
     // The command that just failed, and why: said on its own row.
     final ValueNotifier<({String command, String why})?> failed =
         useState<({String command, String why})?>(null);
@@ -436,6 +443,7 @@ class _BridgePage extends HookConsumerWidget {
       :List<String> bridged,
       :List<String> typed,
       :List<BridgeLogin>? logins,
+      :bool more,
     ) = bridgeMenu([
       for (final e in said)
         // What anyone else wrote while they were in the chat is not the
@@ -572,6 +580,16 @@ class _BridgePage extends HookConsumerWidget {
                 "can read what you send the bot, sign-in codes included.",
               ),
             grows(
+              opensToOthers(ref.watch(roomPowersProvider(room)).value)
+                  ? const SettingsNote(
+                      Symbols.lock_open_rounded,
+                      "People can join this chat without an invite. Whoever "
+                      "does can read what you type there and what the bot "
+                      "answers from then on.",
+                    )
+                  : null,
+            ),
+            grows(
               asked != null && waited.value == asked && bot.room.encrypted
                   ? const SettingsNote(
                       Symbols.hourglass_disabled_rounded,
@@ -596,6 +614,15 @@ class _BridgePage extends HookConsumerWidget {
                   ),
               ]),
             ),
+            if (more)
+              SettingsGroup(null, [
+                SettingsRow(
+                  "More commands in the chat",
+                  detail: "The bot lists more than fits here.",
+                  leading: const Icon(Symbols.more_horiz_rounded),
+                  onTap: open,
+                ),
+              ]),
             const SettingsNote(
               Symbols.info_rounded,
               "Each button sends its command to the bridge's Matrix bot and "
