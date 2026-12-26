@@ -535,12 +535,13 @@ class Composer extends _$Composer {
   Object? _covered;
   bool get _outdated => _covered != null && _covered == _content;
 
+  /// What is under an edit counts, not the words of the edit: those are no
+  /// part of the draft.
   Object get _content => (
-    _draft.text,
-    _now.reply,
+    _now.editing != null ? _beforeEdit?.$1.text : _draft.text,
+    _now.editing != null ? _beforeEdit?.$2 : _now.reply,
     _now.picks,
     _now.voice,
-    _now.editing,
     _now.uploading,
     _returned.length,
   );
@@ -625,9 +626,14 @@ class Composer extends _$Composer {
   static String _lines(List<String> texts) =>
       texts.where((text) => text.trim().isNotEmpty).join("\n");
 
-  /// Whether [text] is in the field, on lines of its own.
-  bool _has(String text) =>
-      text.isEmpty || "\n${_draft.text}\n".contains("\n$text\n");
+  /// Whether [text] is in the field, or waits under an edit, on lines of its
+  /// own.
+  bool _has(String text) {
+    final String held = _now.editing != null
+        ? _beforeEdit?.$1.text ?? ""
+        : _draft.text;
+    return text.isEmpty || "\n$held\n".contains("\n$text\n");
+  }
 
   /// Takes the [words] and [files] of a newer bar on this room as it closes.
   /// They replace what this one holds if they are the [whole] draft and this
@@ -637,11 +643,25 @@ class Composer extends _$Composer {
     List<_Returned> files, {
     required bool whole,
   }) {
-    final bool replace =
-        whole && _outdated && !_now.busy && _now.editing == null;
+    final bool older = whole && _outdated && !_now.busy;
+    final bool replace = older && _now.editing == null;
     _covered = null;
     if (!replace) {
-      if (!_has(words.text)) _takeText(words.text, words.reply);
+      if (older) {
+        // They wait under the edit in place of the older ones, which may have
+        // been sent since.
+        _loadingDraft = _draftFailed = false;
+        _draftTickets[_route.roomId] = Object();
+        _beforeEdit = (
+          TextEditingValue(
+            text: words.text,
+            selection: TextSelection.collapsed(offset: words.text.length),
+          ),
+          words.reply,
+        );
+      } else if (!_has(words.text)) {
+        _takeText(words.text, words.reply);
+      }
       // The other bar may have sent some of the files both had.
       if (_sending == null) _onlyOurs();
       _returned.addAll(_missing(files));

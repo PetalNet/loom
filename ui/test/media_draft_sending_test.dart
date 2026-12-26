@@ -408,6 +408,83 @@ void main() {
     check(after.lengths).deepEquals({"a.pdf": null, "note.m4a": 4000});
   });
 
+  group("a draft under an edit, with another bar on the chat,", () {
+    String field(WidgetTester t) =>
+        t.widget<EditableText>(find.byType(EditableText)).controller.text;
+
+    /// Two bars on one chat, the lower one editing over the draft "A".
+    @Dependencies([Composer])
+    Future<(_Uploads, Composer)> both(WidgetTester t) async {
+      final (_Uploads session, Widget page) = await run(t, Network.matrix);
+      await t.enterText(find.byType(EditableText), "A");
+      await settle(t);
+      final Composer lower = composer(t)
+        ..edit(
+          Event(
+            id: "mine",
+            roomId: session.book.contacts
+                .firstWhere((p) => p.routes.first.network == Network.matrix)
+                .routes
+                .first
+                .roomId,
+            body: "On my way",
+            time: DateTime(2026),
+            delivery: Delivery.sent,
+          ),
+        );
+      await settle(t);
+      check(field(t)).equals("On my way");
+      await open(t, page);
+      check(field(t)).equals("A");
+      return (session, lower);
+    }
+
+    testWidgets("is there once", (t) async {
+      final (_, Composer lower) = await both(t);
+      await leave(t, toChat: true);
+      check(field(t)).equals("On my way");
+      lower.cancelEdit();
+      await settle(t);
+      check(field(t)).equals("A");
+      await run(t, Network.matrix);
+      check(field(t)).equals("A");
+    });
+
+    testWidgets("takes what was typed since", (t) async {
+      final (_, Composer lower) = await both(t);
+      await t.enterText(find.byType(EditableText), "A longer one");
+      await settle(t);
+      await leave(t, toChat: true);
+      lower.cancelEdit();
+      await settle(t);
+      check(field(t)).equals("A longer one");
+    });
+
+    for (final first in ["the bar closes", "the edit ends"]) {
+      testWidgets("does not return once it is sent, when $first first", (
+        t,
+      ) async {
+        final (_Uploads session, Composer lower) = await both(t);
+        session.answer.complete();
+        await t.tap(find.byTooltip("Send message"));
+        await settle(t);
+        check(field(t)).equals("");
+        if (first == "the edit ends") {
+          lower.cancelEdit();
+          await settle(t);
+          await leave(t, toChat: true);
+        } else {
+          await leave(t, toChat: true);
+          lower.cancelEdit();
+        }
+        await settle(t);
+        check(field(t)).equals("");
+        await run(t, Network.matrix);
+        check(field(t)).equals("");
+      });
+    }
+  });
+
   testWidgets("what is sent while nothing can be saved is saved after, under "
       "another bar too", (t) async {
     final (_, Widget page) = await run(t, Network.matrix);
