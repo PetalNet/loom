@@ -679,16 +679,24 @@ mod tests {
             (slow, "timed out", PORTAL_PATIENCE.as_secs()),
         ] {
             let server = MatrixMockServer::new().await;
+            let (seen, asked) = std::sync::mpsc::channel();
             server
                 .oauth()
                 .mock_server_metadata()
-                .respond_with(answer)
+                .respond_with(move |_: &wiremock::Request| {
+                    let _ = seen.send(());
+                    answer.clone()
+                })
                 .up_to_n_times(1)
                 .mount()
                 .await;
             let client = server.client_builder().logged_in_with_oauth().build().await;
             let loom = LoomClient::new(client, std::env::temp_dir());
             if waited > 0 {
+                // A paused clock stands still while this runs. Without it the
+                // wait can be over before the server has the request, and the
+                // next request gets the slow answer.
+                tokio::task::spawn_blocking(move || asked.recv());
                 tokio::time::pause();
             }
             let started = tokio::time::Instant::now();
