@@ -649,8 +649,9 @@ pub(crate) struct Choice {
 
 impl Choices {
     /// How long a vote may take. The next one in its poll waits for it, and
-    /// the card shows it meanwhile.
-    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+    /// the card shows it meanwhile. The SDK gives a request 30 s, so this
+    /// leaves time for another try after one that got no answer.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
 
     pub fn changes(&self) -> watch::Receiver<HashMap<String, Choice>> {
         self.open.subscribe()
@@ -877,6 +878,20 @@ mod tests {
         let sent = timeout(Duration::from_secs(120), sent).await;
         assert!(sent.expect("it never ends").is_err());
         assert!(choices.open.borrow()["$stuck"].wanted.is_none());
+    }
+
+    /// The SDK's first try can take 30 s to end without an answer.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_vote_that_gets_through_on_a_second_try_counts() {
+        let choices = Choices::default();
+        choices.note("$slow", vec!["n".into()]);
+        let sent = choices.send("$slow", |_| async {
+            tokio::time::sleep(std::time::Duration::from_secs(40)).await;
+            Ok(matrix_sdk::ruma::owned_event_id!("$vote"))
+        });
+        sent.await.unwrap();
+        assert!(choices.open.borrow()["$slow"].taken.is_some());
     }
 
     fn ev(kind: &str, sender: &str, ts: u64, content: Value) -> TimelineEvent {
