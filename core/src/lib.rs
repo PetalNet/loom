@@ -19,6 +19,7 @@ mod drafts;
 pub mod edits;
 pub mod faults;
 pub mod joining;
+pub mod key_upload;
 pub mod log_text;
 mod members;
 pub mod moderation;

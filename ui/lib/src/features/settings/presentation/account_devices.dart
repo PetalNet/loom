@@ -741,11 +741,16 @@ class _Recoverable extends ConsumerWidget {
     final AsyncValue<E2eeStatus> status = ref.watch(
       e2eeStatusProvider(session),
     );
+    // What is missing from the backup gets its chance while this is open.
+    final KeyUpload upload = ref.watch(keyUploadProvider(session)).latest;
     return Text(
       status.isLoading
           ? "Checking key backup and recovery…"
           : switch (status.latest) {
-              final E2eeStatus it? => it.words,
+              final E2eeStatus it? => [
+                it.words(upload),
+                ?it.signOutRisk(upload),
+              ].join("\n"),
               null => "Couldn’t check key backup and recovery",
             },
     );

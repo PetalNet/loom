@@ -121,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<KeyUpload> dco_decode_StreamSink_key_upload_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<String>> dco_decode_StreamSink_list_String_Sse(
     dynamic raw,
   );
@@ -246,6 +249,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinRefusal dco_decode_join_refusal(dynamic raw);
+
+  @protected
+  KeyUpload dco_decode_key_upload(dynamic raw);
+
+  @protected
+  KeyUploadState dco_decode_key_upload_state(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -634,6 +643,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<KeyUpload> sse_decode_StreamSink_key_upload_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<String>> sse_decode_StreamSink_list_String_Sse(
     SseDeserializer deserializer,
   );
@@ -781,6 +795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   JoinRefusal sse_decode_join_refusal(SseDeserializer deserializer);
+
+  @protected
+  KeyUpload sse_decode_key_upload(SseDeserializer deserializer);
+
+  @protected
+  KeyUploadState sse_decode_key_upload_state(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -1237,6 +1257,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_key_upload_Sse(
+    RustStreamSink<KeyUpload> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_String_Sse(
     RustStreamSink<List<String>> self,
     SseSerializer serializer,
@@ -1418,6 +1444,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_join_refusal(JoinRefusal self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_key_upload(KeyUpload self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_key_upload_state(
+    KeyUploadState self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);

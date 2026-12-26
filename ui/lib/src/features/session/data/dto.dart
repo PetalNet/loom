@@ -8,6 +8,8 @@ export "package:loom_spike/src/rust/api/loom.dart"
         FoundRoom,
         InAppNotice,
         JoinRefusal,
+        KeyUpload,
+        KeyUploadState,
         MediaInfo,
         MediaThumbnail,
         MessageHit,

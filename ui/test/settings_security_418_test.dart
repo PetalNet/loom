@@ -20,6 +20,10 @@ import "package:material_ui/material_ui.dart";
 class _Session extends MockLoom {
   bool verified = false;
   bool broken = false;
+  KeyUpload upload = const KeyUpload(state: KeyUploadState.done, left: 0);
+
+  @override
+  Stream<KeyUpload> keyUpload() => Stream.value(upload);
 
   /// While set and unfinished, a check has no answer.
   Completer<void>? slow;
@@ -100,13 +104,27 @@ Finder _listed(String title) => find.byWidgetPredicate(
 Finder _row(String title) => find.widgetWithText(SettingsRow, title);
 
 void main() {
+  testWidgets("Security says in plain words that keys are not backed up yet", (
+    t,
+  ) async {
+    await _settings(
+      t,
+      session: _Session()
+        ..upload = const KeyUpload(state: KeyUploadState.unfinished, left: 3),
+    );
+    await _tap(t, _listed("Security"));
+    const keys = "3 message keys aren’t backed up yet";
+    check(find.text("$keys · Recovery is set up")).findsOne();
+  });
+
   for (final width in [390.0, 1100.0]) {
     testWidgets("Security holds verification, backup, recovery and devices, "
         "and Back from each returns to it, at $width wide", (t) async {
       await _settings(t, width: width);
       await _tap(t, _listed("Security"));
       check(find.widgetWithText(AppBar, "Security")).findsOne();
-      check(find.text("Key backup is on · Recovery is set up")).findsOne();
+      check(find.text("Key backup is up to date · Recovery is set up"))
+          .findsOne();
       check(find.text("2 signed in")).findsOne();
       for (final (String row, Type page) in [
         ("This device isn’t verified", VerificationPage),

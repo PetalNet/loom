@@ -1666,6 +1666,9 @@ echo "$sheets sheets written to $out"''';
     hasIdentity: true,
   );
   @override
+  Stream<KeyUpload> keyUpload() =>
+      Stream.value(const KeyUpload(state: KeyUploadState.done, left: 0));
+  @override
   Future<RecoverySetup> setupRecovery({
     String? password,
     bool approved = false,

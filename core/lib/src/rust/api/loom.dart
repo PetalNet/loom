@@ -263,6 +263,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String confirmed,
   });
 
+  /// Has the message keys uploaded that are not in the key backup yet, for
+  /// a limited time. Emits how that stands, now and whenever it changes.
+  Stream<KeyUpload> keyUpload({required SubscriptionCancellation cancellation});
+
   /// Removes someone from a room; they may come back if it lets them.
   Future<void> kick({
     required String roomId,
@@ -939,6 +943,41 @@ enum JoinRefusal {
 
   /// This account's server can't take part in this kind of room.
   unsupported,
+}
+
+/// Whether all this device's message keys are in the key backup.
+class KeyUpload {
+  final KeyUploadState state;
+
+  /// How many are not, when that is known.
+  final int? left;
+
+  const KeyUpload({required this.state, this.left});
+
+  @override
+  int get hashCode => state.hashCode ^ left.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeyUpload &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          left == other.left;
+}
+
+enum KeyUploadState {
+  /// This device uploads to no key backup.
+  off,
+
+  /// Being worked on: some keys are not backed up, or it is not known yet.
+  uploading,
+
+  /// Every key this device has now is backed up.
+  done,
+
+  /// Some keys are still not backed up, or it could not be found out.
+  unfinished,
 }
 
 /// Where a sign-in goes. See `loom_core::discover_login`.

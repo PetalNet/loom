@@ -743,6 +743,18 @@ class LiveSession
   Future<E2eeStatus> e2EeStatus() => ready.then((h) => h.e2EeStatus());
 
   @override
+  Stream<KeyUpload> keyUpload() async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.keyUpload(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
   DeviceVerification get verification => this;
 
   @override

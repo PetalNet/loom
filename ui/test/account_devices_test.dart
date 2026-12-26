@@ -155,6 +155,11 @@ class _Stored extends MockLoom {
 class _Backed extends _Stored {
   new(this.answer);
   final Future<E2eeStatus> Function() answer;
+
+  /// How the upload of its keys stands, where a test says so.
+  Stream<KeyUpload> Function()? upload;
+  @override
+  Stream<KeyUpload> keyUpload() => upload?.call() ?? super.keyUpload();
   @override
   Future<E2eeStatus> e2EeStatus() => answer();
 }
@@ -586,7 +591,7 @@ void main() {
         (
           "verified with a backup",
           () async => _keys(backup: "Enabled", recovery: "Enabled"),
-          "Key backup is on · Recovery is set up",
+          "Key backup is up to date · Recovery is set up",
         ),
         (
           "missing a backup",
@@ -621,21 +626,97 @@ void main() {
     ];
     for (final backup in backups) {
       for (final recovery in ["Unknown", "Enabled", "Disabled", "Incomplete"]) {
-        final String says = _keys(backup: backup, recovery: recovery).words;
-        for (final word in [
-          ...backups,
-          "Disabled",
-          "Incomplete",
-          "exist",
-          "No backup",
-          "no backup",
-        ]) {
-          check(says).not((it) => it.contains(word));
+        for (final KeyUploadState state in KeyUploadState.values) {
+          for (final int? left in [null, 0, 1, 12]) {
+            if (left == 0 && state != KeyUploadState.done) continue;
+            final upload = KeyUpload(state: state, left: left);
+            final E2eeStatus keys = _keys(backup: backup, recovery: recovery);
+            final String says = keys.words(upload);
+            for (final word in [
+              ...backups,
+              "Disabled",
+              "Incomplete",
+              "exist",
+              "No backup",
+              "no backup",
+            ]) {
+              check(says).not((it) => it.contains(word));
+            }
+            // Only every key being in it is a backup nothing is missing from.
+            final bool done =
+                backup == "Enabled" && state == KeyUploadState.done;
+            check(says.contains("up to date")).equals(done);
+            check(says).not((it) => it.contains("is on"));
+            check(says.contains("is set up")).equals(recovery == "Enabled");
+            check(keys.signOutRisk(upload) != null).equals(
+              backup == "Enabled" &&
+                  state != KeyUploadState.done &&
+                  state != KeyUploadState.off,
+            );
+          }
         }
-        check(says.contains("is on")).equals(backup == "Enabled");
-        check(says.contains("is set up")).equals(recovery == "Enabled");
       }
     }
+  });
+
+  testWidgets("the sign-out confirmation says that keys are not backed up, "
+      "and follows them", (t) async {
+    final uploads = StreamController<KeyUpload>();
+    addTearDown(uploads.close);
+    await _open(
+      t,
+      session: _Backed(
+        () async => _keys(backup: "Enabled", recovery: "Enabled"),
+      )..upload = () => uploads.stream,
+    );
+    check(uploads.hasListener, because: "only once asked").isFalse();
+    await askToSignOut(t);
+    Future<void> says(String keys, {required bool risk}) async {
+      await t.pumpAndSettle();
+      final String said = [
+        for (final Text text in t.widgetList<Text>(
+          find.descendant(of: find.byType(Dialog), matching: find.byType(Text)),
+        ))
+          text.data,
+      ].join("\n");
+      check(said).contains(keys);
+      check(said.contains("never be readable again")).equals(risk);
+    }
+
+    await says("Checking that every message key is backed up…", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.uploading, left: 12));
+    await says("Backing up message keys: 12 to go", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.unfinished, left: 2));
+    await says("2 message keys aren’t backed up yet", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.done, left: 0));
+    await says("Key backup is up to date", risk: false);
+    uploads.addError(StateError("closed"));
+    await says("Some message keys may not be backed up yet", risk: true);
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(uploads.hasListener).isFalse();
+  });
+
+  testWidgets("keys that are still being backed up don't hold back signing "
+      "out", (t) async {
+    final uploads = StreamController<KeyUpload>()
+      ..add(const KeyUpload(state: KeyUploadState.uploading, left: 12));
+    addTearDown(uploads.close);
+    final (
+      session: _,
+      :_Account account,
+      phone: _,
+      store: _,
+      :File record,
+    ) = await _phone(
+      t,
+      loom: _Backed(() async => _keys(backup: "Enabled", recovery: "Enabled"))
+        ..upload = () => uploads.stream,
+    );
+    await _signOut(t, "Sign out");
+    check(account.log).deepEquals(["server", "media", "imessage"]);
+    check(record.existsSync()).isFalse();
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets("the sign-out confirmation doesn't wait for a slow check, and "
@@ -647,7 +728,9 @@ void main() {
     slow.complete(_keys(backup: "Enabled", recovery: "Incomplete"));
     await t.pumpAndSettle();
     check(
-      find.text("Key backup is on · Recovery isn’t finished on this device"),
+      find.text(
+        "Key backup is up to date · Recovery isn’t finished on this device",
+      ),
     ).findsOne();
   });
 

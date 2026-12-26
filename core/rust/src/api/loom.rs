@@ -531,6 +531,24 @@ pub struct E2eeStatus {
     pub has_identity: bool,
 }
 
+pub enum KeyUploadState {
+    /// This device uploads to no key backup.
+    Off,
+    /// Being worked on: some keys are not backed up, or it is not known yet.
+    Uploading,
+    /// Every key this device has now is backed up.
+    Done,
+    /// Some keys are still not backed up, or it could not be found out.
+    Unfinished,
+}
+
+/// Whether all this device's message keys are in the key backup.
+pub struct KeyUpload {
+    pub state: KeyUploadState,
+    /// How many are not, when that is known.
+    pub left: Option<u32>,
+}
+
 /// Runs `fut` on the core runtime (matrix-sdk needs tokio).
 #[cfg(not(target_family = "wasm"))]
 async fn on_rt<T: Send + 'static>(
@@ -2353,6 +2371,32 @@ impl LoomSession {
     pub async fn request_user_verification(&self, user_id: String) -> Result<String> {
         let c = self.inner.clone();
         on_rt(async move { c.request_user_verification(&user_id).await }).await
+    }
+
+    /// Has the message keys uploaded that are not in the key backup yet, for
+    /// a limited time. Emits how that stands, now and whenever it changes.
+    pub async fn key_upload(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<KeyUpload>,
+    ) -> Result<()> {
+        use loom_core::key_upload::KeyUploadState as Core;
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_key_upload_until(stop, move |now| {
+                let state = match now.state {
+                    Core::Off => KeyUploadState::Off,
+                    Core::Uploading => KeyUploadState::Uploading,
+                    Core::Done => KeyUploadState::Done,
+                    Core::Unfinished => KeyUploadState::Unfinished,
+                };
+                let left = now.left;
+                sink.add(KeyUpload { state, left }).is_ok()
+            });
+            Ok(())
+        })
+        .await
     }
 
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {

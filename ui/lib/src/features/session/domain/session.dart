@@ -444,6 +444,10 @@ abstract interface class LoomSession implements RoomMessages {
   });
   Future<E2eeStatus> e2EeStatus();
 
+  /// Has the message keys uploaded that are not in the key backup yet, for a
+  /// limited time while this is listened to, and emits how that stands.
+  Stream<KeyUpload> keyUpload();
+
   /// Verifying this device against the account's other devices, or null
   /// when the session has no devices to verify against (the offline
   /// preview).
