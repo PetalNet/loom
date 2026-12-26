@@ -18,7 +18,7 @@ use matrix_sdk::{
     RoomMemberships, RoomState,
     ruma::{
         Int, OwnedRoomAliasId, OwnedRoomId, RoomAliasId, RoomId, UserId,
-        api::client::state::get_state_event_for_key,
+        api::{client::state::get_state_event_for_key, error::ErrorKind},
         events::{
             MessageLikeEventType, StateEventType,
             room::{
@@ -880,7 +880,8 @@ impl LoomClient {
     }
 
     /// The content of one of the room's state events as its server has it
-    /// now; null when it has none.
+    /// now; null when it has none. Only the server's own word for that
+    /// counts: a 404 from anything in between is an error.
     pub(crate) async fn server_state(
         &self,
         room: &matrix_sdk::Room,
@@ -894,10 +895,7 @@ impl LoomClient {
         );
         match self.client.send(request).await {
             Ok(response) => Ok(response.into_content().deserialize_as_unchecked()?),
-            Err(e)
-                if e.as_client_api_error()
-                    .is_some_and(|e| e.status_code.as_u16() == 404) =>
-            {
+            Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::NotFound)) => {
                 Ok(serde_json::Value::Null)
             }
             Err(e) => Err(e).sdk(),
@@ -1281,6 +1279,20 @@ mod tests {
             );
             assert_eq!(sent(&bodies), vec![], "{now:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_proxys_404_does_not_say_that_a_request_is_over() {
+        let (server, _, loom) = room(100, vec![knock(FERN)]).await;
+        Mock::given(method("GET"))
+            .and(path_regex("/state/m.room.member/"))
+            .respond_with(ResponseTemplate::new(404).set_body_string("<h1>Not here</h1>"))
+            .mount(server.server())
+            .await;
+        let bodies = writes(&server).await;
+        assert!(loom.accept_knock(ROOM, FERN).await.is_err());
+        assert!(loom.decline_knock(ROOM, FERN, None).await.is_err());
+        assert_eq!(sent(&bodies), vec![]);
     }
 
     #[tokio::test]

@@ -1038,6 +1038,35 @@ pub(crate) mod tests {
         }
     }
 
+    /// A proxy in front of the server says 404 for its own reasons.
+    #[tokio::test]
+    async fn a_404_that_is_not_the_servers_word_is_not_taken_for_nothing_there() {
+        let (server, client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
+        asked_before_encrypting(&server, false).await;
+        known_plain(&client).await;
+        let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+        room.sync_members().await.unwrap();
+        assert!(loom.room_details(ROOM).await.unwrap().can_encrypt);
+        for answer in [
+            ResponseTemplate::new(404).set_body_string("<h1>Not here</h1>"),
+            ResponseTemplate::new(404)
+                .set_body_json(json!({"errcode": "M_UNRECOGNIZED", "error": "what?"})),
+        ] {
+            let _proxy = Mock::given(method("GET"))
+                .and(path_regex(r".*/state/m\.room\..*"))
+                .respond_with(answer)
+                .with_priority(1)
+                .mount_as_scoped(server.server())
+                .await;
+            let topics = state_sent(&server, r"m\.room\.topic").await;
+            let encryptions = state_sent(&server, r"m\.room\.encryption").await;
+            assert!(loom.set_room_topic(ROOM, "Mine", "Old").await.is_err());
+            assert!(loom.enable_encryption(ROOM).await.is_err());
+            assert!(topics.lock().unwrap().is_empty());
+            assert!(encryptions.lock().unwrap().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn a_topic_that_cannot_be_compared_is_not_sent() {
         let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
