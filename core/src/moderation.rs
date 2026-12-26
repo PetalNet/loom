@@ -203,7 +203,7 @@ fn typed_alias(text: &str, server: &str) -> Result<OwnedRoomAliasId> {
 }
 
 /// A reason as typed, as plain text, or None for an empty one.
-fn given(reason: Option<&str>) -> Result<Option<String>> {
+pub(crate) fn given(reason: Option<&str>) -> Result<Option<String>> {
     // Too long is refused below rather than cut.
     let Some(reason) = reason
         .map(|r| clean_line(r, usize::MAX))

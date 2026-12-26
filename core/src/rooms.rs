@@ -58,7 +58,7 @@ pub struct DirectoryUser {
 /// A server name as the spec writes one: a hostname or an IPv4 address
 /// (letters, digits, `-` and `.`), or an IPv6 address in brackets, and an
 /// optional port.
-fn server_name(text: &str) -> bool {
+pub(crate) fn server_name(text: &str) -> bool {
     let (host, port) = match text.strip_prefix('[') {
         Some(rest) => match rest.split_once(']') {
             Some((address, after)) => {

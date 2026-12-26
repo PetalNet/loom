@@ -81,6 +81,10 @@ pub struct RoomSummary {
     /// An invite not answered yet: its name is the inviter's word, and it
     /// carries no avatar, bridge or people.
     pub invite: bool,
+    /// With `invite`: no invite yet, but a request to join that this account
+    /// made and nobody has answered (#242).
+    #[frb(default = false)]
+    pub asked: bool,
     /// Who sent the invite, as a full Matrix ID. None when it does not say:
     /// such an invite can only be declined.
     pub inviter: Option<String>,
@@ -964,6 +968,7 @@ impl LoomSession {
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
                             invite: r.invite,
+                            asked: r.asked,
                             inviter: r.inviter,
                             is_space: r.is_space,
                             is_channel: r.is_channel,
@@ -1625,6 +1630,65 @@ impl LoomSession {
     pub async fn decline_invite(&self, room_id: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.decline_invite(&room_id).await }).await
+    }
+
+    /// The room an address (`#name:server` or `!id:server`) leads to, for
+    /// the person to be asked about (#260). `via` is what a link to it said
+    /// of servers that know the room. Joins nothing.
+    pub async fn find_room(&self, address: String, via: Vec<String>) -> Result<RoomLookup> {
+        use loom_core::joining::Entry;
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(match c.find_room(&address, &via).await? {
+                Ok(r) => RoomLookup::Found(FoundRoom {
+                    room_id: r.room_id,
+                    via: r.via,
+                    name: r.name,
+                    topic: r.topic,
+                    is_space: r.is_space,
+                    entry: match r.entry {
+                        Entry::Join => RoomEntry::Join,
+                        Entry::Ask => RoomEntry::Ask,
+                        Entry::InviteOnly => RoomEntry::InviteOnly,
+                    },
+                }),
+                Err(why) => RoomLookup::Refused(refusal(why)),
+            })
+        })
+        .await
+    }
+
+    /// Joins the room found and agreed to; None once this account is in it.
+    /// Only for the person's own tap.
+    pub async fn join_room(
+        &self,
+        room_id: String,
+        via: Vec<String>,
+    ) -> Result<Option<JoinRefusal>> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.join_room(&room_id, &via).await?.err().map(refusal)) }).await
+    }
+
+    /// Asks to be let into a room; None once asked. Only for the person's
+    /// own tap. Everyone in the room can read the reason.
+    pub async fn ask_to_join(
+        &self,
+        room_id: String,
+        via: Vec<String>,
+        reason: Option<String>,
+    ) -> Result<Option<JoinRefusal>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let asked = c.ask_to_join(&room_id, &via, reason.as_deref()).await?;
+            Ok(asked.err().map(refusal))
+        })
+        .await
+    }
+
+    /// Takes back a request to join, and forgets that room.
+    pub async fn withdraw_request(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.withdraw_request(&room_id).await }).await
     }
 
     pub async fn set_low_priority(&self, room_id: String, on: bool) -> Result<()> {
@@ -2333,6 +2397,55 @@ pub enum ReadMark {
     /// The server could not be reached, or could not answer: worth sending
     /// again later.
     Unreachable,
+}
+
+/// How a room lets this account in.
+pub enum RoomEntry {
+    /// Joining may work.
+    Join,
+    /// Only by asking someone in it.
+    Ask,
+    /// Only by an invite.
+    InviteOnly,
+}
+
+/// The room an address leads to (#260). Its name and topic are what it says
+/// of itself.
+pub struct FoundRoom {
+    pub room_id: String,
+    /// The servers to ask for it, for `join_room` and `ask_to_join`.
+    pub via: Vec<String>,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub is_space: bool,
+    pub entry: RoomEntry,
+}
+
+/// Why the server let nobody in.
+pub enum JoinRefusal {
+    /// No room has the address, or no server asked knows the room.
+    NotFound,
+    /// The room does not let this account in.
+    Forbidden,
+    /// Too many tries.
+    TooMany,
+    /// This account's server can't take part in this kind of room.
+    Unsupported,
+}
+
+pub enum RoomLookup {
+    Found(FoundRoom),
+    Refused(JoinRefusal),
+}
+
+fn refusal(why: loom_core::joining::Refusal) -> JoinRefusal {
+    use loom_core::joining::Refusal as R;
+    match why {
+        R::NotFound => JoinRefusal::NotFound,
+        R::Forbidden => JoinRefusal::Forbidden,
+        R::TooMany => JoinRefusal::TooMany,
+        R::Unsupported => JoinRefusal::Unsupported,
+    }
 }
 
 /// How `LoomSession.join_successor` ended.

@@ -177,6 +177,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FoundRoom dco_decode_box_autoadd_found_room(dynamic raw);
+
+  @protected
+  JoinRefusal dco_decode_box_autoadd_join_refusal(dynamic raw);
+
+  @protected
   MediaInfo dco_decode_box_autoadd_media_info(dynamic raw);
 
   @protected
@@ -228,10 +234,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FoundRoom dco_decode_found_room(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
   InAppNotice dco_decode_in_app_notice(dynamic raw);
+
+  @protected
+  JoinRefusal dco_decode_join_refusal(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
@@ -329,6 +341,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  JoinRefusal? dco_decode_opt_box_autoadd_join_refusal(dynamic raw);
 
   @protected
   MediaInfo? dco_decode_opt_box_autoadd_media_info(dynamic raw);
@@ -431,6 +446,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails dco_decode_room_details(dynamic raw);
+
+  @protected
+  RoomEntry dco_decode_room_entry(dynamic raw);
+
+  @protected
+  RoomLookup dco_decode_room_lookup(dynamic raw);
 
   @protected
   RoomMove dco_decode_room_move(dynamic raw);
@@ -683,6 +704,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FoundRoom sse_decode_box_autoadd_found_room(SseDeserializer deserializer);
+
+  @protected
+  JoinRefusal sse_decode_box_autoadd_join_refusal(SseDeserializer deserializer);
+
+  @protected
   MediaInfo sse_decode_box_autoadd_media_info(SseDeserializer deserializer);
 
   @protected
@@ -742,10 +769,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FoundRoom sse_decode_found_room(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
   InAppNotice sse_decode_in_app_notice(SseDeserializer deserializer);
+
+  @protected
+  JoinRefusal sse_decode_join_refusal(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -857,6 +890,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  JoinRefusal? sse_decode_opt_box_autoadd_join_refusal(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaInfo? sse_decode_opt_box_autoadd_media_info(
@@ -987,6 +1025,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails sse_decode_room_details(SseDeserializer deserializer);
+
+  @protected
+  RoomEntry sse_decode_room_entry(SseDeserializer deserializer);
+
+  @protected
+  RoomLookup sse_decode_room_lookup(SseDeserializer deserializer);
 
   @protected
   RoomMove sse_decode_room_move(SseDeserializer deserializer);
@@ -1272,6 +1316,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_found_room(
+    FoundRoom self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_join_refusal(
+    JoinRefusal self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_media_info(
     MediaInfo self,
     SseSerializer serializer,
@@ -1350,10 +1406,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_room(FoundRoom self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_in_app_notice(InAppNotice self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_join_refusal(JoinRefusal self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
@@ -1515,6 +1577,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_join_refusal(
+    JoinRefusal? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_media_info(
     MediaInfo? self,
     SseSerializer serializer,
@@ -1667,6 +1735,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_room_details(RoomDetails self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_entry(RoomEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_lookup(RoomLookup self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_move(RoomMove self, SseSerializer serializer);

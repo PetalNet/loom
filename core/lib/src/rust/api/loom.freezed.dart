@@ -368,6 +368,307 @@ String toString() {
 
 
 /// @nodoc
+mixin _$RoomLookup {
+
+ Object get field0;
+
+
+
+@override
+bool operator ==(Object other) {
+  final _this = this as RoomLookup;
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is RoomLookup&&const DeepCollectionEquality().equals(other.field0, _this.field0));
+}
+
+
+@override
+int get hashCode {
+  final _this = this as RoomLookup;
+  return Object.hash(runtimeType,const DeepCollectionEquality().hash(_this.field0));
+}
+
+@override
+String toString() {
+  final _this = this as RoomLookup;
+  return 'RoomLookup(field0: ${_this.field0})';
+}
+
+
+}
+
+/// @nodoc
+class $RoomLookupCopyWith<$Res>  {
+$RoomLookupCopyWith(RoomLookup _, $Res Function(RoomLookup) __);
+}
+
+
+/// Adds pattern-matching-related methods to [RoomLookup].
+extension RoomLookupPatterns on RoomLookup {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( RoomLookup_Found value)?  found,TResult Function( RoomLookup_Refused value)?  refused,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case RoomLookup_Found() when found != null:
+return found(_that);case RoomLookup_Refused() when refused != null:
+return refused(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( RoomLookup_Found value)  found,required TResult Function( RoomLookup_Refused value)  refused,}){
+final _that = this;
+switch (_that) {
+case RoomLookup_Found():
+return found(_that);case RoomLookup_Refused():
+return refused(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( RoomLookup_Found value)?  found,TResult? Function( RoomLookup_Refused value)?  refused,}){
+final _that = this;
+switch (_that) {
+case RoomLookup_Found() when found != null:
+return found(_that);case RoomLookup_Refused() when refused != null:
+return refused(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( FoundRoom field0)?  found,TResult Function( JoinRefusal field0)?  refused,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case RoomLookup_Found() when found != null:
+return found(_that.field0);case RoomLookup_Refused() when refused != null:
+return refused(_that.field0);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( FoundRoom field0)  found,required TResult Function( JoinRefusal field0)  refused,}) {final _that = this;
+switch (_that) {
+case RoomLookup_Found():
+return found(_that.field0);case RoomLookup_Refused():
+return refused(_that.field0);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( FoundRoom field0)?  found,TResult? Function( JoinRefusal field0)?  refused,}) {final _that = this;
+switch (_that) {
+case RoomLookup_Found() when found != null:
+return found(_that.field0);case RoomLookup_Refused() when refused != null:
+return refused(_that.field0);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class RoomLookup_Found extends RoomLookup {
+  const RoomLookup_Found(this.field0): super._();
+  
+
+@override final  FoundRoom field0;
+
+/// Create a copy of RoomLookup
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RoomLookup_FoundCopyWith<RoomLookup_Found> get copyWith => _$RoomLookup_FoundCopyWithImpl<RoomLookup_Found>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RoomLookup_Found&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'RoomLookup.found(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RoomLookup_FoundCopyWith<$Res> implements $RoomLookupCopyWith<$Res> {
+  factory $RoomLookup_FoundCopyWith(RoomLookup_Found value, $Res Function(RoomLookup_Found) _then) = _$RoomLookup_FoundCopyWithImpl;
+@useResult
+$Res call({
+ FoundRoom field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$RoomLookup_FoundCopyWithImpl<$Res>
+    implements $RoomLookup_FoundCopyWith<$Res> {
+  _$RoomLookup_FoundCopyWithImpl(this._self, this._then);
+
+  final RoomLookup_Found _self;
+  final $Res Function(RoomLookup_Found) _then;
+
+/// Create a copy of RoomLookup
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(RoomLookup_Found(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as FoundRoom,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class RoomLookup_Refused extends RoomLookup {
+  const RoomLookup_Refused(this.field0): super._();
+  
+
+@override final  JoinRefusal field0;
+
+/// Create a copy of RoomLookup
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$RoomLookup_RefusedCopyWith<RoomLookup_Refused> get copyWith => _$RoomLookup_RefusedCopyWithImpl<RoomLookup_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is RoomLookup_Refused&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'RoomLookup.refused(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $RoomLookup_RefusedCopyWith<$Res> implements $RoomLookupCopyWith<$Res> {
+  factory $RoomLookup_RefusedCopyWith(RoomLookup_Refused value, $Res Function(RoomLookup_Refused) _then) = _$RoomLookup_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ JoinRefusal field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$RoomLookup_RefusedCopyWithImpl<$Res>
+    implements $RoomLookup_RefusedCopyWith<$Res> {
+  _$RoomLookup_RefusedCopyWithImpl(this._self, this._then);
+
+  final RoomLookup_Refused _self;
+  final $Res Function(RoomLookup_Refused) _then;
+
+/// Create a copy of RoomLookup
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(RoomLookup_Refused(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as JoinRefusal,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$SuccessorJoin {
 
 

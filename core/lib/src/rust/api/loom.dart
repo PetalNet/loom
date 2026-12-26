@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `room_move`, `session`, `shared`, `typer`, `view`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `shared`, `typer`, `view`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
@@ -150,6 +150,14 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// two people and in larger ones, and the keywords.
   Future<AlertRules> alertRules();
 
+  /// Asks to be let into a room; None once asked. Only for the person's
+  /// own tap. Everyone in the room can read the reason.
+  Future<JoinRefusal?> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  });
+
   /// Removes someone and keeps them out until the ban is lifted.
   Future<void> ban({
     required String roomId,
@@ -203,6 +211,14 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// `name` is the user ID for someone with no display name.
   Future<List<Typer>> findPeople({required String term});
 
+  /// The room an address (`#name:server` or `!id:server`) leads to, for
+  /// the person to be asked about (#260). `via` is what a link to it said
+  /// of servers that know the room. Joins nothing.
+  Future<RoomLookup> findRoom({
+    required String address,
+    required List<String> via,
+  });
+
   /// The room's `m.fully_read` marker as the server holds it: where the
   /// account last read up to, on any device (#250).
   Future<ReadMarker?> fullyRead({required String roomId});
@@ -229,6 +245,13 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Invites a Matrix account to the room.
   Future<void> inviteToRoom({required String roomId, required String userId});
+
+  /// Joins the room found and agreed to; None once this account is in it.
+  /// Only for the person's own tap.
+  Future<JoinRefusal?> joinRoom({
+    required String roomId,
+    required List<String> via,
+  });
 
   /// Joins the room that replaced this one. Only for the user's own
   /// request: an upgraded room is never joined unasked. `confirmed` is the
@@ -659,6 +682,9 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<VerificationSnapshot> verificationState({required String flowId});
 
+  /// Takes back a request to join, and forgets that room.
+  Future<void> withdrawRequest({required String roomId});
+
   Future<void> writeContacts({required String data});
 
   Future<void> writeDraft({required String roomId, required String data});
@@ -828,6 +854,49 @@ class E2eeStatus {
           hasIdentity == other.hasIdentity;
 }
 
+/// The room an address leads to (#260). Its name and topic are what it says
+/// of itself.
+class FoundRoom {
+  final String roomId;
+
+  /// The servers to ask for it, for `join_room` and `ask_to_join`.
+  final List<String> via;
+  final String? name;
+  final String? topic;
+  final bool isSpace;
+  final RoomEntry entry;
+
+  const FoundRoom({
+    required this.roomId,
+    required this.via,
+    this.name,
+    this.topic,
+    required this.isSpace,
+    required this.entry,
+  });
+
+  @override
+  int get hashCode =>
+      roomId.hashCode ^
+      via.hashCode ^
+      name.hashCode ^
+      topic.hashCode ^
+      isSpace.hashCode ^
+      entry.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundRoom &&
+          runtimeType == other.runtimeType &&
+          roomId == other.roomId &&
+          via == other.via &&
+          name == other.name &&
+          topic == other.topic &&
+          isSpace == other.isSpace &&
+          entry == other.entry;
+}
+
 /// A message to notify about in the open app, from `notifications`.
 class InAppNotice {
   final String roomId;
@@ -853,6 +922,21 @@ class InAppNotice {
           roomId == other.roomId &&
           eventId == other.eventId &&
           preview == other.preview;
+}
+
+/// Why the server let nobody in.
+enum JoinRefusal {
+  /// No room has the address, or no server asked knows the room.
+  notFound,
+
+  /// The room does not let this account in.
+  forbidden,
+
+  /// Too many tries.
+  tooMany,
+
+  /// This account's server can't take part in this kind of room.
+  unsupported,
 }
 
 /// Where a sign-in goes. See `loom_core::discover_login`.
@@ -1495,6 +1579,26 @@ class RoomDetails {
           canEncrypt == other.canEncrypt;
 }
 
+/// How a room lets this account in.
+enum RoomEntry {
+  /// Joining may work.
+  join,
+
+  /// Only by asking someone in it.
+  ask,
+
+  /// Only by an invite.
+  inviteOnly,
+}
+
+@freezed
+sealed class RoomLookup with _$RoomLookup {
+  const RoomLookup._();
+
+  const factory RoomLookup.found(FoundRoom field0) = RoomLookup_Found;
+  const factory RoomLookup.refused(JoinRefusal field0) = RoomLookup_Refused;
+}
+
 /// Where a chat went when its room was upgraded (#246): the room that
 /// replaced it, whether this account is in that room yet, and whether that
 /// room names this one back (`linked`). Without `linked` the new room is
@@ -1803,6 +1907,10 @@ class RoomSummary {
   /// carries no avatar, bridge or people.
   final bool invite;
 
+  /// With `invite`: no invite yet, but a request to join that this account
+  /// made and nobody has answered (#242).
+  final bool asked;
+
   /// Who sent the invite, as a full Matrix ID. None when it does not say:
   /// such an invite can only be declined.
   final String? inviter;
@@ -1899,6 +2007,7 @@ class RoomSummary {
     required this.isDirect,
     required this.markedUnread,
     required this.invite,
+    this.asked = false,
     this.inviter,
     required this.isSpace,
     required this.isChannel,
@@ -1952,6 +2061,7 @@ class RoomSummary {
       isDirect.hashCode ^
       markedUnread.hashCode ^
       invite.hashCode ^
+      asked.hashCode ^
       inviter.hashCode ^
       isSpace.hashCode ^
       isChannel.hashCode ^
@@ -2007,6 +2117,7 @@ class RoomSummary {
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&
           invite == other.invite &&
+          asked == other.asked &&
           inviter == other.inviter &&
           isSpace == other.isSpace &&
           isChannel == other.isChannel &&

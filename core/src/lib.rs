@@ -18,6 +18,7 @@ pub mod current;
 mod drafts;
 pub mod edits;
 pub mod faults;
+pub mod joining;
 pub mod log_text;
 mod members;
 pub mod moderation;
@@ -265,8 +266,11 @@ pub struct RoomSummary {
     pub marked_unread: bool,
     /// An invite this account has not answered. Everything such a room says
     /// about itself is the inviter's word, so its row carries no media and
-    /// no bridge, people or folder of its own (#242).
+    /// no bridge, people or folder of its own (#242). Also set while this
+    /// account only `asked` to join, for the same reason.
     pub invite: bool,
+    /// This account asked to join and has no answer yet (#242).
+    pub asked: bool,
     /// Who sent the invite, as a full Matrix ID. None for any other room, and
     /// for an invite that does not say, which can only be declined.
     pub inviter: Option<String>,
@@ -1350,6 +1354,9 @@ pub struct LoomClient {
     /// is started, so two taps make one.
     pub(crate) started_chats:
         Mutex<HashMap<matrix_sdk::ruma::OwnedUserId, Arc<tokio::sync::Mutex<Vec<OwnedRoomId>>>>>,
+    /// Held for a room while it is joined or asked to let this account in, so
+    /// two taps are one request (#260).
+    pub(crate) joining: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
@@ -1985,6 +1992,7 @@ impl LoomClient {
             unread: Default::default(),
             resent: Default::default(),
             started_chats: Default::default(),
+            joining: Default::default(),
             tasks: Mutex::new(Vec::new()),
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
@@ -2605,8 +2613,8 @@ impl LoomClient {
         });
     }
 
-    /// Calls `on_rooms` with every joined and invited room, newest activity
-    /// first, now and when the list changes.
+    /// Calls `on_rooms` with every room joined, invited to or asked to join,
+    /// newest activity first, now and when the list changes.
     pub async fn subscribe_rooms(
         &self,
         on_rooms: impl Fn(Vec<RoomSummary>) + SendOutsideWasm + SyncOutsideWasm + 'static,
@@ -2698,7 +2706,8 @@ impl LoomClient {
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
-                    .chain(client.invited_rooms());
+                    .chain(client.invited_rooms())
+                    .chain(client.rooms_filtered(matrix_sdk_base::RoomStateFilter::KNOCKED));
                 // Overlap store round trips without queuing the whole inbox
                 // on IndexedDB. The final sort is independent of read order.
                 let mut previous = std::mem::take(&mut rows);
@@ -2859,7 +2868,7 @@ impl LoomClient {
     pub async fn fill_preview(&self, room_id: &str) -> Result<()> {
         let room = self.room(room_id)?;
         // Nothing of a room is asked for before its invite is accepted (#242).
-        if room.state() == matrix_sdk::RoomState::Invited {
+        if unanswered(&room) {
             return Ok(());
         }
         // Lazy loading skips the member events that name who left.
@@ -3427,11 +3436,7 @@ impl LoomClient {
         let relation = self.relation_in(view).await?;
         self.timeline(view.room)
             .await?
-            .send(
-                text_message(body, formatting, call_room)
-                    .with_relation(relation)
-                    .into(),
-            )
+            .send(content.with_relation(relation).into())
             .await
             .sdk()?;
         Ok(())
@@ -7135,7 +7140,8 @@ async fn summarize_in(
             .filter(|n| *n > 0),
         is_direct,
         marked_unread: room.is_marked_unread(),
-        invite: room.state() == matrix_sdk::RoomState::Invited,
+        invite: unanswered(room),
+        asked: room.state() == matrix_sdk::RoomState::Knocked,
         inviter: None,
         is_space: room.is_space(),
         is_channel,
@@ -7187,8 +7193,17 @@ async fn summarize_in(
     if !row.invite {
         return row;
     }
-    let inviter = inviter(room).await;
+    // The sender of a request is this account.
+    let inviter = if row.asked { None } else { inviter(room).await };
     unanswered_invite(row, inviter)
+}
+
+/// Whether this account is not in `room` yet: it has an invite nobody has
+/// answered, or has asked to join (#242). All there is of the room is then
+/// what its own server chose to say.
+pub(crate) fn unanswered(room: &matrix_sdk::Room) -> bool {
+    use matrix_sdk::RoomState::{Invited, Knocked};
+    matches!(room.state(), Invited | Knocked)
 }
 
 /// Who sent this account's invite to `room`: the sender of its own membership
@@ -7744,7 +7759,7 @@ async fn people_name(
     let count = match info.active_members_count().saturating_sub(service_heroes) {
         // An invitation has no count.
         0 => people.len() as u64 + 1,
-        _ if room.state() == matrix_sdk::RoomState::Invited => people.len() as u64 + 1,
+        _ if unanswered(room) => people.len() as u64 + 1,
         count => count,
     };
     Some(
@@ -14408,31 +14423,6 @@ mod tests {
         );
     }
 
-    #[test]
-    /// A network without formatting gets the text as typed (#402): no HTML,
-    /// while a mention still notifies and reads as the name.
-    fn unformatted_networks_get_text_as_typed() {
-        use matrix_sdk::ruma::events::room::message::MessageType;
-        let text = |body: &str, formatting| {
-            let sent = super::text_message(body, formatting, false);
-            let MessageType::Text(t) = sent.msgtype else {
-                panic!("not text")
-            };
-            (t.body, t.formatted.map(|f| f.body), sent.mentions.is_some())
-        };
-        let (body, html, _) = text("*really* **sure**", true);
-        assert_eq!(body, "*really* **sure**");
-        assert!(html.unwrap().contains("<em>really</em>"));
-        assert_eq!(
-            text("*really* **sure**", false),
-            ("*really* **sure**".to_owned(), None, false)
-        );
-        assert_eq!(
-            text("hi [Alice](https://matrix.to/#/@alice:x.org)", false),
-            ("hi Alice".to_owned(), None, true)
-        );
-    }
-
     /// "/me " at the very start of a message makes it an action in a Matrix
     /// room, and nothing anywhere else (#260).
     #[tokio::test]
@@ -14473,6 +14463,31 @@ mod tests {
         .await;
         let sent = loom.typed_message(room, "/me waves").await;
         assert!(matches!(&sent.msgtype, MessageType::Text(t) if t.body == "/me waves"));
+    }
+
+    #[test]
+    /// A network without formatting gets the text as typed (#402): no HTML,
+    /// while a mention still notifies and reads as the name.
+    fn unformatted_networks_get_text_as_typed() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        let text = |body: &str, formatting| {
+            let sent = super::text_message(body, formatting, false);
+            let MessageType::Text(t) = sent.msgtype else {
+                panic!("not text")
+            };
+            (t.body, t.formatted.map(|f| f.body), sent.mentions.is_some())
+        };
+        let (body, html, _) = text("*really* **sure**", true);
+        assert_eq!(body, "*really* **sure**");
+        assert!(html.unwrap().contains("<em>really</em>"));
+        assert_eq!(
+            text("*really* **sure**", false),
+            ("*really* **sure**".to_owned(), None, false)
+        );
+        assert_eq!(
+            text("hi [Alice](https://matrix.to/#/@alice:x.org)", false),
+            ("hi Alice".to_owned(), None, true)
+        );
     }
 
     #[test]

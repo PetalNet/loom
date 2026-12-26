@@ -1398,7 +1398,8 @@ impl LoomClient {
         // An invite nobody has answered waits in the inbox (#242). Its name,
         // its people and their photos are the inviter's to choose, so it
         // never posts a notification that could pass for somebody else's.
-        if room.state() == matrix_sdk::RoomState::Invited {
+        // Nor does one this account has only asked to join.
+        if crate::unanswered(&room) {
             return Ok(PushResult::Filtered);
         }
         // A queued push may arrive after the user muted this room.
