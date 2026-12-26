@@ -5,7 +5,11 @@
 //! Everything read here is room state, which other people write. The topic
 //! is cleaned before it leaves the core, and nothing in a room's state is
 //! followed anywhere: leaving a room leaves that room and no other.
-use crate::{LoomClient, SdkResult, Stale, SubscriptionStop, moderation::never_bridged, raw_state};
+use crate::{
+    LoomClient, SdkResult, Stale, SubscriptionStop,
+    moderation::{BridgeSigns, bridge_signs, never_bridged},
+    raw_state,
+};
 use anyhow::{Context, Result, ensure};
 use matrix_sdk::{
     Room, RoomState,
@@ -58,6 +62,23 @@ pub struct RoomDetails {
     /// change that for good. Never in a room anything calls bridged, or
     /// while it is not known whether the room is encrypted.
     pub can_encrypt: bool,
+    /// Who keeps `can_encrypt` from being true, when that is only because
+    /// their ID looks like a bridge's bot. As [`plain_id`] writes it.
+    pub bridge_bot: Option<String>,
+}
+
+/// All of a user ID, safe to draw: whoever made it chose the characters, so
+/// any that is not visible ASCII is written as its number.
+fn plain_id(id: &str) -> String {
+    id.chars()
+        .flat_map(|c| {
+            let plain = c.is_ascii_graphic();
+            plain
+                .then_some(c)
+                .into_iter()
+                .chain((!plain).then(|| c.escape_unicode()).into_iter().flatten())
+        })
+        .collect()
 }
 
 /// A topic as plain text that is safe to draw: [`clean_text`], at most
@@ -203,7 +224,11 @@ impl LoomClient {
                 }
             });
         } else {
-            details.can_encrypt = never_bridged(&room).await.unwrap_or(false);
+            match bridge_signs(&room).await {
+                Ok(BridgeSigns::None) => details.can_encrypt = true,
+                Ok(BridgeSigns::Name(id)) => details.bridge_bot = Some(plain_id(&id)),
+                Ok(BridgeSigns::Claim) | Err(_) => {}
+            }
         }
         Ok(details)
     }
@@ -640,6 +665,7 @@ pub(crate) mod tests {
                 can_set_topic: true,
                 // The server has not said that it isn't on already.
                 can_encrypt: false,
+                bridge_bot: None,
             }
         );
         // An ordinary member of a room that keeps all three for moderators.
@@ -1206,6 +1232,47 @@ pub(crate) mod tests {
             let who = format!("{people:?}");
             assert!(!can_be_encrypted(people).await, "{who}");
         }
+    }
+
+    /// Who the details name as the reason encryption is not offered.
+    async fn blamed(people: Vec<Value>, level: i64) -> Option<String> {
+        let mut state = vec![levels(ME, level, 50, 50)];
+        state.extend(people);
+        let (server, client, loom) = joined(state).await;
+        asked_before_encrypting(&server, false).await;
+        known_plain(&client).await;
+        let room = client.get_room(ROOM.try_into().unwrap()).unwrap();
+        room.sync_members().await.unwrap();
+        let details = loom.room_details(ROOM).await.unwrap();
+        assert!(details.bridge_bot.is_none() || !details.can_encrypt);
+        details.bridge_bot
+    }
+
+    /// Only a guess is explained, and only to whom encryption would have been
+    /// offered: a real bridge is said elsewhere.
+    #[tokio::test]
+    async fn a_name_that_keeps_encryption_from_being_offered_is_told() {
+        let plain = |user: &str| with(user, "join", json!({}));
+        let bot = || plain("@bridge:example.org");
+        let fern = || plain("@fern:far.test");
+        let told = |id: &str| Some(id.to_owned());
+        assert_eq!(
+            blamed(vec![fern(), bot()], 50).await,
+            told("@bridge:example.org")
+        );
+        assert_eq!(blamed(vec![fern()], 50).await, None);
+        assert_eq!(blamed(vec![bot()], 0).await, None);
+        let claims = with(
+            "@helper:example.org",
+            "join",
+            json!({"com.beeper.bridge.is_bridge_bot": true}),
+        );
+        assert_eq!(blamed(vec![bot(), claims], 50).await, None);
+        // Nothing in it can hide or turn round the rest.
+        assert_eq!(
+            super::plain_id("@\u{202e}bridge \u{200b}é:example.org"),
+            "@\\u{202e}bridge\\u{20}\\u{200b}\\u{e9}:example.org"
+        );
     }
 
     #[tokio::test]

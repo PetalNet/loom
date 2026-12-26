@@ -93,6 +93,9 @@ class RoomAboutCard extends HookConsumerWidget {
         room != null &&
         !room.encrypted &&
         (details?.canEncrypt ?? false);
+    final String? bridgeBot = control != null && room != null && !room.encrypted
+        ? details?.bridgeBot
+        : null;
     void editTopic() {
       if (control == null) return;
       unawaited(
@@ -109,6 +112,8 @@ class RoomAboutCard extends HookConsumerWidget {
     // nothing is claimed any more for a room that is gone.
     final ObjectRef<String?> keptTopic = useRef<String?>(null);
     if (topic != null) keptTopic.value = topic;
+    final ObjectRef<String> keptBot = useRef("");
+    if (bridgeBot != null) keptBot.value = bridgeBot;
     final ObjectRef<bool> drawn = useRef(false);
     if (known) drawn.value = true;
     final ChatTrust? lock = drawn.value ? trust : null;
@@ -129,6 +134,17 @@ class RoomAboutCard extends HookConsumerWidget {
                 child: _TurnOnEncryption(
                   onConfirmed: () async =>
                       await control?.enableEncryption(roomId: roomId),
+                ),
+              ),
+              Unfold(
+                open: bridgeBot != null,
+                child: Padding(
+                  // In line with the words above it.
+                  padding: const EdgeInsetsDirectional.fromSTEB(68, 0, 16, 14),
+                  child: Text(
+                    "Not offered: ${keptBot.value} looks like a bridge's bot",
+                    style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+                  ),
                 ),
               ),
               Unfold(

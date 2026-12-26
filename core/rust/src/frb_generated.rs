@@ -9233,6 +9233,7 @@ impl SseDecode for crate::api::loom::RoomDetails {
         let mut var_canInvite = <bool>::sse_decode(deserializer);
         let mut var_canSetTopic = <bool>::sse_decode(deserializer);
         let mut var_canEncrypt = <bool>::sse_decode(deserializer);
+        let mut var_bridgeBot = <Option<String>>::sse_decode(deserializer);
         return crate::api::loom::RoomDetails {
             topic: var_topic,
             topic_text: var_topicText,
@@ -9241,6 +9242,7 @@ impl SseDecode for crate::api::loom::RoomDetails {
             can_invite: var_canInvite,
             can_set_topic: var_canSetTopic,
             can_encrypt: var_canEncrypt,
+            bridge_bot: var_bridgeBot,
         };
     }
 }
@@ -11080,6 +11082,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomDetails {
             self.can_invite.into_into_dart().into_dart(),
             self.can_set_topic.into_into_dart().into_dart(),
             self.can_encrypt.into_into_dart().into_dart(),
+            self.bridge_bot.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -12729,6 +12732,7 @@ impl SseEncode for crate::api::loom::RoomDetails {
         <bool>::sse_encode(self.can_invite, serializer);
         <bool>::sse_encode(self.can_set_topic, serializer);
         <bool>::sse_encode(self.can_encrypt, serializer);
+        <Option<String>>::sse_encode(self.bridge_bot, serializer);
     }
 }
 

@@ -7093,8 +7093,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomDetails dco_decode_room_details(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return RoomDetails(
       topic: dco_decode_opt_String(arr[0]),
       topicText: dco_decode_opt_String(arr[1]),
@@ -7103,6 +7103,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canInvite: dco_decode_bool(arr[4]),
       canSetTopic: dco_decode_bool(arr[5]),
       canEncrypt: dco_decode_bool(arr[6]),
+      bridgeBot: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -8904,6 +8905,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_canInvite = sse_decode_bool(deserializer);
     var var_canSetTopic = sse_decode_bool(deserializer);
     var var_canEncrypt = sse_decode_bool(deserializer);
+    var var_bridgeBot = sse_decode_opt_String(deserializer);
     return RoomDetails(
       topic: var_topic,
       topicText: var_topicText,
@@ -8912,6 +8914,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       canInvite: var_canInvite,
       canSetTopic: var_canSetTopic,
       canEncrypt: var_canEncrypt,
+      bridgeBot: var_bridgeBot,
     );
   }
 
@@ -10842,6 +10845,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.canInvite, serializer);
     sse_encode_bool(self.canSetTopic, serializer);
     sse_encode_bool(self.canEncrypt, serializer);
+    sse_encode_opt_String(self.bridgeBot, serializer);
   }
 
   @protected

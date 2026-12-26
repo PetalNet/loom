@@ -266,9 +266,23 @@ async fn bridged(
 /// since the server refuses what a wrong guess offers; no server refuses an
 /// admin who encrypts a room its bridge then can't read. So here any claim
 /// of a bridge counts, whoever made it: in the room's state, or by anyone in
-/// the room or invited to it ([`of_a_bridge`]). What can't be read, and a
+/// the room or invited to it ([`of_a_bridge`], [`bridge_bot_name`]). What
+/// can't be read, and a
 /// room whose people are not all known, is an error, not a no.
 pub(crate) async fn never_bridged(room: &matrix_sdk::Room) -> Result<bool> {
+    Ok(matches!(bridge_signs(room).await?, BridgeSigns::None))
+}
+
+/// What says that a bridge has to do with a room.
+pub(crate) enum BridgeSigns {
+    None,
+    /// Only the ID of someone in it, which is this one: a guess.
+    Name(String),
+    Claim,
+}
+
+/// See [`never_bridged`].
+pub(crate) async fn bridge_signs(room: &matrix_sdk::Room) -> Result<BridgeSigns> {
     ensure!(
         room.are_members_synced(),
         "not everyone in this room is known"
@@ -279,17 +293,32 @@ pub(crate) async fn never_bridged(room: &matrix_sdk::Room) -> Result<bool> {
             .iter()
             .any(|(e, _)| e["content"].as_object().is_some_and(|c| !c.is_empty()))
         {
-            return Ok(false);
+            return Ok(BridgeSigns::Claim);
         }
     }
-    let members = sourced_state(room, "m.room.member").await?;
-    Ok(!members.iter().any(|(member, _)| {
-        matches!(
+    let mut signs = BridgeSigns::None;
+    for (member, _) in &sourced_state(room, "m.room.member").await? {
+        if !matches!(
             member["content"]["membership"].as_str(),
             Some("join" | "invite")
-        ) && member["state_key"] != room.own_user_id().as_str()
-            && of_a_bridge(member)
-    }))
+        ) || member["state_key"] == room.own_user_id().as_str()
+        {
+            continue;
+        }
+        if of_a_bridge(member) {
+            return Ok(BridgeSigns::Claim);
+        }
+        let id = member["state_key"].as_str().unwrap_or_default();
+        let name = id.strip_prefix('@').and_then(|id| id.split_once(':'));
+        if name.is_some_and(|(name, _)| bridge_bot_name(name)) {
+            // The same one each time.
+            signs = match signs {
+                BridgeSigns::Name(first) if first.as_str() <= id => BridgeSigns::Name(first),
+                _ => BridgeSigns::Name(id.to_owned()),
+            };
+        }
+    }
+    Ok(signs)
 }
 
 /// The networks bridges are run for, as their bots' IDs name them.
@@ -306,10 +335,7 @@ const NETWORKS: &[&str] = &[
 ];
 
 /// Whether anything about someone's member event says they are a bridge's:
-/// they claim it themselves, they live where only bridges do, or they are
-/// named as a bridge's bot is. The last is a guess, as such a bot says
-/// nothing else about itself: a wrong one costs an offer to encrypt, and
-/// missing one costs the bridge.
+/// they claim it themselves, or they live where only bridges do.
 fn of_a_bridge(member: &serde_json::Value) -> bool {
     let claims = member["content"].as_object().is_some_and(|content| {
         content.iter().any(|(key, value)| {
@@ -317,7 +343,7 @@ fn of_a_bridge(member: &serde_json::Value) -> bool {
                 && !(value.is_null() || *value == false || *value == "")
         })
     });
-    let Some((name, server)) = member["state_key"]
+    let Some((_, server)) = member["state_key"]
         .as_str()
         .and_then(|id| id.strip_prefix('@')?.split_once(':'))
     else {
@@ -327,14 +353,15 @@ fn of_a_bridge(member: &serde_json::Value) -> bool {
         || server == "beeper.local"
         // An on-device bridge's own server.
         || (server.ends_with(".localhost") && server.contains(".local-"))
-        || bridge_bot_name(name)
 }
 
 /// Whether the localpart `name` is one a bridge's bot goes by:
 /// `whatsappbot`, `sh-whatsappbot`, `_discord_bot`, `telegram-bridge`,
 /// `_slackpuppet_bot`, `slackbridgebot`, or `bridge`, `bridgebot`,
 /// `matterbridge`, `hookshot` and `_bifrost_bot` without a network.
-/// The bot of anything else, such as `weatherbot`, is not.
+/// The bot of anything else, such as `weatherbot`, is not. This is a guess, as
+/// such a bot says nothing else about itself: a wrong one costs an offer to
+/// encrypt, and missing one costs the bridge.
 fn bridge_bot_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // One of several has a number after it.

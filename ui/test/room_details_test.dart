@@ -79,6 +79,9 @@ class _Account extends MockLoom implements RoomTrustSource {
   /// device has not heard of.
   String? theirs;
 
+  /// Whose ID looks like a bridge's bot.
+  String? bridgeBot;
+
   /// How often a room's details were read.
   int detailReads = 0;
 
@@ -129,6 +132,7 @@ class _Account extends MockLoom implements RoomTrustSource {
       topicText: mayTopic ? whole : null,
       canSetTopic: mayTopic,
       canEncrypt: canEncrypt && plain.contains(roomId),
+      bridgeBot: bridgeBot,
       canRename: allowed && own.canRename,
       canSetAvatar: false,
       canInvite: allowed && own.canInvite,
@@ -707,6 +711,23 @@ void main() {
     check(_count("Encrypted, not checked")).equals(1);
     check(_count("Turn on encryption")).equals(0);
     check(session.encrypting).deepEquals([_walks]);
+  });
+
+  testWidgets("whose name keeps encryption from being offered is said", (
+    tester,
+  ) async {
+    const says = "Not offered: @bridge:example.org looks like a bridge's bot";
+    await _open(
+      tester,
+      _Account(plain: {_walks})..bridgeBot = "@bridge:example.org",
+      _walks,
+    );
+    check(_count(says)).equals(1);
+    check(_count("Turn on encryption")).equals(0);
+    // Not of a room that is encrypted after all.
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _Account()..bridgeBot = "@bridge:example.org", _walks);
+    check(_count(says)).equals(0);
   });
 
   testWidgets("encryption is not offered without the power or once it is on", (

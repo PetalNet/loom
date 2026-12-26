@@ -177,6 +177,9 @@ pub struct RoomDetails {
     /// The room is not encrypted and this account may change that. Never
     /// in a room that may be bridged.
     pub can_encrypt: bool,
+    /// Whose ID alone keeps `can_encrypt` from being true, since it looks
+    /// like a bridge's bot. Safe to draw.
+    pub bridge_bot: Option<String>,
 }
 
 /// One of a room's pinned messages (#247), as the conversation's banner
@@ -1972,6 +1975,7 @@ impl LoomSession {
                 can_invite: d.can_invite,
                 can_set_topic: d.can_set_topic,
                 can_encrypt: d.can_encrypt,
+                bridge_bot: d.bridge_bot,
             })
         })
         .await

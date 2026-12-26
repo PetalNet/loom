@@ -1547,6 +1547,10 @@ class RoomDetails {
   /// in a room that may be bridged.
   final bool canEncrypt;
 
+  /// Whose ID alone keeps `can_encrypt` from being true, since it looks
+  /// like a bridge's bot. Safe to draw.
+  final String? bridgeBot;
+
   const RoomDetails({
     this.topic,
     this.topicText,
@@ -1555,6 +1559,7 @@ class RoomDetails {
     required this.canInvite,
     required this.canSetTopic,
     required this.canEncrypt,
+    this.bridgeBot,
   });
 
   @override
@@ -1565,7 +1570,8 @@ class RoomDetails {
       canSetAvatar.hashCode ^
       canInvite.hashCode ^
       canSetTopic.hashCode ^
-      canEncrypt.hashCode;
+      canEncrypt.hashCode ^
+      bridgeBot.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1578,7 +1584,8 @@ class RoomDetails {
           canSetAvatar == other.canSetAvatar &&
           canInvite == other.canInvite &&
           canSetTopic == other.canSetTopic &&
-          canEncrypt == other.canEncrypt;
+          canEncrypt == other.canEncrypt &&
+          bridgeBot == other.bridgeBot;
 }
 
 /// How a room lets this account in.
