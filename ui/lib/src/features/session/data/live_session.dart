@@ -1,6 +1,7 @@
 // The generated FRB binding lives in the sibling spike; use it without copying it.
 // ignore_for_file: implementation_imports
 import "dart:async";
+import "dart:math" as math;
 
 import "package:flutter/foundation.dart";
 import "package:flutter/widgets.dart";
@@ -165,6 +166,7 @@ class LiveSession
       } on Object {
         // Whoever said it was told.
       }
+      _lookAgain?.cancel();
       // Refused when another window turned Ghost Mode on meanwhile, which
       // then holds. Looking again finds it.
       for (var tries = 0; tries < 5; tries++) {
@@ -174,7 +176,7 @@ class LiveSession
             ? true
             : _offScreen
             ? null
-            : await _ghosted();
+            : await _ghosted(handle);
         final bool taken = await handle.sayPresence(
           window: _window,
           onScreen: !_offScreen,
@@ -483,6 +485,7 @@ class LiveSession
     } finally {
       screen.dispose();
       if (_window == number) _window = null;
+      _lookAgain?.cancel();
       unawaited(window.cancel());
     }
   }
@@ -509,15 +512,30 @@ class LiveSession
         : handle.startSync();
   }
 
-  Future<bool> _ghosted() async {
+  Future<bool> _ghosted(rust.LoomSession handle) async {
     try {
-      return await GhostController.activeNow(this)
+      final bool on = await GhostController.activeNow(this)
           .timeout(const Duration(seconds: 3));
+      _unknown = 0;
+      return on;
     } on Object {
-      // A missing privacy policy must never advertise an active user.
+      // A missing privacy policy must never advertise an active user. Nothing
+      // may change for hours, so it is looked up again until it is known.
+      _lookAgain?.cancel();
+      if (_window != null) {
+        _lookAgain = Timer(
+          Duration(seconds: math.min(2 << math.min(_unknown++, 5), 60)),
+          () => unawaited(_tellPresence(handle).catchError((Object _) {})),
+        );
+      }
       return true;
     }
   }
+
+  /// The next look at whether Ghost Mode is on, after storage did not say, and
+  /// how many times in a row it didn't.
+  Timer? _lookAgain;
+  int _unknown = 0;
 
   @override
   Stream<List<RoomSummary>> rooms() async* {

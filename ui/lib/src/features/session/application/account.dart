@@ -5,6 +5,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/debug.dart";
 import "../../../shared/provider_utils.dart";
+import "../../composer/application/room_drafts.dart";
 import "../../push/application/push.dart";
 import "../data/live_session.dart";
 import "../domain/session.dart";
@@ -24,6 +25,7 @@ class Account extends _$Account {
       rethrow;
     }
     if (s != null) {
+      RoomDrafts.begin(s);
       unawaited(
         s.ready.then<void>(
           (_) {},
@@ -49,6 +51,7 @@ class Account extends _$Account {
   }
 
   void replace(LoomSession next) {
+    RoomDrafts.begin(next);
     if (next.receivesPushes) {
       unawaited(startPush().catchError((Object _) => false));
     }

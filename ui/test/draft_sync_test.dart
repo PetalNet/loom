@@ -6,6 +6,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/composer/data/sign_outs.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -34,6 +35,15 @@ class _Account extends MockLoom {
     writes++;
     return super.writeDraft(roomId: roomId, data: data);
   }
+}
+
+/// The storage all tabs of a browser have in common.
+class _Browser implements SignOuts {
+  int _count = 0;
+  @override
+  String? last() => _count == 0 ? null : "$_count";
+  @override
+  void note() => _count++;
 }
 
 const room = "!garden:example.org";
@@ -209,6 +219,34 @@ void main() {
     await wipeDevice();
     check((await drafts.pull(account, room)).text)
         .equals("From before the update");
+  });
+
+  test("a tab writes no draft back once another has signed out", () async {
+    final browser = _Browser();
+    final SignOuts own = signOuts;
+    signOuts = browser;
+    addTearDown(() => signOuts = own);
+    // Two tabs on one login, each with a session of its own.
+    final here = MockLoom();
+    final there = MockLoom();
+    RoomDrafts.begin(here);
+    RoomDrafts.begin(there);
+    final mine = RoomDrafts(store, here.userId(), here)
+      ..write(room, "Still here", null);
+    check(mine.read(room).text).equals("Still here");
+    RoomDrafts.end(there);
+    await store.clear();
+    // This one is closed, and saves what is in its bar.
+    mine.write(room, "Written back", null);
+    check(mine.ended).isTrue();
+    check(store.getKeys()).isEmpty();
+    // Whoever signs in next here keeps theirs.
+    final next = MockLoom();
+    RoomDrafts.begin(next);
+    final theirs = RoomDrafts(store, next.userId(), next)
+      ..write(room, "Mine", null);
+    check(theirs.read(room).text).equals("Mine");
+    check(mine.ended).isTrue();
   });
 
   test("another login's drafts are left alone", () async {

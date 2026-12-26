@@ -3,8 +3,11 @@ import "dart:convert";
 
 import "package:shared_preferences/shared_preferences.dart";
 
+import "../../../shared/storage.dart";
 import "../../conversation/data/event_cache.dart";
 import "../../session/domain/session.dart";
+import "../data/sign_outs.dart"
+    if (dart.library.js_interop) "../data/sign_outs_web.dart";
 
 /// This login's draft keys in device settings.
 bool isAccountDraft(String key, String user) =>
@@ -37,15 +40,34 @@ class RoomDrafts {
 
   static final _ended = Expando<bool>();
 
-  /// Signing out erases this [login]'s drafts from here on. A chat that closes
-  /// or a send that fails after it writes none of them back. A sign-in starts
-  /// another login, whose drafts are kept.
-  static void end(LoomSession login) => _ended[login] = true;
+  /// The last sign-out this browser had, in any tab, when a login began here.
+  static final _began = Expando<({String? signOut})>();
 
-  bool get ended => switch (login) {
-    final LoomSession login => _ended[login] ?? false,
-    null => false,
-  };
+  /// Notes that [login] begins, for a sign-out in another tab to end it.
+  static void begin(LoomSession login) =>
+      _began[login] ??= (signOut: signOuts.last());
+
+  /// Signing out erases this [login]'s drafts from here on. A chat that closes
+  /// or a send that fails after it writes none of them back, in this tab or
+  /// another. A sign-in starts another login, whose drafts are kept.
+  static void end(LoomSession login) {
+    _ended[login] = true;
+    forgetPrefs((key) => isAccountDraft(key, login.userId()));
+    signOuts.note();
+  }
+
+  /// Looked up each time: a tab in the background hears of nothing before it
+  /// saves on its way out.
+  bool get ended {
+    final LoomSession? login = this.login;
+    if (login == null) return false;
+    if (_ended[login] ?? false) return true;
+    begin(login);
+    if (_began[login]!.signOut == signOuts.last()) return false;
+    forgetPrefs((key) => isAccountDraft(key, login.userId()));
+    return _ended[login] = true;
+  }
+
   String _key(String room) => "draft.${jsonEncode([user, room])}";
 
   static final _pushing = <String, Future<void>>{};
@@ -82,17 +104,21 @@ class RoomDrafts {
 
   void _store(String room, _Entry e) {
     if (ended) return;
-    unawaited(
-      prefs?.setString(
-        _key(room),
-        jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
-      ),
+    _save(
+      _key(room),
+      jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
     );
+  }
+
+  void _save(String key, String? data) {
+    if (prefs case final prefs?) {
+      unawaited(savePref(prefs, key, data));
+    }
   }
 
   void _remove(String room) {
     final String key = _key(room);
-    if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
+    if (prefs?.containsKey(key) ?? false) _save(key, null);
   }
 
   static bool _empty(_Entry e) => e.text.isEmpty && e.reply == null;
