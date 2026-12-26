@@ -61,8 +61,10 @@ class MessageActions extends _$MessageActions {
   @override
   void build() {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String id = ref.watch(currentChatProvider.select((c) => c.person.id));
-    ref.listen(timelineListProvider(session, id), (_, list) {
+    final (String id, ThreadRef? thread) = ref.watch(
+      currentChatProvider.select((c) => (c.person.id, c.thread)),
+    );
+    ref.listen(timelineListProvider(session, id, thread: thread), (_, list) {
       if (_favorites.isEmpty) return;
       for (final e in list) {
         for (final String key in e.myReactions.keys) {
@@ -73,8 +75,9 @@ class MessageActions extends _$MessageActions {
   }
 
   LoomSession get _session => ref.read(currentSessionProvider);
-  ChatAdapter chat(String room) =>
-      ref.read(networkRegistryProvider(_session)).forRoom(room).chat;
+  ChatAdapter chat(String room) => ref
+      .read(networkRegistryProvider(_session))
+      .chatIn(room, ref.read(currentChatProvider).thread?.root);
 
   Network network(String room) => networkIn(
     ref.read(currentChatProvider).person,
@@ -88,6 +91,11 @@ class MessageActions extends _$MessageActions {
       chat(e.roomId).canReact(e) && carries(e.roomId, (r) => r.reactions);
   bool replies(Event e) =>
       chat(e.roomId).canReply(e) && carries(e.roomId, (r) => r.replies);
+
+  /// A thread can be started or answered under [e] from here.
+  bool threads(Event e) =>
+      chat(e.roomId)
+          .canThread(e, ref.read(roomMapProvider(_session)).value?[e.roomId]);
 
   /// Runs [action], and says [failed] above the message bar when it fails.
   Future<bool> _run(
@@ -158,9 +166,11 @@ class MessageActions extends _$MessageActions {
   Future<void> hide(Event e) async {
     final (String, String) key = (e.roomId, e.id);
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
     final TimelineView view = ref.read(
-      timelineViewProvider(session, person.id).notifier,
+      timelineViewProvider(session, person.id, thread: thread).notifier,
     )..hide(key);
     final bool hidden = await _run(
       hideMessage((session, e.roomId, e.id)),

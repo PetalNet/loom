@@ -10,15 +10,27 @@ part of 'receipts.dart';
 // ignore_for_file: type=lint, type=warning
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
+///
+/// A thread sends receipts of its own (#236). The chat counts a thread's
+/// replies as unread, so one that arrives in an open thread is read there too,
+/// if nothing else was.
 
 @ProviderFor(Receipts)
 final receiptsProvider = ReceiptsProvider._();
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
+///
+/// A thread sends receipts of its own (#236). The chat counts a thread's
+/// replies as unread, so one that arrives in an open thread is read there too,
+/// if nothing else was.
 final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   /// Marks what the open chat shows as read, once someone can see it: the chat
   /// is in front, at its newest message, in an app that is too.
+  ///
+  /// A thread sends receipts of its own (#236). The chat counts a thread's
+  /// replies as unread, so one that arrives in an open thread is read there too,
+  /// if nothing else was.
   ReceiptsProvider._()
     : super(
         from: null,
@@ -73,10 +85,14 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   }
 }
 
-String _$receiptsHash() => r'15cd1d55cd2a36800b71354ba2489e54bf557ce2';
+String _$receiptsHash() => r'8f92f92f973822749ef912666f1022953f1781c5';
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
+///
+/// A thread sends receipts of its own (#236). The chat counts a thread's
+/// replies as unread, so one that arrives in an open thread is read there too,
+/// if nothing else was.
 
 abstract class _$Receipts extends $Notifier<void> {
   void build();

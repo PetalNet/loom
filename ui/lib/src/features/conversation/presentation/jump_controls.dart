@@ -1,6 +1,7 @@
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
         FlagProperty,
         IntProperty,
         ObjectFlagProperty,
@@ -15,15 +16,25 @@ import "../../session/domain/session.dart";
 import "../application/timeline_view.dart";
 
 class JumpControls extends ConsumerWidget {
-  const new({required this.personId, required this.onTap, super.key});
+  const new({
+    required this.personId,
+    required this.onTap,
+    this.thread,
+    super.key,
+  });
   final String personId;
+  final ThreadRef? thread;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ({int count, bool up}) jump = ref.watch(
-      timelineViewProvider(session, personId).select((v) => v.jump),
+      timelineViewProvider(
+        session,
+        personId,
+        thread: thread,
+      ).select((v) => v.jump),
     );
     return IgnorePointer(
       ignoring: !jump.up,
@@ -46,6 +57,7 @@ class JumpControls extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("personId", personId))
+      ..add(DiagnosticsProperty<ThreadRef?>("thread", thread))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }

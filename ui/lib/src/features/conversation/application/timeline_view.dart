@@ -27,7 +27,11 @@ typedef TimelineViewState = ({
 @riverpod
 class TimelineView extends _$TimelineView {
   @override
-  TimelineViewState build(LoomSession session, String personId) => (
+  TimelineViewState build(
+    LoomSession session,
+    String personId, {
+    ThreadRef? thread,
+  }) => (
     flash: null,
     hidden: const ISetConst({}),
     jump: (up: false, count: 0),

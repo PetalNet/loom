@@ -69,13 +69,16 @@ class ChatMessages extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
+    final (person: Contact p, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     // Only whether the chat loaded: each new snapshot already rebuilds
     // through the timeline below when it changes what shows.
     final ({bool hasError, bool hasValue}) s = ref.watch(
       mergedConversationProvider(
         session,
         p.id,
+        thread: thread,
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
     final (room: String? shown, :IList<Event> events) = ref.watch(
@@ -151,6 +154,11 @@ class ChatMessages extends HookConsumerWidget {
                               "Can't load this chat",
                               "Loom will retry when the connection is back.",
                               onRetry: () {
+                                if (thread != null) {
+                                  return ref.invalidate(
+                                    threadTimelineProvider(session, thread),
+                                  );
+                                }
                                 for (final Endpoint r in p.routes) {
                                   ref.invalidate(
                                     timelineProvider(session, r.roomId),
@@ -173,6 +181,13 @@ class ChatMessages extends HookConsumerWidget {
                           mark: Mark(networkOf(local), size: 48),
                         );
                       }
+                      if (thread != null) {
+                        return const EmptyState(
+                          Symbols.forum_rounded,
+                          "Can't show this thread",
+                          "Its messages are not available here.",
+                        );
+                      }
                       return const EmptyState(
                         Symbols.chat_bubble_rounded,
                         "No messages yet",
@@ -189,7 +204,7 @@ class ChatMessages extends HookConsumerWidget {
                     final int split = history.splitAt(list);
                     final ({String? short, String text})? start = local != null
                         ? (text: onAnotherDevice(local), short: null)
-                        : atStart
+                        : atStart && thread == null
                         ? conversationStart
                         : null;
                     // The oldest row's divider says where history
@@ -261,12 +276,16 @@ class ChatMessages extends HookConsumerWidget {
                                       Consumer(
                                         builder: (_, ref, _) {
                                           final List<Typer> typers =
-                                              watchTyping(
-                                                ref,
-                                                p.routes,
-                                                chips,
-                                                shown,
-                                              ).typers;
+                                              // Nobody says whether they type
+                                              // in the chat or in a thread.
+                                              thread != null
+                                              ? const []
+                                              : watchTyping(
+                                                  ref,
+                                                  p.routes,
+                                                  chips,
+                                                  shown,
+                                                ).typers;
                                           return SliverPadding(
                                             padding: edge,
                                             sliver: SliverToBoxAdapter(
@@ -389,7 +408,11 @@ class ChatMessages extends HookConsumerWidget {
               Positioned(
                 right: 16,
                 bottom: 36,
-                child: JumpControls(personId: p.id, onTap: history.jumpDown),
+                child: JumpControls(
+                  personId: p.id,
+                  thread: thread,
+                  onTap: history.jumpDown,
+                ),
               ),
             ],
           ),

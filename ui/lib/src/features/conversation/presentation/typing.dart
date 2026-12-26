@@ -1,5 +1,5 @@
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, IterableProperty;
+    show DiagnosticPropertiesBuilder, DoubleProperty, IterableProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
@@ -113,21 +113,26 @@ class TypingBubble extends HookWidget {
 /// each next one tucked 12 dp behind it, each ringed in the background so
 /// they read apart. An initial stands in for a missing photo.
 class TypingFaces extends StatelessWidget {
-  const new({super.key, required this.typers});
+  const new({super.key, required this.typers, this.size = 28, this.ring});
   final List<Typer> typers;
+  final double size;
+
+  /// The colour behind them, when that is not the page's.
+  final Color? ring;
 
   @override
   Widget build(BuildContext c) {
     final List<Typer> shown = typers.take(3).toList();
-    final Color ring = Theme.of(c).scaffoldBackgroundColor;
+    final Color ring = this.ring ?? Theme.of(c).scaffoldBackgroundColor;
+    final double step = size * 4 / 7;
     return SizedBox(
-      width: 28 + 16.0 * (shown.length - 1),
-      height: 28,
+      width: size + step * (shown.length - 1),
+      height: size,
       child: Stack(
         children: [
           for (final (i, t) in shown.indexed.toList().reversed)
             Positioned(
-              left: 16.0 * i,
+              left: step * i,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -137,7 +142,7 @@ class TypingFaces extends StatelessWidget {
                 ),
                 child: Tooltip(
                   message: t.name,
-                  child: SenderFace(name: t.name, avatar: t.avatar),
+                  child: SenderFace(name: t.name, avatar: t.avatar, size: size),
                 ),
               ),
             ),
@@ -149,7 +154,10 @@ class TypingFaces extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(IterableProperty<Typer>("typers", typers));
+    properties
+      ..add(IterableProperty<Typer>("typers", typers))
+      ..add(DoubleProperty("size", size))
+      ..add(ColorProperty("ring", ring));
   }
 }
 

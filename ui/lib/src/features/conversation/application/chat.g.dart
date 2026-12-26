@@ -288,7 +288,7 @@ final class ShownRoomProvider
   }
 }
 
-String _$shownRoomHash() => r'e518e87df77836c2d14eba9114a37a7ab50988f5';
+String _$shownRoomHash() => r'f885a5846524940a929e41d27551cc0a8b500cb8';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -352,7 +352,7 @@ final class ShownTimelineProvider
   }
 }
 
-String _$shownTimelineHash() => r'167c9e993fcab6ad2566498b9ff71c6a396fc5f6';
+String _$shownTimelineHash() => r'1df46fa740097625d2f84914a8cda27ca3d388a1';
 
 /// The connection of the network the chat sends on.
 
@@ -591,7 +591,7 @@ final class ChatRoomsProvider
   }
 }
 
-String _$chatRoomsHash() => r'9c1f212fc901b6c1b06d66b7cc0e0eb8d97d4264';
+String _$chatRoomsHash() => r'fa57240d7f3ad2b333be33d4588b0a6f85842f9f';
 
 /// Each of the chat's networks by the name to show, by room.
 
@@ -647,7 +647,7 @@ final class NetworkNamesProvider
   }
 }
 
-String _$networkNamesHash() => r'f6011024bb2ff73fc80005b3c446688fd96c1d52';
+String _$networkNamesHash() => r'6efff0d4690ce6d48c34c180cd180ad5639a631b';
 
 /// Their latest message here.
 
@@ -707,7 +707,7 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
   }
 }
 
-String _$heardHash() => r'90b17857040a4350f62dee7ad9d35a20716328f9';
+String _$heardHash() => r'cf956af190c27b7300c7e95b9b4d8dc73973af4c';
 
 /// How the network the chat sends on talks to it.
 
@@ -727,7 +727,10 @@ final class ChatAdapterProvider
         retry: null,
         name: r'chatAdapterProvider',
         isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[chatRouteProvider],
+        dependencies: <ProviderOrFamily>[
+          currentChatProvider,
+          chatRouteProvider,
+        ],
         $allTransitiveDependencies: <ProviderOrFamily>[
           ChatAdapterProvider.$allTransitiveDependencies0,
           ChatAdapterProvider.$allTransitiveDependencies1,
@@ -735,9 +738,8 @@ final class ChatAdapterProvider
         ],
       );
 
-  static final $allTransitiveDependencies0 = chatRouteProvider;
-  static final $allTransitiveDependencies1 =
-      ChatRouteProvider.$allTransitiveDependencies0;
+  static final $allTransitiveDependencies0 = currentChatProvider;
+  static final $allTransitiveDependencies1 = chatRouteProvider;
   static final $allTransitiveDependencies2 =
       ChatRouteProvider.$allTransitiveDependencies1;
 
@@ -763,4 +765,4 @@ final class ChatAdapterProvider
   }
 }
 
-String _$chatAdapterHash() => r'cf5022d7350a41673660ea4c7b962303ebca5117';
+String _$chatAdapterHash() => r'7849946772b582d9f1a0523cae861ecd8d563d75';

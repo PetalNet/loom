@@ -1,6 +1,6 @@
 import "dart:async";
-import "dart:collection";
 
+import "package:collection/collection.dart" show IterableExtension;
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -8,6 +8,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/provider_utils.dart";
 import "../../../shared/storage.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
@@ -84,12 +85,80 @@ class Timeline extends _$Timeline {
   }
 }
 
+/// One thread's messages (#236): its root, then the replies. Not cached here:
+/// the core keeps them for offline.
+@Riverpod(retry: noRetry)
+class ThreadTimeline extends _$ThreadTimeline {
+  @override
+  Stream<IList<Event>> build(LoomSession session, ThreadRef thread) {
+    ref.retainSessionFor(session, _chatGrace);
+    final ThreadAdapter? chat = ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(thread.room)
+        .chat
+        .inThread(thread.root);
+    if (chat == null) throw StateError("This network has no threads");
+    var built = false;
+    ref.onDispose(
+      chat.listenConnection(ref, (link) {
+        // The current status is reported before build returns.
+        if (built && link == Link.connected && state.hasError) {
+          ref.invalidateSelf();
+        }
+      }),
+    );
+    built = true;
+    return chat.timeline(thread.room);
+  }
+}
+
+/// The person's messages for their photos and videos (#407): the chat's, and
+/// those of the threads loaded from it, which the chat leaves out (#236).
 @riverpod
-AsyncValue<IList<Event>> mergedConversation(
+AsyncValue<IList<Event>> sharedTimeline(
   Ref ref,
   LoomSession session,
   String personId,
 ) {
+  final AsyncValue<IList<Event>> chat = ref.watch(
+    mergedConversationProvider(session, personId),
+  );
+  return chat.derive((events) {
+    final Set<String> here = {for (final e in events) ?e.eventId};
+    final List<Event> more = [
+      for (final e in events)
+        if ((e.thread, e.eventId) case (_?, final String root))
+          if ((room: e.roomId, root: root) case final thread
+              when ref.watch(threadTimelineProvider(session, thread).exists))
+            ...?ref
+                .watch(
+                  mergedConversationProvider(session, personId, thread: thread),
+                )
+                .value
+                ?.where((r) => !here.contains(r.eventId)),
+    ];
+    if (more.isEmpty) return events;
+    return [
+      ...events,
+      ...more,
+    ].sorted((a, b) => a.time.compareTo(b.time)).toIList();
+  });
+}
+
+/// Everything in the person's rooms, or in one [thread] of theirs.
+@riverpod
+AsyncValue<IList<Event>> mergedConversation(
+  Ref ref,
+  LoomSession session,
+  String personId, {
+  ThreadRef? thread,
+}) {
+  if (thread != null) {
+    final Profiles profiles = ref.watch(profilesProvider(session));
+    return ref
+        .watch(threadTimelineProvider(session, thread))
+        .derive((events) => events.map(profiles.event).toIList());
+  }
   final AsyncValue<IList<Contact>> people = ref.watch(
     contactsProvider(session),
   );

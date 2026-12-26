@@ -42,6 +42,14 @@ TextStyle _composerText(Color color) => type(
   color,
 ).copyWith(height: 1.2, leadingDistribution: TextLeadingDistribution.even);
 
+/// The surface over a chat's messages: the page's own while none are under it,
+/// and lighter as they go [behind].
+Color headerSurface(BuildContext c, double behind) => Color.lerp(
+  Theme.of(c).scaffoldBackgroundColor,
+  Theme.of(c).colorScheme.surfaceContainer,
+  behind,
+)!;
+
 /// A bubble's widest: 60% of the pane on a wide window, as Beeper's
 /// (Eli 12-09: fewer lines), and never less than 480 dp or 70% of a
 /// phone's width.

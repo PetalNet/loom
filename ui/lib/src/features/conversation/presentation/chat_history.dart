@@ -14,9 +14,11 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
+import "../application/timeline.dart";
 import "../application/timeline_view.dart";
 import "../domain/photo_stack.dart";
 import "chat_controls.dart";
+import "open_chat.dart" show openThread;
 import "row_anchors.dart";
 
 part "chat_history.freezed.dart";
@@ -100,7 +102,10 @@ class ChatHistory extends _$ChatHistory {
     // A search on the contact page hands its hits to the open chat (#256).
     // One made before this chat opened is here already.
     final FoundInChat handed = ref.read(foundInChatProvider.notifier);
-    _held = ref.read(searchMatchesProvider).isEmpty
+    // A thread is not where a search or a notification leads: the chat under
+    // it is, and opens the thread from there.
+    final inChat = ref.read(currentChatProvider).thread == null;
+    _held = inChat && ref.read(searchMatchesProvider).isEmpty
         ? _mine(ref.read(foundInChatProvider))
         : null;
     ref
@@ -114,7 +119,12 @@ class ChatHistory extends _$ChatHistory {
         }
       })
       ..listen(foundInChatProvider, (_, found) {
-        if (ref.read(searchMatchesProvider).isEmpty) _takeFound(_mine(found));
+        if (inChat && ref.read(searchMatchesProvider).isEmpty) {
+          _takeFound(_mine(found));
+        }
+      })
+      ..listen(noticedMessageProvider, (_, _) {
+        if (inChat) scheduleMicrotask(_openNoticed);
       })
       ..onDispose(() {
         _scroll.removeListener(_onScroll);
@@ -124,7 +134,7 @@ class ChatHistory extends _$ChatHistory {
         scheduleMicrotask(() => handed.done(held));
       });
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
     final (:String? room, :IList<Event> events) = ref.read(
       shownTimelineProvider,
     );
@@ -147,6 +157,7 @@ class ChatHistory extends _$ChatHistory {
       measure();
       _checkUnread();
       _openMatch();
+      if (inChat) unawaited(_openNoticed());
     });
     // Nothing to show yet: a new room's create and join events are hidden,
     // so page back until history shows or the start is reached (#330).
@@ -168,15 +179,23 @@ class ChatHistory extends _$ChatHistory {
   /// The open time, the jump's highlight and what was hidden here (#291).
   TimelineView get _view {
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
-    return ref.read(timelineViewProvider(session, person.id).notifier);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
+    return ref.read(
+      timelineViewProvider(session, person.id, thread: thread).notifier,
+    );
   }
 
   /// The row a jump lit up.
   (String, String)? get _lit {
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
-    return ref.read(timelineViewProvider(session, person.id)).flash;
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
+    return ref
+        .read(timelineViewProvider(session, person.id, thread: thread))
+        .flash;
   }
 
   /// Newest event seen; only a newer one (not older history) lights the dot.
@@ -214,6 +233,20 @@ class ChatHistory extends _$ChatHistory {
                     .where((e) => e.delivery == Delivery.received)
                     .length,
         );
+      }
+      final ThreadRef? thread = ref.read(currentChatProvider).thread;
+      if (thread != null) {
+        // A long thread opens at its latest replies: its original is further
+        // back, and says where the thread starts.
+        if (_seen == null) {
+          if (list.every((e) => e.eventId != thread.root) && !state.paging) {
+            scheduleMicrotask(() {
+              if (ref.mounted && !state.paging) unawaited(_older());
+            });
+          }
+        } else if (state.atStart && list.last.delivery == .received) {
+          unawaited(_missed(thread));
+        }
       }
       _seen = newest;
     }
@@ -268,7 +301,9 @@ class ChatHistory extends _$ChatHistory {
   Future<void> _older() async {
     final int version = _generation;
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
     final String? shown = ref.read(shownRoomProvider);
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     state = state.copyWith(paging: true);
@@ -277,7 +312,7 @@ class ChatHistory extends _$ChatHistory {
       final List<bool> done = await Future.wait([
         for (final r in person.routes)
           if (shown == null || shown == r.roomId)
-            registry.forRoom(r.roomId).chat.older(r.roomId),
+            registry.chatIn(r.roomId, thread?.root).older(r.roomId),
       ]);
       atStart = done.every((d) => d);
     } on Object {
@@ -286,6 +321,85 @@ class ChatHistory extends _$ChatHistory {
     if (ref.mounted && version == _generation) {
       state = state.copyWith(paging: false, atStart: atStart);
     }
+  }
+
+  /// A sync that leaves some of a thread's replies out leaves them for
+  /// paging, in a thread that had been read back to its start.
+  Future<void> _missed(ThreadRef thread) async {
+    final LoomSession session = ref.read(currentSessionProvider);
+    try {
+      final bool done = await ref
+          .read(networkRegistryProvider(session))
+          .chatIn(thread.room, thread.root)
+          .older(thread.room);
+      if (!done && ref.mounted) state = state.copyWith(atStart: false);
+    } on Object {
+      // Offline: the next reply asks again.
+    }
+  }
+
+  // Threads (#236).
+
+  /// Threads opened from here, kept loaded for as long as the chat is open:
+  /// its photos and videos include theirs.
+  final _threads = <ThreadRef>{};
+
+  /// Opens the thread under [e], or the one [e] is in while the chat still
+  /// shows it by itself.
+  void openThreadOf(Event e) {
+    if (e.threadRoot ?? e.eventId case final root?) {
+      _openThread((room: e.roomId, root: root));
+    }
+  }
+
+  void _openThread(ThreadRef thread, {String? at}) {
+    final BuildContext? context = _controls.page.currentContext;
+    if (context == null) return;
+    if (_threads.add(thread)) {
+      ref.listen(
+        threadTimelineProvider(ref.read(currentSessionProvider), thread),
+        (_, _) {},
+        // The thread's own page says so.
+        onError: (_, _) {},
+      );
+    }
+    openThread(context, ref.read(currentChatProvider).person, thread, at: at);
+  }
+
+  /// Opens the thread the message is in, at that message. False when it is in
+  /// none, or that can't be asked now.
+  Future<bool> _openInThread(
+    String room,
+    String id, {
+    bool Function()? dropped,
+  }) async {
+    if (ref.read(currentChatProvider).thread != null) return false;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final String? root;
+    try {
+      root = await ref
+          .read(networkRegistryProvider(session))
+          .forRoom(room)
+          .chat
+          .threadOf(room, id);
+    } on Object {
+      return false;
+    }
+    if (root == null || !ref.mounted) return false;
+    if (!(dropped?.call() ?? false)) {
+      _openThread((room: room, root: root), at: id);
+    }
+    return true;
+  }
+
+  /// A tapped notification's message, if it is in a thread.
+  Future<void> _openNoticed() async {
+    if (!ref.mounted) return;
+    final Contact person = ref.read(currentChatProvider).person;
+    final ({String event, String room})? noticed = ref
+        .read(noticedMessageProvider.notifier)
+        .take({for (final r in person.routes) r.roomId});
+    if (noticed != null) await _openInThread(noticed.room, noticed.event);
   }
 
   // The unread pill.
@@ -495,6 +609,17 @@ class ChatHistory extends _$ChatHistory {
     try {
       // The caller may be about to page for reasons of its own.
       await Future<void>.value();
+      // One in a thread is not in the chat, however far back it goes.
+      if (!ref.mounted || state.match >= _matches.length) return;
+      final (String room, String id) = _matches[state.match];
+      bool moved() =>
+          !ref.mounted ||
+          state.match >= _matches.length ||
+          _matches[state.match] != (room, id);
+      if (await _openInThread(room, id, dropped: moved)) {
+        if (!moved()) _openedMatch = true;
+        return;
+      }
       var stalled = 0;
       for (
         var i = 0;
@@ -543,6 +668,15 @@ class ChatHistory extends _$ChatHistory {
     // dropped.
     bool dropped() => !ref.mounted || seq != _openSeq || version != _generation;
     Event? event = find();
+    if (event == null) {
+      state = state.copyWith(seeking: id);
+      final bool opened = await _openInThread(room, id, dropped: dropped);
+      if (ref.mounted && seq == _openSeq) {
+        state = state.copyWith(seeking: null);
+      }
+      if (opened || dropped()) return true;
+      event = find();
+    }
     try {
       for (var page = 0; event == null && page < _openPages; page++) {
         if (state.atStart && !state.paging) break;

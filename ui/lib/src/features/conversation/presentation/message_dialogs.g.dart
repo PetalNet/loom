@@ -35,6 +35,7 @@ final class MessageDialogsProvider
           chatRouteProvider,
           chatControlsProvider,
           shownTimelineProvider,
+          chatHistoryProvider,
           composerProvider,
           messageActionsProvider,
         ],
@@ -48,6 +49,12 @@ final class MessageDialogsProvider
           MessageDialogsProvider.$allTransitiveDependencies6,
           MessageDialogsProvider.$allTransitiveDependencies7,
           MessageDialogsProvider.$allTransitiveDependencies8,
+          MessageDialogsProvider.$allTransitiveDependencies9,
+          MessageDialogsProvider.$allTransitiveDependencies10,
+          MessageDialogsProvider.$allTransitiveDependencies11,
+          MessageDialogsProvider.$allTransitiveDependencies12,
+          MessageDialogsProvider.$allTransitiveDependencies13,
+          MessageDialogsProvider.$allTransitiveDependencies14,
         },
       );
 
@@ -61,8 +68,20 @@ final class MessageDialogsProvider
   static final $allTransitiveDependencies5 = shownTimelineProvider;
   static final $allTransitiveDependencies6 =
       ShownTimelineProvider.$allTransitiveDependencies1;
-  static final $allTransitiveDependencies7 = composerProvider;
-  static final $allTransitiveDependencies8 = messageActionsProvider;
+  static final $allTransitiveDependencies7 = chatHistoryProvider;
+  static final $allTransitiveDependencies8 =
+      ChatHistoryProvider.$allTransitiveDependencies1;
+  static final $allTransitiveDependencies9 =
+      ChatHistoryProvider.$allTransitiveDependencies8;
+  static final $allTransitiveDependencies10 =
+      ChatHistoryProvider.$allTransitiveDependencies9;
+  static final $allTransitiveDependencies11 =
+      ChatHistoryProvider.$allTransitiveDependencies10;
+  static final $allTransitiveDependencies12 =
+      ChatHistoryProvider.$allTransitiveDependencies11;
+  static final $allTransitiveDependencies13 =
+      ChatHistoryProvider.$allTransitiveDependencies12;
+  static final $allTransitiveDependencies14 = messageActionsProvider;
 
   @override
   String debugGetCreateSourceHash() => _$messageDialogsHash();
@@ -80,7 +99,7 @@ final class MessageDialogsProvider
   }
 }
 
-String _$messageDialogsHash() => r'c5483570e511a84b3391c431d74280fd84f54e76';
+String _$messageDialogsHash() => r'172a6885a0179a47fb413a8c21fcddd4e37ed31b';
 
 /// What a message opens over the chat: its menu, the reaction picker, the
 /// lightbox. They belong to the page, not to the row, which may scroll away

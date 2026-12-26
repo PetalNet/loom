@@ -75,6 +75,27 @@ void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
   );
 }
 
+/// Opens a thread (#236) over the chat with [p] it is in, at the message with
+/// the event ID [at] when given. It stays on its own room, so it is opened
+/// for only that one of the person's routes.
+void openThread(BuildContext c, Contact p, ThreadRef thread, {String? at}) =>
+    unawaited(
+      c.openPage<void>(
+        Conversation(
+          person: p.copyWith(
+            routes: [
+              for (final r in p.routes)
+                if (r.roomId == thread.room) r,
+            ],
+          ),
+          initialRoom: thread.room,
+          thread: thread,
+          matches: [if (at != null) (thread.room, at)],
+        ),
+        screen: Screen("thread", {"${thread.room} ${thread.root}"}),
+      ),
+    );
+
 /// Leaves the screens that were about [room], which this account has just
 /// left, from [c], the details page of [p] it was left on. [p] is the
 /// contact as it was before.

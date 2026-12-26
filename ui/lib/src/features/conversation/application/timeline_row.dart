@@ -10,6 +10,7 @@ import "../domain/photo_stack.dart";
 import "../presentation/message_parts.dart" show ReplyLine, ReplyLoop;
 import "../presentation/tapback.dart";
 import "derived.dart";
+import "timeline.dart";
 import "timeline_view.dart";
 
 export "timeline_view.dart";
@@ -59,6 +60,10 @@ typedef TimelineRow = ({
   /// readers, the face) is that of the last message, as for any run.
   IList<Event>? stack,
 
+  /// How many replies the thread has, on the row that starts them: the one
+  /// under the thread's root (#236).
+  int? startsReplies,
+
   /// An earlier photo of a stack: the newest photo's row draws it, and
   /// this row takes no room.
   bool folded,
@@ -73,6 +78,7 @@ IMap<RowKey, TimelineRow> timelineRows(
   LoomSession session,
   String personId, {
   String? room,
+  ThreadRef? thread,
 }) {
   final Contact? person = ref
       .watch(contactsProvider(session))
@@ -80,25 +86,39 @@ IMap<RowKey, TimelineRow> timelineRows(
       ?.where((p) => p.id == personId)
       .firstOrNull;
   if (person == null) return const IMapConst({});
+  // A thread is on one of them.
+  final IList<Endpoint> routes = person.routes
+      .where((r) => thread == null || r.roomId == thread.room)
+      .toIList();
   final RowKey? flash = ref.watch(
-    timelineViewProvider(session, personId).select((v) => v.flash),
+    timelineViewProvider(
+      session,
+      personId,
+      thread: thread,
+    ).select((v) => v.flash),
   );
   final NewLine? newLine = ref.watch(
-    timelineViewProvider(session, personId).select((v) => v.newLine),
+    timelineViewProvider(
+      session,
+      personId,
+      thread: thread,
+    ).select((v) => v.newLine),
   );
   final List<Event> list = ref
-      .watch(timelineListProvider(session, personId, room: room))
+      .watch(
+        timelineListProvider(session, personId, room: room, thread: thread),
+      )
       .unlockView;
   final TimelineReaders readers = ref.watch(
-    timelineReadersProvider(session, personId, room: room),
+    timelineReadersProvider(session, personId, room: room, thread: thread),
   );
   final IMap<RowKey, RowReply> replies = ref.watch(
-    replyLinesProvider(session, personId, room: room),
+    replyLinesProvider(session, personId, room: room, thread: thread),
   );
   // Only the person's rooms' kind and reaction support, so another room's
   // update (a message elsewhere, its unread count) keeps every row.
   final Set<String> ids = {
-    for (final r in person.routes) r.roomId,
+    for (final r in routes) r.roomId,
     for (final e in list) e.roomId,
   };
   final IMap<String, ({bool isDirect, bool reactions})> rooms = ref.watch(
@@ -110,9 +130,7 @@ IMap<RowKey, TimelineRow> timelineRows(
       }),
     ),
   );
-  final bool group = person.routes.any(
-    (r) => rooms[r.roomId]?.isDirect == false,
-  );
+  final bool group = routes.any((r) => rooms[r.roomId]?.isDirect == false);
   final EventAnnotations? annotations = session is EventAnnotations
       ? session as EventAnnotations
       : null;
@@ -143,6 +161,21 @@ IMap<RowKey, TimelineRow> timelineRows(
     return (delivery: each.any((f) => f.delivery), retry: each.last.retry);
   }
 
+  // The chat's own count has the replies still to be loaded.
+  final int replyCount = thread == null
+      ? 0
+      : ref.watch(
+              timelineProvider(session, thread.room).select(
+                (chat) => chat.value
+                    ?.where((e) => e.eventId == thread.root)
+                    .firstOrNull
+                    ?.thread
+                    ?.count,
+              ),
+            ) ??
+            list
+                .where((e) => e.eventId != thread.root && e.delivery != .system)
+                .length;
   // Each stacked photo's index to where its stack starts and how many
   // photos it holds.
   final Map<int, (int, int)> stacks = {
@@ -202,13 +235,16 @@ IMap<RowKey, TimelineRow> timelineRows(
           group: group,
           groupRoom: rooms[e.roomId]?.isDirect == false,
           reactions: rooms[e.roomId]?.reactions,
-          merged: room == null && person.routes.length > 1,
-          network: person.routes
+          merged: room == null && routes.length > 1,
+          network: routes
               .firstWhere(
                 (r) => r.roomId == e.roomId,
                 orElse: () => person.routes.first,
               )
               .network,
+          startsReplies: thread != null && prev?.eventId == thread.root
+              ? replyCount
+              : null,
           stack: members,
           folded: stack != null && !leads,
         );

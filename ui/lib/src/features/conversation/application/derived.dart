@@ -22,25 +22,32 @@ part "derived.g.dart";
 /// from (#291 PR 2): a jump's flash reuses them.
 
 /// The person's merged timeline, oldest first, without what was hidden
-/// here.
+/// here. Like everything below, of one [thread] when given.
 @riverpod
 IList<Event> timelineList(
   Ref ref,
   LoomSession session,
   String personId, {
   String? room,
+  ThreadRef? thread,
 }) {
   if (room != null) {
     return ref
-        .watch(timelineListProvider(session, personId))
+        .watch(timelineListProvider(session, personId, thread: thread))
         .where((e) => e.roomId == room)
         .toIList();
   }
   final ISet<RowKey> hidden = ref.watch(
-    timelineViewProvider(session, personId).select((v) => v.hidden),
+    timelineViewProvider(
+      session,
+      personId,
+      thread: thread,
+    ).select((v) => v.hidden),
   );
   final IList<Event> all =
-      ref.watch(mergedConversationProvider(session, personId)).value ??
+      ref
+          .watch(mergedConversationProvider(session, personId, thread: thread))
+          .value ??
       const IListConst<Event>([]);
   bool shown(Event e) => !hidden.contains((e.roomId, e.id)) && !_blank(e);
   return all.every(shown) ? all : all.where(shown).toIList();
@@ -79,6 +86,7 @@ TimelineReaders timelineReaders(
   LoomSession session,
   String personId, {
   String? room,
+  ThreadRef? thread,
 }) {
   final Contact? person = ref
       .watch(contactsProvider(session))
@@ -86,14 +94,18 @@ TimelineReaders timelineReaders(
       ?.where((p) => p.id == personId)
       .firstOrNull;
   final List<Event> list = ref
-      .watch(timelineListProvider(session, personId, room: room))
+      .watch(
+        timelineListProvider(session, personId, room: room, thread: thread),
+      )
       .unlockView;
   // Only whether each route is a DM or group, not every room's update.
   final ISet<String> groupRooms = ref.watch(
     roomMapProvider(session).select(
       (rooms) => ISet({
         for (final r in person?.routes ?? const <Endpoint>[])
-          if (rooms.value?[r.roomId]?.isDirect == false) r.roomId,
+          if ((thread == null || r.roomId == thread.room) &&
+              rooms.value?[r.roomId]?.isDirect == false)
+            r.roomId,
       }),
     ),
   );
@@ -168,9 +180,12 @@ IMap<RowKey, RowReply> replyLines(
   LoomSession session,
   String personId, {
   String? room,
+  ThreadRef? thread,
 }) {
   final List<Event> list = ref
-      .watch(timelineListProvider(session, personId, room: room))
+      .watch(
+        timelineListProvider(session, personId, room: room, thread: thread),
+      )
       .unlockView;
   // Only which of the timeline's rooms are groups, not every room's update.
   final Set<String> ids = {for (final e in list) e.roomId};

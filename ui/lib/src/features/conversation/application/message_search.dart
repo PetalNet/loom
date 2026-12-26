@@ -213,6 +213,30 @@ class FoundInChat extends Notifier<ChatMatches?> {
   }
 }
 
+/// The message a tapped notification was about, for its chat to open the
+/// thread it is in, if it is in one (#236). A message of the chat itself
+/// needs nothing: the chat opens at its newest.
+class NoticedMessage extends Notifier<({String room, String event})?> {
+  @override
+  ({String room, String event})? build() => null;
+
+  void show({required String room, required String event}) =>
+      state = (room: room, event: event);
+
+  /// The message, once, for the chat of one of [rooms].
+  ({String room, String event})? take(Set<String> rooms) {
+    final ({String room, String event})? noticed = state;
+    if (noticed == null || !rooms.contains(noticed.room)) return null;
+    state = null;
+    return noticed;
+  }
+}
+
+final noticedMessageProvider =
+    NotifierProvider<NoticedMessage, ({String room, String event})?>(
+      NoticedMessage.new,
+    );
+
 final foundInChatProvider = NotifierProvider<FoundInChat, ChatMatches?>(
   FoundInChat.new,
 );

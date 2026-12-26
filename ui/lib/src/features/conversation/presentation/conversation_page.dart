@@ -39,6 +39,7 @@ import "chat_controls.dart";
 import "chat_header.dart";
 import "chat_history.dart";
 import "chat_messages.dart";
+import "chat_visuals.dart";
 import "code_view.dart";
 import "composer_bar.dart";
 import "invite_view.dart";
@@ -46,6 +47,7 @@ import "message_dialogs.dart";
 import "moved_banner.dart";
 import "pinned_banner.dart";
 import "select_text.dart";
+import "thread_header.dart";
 
 /// A chat's screen. While the chat is an invite nobody has answered, that is
 /// the invite (#242): the chat below is not built, so nothing of the room is
@@ -56,12 +58,17 @@ class Conversation extends HookConsumerWidget {
     super.key,
     this.initialRoom,
     this.matches = const [],
+    this.thread,
   });
   final Contact person;
   final String? initialRoom;
 
   /// Search hits, newest first, identified within their original room.
   final List<(String, String)> matches;
+
+  /// Set for one thread of the chat (#236), in the chat's own window.
+  /// [person] then has only the route it is on.
+  final ThreadRef? thread;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -117,6 +124,7 @@ class Conversation extends HookConsumerWidget {
       currentChatProvider.overrideWithValue((
         person: person,
         room: initialRoom,
+        thread: thread,
       )),
       searchMatchesProvider.overrideWithValue(matches.toIList()),
     ],
@@ -137,7 +145,8 @@ class Conversation extends HookConsumerWidget {
     properties
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(StringProperty("initialRoom", initialRoom))
-      ..add(IntProperty("matchCount", matches.length));
+      ..add(IntProperty("matchCount", matches.length))
+      ..add(DiagnosticsProperty<ThreadRef?>("thread", thread));
   }
 }
 
@@ -182,7 +191,9 @@ class ChatPage extends HookConsumerWidget {
       };
     }, const []);
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final ChatControls controls = ref.watch(chatControlsProvider);
     final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
@@ -231,7 +242,7 @@ class ChatPage extends HookConsumerWidget {
     // A channel slides away under a finger (#466); a chat never does.
     useLeaveSwipe(
       c,
-      enabled: person.kind == Kind.channels && !c.hasPane,
+      enabled: person.kind == Kind.channels && !c.hasPane && thread == null,
       when: () {
         final ComposerState state = ref.read(composerProvider);
         final TextSelection selection = controls.text.draft.selection;
@@ -257,7 +268,9 @@ class ChatPage extends HookConsumerWidget {
       // The inline tray already occupies the keyboard's space. Android can
       // still report the old inset for several frames after unfocus().
       resizeToAvoidBottomInset: !inlineTray,
-      appBar: ChatHeader(behind: behind, compact: c.hasRail),
+      appBar: thread == null
+          ? ChatHeader(behind: behind, compact: c.hasRail)
+          : ThreadHeader(thread, behind: behind, compact: c.hasRail),
       body: SafeArea(
         top: false,
         child: Column(
@@ -267,23 +280,30 @@ class ChatPage extends HookConsumerWidget {
             ValueListenableBuilder(
               valueListenable: behind,
               builder: (c, behind, above) => Material(
-                color: ChatHeader.surface(c, behind),
+                color: headerSurface(c, behind),
                 child: SizedBox(width: double.infinity, child: above),
               ),
-              child: Column(
-                children: [
-                  const _MatchBar(),
-                  const _RoomBanners(),
-                  for (final r in person.routes)
-                    if (shown == null || shown == r.roomId)
-                      ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
-                  if (person.routes.length > 1 && !ChatNetworks.inHeader(c))
-                    const ChatNetworks()
-                  else
-                    const SizedBox(height: 4),
-                  SaveSenderSuggestion(person: person),
-                ],
-              ),
+              // What is about the whole chat stays with it.
+              child: thread != null
+                  ? const SizedBox(height: 4)
+                  : Column(
+                      children: [
+                        const _MatchBar(),
+                        const _RoomBanners(),
+                        for (final r in person.routes)
+                          if (shown == null || shown == r.roomId)
+                            ?registry
+                                .forRoom(r.roomId)
+                                .chat
+                                .visibility(r.roomId),
+                        if (person.routes.length > 1 &&
+                            !ChatNetworks.inHeader(c))
+                          const ChatNetworks()
+                        else
+                          const SizedBox(height: 4),
+                        SaveSenderSuggestion(person: person),
+                      ],
+                    ),
             ),
             Expanded(child: ChatMessages(behind: behind)),
             ComposerBar(
@@ -306,7 +326,9 @@ class _RoomBanners extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.watch(
+      currentChatProvider,
+    );
     final String? shown = ref.watch(shownRoomProvider);
     final List<String> rooms = [
       for (final r in person.routes)

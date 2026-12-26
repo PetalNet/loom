@@ -7,6 +7,7 @@ import "package:flutter/foundation.dart"
         DiagnosticsProperty,
         DoubleProperty,
         FlagProperty,
+        ObjectFlagProperty,
         StringProperty;
 import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -41,6 +42,7 @@ import "reaction_pills.dart";
 import "row_anchors.dart";
 import "sender_face.dart";
 import "tapback.dart";
+import "thread_summary.dart";
 import "time_reveal.dart";
 import "timeline_divider.dart";
 
@@ -115,8 +117,8 @@ class MessageRow extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String personId = ref.watch(
-      currentChatProvider.select((c) => c.person.id),
+    final (String personId, ThreadRef? thread) = ref.watch(
+      currentChatProvider.select((c) => (c.person.id, c.thread)),
     );
     final RowKey key = ref.watch(currentRowKeyProvider);
     final TimelineRow? r = ref.watch(
@@ -124,6 +126,7 @@ class MessageRow extends ConsumerWidget {
         session,
         personId,
         room: ref.watch(shownRoomProvider),
+        thread: thread,
       ).select((rows) => rows[key]),
     );
     // Only a message on its way says it is waiting for a connection (#458).
@@ -160,7 +163,6 @@ class _MessageRow extends ConsumerWidget {
     // members).
     ref.watch(networkRegistryProvider(session));
     final HistoryStart? start = TimelinePane.startOf(c);
-    final RowAnchors anchors = ref.watch(chatHistoryProvider.notifier).anchors;
     final Composer composer = ref.watch(composerProvider.notifier);
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
     final bool Function(String room, bool Function(RoomSummary) feature)
@@ -170,7 +172,11 @@ class _MessageRow extends ConsumerWidget {
     final Event e = r.event;
     final Event? prev = r.prev;
     final Widget? divider = _dividerAbove(r, start);
-    if (e.delivery == Delivery.system) return _Notice(e, divider);
+    final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
+    if (e.delivery == Delivery.system) {
+      return _Notice(e, divider, onThread: () => history.openThreadOf(e));
+    }
+    final RowAnchors anchors = history.anchors;
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
     final (String, String) key = (e.roomId, e.id);
@@ -212,12 +218,13 @@ class _MessageRow extends ConsumerWidget {
           above == null ||
           above.delivery ||
           above.retry != null ||
-          (prev != null && prev.reactions.isNotEmpty),
+          (prev != null && (prev.reactions.isNotEmpty || prev.thread != null)),
       last:
           !joinsNext ||
           below.delivery ||
           below.retry != null ||
-          taps.isNotEmpty,
+          taps.isNotEmpty ||
+          e.thread != null,
     );
     return Padding(
       key: anchors.rows[key],
@@ -295,6 +302,9 @@ class _MessageRow extends ConsumerWidget {
                           : (at) => dialogs.openEmoji(aim?.photo ?? e, at: at),
                       onReply: carries(e.roomId, (r) => r.replies)
                           ? () => composer.startReply(aim?.photo ?? e)
+                          : null,
+                      onThread: actions.threads(e)
+                          ? () => history.openThreadOf(aim?.photo ?? e)
                           : null,
                       onMore: (at) => dialogs.openMenu(
                         aim?.photo ?? e,
@@ -416,6 +426,19 @@ class _MessageRow extends ConsumerWidget {
                   style: type(12, FontWeight.w500, c.muted),
                 ),
               ),
+            // A stack has the thread of each of its photos under it too.
+            for (final m in stack ?? [e])
+              Padding(
+                key: ValueKey(("thread", m.id)),
+                padding: EdgeInsetsDirectional.only(start: face ? 36 : 0),
+                child: ThreadSummaryPill(
+                  m.thread,
+                  alignment: own
+                      ? AlignmentDirectional.centerEnd
+                      : AlignmentDirectional.centerStart,
+                  onTap: () => history.openThreadOf(m),
+                ),
+              ),
             if (below.delivery)
               Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
@@ -477,6 +500,13 @@ Widget? _dividerAbove(TimelineRow r, HistoryStart? start) {
       r.event,
       merged: r.merged,
       start: start,
+      replies: switch (r.startsReplies) {
+        final int count? when count > 0 => (
+          text: repliesLabel(count),
+          short: null,
+        ),
+        _ => null,
+      },
       fresh: fresh,
     );
     return gap == null ? null : _RowDivider(r, gap);
@@ -534,9 +564,12 @@ class _RowDivider extends ConsumerWidget {
 /// A quiet line of text for what isn't a message: a room change (#241),
 /// a call (#254), or a message that can't be read here.
 class _Notice extends StatelessWidget {
-  const new(this.event, this.divider);
+  const new(this.event, this.divider, {required this.onThread});
   final Event event;
   final Widget? divider;
+
+  /// Opens the thread under a removed message.
+  final VoidCallback onThread;
 
   @override
   Widget build(BuildContext c) {
@@ -574,6 +607,7 @@ class _Notice extends StatelessWidget {
                 )
               : text,
         ),
+        ThreadSummaryPill(e.thread, onTap: onThread),
       ],
     );
   }
@@ -581,7 +615,9 @@ class _Notice extends StatelessWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<Event>("event", event));
+    properties
+      ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onThread", onThread));
   }
 }
 
@@ -646,8 +682,8 @@ class _QuotePill extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String peerName = ref.watch(
-      currentChatProvider.select((c) => c.person.name),
+    final (String peerName, bool inChat) = ref.watch(
+      currentChatProvider.select((c) => (c.person.name, c.thread == null)),
     );
     final Event? original = row.original;
     final String me = session.userId();
@@ -670,13 +706,20 @@ class _QuotePill extends ConsumerWidget {
           quote: quote,
           name: mine ? null : name,
           hue: nameHue(quote.sender ?? original?.sender ?? name ?? ""),
-          onTap: original == null
-              ? null
-              : () => unawaited(
+          onTap: original != null
+              ? () => unawaited(
                   ref
                       .read(chatHistoryProvider.notifier)
                       .jumpTo(original, older: row.originalOlder),
-                ),
+                )
+              // It may be in a thread, or further back (#236).
+              : inChat
+              ? () => unawaited(
+                  ref
+                      .read(chatHistoryProvider.notifier)
+                      .openMessage(room: row.event.roomId, id: quote.eventId),
+                )
+              : null,
         ),
       ),
     );

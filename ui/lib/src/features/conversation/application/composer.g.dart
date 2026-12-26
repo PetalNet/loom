@@ -9,17 +9,17 @@ part of 'composer.dart';
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
 /// The open chat's composer: its draft in the network being sent on, what is
-/// staged beside it, and sending.
+/// staged beside it, and sending. In a thread, that thread's.
 
 @ProviderFor(Composer)
 final composerProvider = ComposerProvider._();
 
 /// The open chat's composer: its draft in the network being sent on, what is
-/// staged beside it, and sending.
+/// staged beside it, and sending. In a thread, that thread's.
 final class ComposerProvider
     extends $NotifierProvider<Composer, ComposerState> {
   /// The open chat's composer: its draft in the network being sent on, what is
-  /// staged beside it, and sending.
+  /// staged beside it, and sending. In a thread, that thread's.
   ComposerProvider._()
     : super(
         from: null,
@@ -68,10 +68,10 @@ final class ComposerProvider
   }
 }
 
-String _$composerHash() => r'4de157172961c31a9c79d9d03f66d3b1763b4121';
+String _$composerHash() => r'a8e1e1b2d0e6dff2baedefd9aca22a8874dbf9c0';
 
 /// The open chat's composer: its draft in the network being sent on, what is
-/// staged beside it, and sending.
+/// staged beside it, and sending. In a thread, that thread's.
 
 abstract class _$Composer extends $Notifier<ComposerState> {
   ComposerState build();

@@ -16,7 +16,7 @@ final class TimelineViewProvider
     extends $NotifierProvider<TimelineView, TimelineViewState> {
   TimelineViewProvider._({
     required TimelineViewFamily super.from,
-    required (LoomSession, String) super.argument,
+    required (LoomSession, String, {ThreadRef? thread}) super.argument,
   }) : super(
          retry: null,
          name: r'timelineViewProvider',
@@ -58,7 +58,7 @@ final class TimelineViewProvider
   }
 }
 
-String _$timelineViewHash() => r'491df8ead4113becdda8a171574b608b9491e443';
+String _$timelineViewHash() => r'5a9aa8ff218c1b05c804261c3f9231b2dfa561b7';
 
 final class TimelineViewFamily extends $Family
     with
@@ -67,7 +67,7 @@ final class TimelineViewFamily extends $Family
           TimelineViewState,
           TimelineViewState,
           TimelineViewState,
-          (LoomSession, String)
+          (LoomSession, String, {ThreadRef? thread})
         > {
   TimelineViewFamily._()
     : super(
@@ -78,19 +78,30 @@ final class TimelineViewFamily extends $Family
         isAutoDispose: true,
       );
 
-  TimelineViewProvider call(LoomSession session, String personId) =>
-      TimelineViewProvider._(argument: (session, personId), from: this);
+  TimelineViewProvider call(
+    LoomSession session,
+    String personId, {
+    ThreadRef? thread,
+  }) => TimelineViewProvider._(
+    argument: (session, personId, thread: thread),
+    from: this,
+  );
 
   @override
   String toString() => r'timelineViewProvider';
 }
 
 abstract class _$TimelineView extends $Notifier<TimelineViewState> {
-  late final _$args = ref.$arg as (LoomSession, String);
+  late final _$args = ref.$arg as (LoomSession, String, {ThreadRef? thread});
   LoomSession get session => _$args.$1;
   String get personId => _$args.$2;
+  ThreadRef? get thread => _$args.thread;
 
-  TimelineViewState build(LoomSession session, String personId);
+  TimelineViewState build(
+    LoomSession session,
+    String personId, {
+    ThreadRef? thread,
+  });
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
@@ -103,6 +114,9 @@ abstract class _$TimelineView extends $Notifier<TimelineViewState> {
               Object?,
               Object?
             >;
-    return element.handleCreate(ref, () => build(_$args.$1, _$args.$2));
+    return element.handleCreate(
+      ref,
+      () => build(_$args.$1, _$args.$2, thread: _$args.thread),
+    );
   }
 }

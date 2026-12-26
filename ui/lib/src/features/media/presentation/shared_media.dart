@@ -112,7 +112,7 @@ class SharedMediaPage extends ConsumerWidget {
     // Preview data is asset-backed. Live chats already have decrypted
     // media references in the loaded portion of their merged timeline.
     final AsyncValue<IList<Event>>? timeline = photos == null
-        ? ref.watch(mergedConversationProvider(session, person.id))
+        ? ref.watch(sharedTimelineProvider(session, person.id))
         : null;
     final List<Event> live = sharedMedia(timeline?.value?.unlockView);
     final int videos = live.where((e) => _isVideo(e.media!)).length;

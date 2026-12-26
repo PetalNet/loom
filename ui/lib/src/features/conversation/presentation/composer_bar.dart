@@ -90,7 +90,9 @@ class ComposerBar extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
+    final (person: Contact p, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
@@ -133,8 +135,13 @@ class ComposerBar extends HookConsumerWidget {
     if (ref.watch(chatRoomsProvider.select((r) => r.local != null))) {
       return const SizedBox.shrink();
     }
+    // A thread from before the network stopped carrying them can be read.
+    if (thread != null &&
+        !ref.watch(chatRoomsProvider.select((r) => r.threads))) {
+      return const SizedBox.shrink();
+    }
     final MutationState<void> command = ref.watch(
-      sendMessage((session, route.roomId)),
+      sendMessage(sendKey(session, route.roomId, thread?.root)),
     );
     final bool sending = command is MutationPending || state.uploading;
     final bool busy =
@@ -616,7 +623,7 @@ class ComposerBar extends HookConsumerWidget {
 
   Future<void> _attach(BuildContext c, WidgetRef ref, String action) async {
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
     final Composer composer = ref.read(composerProvider.notifier);
     switch (action) {
       case "Camera":
@@ -885,8 +892,9 @@ class _ReplyBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (person: Contact(:String name, id: _, routes: _, kind: _), room: _) =
-        ref.watch(currentChatProvider);
+    final (person: Contact(:String name), room: _, thread: _) = ref.watch(
+      currentChatProvider,
+    );
     final bool group = ref.watch(chatRoomsProvider.select((r) => r.group));
     final Composer composer = ref.watch(composerProvider.notifier);
     final PreviewPresentation preview = eventPreview(r, previewOf);

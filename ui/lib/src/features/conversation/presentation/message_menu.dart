@@ -39,6 +39,9 @@ final class ReactWith extends MessageChoice {
 
 enum MessageAction implements MessageChoice {
   reply,
+
+  /// Open the message's thread, to read or answer in (#236).
+  thread,
   edit,
 
   /// Close a poll for everyone (#237).
@@ -185,6 +188,9 @@ Future<MessageChoice?> showMessageMenu(
   /// change that; null leaves Pin out.
   bool? pinned,
   bool reply = true,
+
+  /// A thread can be started or answered under the message (#236).
+  bool thread = false,
   bool edit = true,
   bool delete = true,
 
@@ -201,6 +207,12 @@ Future<MessageChoice?> showMessageMenu(
   final entries = <MenuEntry<MessageAction>>[
     if (reply)
       const MenuEntry(Symbols.reply_rounded, "Reply", MessageAction.reply),
+    if (thread)
+      const MenuEntry(
+        Symbols.forum_rounded,
+        "Reply in thread",
+        MessageAction.thread,
+      ),
     if (own && edit)
       const MenuEntry(Symbols.edit_rounded, "Edit", MessageAction.edit),
     if (endPoll)

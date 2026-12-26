@@ -106,7 +106,8 @@ abstract class ComposerState with _$ComposerState {
 /// one: its send failed, or it was in a draft that took a while to read.
 typedef _Returned = ({DraftPick pick, VoiceDraft? voice, bool failed});
 
-/// What the message bars of one login share about the rooms, so that a chat
+/// What the message bars of one login share about the rooms, or about one
+/// thread, so that a chat
 /// opened again knows what the bar before it left under way (#447).
 class _Bars {
   /// The bars on screen, the last opened last.
@@ -188,16 +189,19 @@ class _Bars {
   final voices = <String, DraftVoice>{};
 }
 
-final ProviderFamily<_Bars, LoomSession> _barsProvider = Provider.autoDispose
-    .family<_Bars, LoomSession>((ref, session) {
-      ref.retainSession(session);
+/// The bars of the chats, or of the thread under a root: a chat and each of
+/// its threads have a draft and files of their own (#236).
+final ProviderFamily<_Bars, (LoomSession, String?)> _barsProvider = Provider
+    .autoDispose
+    .family<_Bars, (LoomSession, String?)>((ref, of) {
+      ref.retainSession(of.$1);
       final bars = _Bars();
       ref.onDispose(bars.close);
       return bars;
     });
 
 /// The open chat's composer: its draft in the network being sent on, what is
-/// staged beside it, and sending.
+/// staged beside it, and sending. In a thread, that thread's.
 @Riverpod(
   dependencies: [currentChat, PickedRoute, chatRoute, shownRoom, chatControls],
 )
@@ -206,6 +210,9 @@ class Composer extends _$Composer {
   late ChatControls _controls;
   late NetworkRegistry _registry;
   late Endpoint _route;
+
+  /// The root of the thread this is the message bar of, or null in a chat.
+  String? _thread;
 
   /// The rooms of on-device bridges. Kept here because the draft is saved
   /// while the chat closes, when no provider can be read.
@@ -223,6 +230,7 @@ class Composer extends _$Composer {
   ComposerState build() {
     _session = ref.read(currentSessionProvider);
     _controls = ref.watch(chatControlsProvider);
+    _thread = ref.read(currentChatProvider).thread?.root;
     ref
       ..listen(
         networkRegistryProvider(_session),
@@ -256,6 +264,7 @@ class Composer extends _$Composer {
       ref.read(deviceSettingsProvider),
       _session.userId(),
       _session,
+      _thread,
     );
     _persistMedia =
         _session.storesOnDevice &&
@@ -272,7 +281,7 @@ class Composer extends _$Composer {
       ..listen(typingPreferenceProvider, (_, enabled) {
         if (!enabled) _typing.stop();
       });
-    _bars = ref.watch(_barsProvider(_session));
+    _bars = ref.watch(_barsProvider((_session, _thread)));
     final Event? reply = _loadDraft();
     _controls.text.follow();
     _draft.addListener(queueDraft);
@@ -326,7 +335,11 @@ class Composer extends _$Composer {
 
   TextEditingController get _draft => _controls.text.draft;
   FocusNode get _field => _controls.text.field;
-  ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
+  ChatAdapter _chat(String room) => _registry.chatIn(room, _thread);
+
+  /// Where [room]'s staged files are kept.
+  String _staged(String room) =>
+      _thread == null ? room : "$room thread $_thread";
   bool get _readOnly => _cannotSend(_route.roomId);
 
   /// Imported history, or an on-device bridge's room: that bridge's messages
@@ -442,7 +455,7 @@ class Composer extends _$Composer {
             (!_persistMedia ||
                 (await StagedDrafts.load(
                   adapter.draftOwner,
-                  room,
+                  _staged(room),
                 )).items.isEmpty)) {
           continue;
         }
@@ -783,7 +796,10 @@ class Composer extends _$Composer {
     // What the last bar still owed stays with its network.
     _owed = [];
     _copies = [];
-    final Event? pending = ref.read(pendingRepliesProvider).remove(room);
+    // Those are for the chat, which a thread is opened over.
+    final Event? pending = _thread != null
+        ? null
+        : ref.read(pendingRepliesProvider).remove(room);
     final ChatAdapter adapter = _chat(room);
     if (_cannotSend(room)) {
       _draft.clear();
@@ -926,7 +942,7 @@ class Composer extends _$Composer {
       StagedMedia saved = (items: const [], voices: const {});
       try {
         if (_bars.adding(_filesOf(room)) case final adding?) await adding;
-        saved = await StagedDrafts.load(_draftOwner, room);
+        saved = await StagedDrafts.load(_draftOwner, _staged(room));
         if (ref.mounted &&
             version == _generation &&
             _now.error == _unreadMedia) {
@@ -1040,7 +1056,7 @@ class Composer extends _$Composer {
       if (_drafts.ended || !identical(_bars.saves[_filesOf(room)], turn)) {
         return;
       }
-      await StagedDrafts.save(owner, room, picks, voices);
+      await StagedDrafts.save(owner, _staged(room), picks, voices);
       if (ref.mounted && _now.error == _unsavedMedia) report(null);
       _settle(room, owed, held);
       for (final copy in given) {
@@ -1082,7 +1098,7 @@ class Composer extends _$Composer {
       _bars.add(_filesOf(room), () async {
         // It can have come back while this waited.
         if (_drafts.ended || !_bars.away.contains(sent.id)) return;
-        await StagedDrafts.remove(owner, room, sent.id);
+        await StagedDrafts.remove(owner, _staged(room), sent.id);
       }),
     );
   }
@@ -1766,7 +1782,7 @@ class Composer extends _$Composer {
     unawaited(
       _bars.add(_filesOf(room), () async {
         if (_drafts.ended) return;
-        await StagedDrafts.add(owner, room, picks, voices);
+        await StagedDrafts.add(owner, _staged(room), picks, voices);
         for (final copy in copies) {
           copy();
         }

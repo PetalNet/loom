@@ -1968,7 +1968,7 @@ class _ContactBentoGrid extends ConsumerWidget {
         ?.entries
         .toList();
     final AsyncValue<IList<Event>>? timeline = previewPhotos == null
-        ? ref.watch(mergedConversationProvider(session, person.id))
+        ? ref.watch(sharedTimelineProvider(session, person.id))
         : null;
     // The same photos and videos the shared media page opens on.
     final List<MediaInfo> liveMedia = [

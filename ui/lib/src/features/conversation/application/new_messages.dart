@@ -43,13 +43,23 @@ class NewMessages extends _$NewMessages {
       scheduleMicrotask(() {
         if (!ref.mounted) return;
         final LoomSession session = ref.read(currentSessionProvider);
-        final (:Contact person, room: _) = ref.read(currentChatProvider);
-        change(ref.read(timelineViewProvider(session, person.id).notifier));
+        final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+          currentChatProvider,
+        );
+        change(
+          ref.read(
+            timelineViewProvider(session, person.id, thread: thread).notifier,
+          ),
+        );
       });
 
   Future<void> _load() async {
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
+    // The marker is the chat's: it says nothing of where a thread was read to.
+    if (thread != null) return;
     final markers = <String, ReadMarker>{};
     if (session case final ReadMarkers account) {
       // A read that waits here for a connection is ahead of the server.

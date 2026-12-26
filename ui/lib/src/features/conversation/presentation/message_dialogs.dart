@@ -32,6 +32,7 @@ import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../domain/sender_label.dart";
 import "chat_controls.dart";
+import "chat_history.dart";
 import "message_content.dart";
 import "message_menu.dart";
 import "reaction_people.dart";
@@ -49,6 +50,7 @@ part "message_dialogs.g.dart";
     chatRoute,
     chatControls,
     shownTimeline,
+    ChatHistory,
     Composer,
     MessageActions,
   ],
@@ -185,6 +187,7 @@ class MessageDialogs extends _$MessageDialogs {
       at: at,
       reactions: _actions.reacts(e),
       reply: _actions.replies(e),
+      thread: _actions.threads(e),
       // An edit would send its "* Name" line back as ordinary text, and
       // a poll's question back as a message that replaces the poll.
       edit:
@@ -222,6 +225,8 @@ class MessageDialogs extends _$MessageDialogs {
         return;
       case MessageAction.reply:
         _composer.startReply(e);
+      case MessageAction.thread:
+        ref.read(chatHistoryProvider.notifier).openThreadOf(e);
       case MessageAction.hide:
         await _actions.hide(e);
       case MessageAction.ignore:
@@ -353,7 +358,11 @@ class MessageDialogs extends _$MessageDialogs {
 
     final Set<String> ids = {for (final v in e.reactions.values) ...v};
     final IList<Event> list = ref.read(
-      timelineListProvider(_session, _person.id),
+      timelineListProvider(
+        _session,
+        _person.id,
+        thread: ref.read(currentChatProvider).thread,
+      ),
     );
     await showReactionPeople(
       context,
