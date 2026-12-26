@@ -21,6 +21,10 @@ class DownNetworks extends _$DownNetworks {
   static const every = Duration(seconds: 30);
   static const grace = Duration(minutes: 3);
 
+  /// How often while something is down: someone who just signed in again waits
+  /// for it to come loose.
+  static const soon = Duration(seconds: 3);
+
   /// How many times in a row each was away.
   final _missed = <Network, int>{};
   bool _asking = false;
@@ -28,15 +32,20 @@ class DownNetworks extends _$DownNetworks {
   @override
   IList<Network>? build(LoomSession session) {
     final timer = Timer.periodic(every, (_) => unawaited(_look()));
+    final again = Timer.periodic(soon, (_) {
+      if (stateOrNull?.isNotEmpty ?? false) unawaited(_look(counts: false));
+    });
     ref
       ..onDispose(timer.cancel)
+      ..onDispose(again.cancel)
       ..listen(syncStatusProvider(session), (_, status) {
         if (status.value == "synced" && stateOrNull == null) unawaited(_look());
       }, fireImmediately: true);
     return stateOrNull;
   }
 
-  Future<void> _look() async {
+  /// Only a look that [counts] adds to how long a network was away.
+  Future<void> _look({bool counts = true}) async {
     // Without a connection of its own Loom hears nothing of the others.
     if (_asking ||
         ref.read(syncStatusProvider(session)).value != "synced" ||
@@ -61,7 +70,7 @@ class DownNetworks extends _$DownNetworks {
       }
       _missed.removeWhere((n, _) => !away.contains(n));
       for (final n in away) {
-        _missed.update(n, (times) => times + 1, ifAbsent: () => 0);
+        _missed.update(n, (t) => counts ? t + 1 : t, ifAbsent: () => 0);
       }
       final IList<Network> found = [
         for (final n in Network.values)

@@ -50,6 +50,12 @@ Widget settingsPage({String? initialPage}) => Deferred(
   builder: (_) => settings.SettingsPage(initialPage: initialPage),
 );
 
+/// What is wrong with the networks that are down.
+Widget bridgeDownPage() => Deferred(
+  library: settingsLibrary,
+  builder: (_) => settings.BridgeDownPage(),
+);
+
 /// The settings of [person]'s chats, open at the one in [selected].
 Widget routeSettingsPage({required Contact person, required String selected}) =>
     Deferred(

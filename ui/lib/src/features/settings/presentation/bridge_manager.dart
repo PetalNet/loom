@@ -62,7 +62,7 @@ class BridgeManager extends ConsumerWidget {
                           ].join(" · "),
                           leading: Avatar(bot.chat, size: 40),
                           onTap: () =>
-                              c.openPage<void>(_BridgePage(bot.room.id)),
+                              c.openPage<void>(BridgePage(bot.room.id)),
                         ),
                       for (final MapEntry(key: room, value: id)
                           in bots.held.entries)
@@ -79,7 +79,7 @@ class BridgeManager extends ConsumerWidget {
                   if (bots.unstarted.isNotEmpty)
                     SettingsGroup("Without a bot chat", [
                       for (final bot in bots.unstarted)
-                        _StartRow(key: ValueKey(bot.userId), bot),
+                        BridgeStartRow(key: ValueKey(bot.userId), bot),
                     ]),
                   SettingsGroup(null, [
                     SettingsRow(
@@ -149,7 +149,7 @@ class _MatrixId extends StatelessWidget {
 
 /// One of this account's own bridges that it has no bot chat with. A tap
 /// starts that chat; nothing is made before it.
-class _StartRow extends HookConsumerWidget {
+class BridgeStartRow extends HookConsumerWidget {
   const new(this.bot, {super.key});
   final OwnBridgeBot bot;
 
@@ -377,13 +377,62 @@ class _AddBot extends HookConsumerWidget {
   }
 }
 
+/// Sends [command] to [bot] and says what went wrong, or null once the server
+/// has it. The words never hold the command.
+Future<String?> sendToBot(
+  WidgetRef ref,
+  LoomSession session,
+  BridgeBot bot,
+  String command,
+) async {
+  final String roomId = bot.room.id;
+  BotCommand? result;
+  var begun = false;
+  await submitText(
+    ref,
+    session,
+    roomId,
+    command,
+    via: () async {
+      begun = true;
+      result = await session.bridgeBots.sendBotCommand(
+        roomId: roomId,
+        userId: bot.id,
+        command: command,
+        encrypted: bot.room.encrypted,
+      );
+    },
+  );
+  if (!begun) {
+    return "Not sent: another message to this chat is still being sent. "
+        "Try again once it is there.";
+  }
+  return switch (result) {
+    BotCommand.sent => null,
+    BotCommand.notAlone =>
+      "Not sent: someone else is in this chat, and would see it.",
+    BotCommand.notEncrypted => "Not sent: this chat isn’t encrypted.",
+    BotCommand.open =>
+      "Not sent: this chat isn’t encrypted, and people outside it may be "
+          "able to join or read it. Make it invite-only and hide its "
+          "history from outsiders in the chat’s settings, or use an "
+          "encrypted chat with the bot.",
+    BotCommand.notChecked =>
+      "Not sent: Loom couldn’t check in time who can read this chat. Try "
+          "again.",
+    null =>
+      "Loom can’t tell if this was sent. Look in the chat before trying "
+          "again.",
+  };
+}
+
 /// How long a bot has to answer before the page says why it may not.
 const _patience = Duration(seconds: 20);
 
 /// One bridge: its bot's chat, and a button for each thing the bot can be
 /// asked.
-class _BridgePage extends HookConsumerWidget {
-  const new(this.roomId);
+class BridgePage extends HookConsumerWidget {
+  const new(this.roomId, {super.key});
   final String roomId;
 
   @override
@@ -453,48 +502,8 @@ class _BridgePage extends HookConsumerWidget {
     ]);
     void open() => openChat(c, chat, room: roomId);
 
-    /// Sends [command] to the bot that is on show and says what went wrong,
-    /// or null once the server has it. The words never hold the command.
-    Future<String?> send(String command) async {
-      BotCommand? result;
-      var begun = false;
-      await submitText(
-        ref,
-        session,
-        roomId,
-        command,
-        via: () async {
-          begun = true;
-          result = await session.bridgeBots.sendBotCommand(
-            roomId: roomId,
-            userId: bot.id,
-            command: command,
-            encrypted: bot.room.encrypted,
-          );
-        },
-      );
-      if (!begun) {
-        return "Not sent: another message to this chat is still being sent. "
-            "Try again once it is there.";
-      }
-      return switch (result) {
-        BotCommand.sent => null,
-        BotCommand.notAlone =>
-          "Not sent: someone else is in this chat, and would see it.",
-        BotCommand.notEncrypted => "Not sent: this chat isn’t encrypted.",
-        BotCommand.open =>
-          "Not sent: this chat isn’t encrypted, and people outside it may be "
-              "able to join or read it. Make it invite-only and hide its "
-              "history from outsiders in the chat’s settings, or use an "
-              "encrypted chat with the bot.",
-        BotCommand.notChecked =>
-          "Not sent: Loom couldn’t check in time who can read this chat. Try "
-              "again.",
-        null =>
-          "Loom can’t tell if this was sent. Look in the chat before trying "
-              "again.",
-      };
-    }
+    Future<String?> send(String command) =>
+        sendToBot(ref, session, bot, command);
 
     Future<bool> agreed(BridgeAction action, String command) async =>
         !action.confirm ||

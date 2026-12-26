@@ -170,7 +170,7 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// encrypted or not, or a new encrypted one.
   Future<String> botChat({required String userId});
 
-  /// The networks whose bridge is down, by this account's own bridge state.
+  /// The bridges that are down, by this account's own bridge state.
   Future<List<BridgeDown>> bridgesDown();
 
   /// Whether "@room" can be offered in a room: a Matrix group where this
@@ -825,18 +825,43 @@ enum BotCommand {
   notChecked,
 }
 
-/// A network whose bridge is down.
+/// A bridge that is down, in the words of its own state.
 class BridgeDown {
   /// The bridge's protocol ID, as in `RoomSummary::network`.
   final String network;
 
+  /// The Matrix ID of its bot.
+  final String bot;
+
   /// Someone has to sign in to it again.
   final bool signedOut;
 
-  const BridgeDown({required this.network, required this.signedOut});
+  /// The bridge's name for the error.
+  final String? code;
+
+  /// What the bridge says went wrong.
+  final String? message;
+
+  /// When it said so, in milliseconds since 1970.
+  final PlatformInt64? since;
+
+  const BridgeDown({
+    required this.network,
+    required this.bot,
+    required this.signedOut,
+    this.code,
+    this.message,
+    this.since,
+  });
 
   @override
-  int get hashCode => network.hashCode ^ signedOut.hashCode;
+  int get hashCode =>
+      network.hashCode ^
+      bot.hashCode ^
+      signedOut.hashCode ^
+      code.hashCode ^
+      message.hashCode ^
+      since.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -844,7 +869,11 @@ class BridgeDown {
       other is BridgeDown &&
           runtimeType == other.runtimeType &&
           network == other.network &&
-          signedOut == other.signedOut;
+          bot == other.bot &&
+          signedOut == other.signedOut &&
+          code == other.code &&
+          message == other.message &&
+          since == other.since;
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.

@@ -76,7 +76,7 @@ final class DownNetworksProvider
   }
 }
 
-String _$downNetworksHash() => r'3f33d9d588725d26c1d37daa2fb652469c17947f';
+String _$downNetworksHash() => r'4b466b9bc5af4e54f36636a9189d00fc2ee599b0';
 
 /// The networks that are down while Loom itself is connected, or null while
 /// that is not known. A bridge says so in this account's own bridge state, and

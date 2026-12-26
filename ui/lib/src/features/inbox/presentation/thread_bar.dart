@@ -281,7 +281,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
     final fresh = ThreadTrack(
       saying.knots.isEmpty
           ? (_still ? saying.then ?? saying.text : saying.text)
-          : logo * saying.knots.length,
+          : tangle * saying.knots.length,
       asked.width,
       asked.room,
     );
@@ -404,9 +404,9 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
   /// Where a network that is down can be put right.
   void _mend(IList<Network> knots) => unawaited(
     context.openPage<void>(
-      settingsPage(
-        initialPage: knots.contains(Network.imessage) ? "networks" : "bridges",
-      ),
+      knots.every((n) => n == Network.imessage)
+          ? settingsPage(initialPage: "networks")
+          : bridgeDownPage(),
     ),
   );
 
@@ -976,7 +976,8 @@ class ThreadPainter extends CustomPainter {
         final double shade = top
             ? 0
             : math.max(behind(id[k]), behind(id[math.min(to, k + 3)]));
-        final int n = math.min(to, k + (shade > 0 ? 1 : 3));
+        final even = color(id[k]) == color(id[math.min(to, k + 3)]);
+        final int n = math.min(to, k + (shade > 0 || !even ? 1 : 3));
         final int mid = id[(k + n) >> 1];
         final bool lies = mid > 0 && mid < t.last && t.points[mid].$3 > .3;
         if (low != null && lies != low) {
@@ -1024,25 +1025,37 @@ class ThreadPainter extends CustomPainter {
     };
   }
 
-  /// Each knot in its network's colour, and the rest quiet.
+  /// Each knot in its network's colour, the thread red on both its sides, and
+  /// the rest quiet.
   Color Function(int i) _knots(ThreadTrack t, IList<Network> knots) {
     final List<Color> colors = [
       for (final n in knots) _legible(_strandOf(n), _cs),
     ];
+    final Color red = _legible(const Color(0xffe53935), _cs);
     final double each = (t.wordRight - t.wordLeft) / knots.length;
     return (i) {
       if (i < t.from || i >= t.ringAt) return _cs.outlineVariant;
       final (double x, double up, _) = t.points[i];
+      final double off = math.max(t.wordLeft - x, x - t.wordRight);
+      final Color side = Color.lerp(
+        red,
+        _cs.outlineVariant,
+        threadWave((off - _alarm) / 40),
+      )!;
       final int n = ((x - t.wordLeft) / each).floor().clamp(
         0,
         colors.length - 1,
       );
-      final double inside = up > 1
-          ? 1
-          : threadWave((math.min(x - t.wordLeft, t.wordRight - x) + 10) / 10);
-      return Color.lerp(_cs.outlineVariant, colors[n], inside)!;
+      return Color.lerp(
+        side,
+        colors[n],
+        up > 3 ? 1 : threadWave((4 - off) / 8),
+      )!;
     };
   }
+
+  /// How far from a knot the thread is red.
+  static const _alarm = 24.0;
 
   // It is only made again for a new frame of the thread.
   @override

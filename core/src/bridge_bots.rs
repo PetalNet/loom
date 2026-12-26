@@ -148,62 +148,95 @@ fn own_bots(accounts: &Value) -> Vec<OwnBridgeBot> {
         .collect()
 }
 
-/// The networks `accounts`, this account's own bridge state, says are down,
-/// each once, and whether it is because someone has to sign in to it again.
+/// A bridge that is down, in the words of its own state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownBridge {
+    /// The bridge's protocol ID, as in `RoomSummary::network`.
+    pub network: String,
+    /// The Matrix ID of its bot.
+    pub bot: String,
+    /// Someone has to sign in to it again.
+    pub signed_out: bool,
+    /// The bridge's name for the error, such as `linkedin-no-auth`.
+    pub code: Option<String>,
+    /// What the bridge says went wrong.
+    pub message: Option<String>,
+    /// When it said so, in milliseconds since 1970.
+    pub since: Option<i64>,
+}
+
+/// The bridges `accounts`, this account's own bridge state, says are down.
 ///
 /// A login the person ended is not down, nor is a bridge that nobody has
 /// signed in to. An on-device bridge runs in another app on another device,
 /// and says nothing about this one.
-fn down(accounts: &Value) -> Vec<(String, bool)> {
-    let mut found: Vec<(String, bool)> = Vec::new();
+fn down(accounts: &Value) -> Vec<DownBridge> {
+    let text = |v: &Value, keys: [&str; 2]| {
+        keys.iter()
+            .find_map(|key| v[key].as_str())
+            .filter(|t| !t.trim().is_empty())
+            .map(|t| t.trim().chars().take(300).collect::<String>())
+    };
+    let state = |v: &Value| text(v, ["state_event", "stateEvent"]).unwrap_or_default();
+    let mut found = Vec::new();
     for (name, bridge) in accounts["bridges"].as_object().into_iter().flatten() {
         if name.starts_with("local-") {
             continue;
         }
-        let state = |v: &Value| {
-            ["state_event", "stateEvent"]
-                .iter()
-                .find_map(|key| v[key].as_str())
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let logins: Vec<String> = bridge["remoteState"]
+        let logins: Vec<&Value> = bridge["remoteState"]
             .as_object()
             .into_iter()
-            .flat_map(|logins| logins.values().map(state))
-            .filter(|s| s != "LOGGED_OUT")
+            .flat_map(|logins| logins.values())
+            .filter(|login| state(login) != "LOGGED_OUT")
             .collect();
         if logins.is_empty() {
             continue;
         }
-        let lost = logins.iter().any(|s| s == "BAD_CREDENTIALS");
-        let away = state(&bridge["bridgeState"]) == "BRIDGE_UNREACHABLE"
-            || logins
+        let lost = logins.iter().find(|l| state(l) == "BAD_CREDENTIALS");
+        let whole = &bridge["bridgeState"];
+        let Some(why) = lost.copied().or_else(|| {
+            if state(whole) == "BRIDGE_UNREACHABLE" {
+                return Some(whole);
+            }
+            logins
                 .iter()
-                .any(|s| matches!(s.as_str(), "TRANSIENT_DISCONNECT" | "UNKNOWN_ERROR"));
-        if !lost && !away {
+                .find(|l| matches!(state(l).as_str(), "TRANSIENT_DISCONNECT" | "UNKNOWN_ERROR"))
+                .copied()
+        }) else {
             continue;
-        }
-        let Some(network) = bridge["bridgeState"]["bridgeType"]
+        };
+        let bot = format!("@{name}bot:beeper.local");
+        let Some(network) = whole["bridgeType"]
             .as_str()
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
-            .or_else(|| bot_protocol(&format!("@{name}bot:beeper.local")))
+            .or_else(|| bot_protocol(&bot))
         else {
             continue;
         };
-        match found.iter_mut().find(|(n, _)| *n == network) {
-            Some((_, known)) => *known |= lost,
-            None => found.push((network, lost)),
-        }
+        found.push(DownBridge {
+            network,
+            bot,
+            signed_out: lost.is_some(),
+            code: text(why, ["error", "errorCode"]),
+            message: text(why, ["message", "reason"]),
+            // Bridges count in seconds, and some of what repeats them in
+            // milliseconds.
+            since: why["timestamp"].as_f64().filter(|t| *t > 0.0).map(|t| {
+                if t < 1e11 {
+                    (t * 1000.0) as i64
+                } else {
+                    t as i64
+                }
+            }),
+        });
     }
     found
 }
 
 impl LoomClient {
-    /// The networks whose bridge is down, by this account's own bridge state,
-    /// and whether someone has to sign in to it again.
-    pub async fn bridges_down(&self) -> Vec<(String, bool)> {
+    /// The bridges that are down, by this account's own bridge state.
+    pub async fn bridges_down(&self) -> Vec<DownBridge> {
         down(&bridge_accounts(&self.client).await)
     }
 
@@ -605,7 +638,10 @@ mod tests {
             ("BAD_CREDENTIALS", Some(true)),
         ] {
             assert_eq!(
-                down(&json!({"bridges": {"signal": one(state)}})),
+                down(&json!({"bridges": {"signal": one(state)}}))
+                    .into_iter()
+                    .map(|b| (b.network, b.signed_out))
+                    .collect::<Vec<_>>(),
                 expected
                     .map(|lost| ("signal".to_owned(), lost))
                     .into_iter()
@@ -613,21 +649,46 @@ mod tests {
                 "{state}"
             );
         }
-        // The bridge itself, but only one somebody uses. Two for one network
-        // count once, and an on-device one not at all.
+        // The bridge itself, but only one somebody uses, and an on-device one
+        // not at all. Each says what is wrong in its own words.
         let gone = json!({"stateEvent": "BRIDGE_UNREACHABLE", "bridgeType": "whatsapp"});
         assert_eq!(
             down(&json!({"bridges": {
                 "whatsapp": {"bridgeState": gone, "remoteState": {"1": {"state_event": "CONNECTED"}}},
                 "sh-whatsapp": {
                     "bridgeState": {"bridgeType": "whatsapp"},
-                    "remoteState": {"2": {"stateEvent": "BAD_CREDENTIALS"}},
+                    "remoteState": {
+                        "1": {"stateEvent": "TRANSIENT_DISCONNECT", "error": "wa-lost"},
+                        "2": {
+                            "stateEvent": "BAD_CREDENTIALS",
+                            "error": "wa-logged-out",
+                            "message": " Signed out from the phone ",
+                            "timestamp": 1_700_000_000,
+                        },
+                    },
                 },
                 "telegram": {"bridgeState": {"stateEvent": "BRIDGE_UNREACHABLE"}},
                 "discord": {"bridgeState": {"stateEvent": "BRIDGE_UNREACHABLE"}, "remoteState": {}},
                 "local-gvoice": one("BAD_CREDENTIALS"),
             }})),
-            [("whatsapp".to_owned(), true)]
+            [
+                DownBridge {
+                    network: "whatsapp".to_owned(),
+                    bot: "@sh-whatsappbot:beeper.local".to_owned(),
+                    signed_out: true,
+                    code: Some("wa-logged-out".to_owned()),
+                    message: Some("Signed out from the phone".to_owned()),
+                    since: Some(1_700_000_000_000),
+                },
+                DownBridge {
+                    network: "whatsapp".to_owned(),
+                    bot: "@whatsappbot:beeper.local".to_owned(),
+                    signed_out: false,
+                    code: None,
+                    message: None,
+                    since: None,
+                },
+            ]
         );
         for nothing in [
             Value::Null,

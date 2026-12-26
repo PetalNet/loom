@@ -392,7 +392,16 @@ void main() {
   });
 
   testWidgets("a network that is down ties a knot until it is back", (t) async {
-    loom.downBridges = const [BridgeDown(network: "whatsapp", signedOut: true)];
+    loom.downBridges = const [
+      BridgeDown(
+        network: "whatsapp",
+        bot: "@sh-whatsappbot:beeper.local",
+        signedOut: true,
+        code: "wa-logged-out",
+        message: "Signed out from the phone",
+        since: 1700000000000,
+      ),
+    ];
     await open(t);
     await t.pump(DownNetworks.every);
     await t.pumpAndSettle();
@@ -411,12 +420,16 @@ void main() {
     expect(find.bySemanticsLabel("WhatsApp not connected"), findsOneWidget);
     await t.tapAt(Offset(middle, _inset + 45));
     await t.pumpAndSettle();
-    expect(find.byType(SettingsPage), findsOneWidget);
+    // What is wrong, in plain words and in the bridge's own.
+    expect(find.byType(BridgeDownPage), findsOneWidget);
+    expect(find.text("WhatsApp is signed out"), findsOneWidget);
+    expect(find.text("Signed out from the phone"), findsOneWidget);
+    expect(find.textContaining("wa-logged-out"), findsOneWidget);
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    // Back: it comes loose, and says so once.
+    // Back: it comes loose soon, and says so once.
     loom.downBridges = const [];
-    await t.pump(DownNetworks.every);
+    await t.pump(DownNetworks.soon);
     for (var i = 0; i < 500; i++) {
       await t.pump(_frame);
       whole(t, "loose, frame $i");
@@ -429,7 +442,13 @@ void main() {
   testWidgets("one that only lost its connection gets time to find it", (
     t,
   ) async {
-    loom.downBridges = const [BridgeDown(network: "signal", signedOut: false)];
+    loom.downBridges = const [
+      BridgeDown(
+        network: "signal",
+        bot: "@sh-signalbot:beeper.local",
+        signedOut: false,
+      ),
+    ];
     await open(t);
     await t.pump(DownNetworks.every);
     await t.pumpAndSettle();

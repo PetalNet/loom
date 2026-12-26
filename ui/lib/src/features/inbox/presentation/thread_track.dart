@@ -151,6 +151,19 @@ _Glyph _glyph(String c) {
         ], 6),
         false,
       );
+    case tangle:
+      // Pulled together any old way: no two of its loops are alike.
+      return (
+        70,
+        _through(const [
+          (0, 0), (9, .2), (20, 2), (34, 9), (47, 22), (47, 35), (37, 37), //
+          (31, 26), (34, 11), (45, 5), (58, 11), (57, 22), (43, 25), //
+          (25, 22), (11, 24), (9, 33), (20, 35), (33, 25), (42, 11), //
+          (38, 3.5), (26, 5), (21, 15), (29, 28), (43, 31), (53, 24), //
+          (48, 10), (46, 2.5), (56, .4), (70, 0),
+        ], 10),
+        false,
+      );
     case dots:
       return (
         3 * dotGap,
@@ -268,7 +281,7 @@ _Glyph _glyph(String c) {
 /// How far apart the three typing loops are.
 const dotGap = 17.0;
 
-const _drawn = "omn$logo$wave$dots$heart$cat$yarn$plane$cloth";
+const _drawn = "omn$logo$tangle$wave$dots$heart$cat$yarn$plane$cloth";
 
 /// Whether the thread can tie every character of [s].
 bool canTie(String s) => s.runes.every((r) {

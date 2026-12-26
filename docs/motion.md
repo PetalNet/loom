@@ -271,9 +271,9 @@ that is changing hurry to its end, and the page waits for it. A tap plucks the
 thread as a string pinned at both ends. Several plucks add up, so that a new one
 never makes it jump.
 
-**Knots.** While a network is down, its knot takes the word's place in that
-network's colour, and the rest of the thread is quiet. A tap opens the page
-where it is put right.
+**Knots.** While a network is down, a tangle takes the word's place in that
+network's colour. The thread is red on both its sides, and quiet further out. A
+tap opens the page that says what is wrong and puts it right.
 
 ### Adding a word
 

@@ -36,6 +36,8 @@ import "chat_preferences.dart";
 import "ignored_people.dart";
 import "security_page.dart";
 
+export "bridge_down_page.dart";
+
 typedef _Category = ({
   String id,
   String title,

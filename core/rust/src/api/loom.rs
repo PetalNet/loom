@@ -1461,16 +1461,20 @@ impl LoomSession {
         .await
     }
 
-    /// The networks whose bridge is down, by this account's own bridge state.
+    /// The bridges that are down, by this account's own bridge state.
     pub async fn bridges_down(&self) -> Result<Vec<BridgeDown>> {
         let c = self.inner.clone();
         on_rt(async move {
             Ok(c.bridges_down()
                 .await
                 .into_iter()
-                .map(|(network, signed_out)| BridgeDown {
-                    network,
-                    signed_out,
+                .map(|b| BridgeDown {
+                    network: b.network,
+                    bot: b.bot,
+                    signed_out: b.signed_out,
+                    code: b.code,
+                    message: b.message,
+                    since: b.since,
                 })
                 .collect())
         })
@@ -2641,13 +2645,21 @@ pub struct OwnBridgeBot {
     pub host: String,
 }
 
-/// A network whose bridge is down.
+/// A bridge that is down, in the words of its own state.
 #[derive(Clone, Debug)]
 pub struct BridgeDown {
     /// The bridge's protocol ID, as in `RoomSummary::network`.
     pub network: String,
+    /// The Matrix ID of its bot.
+    pub bot: String,
     /// Someone has to sign in to it again.
     pub signed_out: bool,
+    /// The bridge's name for the error.
+    pub code: Option<String>,
+    /// What the bridge says went wrong.
+    pub message: Option<String>,
+    /// When it said so, in milliseconds since 1970.
+    pub since: Option<i64>,
 }
 
 /// What became of a command for a bridge's bot.

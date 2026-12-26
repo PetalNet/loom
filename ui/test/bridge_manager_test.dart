@@ -348,6 +348,43 @@ Future<void> _settings(WidgetTester t, _Bridged session) async {
 }
 
 void main() {
+  testWidgets("a bridge that is down is signed in to from its own page", (
+    t,
+  ) async {
+    final session = _Bridged()
+      ..downBridges = const [
+        BridgeDown(
+          network: "signal",
+          bot: _botId,
+          signedOut: true,
+          message: "Unlinked from the phone",
+        ),
+      ];
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: const MaterialApp(home: BridgeDownPage()),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text("Signal is signed out"), findsOneWidget);
+    expect(find.text("Unlinked from the phone"), findsOneWidget);
+    // Back while the page is open: it says so by itself.
+    session.downBridges = const [];
+    await t.pump(BridgeDownPage.every);
+    await t.pumpAndSettle();
+    expect(find.text("Signal is connected again."), findsOneWidget);
+    session.downBridges = const [
+      BridgeDown(network: "signal", bot: _botId, signedOut: true),
+    ];
+    await t.pump(BridgeDownPage.every);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Sign in again"));
+    await t.pumpAndSettle();
+    expect(session.sent, ["login"]);
+    expect(find.byType(Conversation), findsOneWidget);
+  });
+
   test("a bot's help reply becomes the buttons that need nothing typed", () {
     final (
       :List<BridgeAction> actions,
