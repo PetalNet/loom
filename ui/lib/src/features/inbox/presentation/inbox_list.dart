@@ -565,7 +565,7 @@ class _EmptyInbox extends ConsumerWidget {
         ? EmptyState(
             Symbols.tag_rounded,
             "No channels yet",
-            "Server channels show up here. ${c.hold} a chat and pick Move to Channels to add one by hand.",
+            "Channels of servers and spaces show up here. ${c.hold} a chat and pick Move to Channels to add one by hand.",
           )
         : const EmptyState(
             Symbols.chat_rounded,
@@ -581,6 +581,17 @@ void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
   ref.read(preferencesProvider.notifier).tick();
   openChat(c, entry.person, room: entry.full.latest.roomId);
 }
+
+/// Whether Loom put [room] in Channels by itself and may be wrong about it: a
+/// Matrix space's room or a Telegram broadcast channel (#42). Discord and
+/// Slack say outright that a room is a server's channel.
+bool _placed(RoomSummary? room) =>
+    room != null &&
+    room.isChannel &&
+    switch (networkOf(room.network)) {
+      Network.matrix || Network.telegram => true,
+      _ => false,
+    };
 
 /// Chat-row long-press (stock1, 4); right-click on desktop and web. [at] is
 /// the row, or the pin's tile when not [row].
@@ -627,11 +638,14 @@ Future<void> _openMenu(
     canCombine: r.contact.routes.every(
       (e) => rooms[e.roomId]?.isDirect ?? false,
     ),
-    // Only by hand, and only undone by hand: a server's own channels
-    // stay in Channels (#426).
+    // What the user sent to Channels, or Loom put there itself, can come
+    // back (#42). A Discord or Slack server's own channels stay (#426).
     toChannels: switch (person.kind) {
       Kind.chats => true,
-      Kind.channels when moves[person.id] ?? false => false,
+      Kind.channels
+          when (moves[person.id] ?? false) ||
+              person.routes.every((e) => _placed(rooms[e.roomId])) =>
+        false,
       _ => null,
     },
   );

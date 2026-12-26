@@ -21,7 +21,7 @@ extension ChatMenu on BuildContext {
   ///
   /// [ghosted] is this chat's own Ghost Mode flag. [toChannels] true offers
   /// "Move to Channels", false "Move back to Chats"; null offers neither, as
-  /// for a server's own channels.
+  /// for a Discord or Slack server's own channels.
   Future<ChatAction?> showChatMenu({
     required ThreadRow row,
     required Widget lifted,

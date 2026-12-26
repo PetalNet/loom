@@ -125,6 +125,7 @@ class MockLoom
     this.replyLines = false,
     this.longMessages = false,
     this.spaces = const {},
+    this.placed = const {},
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
   }) : _invites = [...invites] {
@@ -843,9 +844,15 @@ echo "$sheets sheets written to $out"''';
     "Already drafted. It goes out tonight.",
   ];
 
-  /// The Matrix space each of these rooms sits in, by room. Such a room is
-  /// a chat until it is sent to Channels by hand (#436).
+  /// The Matrix space or bridged community each of these rooms sits in, by
+  /// room. That alone leaves it a chat, as a WhatsApp community's group is
+  /// until it is sent to Channels by hand (#436).
   final Map<String, String> spaces;
+
+  /// Chats' rooms that the core calls channels by itself, as it does a named
+  /// Matrix space's room and a Telegram broadcast channel (#42), each with
+  /// the network it is on.
+  final Map<String, Network> placed;
 
   static const servers = {
     "!studio-discord:example.org": "Field Notes",
@@ -1326,16 +1333,16 @@ echo "$sheets sheets written to $out"''';
                 : BigInt.from(e.time.millisecondsSinceEpoch),
             lastRead: e?.delivery == Delivery.read,
             previewSettled: true,
-            network: switch (r.network) {
+            network: switch (placed[r.roomId] ?? r.network) {
               Network.chat => "googlechat",
               final Network n => n.name,
             },
             dmIdentifiers: [r.handle],
-            isDirect: p.kind == Kind.chats,
+            isDirect: p.kind == Kind.chats && !placed.containsKey(r.roomId),
             markedUnread: false,
             invite: false,
             isSpace: false,
-            isChannel: p.kind == Kind.channels,
+            isChannel: p.kind == Kind.channels || placed.containsKey(r.roomId),
             server: servers[r.roomId] ?? spaces[r.roomId],
             isBridgeBot: false,
             favourite: _pins.contains(p.id),

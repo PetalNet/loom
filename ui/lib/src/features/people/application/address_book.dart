@@ -151,7 +151,8 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
 
-  /// Chats sent to Channels by hand, or back to Chats, by contact (#426).
+  /// The user's own choice of Channels (true) or Chats, by contact (#426).
+  /// It wins over where a chat's rooms would put it.
   /// Stored as `channel/<id>` in [store], so every verified device agrees.
   IMap<String, bool> channelMoves = const IMapConst({});
 
@@ -749,11 +750,12 @@ class AddressBook extends ChangeNotifier {
           id: id,
           name: name,
           // A chat moved by hand stays where it was put (#426); every other
-          // one follows its rooms. Only the preview has agents.
+          // one follows its rooms. One room that is no channel keeps them all
+          // in Chats (#42). Only the preview has agents.
           kind: store.get("agent/$id") == true
               ? Kind.agents
               : (store.get("channel/$id") as bool? ??
-                    group.any((r) => r.isChannel))
+                    group.isNotEmpty && group.every((r) => r.isChannel))
               ? Kind.channels
               : Kind.chats,
           routes: [
@@ -884,15 +886,16 @@ class AddressBook extends ChangeNotifier {
     await commit();
   }
 
-  /// Lists [id] under Channels ([on]) or back under Chats. Only ever by
-  /// hand: nothing moves a chat on its own.
+  /// Lists [id] under Channels ([on]) or back under Chats, by the user's own
+  /// choice. It is stored, so where its rooms would put it, a space say, no
+  /// longer matters.
   Future<void> setChannel(String id, {required bool on}) async {
     store.put("channel/$id", on);
     await commit();
   }
 
-  /// Lists every one of [ids] under Channels: a whole space or community
-  /// sent over at once, still only ever by hand.
+  /// Lists every one of [ids] under Channels: all of a space's or community's
+  /// chats that are still in Chats, sent over at once by hand.
   Future<void> setChannels(Iterable<String> ids) async {
     for (final id in ids) {
       store.put("channel/$id", true);

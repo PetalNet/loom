@@ -1,17 +1,18 @@
 part of "inbox_page.dart";
 
-/// Where standalone channels and chats moved to Channels by hand sit. A
-/// moved Matrix room that is in a space sits under its space instead, and a
-/// moved group from a bridged community under that community.
+/// Where channels without a server sit: a Telegram broadcast channel, or a
+/// chat moved to Channels by hand. A Matrix space's room sits under its space
+/// instead, and a moved group from a bridged community under that community.
 const _communities = "Communities";
 
 /// A server, workspace, space or community with its channels, newest first.
 /// `server` is false for [_communities], whose channels each keep their own
 /// avatar.
 ///
-/// `waiting` are its chats that are still in Chats: a Matrix space's rooms
-/// and a bridged community's groups are never moved for you, so the space
-/// lists them here to browse, and to send over by hand (#248, #42).
+/// `waiting` are its chats that are still in Chats: a bridged community's
+/// groups, which are never moved for you, and a Matrix space's rooms that
+/// were moved back. They are listed here to browse, and to send over by hand
+/// (#248, #42).
 ///
 /// `id` tells groups apart: the network with the name, since a Matrix space
 /// and a Discord server may share a name. It is the bare name while only one
@@ -290,8 +291,8 @@ class _ChannelsView extends HookConsumerWidget {
                     ),
                   ),
                 ],
-                // Never moved for you: the space's chats that are still in Chats,
-                // to open from here or to send over together.
+                // Its chats that are still in Chats, or were moved back: to
+                // open from here or to send over together.
                 if (groups[at].waiting.isNotEmpty) ...[
                   const SliverToBoxAdapter(
                     child: Section("Still in Chats", inset: _gutter + 12),

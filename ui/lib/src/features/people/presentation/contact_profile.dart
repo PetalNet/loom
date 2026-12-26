@@ -460,7 +460,10 @@ class _ProfileState extends ConsumerState<_Profile> {
 
     final matches = <RoomSummary>[];
     for (final RoomSummary r in book.rooms) {
-      if (r.isDirect || r.isSpace || r.isChannel || r.isBridgeBot) continue;
+      if (r.isDirect || r.isSpace || r.isBridgeBot) continue;
+      // A bridged channel is a crowd. A Matrix space's room is a group of
+      // people, whichever tab lists it (#42).
+      if (r.isChannel && networkOf(r.network) != Network.matrix) continue;
       final bool hit = r.faces.any((f) {
         final String uid = f.userId.trim().toLowerCase();
         if (uid == me) return false;
