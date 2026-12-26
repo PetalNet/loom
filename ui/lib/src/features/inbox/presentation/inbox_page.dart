@@ -220,10 +220,12 @@ class _InboxPage extends HookConsumerWidget {
     // The view Chats comes back in: a finger that returns to where it started
     // finds what was there.
     final ObjectRef<ChatsView?> kept = useRef(null);
+    // The change under way was felt already, as the thud of the pull.
+    final ObjectRef<bool> thudded = useRef(false);
     // Swaps the page. Only ever called while nothing shows.
     @Dependencies([InboxPicks, InboxFilters])
     void change(String name) {
-      ref.read(preferencesProvider.notifier).tick();
+      if (!thudded.value) ref.read(preferencesProvider.notifier).tick();
       if (scroll.hasClients) scroll.jumpTo(0);
       // The ticks belong to the page that is leaving.
       ref.read(inboxPicksProvider.notifier).clear();
@@ -349,15 +351,19 @@ class _InboxPage extends HookConsumerWidget {
       ref.read(inboxFiltersProvider.notifier).query(query);
     }
 
-    // Opens or closes Search the way a pull does, at the finger's [speed].
+    // Opens or closes Search the way a pull does, at the finger's [speed]. A
+    // pull has been [felt] by then.
     @Dependencies([InboxFilters])
-    void turn({double speed = 0}) {
+    void turn({double speed = 0, bool felt = false}) {
       final bool open = !current().searching;
       final int to = _Toolbar.tabs.indexOf(open ? "Search" : window.value);
       kept.value = open ? null : view.value;
       if (tabs.still) {
         pull.drop(searching: open);
-        return tabs.go(to);
+        thudded.value = felt;
+        tabs.go(to);
+        thudded.value = false;
+        return;
       }
       if (pull.settling) {
         back.value = pull.opening;
@@ -375,7 +381,10 @@ class _InboxPage extends HookConsumerWidget {
               speed: open ? speed : -speed,
               onMove: onMove,
               onSwap: () {
-                if (c.mounted) tabs.onChange(to);
+                if (!c.mounted) return;
+                thudded.value = felt;
+                tabs.onChange(to);
+                thudded.value = false;
               },
             )
             .whenComplete(() {
@@ -440,7 +449,7 @@ class _InboxPage extends HookConsumerWidget {
                       // The panel's search field is always there.
                       enabled: () => tabs.resting && !picking && !filter.panel,
                       haptics: () => ref.read(preferencesProvider).haptics,
-                      onRelease: (speed) => turn(speed: speed),
+                      onRelease: (speed) => turn(speed: speed, felt: true),
                       child: Column(
                         children: [
                           if (filter.panel) ...[

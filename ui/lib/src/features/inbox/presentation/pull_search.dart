@@ -10,6 +10,10 @@ class _SearchPull {
   /// How far a slow pull goes before it opens on release, in dp.
   static const double distance = 130;
 
+  /// How much of [distance] an armed pull keeps before it lets go again, so a
+  /// finger that trembles at the mark does not rattle.
+  static const double keeps = 0.9;
+
   /// How fast a flick opens whatever its length, in dp a second.
   static const double flick = 1100;
 
@@ -181,7 +185,6 @@ class _PullStage extends HookWidget {
     final ObjectRef<VelocityTracker?> tracker = useRef(null);
     // Whether this touch has become a pull.
     final ObjectRef<bool> pulling = useRef(false);
-    final ObjectRef<int> notch = useRef(0);
     // Runs out as a held finger opens a menu or lifts a pin.
     final ObjectRef<Timer?> hold = useRef(null);
     useEffect(
@@ -200,7 +203,6 @@ class _PullStage extends HookWidget {
       down.value = null;
       tracker.value = null;
       pulling.value = false;
-      notch.value = 0;
     }
 
     void letGo({required bool cancelled}) {
@@ -213,7 +215,7 @@ class _PullStage extends HookWidget {
       final bool change =
           !cancelled && (speed > _SearchPull.flick || armed && speed > -300);
       if (change) {
-        if (!armed) buzz(HapticFeedback.heavyImpact);
+        if (!armed) buzz(HapticFeedback.mediumImpact);
         onRelease(speed / _SearchPull.distance * _SearchPull.armedAt);
       } else if (still) {
         pull.drop(searching: searching);
@@ -242,15 +244,13 @@ class _PullStage extends HookWidget {
       final double pulled =
           math.max(0, d.dy - kTouchSlop) / _SearchPull.distance;
       pull.follow(pulled, closing: searching);
-      final bool armed = pulled >= 1;
+      final bool armed = pulled >= (pull.armed.value ? _SearchPull.keeps : 1);
       if (armed != pull.armed.value) {
         pull.armed.value = armed;
-        buzz(armed ? HapticFeedback.heavyImpact : HapticFeedback.lightImpact);
-      } else if (!armed) {
-        // The pull clicks as it winds up to the thud.
-        final int next = (pulled * 4).floor();
-        if (next > notch.value) buzz(HapticFeedback.selectionClick);
-        notch.value = next;
+        // Nothing is felt on the way: one thud says letting go will do it.
+        buzz(
+          armed ? HapticFeedback.mediumImpact : HapticFeedback.selectionClick,
+        );
       }
     }
 

@@ -1,4 +1,5 @@
 // Pulling the inbox down opens Search, and pulling again closes it.
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
@@ -61,6 +62,61 @@ void main() {
     expect(bar, findsOneWidget);
     await drag(t, 120, 60);
     expect(bar, findsNothing);
+  });
+  testWidgets("a pull is silent until one thud says it will open", (t) async {
+    const thud = "HapticFeedbackType.mediumImpact";
+    const click = "HapticFeedbackType.selectionClick";
+    final felt = <Object?>[];
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == "HapticFeedback.vibrate") felt.add(call.arguments);
+        return null;
+      },
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await start(t);
+    final TestGesture g = await t.startGesture(const Offset(200, 300));
+    var ms = 0;
+    Future<void> by(double dy) async {
+      await g.moveBy(
+        Offset(0, dy),
+        timeStamp: Duration(milliseconds: ms += 90),
+      );
+      await t.pump(const Duration(milliseconds: 90));
+    }
+
+    for (var i = 0; i < 14; i++) {
+      await by(10);
+    }
+    expect(felt, isEmpty);
+    await by(12);
+    expect(felt, [thud]);
+    // A tremble at the mark, then backing out for real.
+    await by(-6);
+    await by(6);
+    expect(felt, [thud]);
+    await by(-40);
+    expect(felt, [thud, click]);
+    await g.up(timeStamp: Duration(milliseconds: ms + 90));
+    await t.pumpAndSettle();
+    expect(bar, findsNothing);
+    expect(felt, [thud, click]);
+
+    felt.clear();
+    await drag(t, 120, 60);
+    expect(bar, findsOneWidget);
+    expect(felt, [thud], reason: "the page changing adds nothing");
+
+    felt.clear();
+    await t.tap(find.byTooltip("Back"));
+    await t.pumpAndSettle();
+    expect(felt, [click], reason: "Back has no thud of its own");
   });
   testWidgets("flicking the results up only scrolls", (t) async {
     await start(t);

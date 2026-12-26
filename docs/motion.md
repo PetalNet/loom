@@ -223,6 +223,9 @@ marker goes with it.
 
 - While the finger pulls, the marker stays on its tab, because the pull may yet
   be let go.
+- One thud (`mediumImpact`) as the pull arms at 130 dp, or as a flick is let
+  go, and a faint click for backing out, which takes 13 dp. Nothing is felt on
+  the way there, or again as the page changes. Back ticks once instead.
 - Once it is let go far or fast enough, the pull springs the rest of the way on
   `pageSpring`. The marker covers its own distance in the same proportion and
   lands on the same frame. From Channels it passes over Chats, which does not
