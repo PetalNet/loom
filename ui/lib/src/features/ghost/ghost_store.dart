@@ -378,21 +378,27 @@ class GhostController extends ChangeNotifier {
     _saves++;
     Future<bool> save() async {
       if (before != null) await before;
-      void Function()? done;
+      WindowTurn? turn;
       try {
-        // Each window reads what is saved and writes it changed, so two at
-        // once would lose one of the changes.
-        done = await windowTurn(
-          "saving ${ghostKey(user)}",
-          patience: _patience * 3,
-        );
         final SharedPreferences? prefs = store;
         if (prefs == null) return true;
-        final GhostState mine = _state;
-        try {
-          await reloadPrefs(prefs).timeout(_patience);
-        } on Object {
-          // What this window knows of it has to do.
+        late GhostState mine;
+        // Again if another window took this one for closed meanwhile: it may
+        // have saved something since this one read.
+        while (turn == null || !turn.held()) {
+          turn?.done();
+          // Each window reads what is saved and writes it changed, so two at
+          // once would lose one of the changes.
+          turn = await windowTurn(
+            "saving ${ghostKey(user)}",
+            patience: _patience * 3,
+          );
+          mine = _state;
+          try {
+            await reloadPrefs(prefs).timeout(_patience);
+          } on Object {
+            // What this window knows of it has to do.
+          }
         }
         final GhostState? saved = _saved(prefs);
         if (saved == null && !replace) return true;
@@ -409,7 +415,7 @@ class GhostController extends ChangeNotifier {
         _unsaved = true;
         return false;
       } finally {
-        done?.call();
+        turn?.done();
         _saves--;
       }
     }

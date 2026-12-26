@@ -3,6 +3,8 @@ import "dart:isolate";
 import "dart:ui";
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
@@ -98,6 +100,50 @@ void main() {
     // The next one waits for nobody.
     await ghost.setGlobal(null);
     check(saved().globalUntil).isNull();
+  });
+
+  testWidgets("a clock that jumps takes no window's turn away", (t) async {
+    final ghost = GhostController(_me, _Window(disk));
+    addTearDown(ghost.dispose);
+    otherSaves();
+    var now = DateTime(2030);
+    final Future<void> saving = withClock(
+      Clock(() => now),
+      () => ghost.setGlobal(ghostForever),
+    );
+    await t.pump(const Duration(milliseconds: 500));
+    now = now.add(const Duration(hours: 1));
+    await t.pump(const Duration(milliseconds: 500));
+    disk[ghostKey(_me)] = const GhostState(chats: {"sam": ghostForever})
+        .encode();
+    otherIsDone();
+    await t.pump(const Duration(milliseconds: 500));
+    await saving;
+    check(saved().globalUntil).equals(ghostForever);
+    check(saved().chats).deepEquals({"sam": ghostForever});
+  });
+
+  testWidgets("a window that lost its turn writes over nothing", (t) async {
+    final window = _Window(disk);
+    final ghost = GhostController(_me, window);
+    addTearDown(ghost.dispose);
+    final Completer<void> slow = window.slow = Completer();
+    final Future<void> saving = ghost.setGlobal(ghostForever);
+    await t.pump();
+    // Another took this one for closed, and saves a change of its own.
+    otherIsDone();
+    otherSaves();
+    disk[ghostKey(_me)] = const GhostState(chats: {"sam": ghostForever})
+        .encode();
+    window.slow = null;
+    slow.complete();
+    await t.pump(const Duration(milliseconds: 500));
+    check(saved().globalUntil).isNull();
+    otherIsDone();
+    await t.pump(const Duration(milliseconds: 500));
+    await saving;
+    check(saved().globalUntil).equals(ghostForever);
+    check(saved().chats).deepEquals({"sam": ghostForever});
   });
 
   testWidgets("a window that went away while saving holds up no other", (
