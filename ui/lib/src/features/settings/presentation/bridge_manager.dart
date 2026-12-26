@@ -51,6 +51,13 @@ class BridgeManager extends ConsumerWidget {
                             ?hostLabel(bot.room.bridgeHost),
                             if (bot.room.name != bot.chat.name) bot.room.name,
                             shownId(bot.id),
+                            if (bots.managed.any(
+                              (b) => b.id == bot.id && b.room.id != bot.room.id,
+                            ))
+                              if (bot.room.encrypted)
+                                "Encrypted"
+                              else
+                                "Not encrypted",
                           ].join(" · "),
                           leading: Avatar(bot.chat, size: 40),
                           onTap: () =>
@@ -442,23 +449,39 @@ class _BridgePage extends HookConsumerWidget {
     /// or null once the server has it. The words never hold the command.
     Future<String?> send(String command) async {
       BotCommand? result;
+      var begun = false;
       await submitText(
         ref,
         session,
         roomId,
         command,
-        via: () async => result = await session.bridgeBots.sendBotCommand(
-          roomId: roomId,
-          userId: bot.id,
-          command: command,
-          encrypted: bot.room.encrypted,
-        ),
+        via: () async {
+          begun = true;
+          result = await session.bridgeBots.sendBotCommand(
+            roomId: roomId,
+            userId: bot.id,
+            command: command,
+            encrypted: bot.room.encrypted,
+          );
+        },
       );
+      if (!begun) {
+        return "Not sent: another message to this chat is still being sent. "
+            "Try again once it is there.";
+      }
       return switch (result) {
         BotCommand.sent => null,
         BotCommand.notAlone =>
           "Not sent: someone else is in this chat, and would see it.",
         BotCommand.notEncrypted => "Not sent: this chat isn’t encrypted.",
+        BotCommand.open =>
+          "Not sent: this chat isn’t encrypted, and people outside it may be "
+              "able to join or read it. Make it invite-only and hide its "
+              "history from outsiders in the chat’s settings, or use an "
+              "encrypted chat with the bot.",
+        BotCommand.notChecked =>
+          "Not sent: Loom couldn’t check in time who can read this chat. Try "
+              "again.",
         null =>
           "Loom can’t tell if this was sent. Look in the chat before trying "
               "again.",
@@ -471,7 +494,9 @@ class _BridgePage extends HookConsumerWidget {
           title: "${action.title}?",
           action: "Send",
           subject: Text(
-            "Sends “$command” to ${chat.name}. It may take effect at once.",
+            // The bot may have chosen the chat's name, never its own ID.
+            "Sends “$command” to ${chat.name}, ${shownId(bot.id)}. It may "
+            "take effect at once.",
           ),
         );
     Future<void> run(BridgeAction action) async {
@@ -483,6 +508,7 @@ class _BridgePage extends HookConsumerWidget {
           builder: (_) => _CommandForm(
             action: action,
             bot: bot.id,
+            encrypted: bot.room.encrypted,
             logins: logins ?? const [],
             send: (command) async =>
                 await agreed(action, command) ? await send(command) : "",
@@ -531,7 +557,9 @@ class _BridgePage extends HookConsumerWidget {
               SettingsRow(
                 "Open bot chat",
                 detail:
-                    "${shownId(bot.id)}. Everything sent from here shows "
+                    "${shownId(bot.id)}, in the "
+                    "${bot.room.encrypted ? "encrypted" : "unencrypted"} chat "
+                    "“${bot.room.name}”. Everything sent from here shows "
                     "there. Any other command can be typed in the chat.",
                 leading: Avatar(chat, size: 40),
                 onTap: open,
@@ -639,6 +667,7 @@ class _CommandForm extends HookWidget {
   const new({
     required this.action,
     required this.bot,
+    required this.encrypted,
     required this.logins,
     required this.send,
   });
@@ -646,6 +675,9 @@ class _CommandForm extends HookWidget {
 
   /// The Matrix ID everything typed here goes to.
   final String bot;
+
+  /// Whether the chat it goes to is.
+  final bool encrypted;
 
   /// What the bot listed, offered for a login's ID.
   final List<BridgeLogin> logins;
@@ -671,15 +703,16 @@ class _CommandForm extends HookWidget {
     final Listenable all = useMemoized(() => Listenable.merge(fields), [
       fields,
     ]);
+    ({String? message, BridgeInputProblem? problem}) read() =>
+        commandLine(action, [for (final f in fields) f.text]);
     final ({String? message, BridgeInputProblem? problem}) line =
-        useListenableSelector(
-          all,
-          () => commandLine(action, [for (final f in fields) f.text]),
-        );
+        useListenableSelector(all, read);
     final ValueNotifier<bool> busy = useState(false);
     final ValueNotifier<String?> failed = useState<String?>(null);
     final String? message = line.message;
     Future<void> submit() async {
+      // Enter can come before what was just pasted is drawn.
+      final String? message = read().message;
       if (message == null || busy.value) return;
       busy.value = true;
       failed.value = null;
@@ -746,7 +779,7 @@ class _CommandForm extends HookWidget {
     }
 
     final ColorScheme s = Theme.of(c).colorScheme;
-    return Column(
+    final form = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -763,6 +796,15 @@ class _CommandForm extends HookWidget {
                 // asking is said beside them.
                 Text(
                   "Goes to ${shownId(bot)}, which named these fields.",
+                  style: type(13.5, FontWeight.w400, s.onSurfaceVariant),
+                ),
+                if (!encrypted)
+                  Text(
+                    "This chat isn’t encrypted.",
+                    style: type(13.5, FontWeight.w600, s.onSurface),
+                  ),
+                Text(
+                  "What you type stays in the chat’s history.",
                   style: type(13.5, FontWeight.w400, s.onSurfaceVariant),
                 ),
                 for (final (i, p) in action.parameters.indexed) field(i, p),
@@ -801,6 +843,8 @@ class _CommandForm extends HookWidget {
         ),
       ],
     );
+    // Closed while sending, it would take the answer with it.
+    return PopScope(canPop: !busy.value, child: form);
   }
 
   @override
@@ -809,6 +853,7 @@ class _CommandForm extends HookWidget {
     properties
       ..add(DiagnosticsProperty<BridgeAction>("action", action))
       ..add(StringProperty("bot", bot))
+      ..add(FlagProperty("encrypted", value: encrypted, ifTrue: "encrypted"))
       ..add(IterableProperty<BridgeLogin>("logins", logins))
       ..add(
         ObjectFlagProperty<Future<String?> Function(String)>.has("send", send),

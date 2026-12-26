@@ -723,6 +723,14 @@ enum BotCommand {
 
   /// The chat was shown as encrypted and is not: nothing was sent.
   notEncrypted,
+
+  /// The chat is not encrypted, and people outside it can come in or read
+  /// it, or the server does not say that they can't: nothing was sent.
+  open,
+
+  /// The server did not say in time who can read the chat: nothing was
+  /// sent, and nothing will be.
+  notChecked,
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.

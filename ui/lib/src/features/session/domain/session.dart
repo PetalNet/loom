@@ -212,12 +212,15 @@ abstract interface class BridgeBots {
   Future<bool> onlyBotIn({required String roomId, required String userId});
 
   /// The room of the chat with [userId] alone: the one this account already
-  /// has, encrypted or not, or a new encrypted one.
+  /// has, an encrypted one first, or a new encrypted one. An unencrypted one
+  /// that outsiders could come to read is passed over.
   Future<String> botChat({required String userId});
 
   /// Sends [command], one line, to the bot [userId] exactly as it stands. The
   /// server is asked first who is in the chat, and nothing is sent when
-  /// someone else is, or when the chat was shown as [encrypted] and is not.
+  /// someone else is, when the chat was shown as [encrypted] and is not, when
+  /// it is unencrypted and outsiders could read it, or when the server does
+  /// not answer soon.
   Future<BotCommand> sendBotCommand({
     required String roomId,
     required String userId,

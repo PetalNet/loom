@@ -1321,6 +1321,8 @@ impl LoomSession {
                 Core::Sent => BotCommand::Sent,
                 Core::NotAlone => BotCommand::NotAlone,
                 Core::NotEncrypted => BotCommand::NotEncrypted,
+                Core::Open => BotCommand::Open,
+                Core::NotChecked => BotCommand::NotChecked,
             })
         })
         .await
@@ -2315,6 +2317,12 @@ pub enum BotCommand {
     NotAlone,
     /// The chat was shown as encrypted and is not: nothing was sent.
     NotEncrypted,
+    /// The chat is not encrypted, and people outside it can come in or read
+    /// it, or the server does not say that they can't: nothing was sent.
+    Open,
+    /// The server did not say in time who can read the chat: nothing was
+    /// sent, and nothing will be.
+    NotChecked,
 }
 
 /// What became of `LoomSession.mark_read`.

@@ -6,9 +6,11 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/components/knot_loader.dart";
+import "package:loom_ui_shell/src/features/composer/application/send.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/domain/bridge_commands.dart";
@@ -122,7 +124,11 @@ class _Bridged extends MockLoom {
     this.own = const [],
     this.result = BotCommand.sent,
     this.entries = const [],
+    this.twin = false,
   });
+
+  /// Whether there is a second, unencrypted chat with the bot.
+  final bool twin;
 
   /// What the bot has already answered.
   final List<String> said;
@@ -156,6 +162,9 @@ class _Bridged extends MockLoom {
 
   /// Whether the server says the bot is alone in the chat.
   bool alone = true;
+
+  /// Holds up every command until it completes.
+  Completer<void>? holdUp;
   final _again = StreamController<void>.broadcast();
 
   void changed() => _again.add(null);
@@ -165,6 +174,7 @@ class _Bridged extends MockLoom {
     List<RoomSummary> all = const [];
     void emit() => sink.add([
       ...all,
+      if (twin) _room("!twin:example.org", "Signal again", encrypted: false),
       if (started)
         _room(
           _bot,
@@ -214,6 +224,7 @@ class _Bridged extends MockLoom {
     required bool encrypted,
   }) async {
     sentTo.add((userId, encrypted));
+    await holdUp?.future;
     if (result == BotCommand.sent) {
       await sendText(roomId: roomId, body: command);
     }
@@ -250,6 +261,11 @@ Finder _marks() => find.byWidgetPredicate(
       w is Image &&
       w.image is AssetImage &&
       (w.image as AssetImage).assetName == mautrixMark,
+);
+
+Finder _inForm(String text) => find.descendant(
+  of: find.byType(Dialog),
+  matching: find.textContaining(text),
 );
 
 Future<void> _bridges(WidgetTester t, _Bridged session) async {
@@ -617,12 +633,16 @@ void main() {
   });
 
   testWidgets("logging out names a login, and is asked about first", (t) async {
+    _tall(t);
     final session = _Bridged(said: [_help, _logins]);
     await _page(t, session);
     await t.tap(find.text("Log out of Mina Okafor"));
     await t.pumpAndSettle();
     check(session.sent).isEmpty();
     check(find.textContaining("logout 15550100").evaluate()).isNotEmpty();
+    // The bot may have chosen the chat's name; its ID it can't choose.
+    check(find.textContaining("Signal bridge, $_botId.").evaluate()).length
+        .equals(1);
     await t.tap(find.text("Cancel"));
     await t.pumpAndSettle();
     check(session.sent).isEmpty();
@@ -670,6 +690,10 @@ void main() {
     check(send().onPressed).isNull();
     await t.enterText(find.byType(TextField).last, "tomas.01");
     await t.pump();
+    // What is typed stays in the chat, and here it is encrypted.
+    check(find.textContaining("stays in the chat’s history").evaluate()).length
+        .equals(1);
+    check(_inForm("isn’t encrypted").evaluate()).isEmpty();
     // The whole message is on show before it goes.
     check(find.text("Sends “start-chat tomas.01”.").evaluate()).length
         .equals(1);
@@ -731,6 +755,149 @@ void main() {
     check(find.textContaining("someone else is in this chat").evaluate()).length
         .equals(1);
     check(find.byType(Conversation).evaluate()).isEmpty();
+  });
+
+  for (final (result, why) in [
+    (BotCommand.open, "people outside it"),
+    (BotCommand.notChecked, "couldn’t check in time"),
+  ]) {
+    testWidgets("the page says why nothing was sent: ${result.name}", (
+      t,
+    ) async {
+      final session = _Bridged(result: result, encrypted: false);
+      await _page(t, session);
+      await t.tap(find.text("Log in"));
+      await t.pumpAndSettle();
+      check(session.sent).isEmpty();
+      check(find.textContaining("Not sent: ").evaluate()).length.equals(1);
+      check(find.textContaining(why).evaluate()).length.equals(1);
+      check(find.byType(Conversation).evaluate()).isEmpty();
+    });
+  }
+
+  testWidgets("a command behind another message says that it did not go", (
+    t,
+  ) async {
+    final session = _Bridged();
+    await _page(t, session);
+    final before = Completer<void>();
+    final Future<bool> other = submitText(
+      ProviderScope.containerOf(t.element(find.text("Log in"))),
+      session,
+      _bot,
+      "hello",
+      via: () => before.future,
+    );
+    await t.tap(find.text("Log in"));
+    await t.pump();
+    await t.pump();
+    check(session.sentTo).isEmpty();
+    check(find.textContaining("Not sent: another message").evaluate()).length
+        .equals(1);
+    before.complete();
+    check(await other).isTrue();
+    await t.pumpAndSettle();
+    await t.tap(find.text("Log in"));
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["login"]);
+  });
+
+  testWidgets("the form stays open while its command is being sent", (t) async {
+    _tall(t);
+    final session = _Bridged(said: [_help])..holdUp = Completer();
+    await _page(t, session);
+    await t.tap(find.text("Start a chat with someone"));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, "tomas.01");
+    await t.pump();
+    await t.tap(find.byType(FilledButton));
+    await t.pump();
+    // Back, the scrim and the close button.
+    await t.binding.handlePopRoute();
+    await t.pump(const Duration(seconds: 1));
+    await t.tapAt(const Offset(4, 4));
+    await t.pump(const Duration(seconds: 1));
+    await t.tap(find.byTooltip("Close"), warnIfMissed: false);
+    await t.pump(const Duration(seconds: 1));
+    check(find.text("Sending…").evaluate()).length.equals(1);
+    session.holdUp!.complete();
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["start-chat tomas.01"]);
+    check(find.byType(Conversation).evaluate()).length.equals(1);
+  });
+
+  testWidgets("Enter sends what is in the field, not what was last drawn", (
+    t,
+  ) async {
+    _tall(t);
+    final session = _Bridged(said: [_help]);
+    await _page(t, session);
+    await t.tap(find.text("Start a chat with someone"));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField).last, "tom");
+    await t.pump();
+    // Pasted and sent before the next frame.
+    t.testTextInput.enterText("tomas.01");
+    await t.testTextInput.receiveAction(TextInputAction.send);
+    await t.pumpAndSettle();
+    check(session.sent).deepEquals(["start-chat tomas.01"]);
+  });
+
+  testWidgets("a form for an unencrypted chat says so", (t) async {
+    _tall(t);
+    await _page(t, _Bridged(said: [_help], encrypted: false));
+    await t.tap(find.text("Start a chat with someone"));
+    await t.pumpAndSettle();
+    check(_inForm("isn’t encrypted").evaluate()).length.equals(1);
+    check(_inForm("stays in the chat’s history").evaluate()).length.equals(1);
+  });
+
+  testWidgets("the page says which chat with the bot it uses", (t) async {
+    for (final encrypted in [true, false]) {
+      await _page(t, _Bridged(encrypted: encrypted));
+      check(
+        find
+            .textContaining(
+              encrypted
+                  ? "encrypted chat “Signal bridge bot”"
+                  : "unencrypted chat “Signal bridge bot”",
+            )
+            .evaluate(),
+      ).length.equals(1);
+      await t.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets("two chats with one bot are told apart in the list", (t) async {
+    await _bridges(t, _Bridged(twin: true));
+    check(find.textContaining("$_botId · Encrypted").evaluate()).length
+        .equals(1);
+    check(find.textContaining("$_botId · Not encrypted").evaluate()).length
+        .equals(1);
+  });
+
+  testWidgets("a command is given up while the account is still loading", (
+    t,
+  ) async {
+    // The saved account never finishes loading.
+    final session = LiveSession.restoring(
+      "@mina:example.org",
+      "phone",
+      () => Completer<Never>().future,
+    );
+    BotCommand? result;
+    unawaited(
+      session
+          .sendBotCommand(
+            roomId: _bot,
+            userId: _botId,
+            command: "login",
+            encrypted: true,
+          )
+          .then((r) => result = r),
+    );
+    await t.pump(const Duration(seconds: 11));
+    check(result).equals(BotCommand.notChecked);
   });
 
   testWidgets("only the bot's own words make buttons", (t) async {

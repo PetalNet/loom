@@ -12,7 +12,10 @@ use std::time::Duration;
 use anyhow::{Result, bail, ensure};
 use matrix_sdk::{
     Room, RoomState,
-    ruma::{UserId, events::room::message::RoomMessageEventContent},
+    ruma::{
+        UserId,
+        events::{StateEventType, room::message::RoomMessageEventContent},
+    },
 };
 use matrix_sdk_common::timeout::timeout;
 use serde_json::Value;
@@ -24,6 +27,11 @@ use crate::{
 
 /// The longest command sent, in bytes.
 const COMMAND_MAX: usize = 4096;
+
+/// How long the server has to say who can read what is sent. After that a
+/// command is given up, not sent late: a sign-in code would go out when
+/// nobody expects it any more.
+const CHECK_PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 
 /// How long a command may take to send. The members it was checked against
 /// are only as good as they are recent.
@@ -49,6 +57,12 @@ pub enum BotCommand {
     NotAlone,
     /// The chat was shown as encrypted and is not, so nothing was sent.
     NotEncrypted,
+    /// The chat is not encrypted, and people outside it can come in or read
+    /// it, or the server does not say that they can't. Nothing was sent.
+    Open,
+    /// The server did not say in time who can read the chat, so nothing was
+    /// sent, and nothing will be.
+    NotChecked,
 }
 
 /// The one other member of a chat this account has joined, joined or
@@ -153,14 +167,17 @@ impl LoomClient {
         Ok(room.state() == RoomState::Joined && alone_with(&room, &user).await?)
     }
 
-    /// The chat with the bot `user_id` alone: the one this account has,
-    /// encrypted or not, or else a new encrypted one the bot is invited to.
+    /// The chat with the bot `user_id` alone: the one this account has, an
+    /// encrypted one before any other, or else a new encrypted one the bot is
+    /// invited to. An unencrypted chat that people outside it could come to
+    /// read is passed over.
     /// Unlike [`Self::start_direct_chat`] it takes up an unencrypted chat,
     /// since many bridges have no encryption and a second chat would get no
     /// answer; whoever shows it says that it is not encrypted.
     pub async fn bot_chat(&self, user_id: &str) -> Result<String> {
         let user = user(user_id)?;
         let accounts = bridge_accounts(&self.client).await;
+        let mut fitting = Vec::new();
         for room in self.client.joined_rooms() {
             if room.is_tombstoned() {
                 continue;
@@ -174,7 +191,14 @@ impl LoomClient {
                 continue;
             }
             let bridge = bridge_info(&room, &accounts, &roster).await;
-            if (bridge.bot || !bridge.portal) && alone_with(&room, &user).await? {
+            if bridge.bot || !bridge.portal {
+                let encrypted = room.latest_encryption_state().await.sdk()?.is_encrypted();
+                fitting.push((!encrypted, room));
+            }
+        }
+        fitting.sort_by_key(|(plain, _)| *plain);
+        for (plain, room) in fitting {
+            if alone_with(&room, &user).await? && !(plain && self.open_to_others(&room).await?) {
                 return Ok(room.room_id().to_string());
             }
         }
@@ -190,6 +214,10 @@ impl LoomClient {
     /// the server says holds nobody else at this moment. `encrypted` is
     /// whether the person was shown the chat as encrypted.
     ///
+    /// An unencrypted chat must also be one that nobody outside it can come
+    /// into or read: whoever made it could have left, to come back for what
+    /// was typed there.
+    ///
     /// It goes straight to the server and not through the send queue, which
     /// would hold it while there is no connection and send it later, to
     /// whoever is in the chat by then.
@@ -203,13 +231,10 @@ impl LoomClient {
         // Never says what it was: it may be a sign-in code.
         ensure!(one_line(command), "a command is one line of text");
         let (room, user) = (self.room(room_id)?, user(user_id)?);
-        let state = room.latest_encryption_state().await.sdk()?;
-        ensure!(!state.is_unknown(), "couldn't tell if it is encrypted");
-        if encrypted && !state.is_encrypted() {
-            return Ok(BotCommand::NotEncrypted);
-        }
-        if room.state() != RoomState::Joined || !alone_with(&room, &user).await? {
-            return Ok(BotCommand::NotAlone);
+        match timeout(self.refused(&room, &user, encrypted), CHECK_PATIENCE).await {
+            Ok(Ok(None)) => {}
+            Ok(Ok(Some(why))) => return Ok(why),
+            Ok(Err(_)) | Err(_) => return Ok(BotCommand::NotChecked),
         }
         // Plain text: what the bot reads is what was shown.
         let message = RoomMessageEventContent::text_plain(command);
@@ -219,6 +244,53 @@ impl LoomClient {
             Err(_) => bail!("the server took too long"),
         }
         Ok(BotCommand::Sent)
+    }
+
+    /// Why nothing may be sent to `user` in `room` now, by what the server says.
+    /// Who is there is asked last, so that it is the newest answer.
+    async fn refused(
+        &self,
+        room: &Room,
+        user: &UserId,
+        encrypted: bool,
+    ) -> Result<Option<BotCommand>> {
+        let state = room.latest_encryption_state().await.sdk()?;
+        ensure!(!state.is_unknown(), "couldn't tell if it is encrypted");
+        if !state.is_encrypted() {
+            if encrypted {
+                return Ok(Some(BotCommand::NotEncrypted));
+            }
+            if self.open_to_others(room).await? {
+                return Ok(Some(BotCommand::Open));
+            }
+        }
+        let alone = room.state() == RoomState::Joined && alone_with(room, user).await?;
+        Ok((!alone).then_some(BotCommand::NotAlone))
+    }
+
+    /// Whether someone who is not in `room`, and whom nobody in it lets in,
+    /// can come to read what is sent there unencrypted: anyone at all, or the
+    /// members of another room. True as well when the server has no such
+    /// rule, or one Loom does not know. Fails when it can't be asked.
+    async fn open_to_others(&self, room: &Room) -> Result<bool> {
+        for (kind, key, closed) in [
+            (
+                StateEventType::RoomJoinRules,
+                "join_rule",
+                &["invite", "knock", "private"][..],
+            ),
+            (
+                StateEventType::RoomHistoryVisibility,
+                "history_visibility",
+                &["shared", "invited", "joined"][..],
+            ),
+        ] {
+            let content = self.server_state(room, kind, "").await?;
+            if !content[key].as_str().is_some_and(|v| closed.contains(&v)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -291,13 +363,28 @@ mod tests {
     async fn joined(
         client: Client,
         server: &MatrixMockServer,
-        mut state: Vec<Value>,
+        state: Vec<Value>,
+        there: &[Value],
+        account_data: Vec<Value>,
+    ) -> (Client, LoomClient) {
+        with_rooms(client, server, vec![(ROOM, state)], there, account_data).await
+    }
+
+    /// [`joined`], in each of `rooms`, which all hold `there`.
+    async fn with_rooms(
+        client: Client,
+        server: &MatrixMockServer,
+        rooms: Vec<(&str, Vec<Value>)>,
         there: &[Value],
         account_data: Vec<Value>,
     ) -> (Client, LoomClient) {
         let loom = LoomClient::new(client.clone(), std::env::temp_dir());
         let mine = member(client.user_id().unwrap().as_str(), "join");
-        state.push(mine.clone());
+        let mut join = json!({});
+        for (room, mut state) in rooms {
+            state.push(mine.clone());
+            join[room] = json!({"state": {"events": state}});
+        }
         server
             .mock_sync()
             .respond_with_code_and_json(
@@ -305,7 +392,7 @@ mod tests {
                 json!({
                     "next_batch": "one",
                     "account_data": {"events": account_data},
-                    "rooms": {"join": {ROOM: {"state": {"events": state}}}},
+                    "rooms": {"join": join},
                 }),
             )
             .mount()
@@ -318,6 +405,29 @@ mod tests {
             .await;
         client.sync_once(Default::default()).await.unwrap();
         (client, loom)
+    }
+
+    /// Has the server say who may join any room and read its history. None
+    /// is an answer that there is no such state.
+    async fn access(server: &MatrixMockServer, rule: Option<&str>, history: Option<&str>) {
+        for (kind, answer) in [
+            ("join_rules", rule.map(|v| json!({"join_rule": v}))),
+            (
+                "history_visibility",
+                history.map(|v| json!({"history_visibility": v})),
+            ),
+        ] {
+            let answer = match answer {
+                Some(content) => ResponseTemplate::new(200).set_body_json(content),
+                None => ResponseTemplate::new(404)
+                    .set_body_json(json!({"errcode": "M_NOT_FOUND", "error": "none"})),
+            };
+            Mock::given(method("GET"))
+                .and(path_regex(format!("/state/m.room.{kind}/?$")))
+                .respond_with(answer)
+                .mount(server.server())
+                .await;
+        }
     }
 
     /// Takes every message sent, and keeps it.
@@ -410,6 +520,7 @@ mod tests {
     async fn a_command_is_sent_exactly_as_shown() {
         let server = MatrixMockServer::new().await;
         server.mock_room_state_encryption().plain().mount().await;
+        access(&server, Some("invite"), Some("shared")).await;
         let there = [member(BOT, "join")];
         let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
         let sent = sends(&server).await;
@@ -430,6 +541,7 @@ mod tests {
         for other in ["join", "invite"] {
             let server = MatrixMockServer::new().await;
             server.mock_room_state_encryption().plain().mount().await;
+            access(&server, Some("invite"), Some("shared")).await;
             let (client, loom) = account(
                 &server,
                 vec![member(BOT, "join")],
@@ -453,6 +565,7 @@ mod tests {
     async fn a_command_is_not_sent_to_another_bot_or_in_the_clear_unsaid() {
         let server = MatrixMockServer::new().await;
         server.mock_room_state_encryption().plain().mount().await;
+        access(&server, Some("invite"), Some("shared")).await;
         let there = [member(BOT, "join")];
         let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
         let sent = sends(&server).await;
@@ -462,6 +575,89 @@ mod tests {
         let shown_encrypted = loom.send_bot_command(ROOM, BOT, "login", true).await;
         assert_eq!(shown_encrypted.unwrap(), BotCommand::NotEncrypted);
         assert!(sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_others_can_read_gets_no_command_in_the_clear() {
+        for (rule, history) in [
+            // Whoever made the room can leave, and come back to read it.
+            (Some("public"), Some("shared")),
+            (Some("restricted"), Some("shared")),
+            (Some("invite"), Some("world_readable")),
+            // Not said, or not known to be safe.
+            (None, Some("shared")),
+            (Some("invite"), None),
+            (Some("test.new"), Some("shared")),
+            (Some("invite"), Some("test.new")),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            access(&server, rule, history).await;
+            let there = [member(BOT, "join")];
+            let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+            let sent = sends(&server).await;
+            let created = creates(&server).await;
+
+            let result = loom.send_bot_command(ROOM, BOT, "login", false).await;
+
+            assert_eq!(result.unwrap(), BotCommand::Open, "{rule:?} {history:?}");
+            assert!(sent.lock().unwrap().is_empty());
+            // Nor is it the chat to use.
+            let _ = loom.bot_chat(BOT).await;
+            assert_eq!(created.lock().unwrap().len(), 1, "{rule:?} {history:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_check_without_an_answer_in_time_sends_nothing_later() {
+        for answer in [
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"chunk": [member(BOT, "join")]}))
+                .set_delay(Duration::from_secs(5)),
+            ResponseTemplate::new(403)
+                .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"})),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            access(&server, Some("invite"), Some("shared")).await;
+            Mock::given(method("GET"))
+                .and(path_regex(r"/rooms/[^/]+/members$"))
+                .respond_with(answer)
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+            let there = [member(BOT, "join")];
+            let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+            let sent = sends(&server).await;
+
+            let result = loom.send_bot_command(ROOM, BOT, "login", false).await;
+
+            assert_eq!(result.unwrap(), BotCommand::NotChecked);
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert!(sent.lock().unwrap().is_empty(), "sent after all");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_chat_with_the_bot_is_used_before_another() {
+        // Whichever order the rooms come in.
+        for (locked, plain) in [
+            ("!a:loom.test", "!b:loom.test"),
+            ("!b:loom.test", "!a:loom.test"),
+        ] {
+            let server = MatrixMockServer::new().await;
+            server.mock_room_state_encryption().plain().mount().await;
+            access(&server, Some("invite"), Some("shared")).await;
+            let client = server.client_builder().build().await;
+            let there = [member(BOT, "join")];
+            let rooms = vec![
+                (locked, vec![member(BOT, "join"), encryption()]),
+                (plain, there.to_vec()),
+            ];
+            let (_, loom) = with_rooms(client, &server, rooms, &there, vec![]).await;
+
+            assert_eq!(loom.bot_chat(BOT).await.unwrap(), locked);
+        }
     }
 
     #[tokio::test]
@@ -513,6 +709,7 @@ mod tests {
     async fn a_second_command_cannot_ride_along_and_no_error_repeats_it() {
         let server = MatrixMockServer::new().await;
         server.mock_room_state_encryption().plain().mount().await;
+        access(&server, Some("invite"), Some("shared")).await;
         let there = [member(BOT, "join")];
         let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
         let sent = sends(&server).await;
@@ -532,6 +729,7 @@ mod tests {
             let server = MatrixMockServer::new().await;
             if !encrypted {
                 server.mock_room_state_encryption().plain().mount().await;
+                access(&server, Some("invite"), Some("shared")).await;
             }
             let there = [member(BOT, "join")];
             let mut state = there.to_vec();

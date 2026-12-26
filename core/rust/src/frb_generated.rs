@@ -7952,6 +7952,8 @@ impl SseDecode for crate::api::loom::BotCommand {
             0 => crate::api::loom::BotCommand::Sent,
             1 => crate::api::loom::BotCommand::NotAlone,
             2 => crate::api::loom::BotCommand::NotEncrypted,
+            3 => crate::api::loom::BotCommand::Open,
+            4 => crate::api::loom::BotCommand::NotChecked,
             _ => unreachable!("Invalid variant for BotCommand: {}", inner),
         };
     }
@@ -10112,6 +10114,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::BotCommand {
             Self::Sent => 0.into_dart(),
             Self::NotAlone => 1.into_dart(),
             Self::NotEncrypted => 2.into_dart(),
+            Self::Open => 3.into_dart(),
+            Self::NotChecked => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -11444,6 +11448,8 @@ impl SseEncode for crate::api::loom::BotCommand {
                 crate::api::loom::BotCommand::Sent => 0,
                 crate::api::loom::BotCommand::NotAlone => 1,
                 crate::api::loom::BotCommand::NotEncrypted => 2,
+                crate::api::loom::BotCommand::Open => 3,
+                crate::api::loom::BotCommand::NotChecked => 4,
                 _ => {
                     unimplemented!("");
                 }

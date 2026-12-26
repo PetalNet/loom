@@ -786,17 +786,21 @@ class LiveSession
     required String command,
     required bool encrypted,
   }) async {
-    late final BotCommand result;
-    await _inTurn(
-      roomId,
-      (h) async => result = await h.sendBotCommand(
-        roomId: roomId,
-        userId: userId,
-        command: command,
-        encrypted: encrypted,
-      ),
+    // Not in turn behind the chat's other sends, nor once an account that is
+    // slow to load is there: a sign-in code that goes out late goes to
+    // whoever is in the chat by then.
+    final rust.LoomSession handle;
+    try {
+      handle = await ready.timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      return BotCommand.notChecked;
+    }
+    return await handle.sendBotCommand(
+      roomId: roomId,
+      userId: userId,
+      command: command,
+      encrypted: encrypted,
     );
-    return result;
   }
 
   @override
