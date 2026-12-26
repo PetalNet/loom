@@ -1697,6 +1697,10 @@ class RoomSummary {
   final String? bridgeIcon;
   final String? bridgeAccount;
 
+  /// The network of the login in `bridge_account`, as its own bridge gives
+  /// it: `network` can be another member's claim.
+  final String? loginNetwork;
+
   /// Who runs the bridge: "beeper", "self" (self-hosted) or "local"
   /// (on-device); None when the room doesn't say.
   final String? bridgeHost;
@@ -1808,6 +1812,7 @@ class RoomSummary {
     this.bridgeName,
     this.bridgeIcon,
     this.bridgeAccount,
+    this.loginNetwork,
     this.bridgeHost,
     required this.dmIdentifiers,
     this.dmUser,
@@ -1859,6 +1864,7 @@ class RoomSummary {
       bridgeName.hashCode ^
       bridgeIcon.hashCode ^
       bridgeAccount.hashCode ^
+      loginNetwork.hashCode ^
       bridgeHost.hashCode ^
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
@@ -1912,6 +1918,7 @@ class RoomSummary {
           bridgeName == other.bridgeName &&
           bridgeIcon == other.bridgeIcon &&
           bridgeAccount == other.bridgeAccount &&
+          loginNetwork == other.loginNetwork &&
           bridgeHost == other.bridgeHost &&
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&

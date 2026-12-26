@@ -252,7 +252,11 @@ class Control extends ChangeNotifier {
     // Any member can claim a login on one network and then on another, so
     // only a room the core vouches for says that an account was renamed. What
     // was saved while its bridge was unknown moves then too, whenever that is.
-    if (id != null && hostLabel(room.bridgeHost) != null) {
+    // The login's own bridge saying so is enough, whoever runs it.
+    if (id != null &&
+        (hostLabel(room.bridgeHost) != null ||
+            room.loginNetwork != null &&
+                networkOf(room.loginNetwork!).name == n)) {
       for (final from in {?before, "account:${Network.bridge.name}:$id"}) {
         if (from != scope &&
             from.startsWith("account:") &&

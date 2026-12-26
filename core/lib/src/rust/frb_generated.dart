@@ -6675,8 +6675,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 47)
-      throw Exception('unexpected arr length: expect 47 but see ${arr.length}');
+    if (arr.length != 48)
+      throw Exception('unexpected arr length: expect 48 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -6691,40 +6691,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeName: dco_decode_opt_String(arr[10]),
       bridgeIcon: dco_decode_opt_String(arr[11]),
       bridgeAccount: dco_decode_opt_String(arr[12]),
-      bridgeHost: dco_decode_opt_String(arr[13]),
-      dmIdentifiers: dco_decode_list_String(arr[14]),
-      dmUser: dco_decode_opt_String(arr[15]),
-      directMember: dco_decode_opt_String(arr[16]),
-      memberCount: dco_decode_opt_box_autoadd_u_32(arr[17]),
-      isDirect: dco_decode_bool(arr[18]),
-      markedUnread: dco_decode_bool(arr[19]),
-      invite: dco_decode_bool(arr[20]),
-      inviter: dco_decode_opt_String(arr[21]),
-      isSpace: dco_decode_bool(arr[22]),
-      isChannel: dco_decode_bool(arr[23]),
-      server: dco_decode_opt_String(arr[24]),
-      isBridgeBot: dco_decode_bool(arr[25]),
-      favourite: dco_decode_bool(arr[26]),
-      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[27]),
-      lowPriority: dco_decode_bool(arr[28]),
-      muted: dco_decode_bool(arr[29]),
-      archived: dco_decode_bool(arr[30]),
-      localBridge: dco_decode_bool(arr[31]),
-      avatar: dco_decode_opt_String(arr[32]),
-      faces: dco_decode_list_typer(arr[33]),
-      reactions: dco_decode_bool(arr[34]),
-      formatting: dco_decode_bool(arr[35]),
-      replies: dco_decode_bool(arr[36]),
-      edits: dco_decode_bool(arr[37]),
-      deletes: dco_decode_bool(arr[38]),
-      locations: dco_decode_bool(arr[39]),
-      threads: dco_decode_bool(arr[40]),
-      polls: dco_decode_bool(arr[41]),
-      pollEnds: dco_decode_bool(arr[42]),
-      hiddenPolls: dco_decode_bool(arr[43]),
-      pollMaxAnswers: dco_decode_u_32(arr[44]),
-      pollAnswerLength: dco_decode_u_32(arr[45]),
-      pollRepeats: dco_decode_bool(arr[46]),
+      loginNetwork: dco_decode_opt_String(arr[13]),
+      bridgeHost: dco_decode_opt_String(arr[14]),
+      dmIdentifiers: dco_decode_list_String(arr[15]),
+      dmUser: dco_decode_opt_String(arr[16]),
+      directMember: dco_decode_opt_String(arr[17]),
+      memberCount: dco_decode_opt_box_autoadd_u_32(arr[18]),
+      isDirect: dco_decode_bool(arr[19]),
+      markedUnread: dco_decode_bool(arr[20]),
+      invite: dco_decode_bool(arr[21]),
+      inviter: dco_decode_opt_String(arr[22]),
+      isSpace: dco_decode_bool(arr[23]),
+      isChannel: dco_decode_bool(arr[24]),
+      server: dco_decode_opt_String(arr[25]),
+      isBridgeBot: dco_decode_bool(arr[26]),
+      favourite: dco_decode_bool(arr[27]),
+      pinOrder: dco_decode_opt_box_autoadd_f_64(arr[28]),
+      lowPriority: dco_decode_bool(arr[29]),
+      muted: dco_decode_bool(arr[30]),
+      archived: dco_decode_bool(arr[31]),
+      localBridge: dco_decode_bool(arr[32]),
+      avatar: dco_decode_opt_String(arr[33]),
+      faces: dco_decode_list_typer(arr[34]),
+      reactions: dco_decode_bool(arr[35]),
+      formatting: dco_decode_bool(arr[36]),
+      replies: dco_decode_bool(arr[37]),
+      edits: dco_decode_bool(arr[38]),
+      deletes: dco_decode_bool(arr[39]),
+      locations: dco_decode_bool(arr[40]),
+      threads: dco_decode_bool(arr[41]),
+      polls: dco_decode_bool(arr[42]),
+      pollEnds: dco_decode_bool(arr[43]),
+      hiddenPolls: dco_decode_bool(arr[44]),
+      pollMaxAnswers: dco_decode_u_32(arr[45]),
+      pollAnswerLength: dco_decode_u_32(arr[46]),
+      pollRepeats: dco_decode_bool(arr[47]),
     );
   }
 
@@ -8400,6 +8401,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bridgeName = sse_decode_opt_String(deserializer);
     var var_bridgeIcon = sse_decode_opt_String(deserializer);
     var var_bridgeAccount = sse_decode_opt_String(deserializer);
+    var var_loginNetwork = sse_decode_opt_String(deserializer);
     var var_bridgeHost = sse_decode_opt_String(deserializer);
     var var_dmIdentifiers = sse_decode_list_String(deserializer);
     var var_dmUser = sse_decode_opt_String(deserializer);
@@ -8448,6 +8450,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bridgeName: var_bridgeName,
       bridgeIcon: var_bridgeIcon,
       bridgeAccount: var_bridgeAccount,
+      loginNetwork: var_loginNetwork,
       bridgeHost: var_bridgeHost,
       dmIdentifiers: var_dmIdentifiers,
       dmUser: var_dmUser,
@@ -10187,6 +10190,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.bridgeName, serializer);
     sse_encode_opt_String(self.bridgeIcon, serializer);
     sse_encode_opt_String(self.bridgeAccount, serializer);
+    sse_encode_opt_String(self.loginNetwork, serializer);
     sse_encode_opt_String(self.bridgeHost, serializer);
     sse_encode_list_String(self.dmIdentifiers, serializer);
     sse_encode_opt_String(self.dmUser, serializer);

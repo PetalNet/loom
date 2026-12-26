@@ -228,6 +228,10 @@ pub struct RoomSummary {
     /// login, the bridge's name alone (`["sh-gmessages"]`), when
     /// `bridge_host` is set.
     pub bridge_account: Option<String>,
+    /// The network of the login in `bridge_account`, as its own bridge gives
+    /// it. `network` can be another member's claim in a room that does not
+    /// say who runs its bridge.
+    pub login_network: Option<String>,
     /// Who runs the bridge, when the room says: "beeper" (Beeper's cloud),
     /// "self" (a self-hosted bridge on a Beeper account) or "local" (an
     /// on-device bridge). Two bridges to one network differ only here (#43).
@@ -5441,6 +5445,8 @@ pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::Ha
 /// whether the bridge calls the room a DM, and the DM ghost's handles.
 struct Bridge {
     account: Option<String>,
+    /// What the event that says `account` is a login's says it is on.
+    login_network: Option<String>,
     host: Option<&'static str>,
     network: String,
     /// `protocol.displayname` and `protocol.avatar_url`.
@@ -5463,6 +5469,14 @@ struct Bridge {
     /// Every other member is a bridge bot: a bridge's management chat.
     bot: bool,
     identifiers: Vec<String>,
+}
+
+/// The network a bridge event's content names. Beeper's per-account rooms
+/// carry a bridge UUID, not a protocol.
+fn protocol_id(content: &serde_json::Value) -> Option<&str> {
+    content["protocol"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && !(id.len() == 36 && id.matches('-').count() == 4))
 }
 
 async fn bridge_info(
@@ -5498,6 +5512,7 @@ async fn bridge_info(
     let mut host_label = None;
     let mut host_icon = None;
     let mut owners = std::collections::BTreeSet::new();
+    let mut login_network = None;
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         let Ok(events) = sourced_state(room, kind).await else {
             // Not known to be plain Matrix, so it is not read as that.
@@ -5569,12 +5584,16 @@ async fn bridge_info(
                 };
                 if let Some(id) = id {
                     owners.insert(serde_json::json!([name, id]).to_string());
+                    let bot = bridge_bot(&e);
+                    login_network = login_network.or_else(|| {
+                        protocol_id(c)
+                            .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
+                            .map(str::to_owned)
+                            .or_else(|| bot_protocol(bot?))
+                    });
                 }
             }
-            // Beeper's per-account rooms carry a bridge UUID, not a protocol.
-            let id = c["protocol"]["id"]
-                .as_str()
-                .filter(|id| !id.is_empty() && !(id.len() == 36 && id.matches('-').count() == 4));
+            let id = protocol_id(c);
             if network.is_none() {
                 network = id
                     .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
@@ -5815,6 +5834,7 @@ async fn bridge_info(
         None
     };
     Bridge {
+        login_network: login_network.filter(|_| owners.len() == 1),
         account: if owners.len() == 1 {
             owners.pop_first()
         } else {
@@ -7052,6 +7072,7 @@ async fn summarize_in(
             .filter(|_| !own_local)
             .and_then(|u| avatar_source(&u)),
         bridge_account: bridge.account,
+        login_network: bridge.login_network,
         bridge_host: if own_local {
             Some("local")
         } else {
@@ -7161,6 +7182,7 @@ fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSumma
     row.bridge_name = None;
     row.bridge_icon = None;
     row.bridge_account = None;
+    row.login_network = None;
     row.bridge_host = None;
     row.local_bridge = false;
     row.dm_user = None;
@@ -10690,6 +10712,75 @@ mod tests {
                 account,
                 "{id}"
             );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// What a login was given moves when its network is known better. That is
+    /// for the login's own bridge to say, also when nothing says who runs it.
+    async fn a_logins_network_is_what_its_own_bridge_says() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let accounts = json!({"bridges": {
+            "sh-zalo": {"bridgeState": {"bridgeType": "zalo"}, "remoteState": {"1": {"remote_id": "1"}}},
+        }});
+        let event = |kind: &str, sender: &str, id: &str| {
+            json!({"type": kind, "state_key": sender, "sender": sender, "origin_server_ts": 1,
+                "event_id": format!("${kind}{sender}"), "content": {"protocol": {"id": id},
+                "com.beeper.bridge_name": "sh-zalo", "bridgebot": "@sh-zalobot:beeper.local"}})
+        };
+        let bot = "@sh-zalobot:beeper.local";
+        let mallory = "@mallory:evil.test";
+        let cases = [
+            (
+                "!own:x.test",
+                vec![event("m.bridge", bot, "zalo")],
+                Some("zalo"),
+            ),
+            // Its entry says it when the event has only an ID of its own.
+            (
+                "!uuid:x.test",
+                vec![event(
+                    "m.bridge",
+                    bot,
+                    "12345678-1234-1234-1234-123456789abc",
+                )],
+                Some("zalo"),
+            ),
+            (
+                "!both:x.test",
+                vec![
+                    event("m.bridge", mallory, "whatsapp"),
+                    event("uk.half-shot.bridge", bot, "zalo"),
+                ],
+                Some("zalo"),
+            ),
+            (
+                "!claim:x.test",
+                vec![event("m.bridge", mallory, "zalo")],
+                None,
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, events, _) in &cases {
+            rooms[*room] =
+                json!({"summary": {"m.joined_member_count": 3}, "state": {"events": events}});
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, _, network) in cases {
+            let room = client.get_room(&RoomId::parse(id).unwrap()).unwrap();
+            let row = super::summarize(&room, &accounts).await;
+            assert_eq!(row.login_network.as_deref(), network, "{id}");
+            assert_eq!(row.bridge_account.is_some(), network.is_some(), "{id}");
+            assert_eq!(row.bridge_host, None, "{id}");
         }
     }
 

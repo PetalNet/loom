@@ -8670,6 +8670,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_bridgeName = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeIcon = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeAccount = <Option<String>>::sse_decode(deserializer);
+        let mut var_loginNetwork = <Option<String>>::sse_decode(deserializer);
         let mut var_bridgeHost = <Option<String>>::sse_decode(deserializer);
         let mut var_dmIdentifiers = <Vec<String>>::sse_decode(deserializer);
         let mut var_dmUser = <Option<String>>::sse_decode(deserializer);
@@ -8718,6 +8719,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
             bridge_name: var_bridgeName,
             bridge_icon: var_bridgeIcon,
             bridge_account: var_bridgeAccount,
+            login_network: var_loginNetwork,
             bridge_host: var_bridgeHost,
             dm_identifiers: var_dmIdentifiers,
             dm_user: var_dmUser,
@@ -10360,6 +10362,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.bridge_name.into_into_dart().into_dart(),
             self.bridge_icon.into_into_dart().into_dart(),
             self.bridge_account.into_into_dart().into_dart(),
+            self.login_network.into_into_dart().into_dart(),
             self.bridge_host.into_into_dart().into_dart(),
             self.dm_identifiers.into_into_dart().into_dart(),
             self.dm_user.into_into_dart().into_dart(),
@@ -11829,6 +11832,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <Option<String>>::sse_encode(self.bridge_name, serializer);
         <Option<String>>::sse_encode(self.bridge_icon, serializer);
         <Option<String>>::sse_encode(self.bridge_account, serializer);
+        <Option<String>>::sse_encode(self.login_network, serializer);
         <Option<String>>::sse_encode(self.bridge_host, serializer);
         <Vec<String>>::sse_encode(self.dm_identifiers, serializer);
         <Option<String>>::sse_encode(self.dm_user, serializer);
