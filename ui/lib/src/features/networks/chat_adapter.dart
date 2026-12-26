@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:typed_data";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -34,6 +35,15 @@ final Provider<Map<String, Event>> pendingRepliesProvider = Provider(
 /// A network's connection. It is [reconnecting] only while a try to get it
 /// back is under way, and [offline] while waiting for the next one.
 enum Link { connected, offline, reconnecting }
+
+/// A thread's own timeline and receipts, beside what every chat can do.
+abstract interface class ThreadAdapter implements ChatAdapter {
+  Stream<IList<Event>> timeline(String room);
+
+  /// Marks the thread read, its receipt [private] or not. The chat's own
+  /// receipt stays where it is.
+  Future<void> markRead(String room, {required bool private});
+}
 
 /// All actions resolve against the event's room or the selected composer
 /// destination. Unsupported operations must never fall through to a second
@@ -71,6 +81,14 @@ abstract class ChatAdapter {
   /// has threads, and so does the network of its [room]. An existing thread
   /// can be read either way.
   bool canThread(Event event, RoomSummary? room) => false;
+
+  /// This network within the thread under the message [root], or null where it
+  /// has no threads. Everything the result sends goes to the thread, and it
+  /// acts only on events of the thread's own timeline.
+  ThreadAdapter? inThread(String root) => null;
+
+  /// The root of the thread a message is in, or null for one in the chat.
+  Future<String?> threadOf(String room, String event) async => null;
 
   /// The sender is a Matrix account that can go on this account's ignore
   /// list (#252). A bridged person cannot: the list is Matrix's own.

@@ -28,6 +28,8 @@ export "package:loom_spike/src/rust/api/loom.dart"
         RoomSummary,
         RoomTrust,
         Tapback,
+        ThreadReply,
+        ThreadSummary,
         TimelineEntry,
         Typer,
         UserTrust,

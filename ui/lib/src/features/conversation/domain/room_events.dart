@@ -159,6 +159,15 @@ bool _samePoll(Poll? a, Poll? b) =>
               _deep.equals(x.voters, y.voters);
         });
 
+/// The wire type compares its people by the list's identity.
+bool _sameThread(ThreadSummary? a, ThreadSummary? b) =>
+    identical(a, b) ||
+    a != null &&
+        b != null &&
+        a.count == b.count &&
+        a.latest == b.latest &&
+        _deep.equals(a.people, b.people);
+
 /// Two snapshots of one timeline entry say the same thing.
 bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.id == b.id &&
@@ -185,6 +194,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.media == b.media &&
     a.reply == b.reply &&
     _samePoll(a.poll, b.poll) &&
+    _sameThread(a.thread, b.thread) &&
     _sameIn(a.reactions, b.reactions) &&
     _sameIn(a.myReactions, b.myReactions) &&
     _sameIn(a.reactionStates, b.reactionStates) &&
@@ -309,6 +319,8 @@ class RoomEvents {
       edited: e.edited,
       mentionsMe: e.mentionsMe,
       poll: _samePoll(was?.poll, e.poll) ? was?.poll : e.poll,
+      threadRoot: e.threadRoot,
+      thread: _sameThread(was?.thread, e.thread) ? was?.thread : e.thread,
     );
     return now == was ? was! : now;
   }

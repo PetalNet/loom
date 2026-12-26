@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -7,6 +8,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "../../shared/console.dart";
 import "../composer/application/room_drafts.dart";
 import "../composer/application/send.dart";
+import "../conversation/domain/room_events.dart";
 import "../media/data/media_thumbnail.dart";
 import "../session/application/sync.dart";
 import "../session/domain/session.dart";
@@ -17,6 +19,9 @@ import "reaction_catalog.dart";
 base class MatrixChatAdapter extends ChatAdapter {
   const new(this.session);
   final LoomSession session;
+
+  /// Where messages are sent and acted on: the chats, or one thread.
+  RoomMessages get messages => session;
   @override
   void reportReadError(
     String name,
@@ -69,7 +74,7 @@ base class MatrixChatAdapter extends ChatAdapter {
 
   @override
   Future<bool> older(String room) =>
-      session.paginateBack(roomId: room, count: 30);
+      messages.paginateBack(roomId: room, count: 30);
   @override
   ChatDraft load(RoomDrafts cache, String room) => cache.read(room);
 
@@ -106,7 +111,28 @@ base class MatrixChatAdapter extends ChatAdapter {
   // A thread is under an event the server has.
   @override
   bool canThread(Event event, RoomSummary? room) =>
-      event.eventId != null && (room?.threads ?? true);
+      session is Threads && event.eventId != null && (room?.threads ?? true);
+  @override
+  ThreadAdapter? inThread(String root) => switch (session) {
+    final Threads threads => _MatrixThread(
+      session,
+      root,
+      threads.inThread(root),
+    ),
+    _ => null,
+  };
+  @override
+  Future<String?> threadOf(String room, String event) async =>
+      switch (session) {
+        final Threads threads => await threads.threadOf(
+          roomId: room,
+          eventId: event,
+        ),
+        _ => null,
+      };
+
+  /// The root of the thread this is within, if it is.
+  String? get thread => null;
   @override
   bool canIgnore(Event event, Network service) =>
       service == Network.matrix &&
@@ -132,41 +158,41 @@ base class MatrixChatAdapter extends ChatAdapter {
   bool multipleReactions(Network service) => service == Network.matrix;
   @override
   Future<void> react(Event event, String emoji) =>
-      session.react(roomId: event.roomId, itemId: event.id, key: emoji);
+      messages.react(roomId: event.roomId, itemId: event.id, key: emoji);
   @override
   Future<void> vote(Event event, List<String> answers) =>
-      session.vote(roomId: event.roomId, itemId: event.id, answers: answers);
+      messages.vote(roomId: event.roomId, itemId: event.id, answers: answers);
   @override
   bool canPoll(RoomSummary? room) =>
       // Nothing sent to an on-device bridge's room arrives (#146).
       room != null && room.polls && !room.localBridge;
   @override
   Future<void> poll(String room, PollDraft poll) =>
-      session.sendPoll(roomId: room, poll: poll);
+      messages.sendPoll(roomId: room, poll: poll);
   @override
   Future<void> endPoll(Event event) =>
-      session.endPoll(roomId: event.roomId, itemId: event.id);
+      messages.endPoll(roomId: event.roomId, itemId: event.id);
   @override
   Future<void> retry(Event event, {String? reaction}) => reaction == null
-      ? session.retry(roomId: event.roomId, itemId: event.id)
-      : session.retryReaction(
+      ? messages.retry(roomId: event.roomId, itemId: event.id)
+      : messages.retryReaction(
           roomId: event.roomId,
           itemId: event.id,
           key: reaction,
         );
   @override
   Future<void> hide(Control prefs, Event event) =>
-      session.hideForMe(roomId: event.roomId, itemId: event.id);
+      messages.hideForMe(roomId: event.roomId, itemId: event.id);
   @override
   Future<void> remove(Event event) =>
-      session.redact(roomId: event.roomId, itemId: event.id);
+      messages.redact(roomId: event.roomId, itemId: event.id);
   @override
   Future<bool> edit(
     MutationTarget ref,
     Event event,
     String plain,
     String markdown,
-  ) => submitEdit(ref, session, event, markdown);
+  ) => submitEdit(ref, session, event, markdown, to: messages);
   @override
   Future<String?> send(
     MutationTarget ref,
@@ -178,7 +204,7 @@ base class MatrixChatAdapter extends ChatAdapter {
     if (reply != null) {
       if (reply.roomId != room) return "Choose the original network to reply.";
       try {
-        await session.reply(
+        await messages.reply(
           roomId: room,
           itemId: reply.eventId ?? reply.id,
           body: markdown,
@@ -188,14 +214,21 @@ base class MatrixChatAdapter extends ChatAdapter {
         return "Reply not sent.";
       }
     }
-    return await submitText(ref, session, room, markdown)
+    return await submitText(
+          ref,
+          session,
+          room,
+          markdown,
+          to: messages,
+          thread: thread,
+        )
         ? null
         : "Send not confirmed. Check the conversation before trying again.";
   }
 
   @override
   Future<String?> location(String room, String body, String geo) async {
-    await session.sendLocation(roomId: room, body: body, geoUri: geo);
+    await messages.sendLocation(roomId: room, body: body, geoUri: geo);
     return null;
   }
 
@@ -206,7 +239,7 @@ base class MatrixChatAdapter extends ChatAdapter {
       : null;
   @override
   Future<String?> media(String room, ChatAttachment item, Event? reply) async {
-    await session.sendMedia(
+    await messages.sendMedia(
       roomId: room,
       bytes: item.bytes,
       filename: item.name,
@@ -229,4 +262,36 @@ base class MatrixChatAdapter extends ChatAdapter {
     );
     return null;
   }
+}
+
+/// A Matrix chat within one thread (#236).
+final class _MatrixThread extends MatrixChatAdapter implements ThreadAdapter {
+  const new(super.session, this.thread, this.messages);
+  @override
+  final String thread;
+  @override
+  final RoomMessages messages;
+
+  // Threads do not nest.
+  @override
+  bool canThread(Event event, RoomSummary? room) => false;
+
+  @override
+  Stream<IList<Event>> timeline(String room) {
+    final events = RoomEvents(session.userId(), room);
+    return messages
+        .timeline(roomId: room)
+        .map((entries) => events(entries).lockUnsafe);
+  }
+
+  @override
+  Future<void> markRead(String room, {required bool private}) =>
+      messages.markRead(roomId: room, private: private);
+
+  // A thread's draft stays on this device: the account holds one per room,
+  // and that is the chat's.
+  @override
+  Future<ChatDraft?> newerDraft(RoomDrafts cache, String room) async => null;
+  @override
+  Future<void> syncDraft(RoomDrafts cache, String room) async {}
 }

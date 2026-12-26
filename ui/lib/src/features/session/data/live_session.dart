@@ -44,13 +44,16 @@ class LiveSession
         ReadMarkers,
         RoomTrustSource,
         RoomStarter,
-        RoomModerator {
+        RoomModerator,
+        Threads {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
       restoringDeviceId = null {
     _keepRecord(session);
+    _foldThreads(session);
   }
+
   new restoring(
     this._user,
     this.restoringDeviceId,
@@ -64,9 +67,39 @@ class LiveSession
         throw StateError("Saved account changed during restore");
       }
       _keepRecord(session);
+      _foldThreads(session);
       return resolved = session;
     });
   }
+
+  /// [of], for the messages of the thread under [_thread].
+  new _inThread(LiveSession of, this._thread)
+    : _account = of,
+      _user = of._user,
+      resolved = of.resolved,
+      ready = of.ready,
+      restoringDeviceId = null,
+      _sending = of._sending;
+
+  /// The root whose thread the message calls are for, or null for the chats.
+  String? _thread;
+
+  /// The signed-in session a thread's belongs to, which the privacy settings
+  /// are kept for.
+  LiveSession? _account;
+
+  @override
+  RoomMessages inThread(String root) => LiveSession._inThread(this, root);
+
+  @override
+  Future<String?> threadOf({
+    required String roomId,
+    required String eventId,
+  }) async => await (await ready).threadOf(roomId: roomId, eventId: eventId);
+
+  /// Replies in threads leave the chat for the thread's own view (#236).
+  static void _foldThreads(rust.LoomSession session) =>
+      Future.sync(() => session.setThreadRepliesHidden(hidden: true)).ignore();
 
   static void Function()? _stopKeeping;
 
@@ -571,7 +604,7 @@ class LiveSession
     try {
       var entries = const <TimelineEntry>[];
       yield* session
-          .timeline(roomId: roomId, cancellation: stop)
+          .timeline(roomId: roomId, thread: _thread, cancellation: stop)
           .map((e) => entries = _edited(entries, e.start, e.remove, e.insert));
     } finally {
       unawaited(stop.cancel());
@@ -580,12 +613,14 @@ class LiveSession
 
   @override
   Future<bool> paginateBack({required String roomId, required int count}) =>
-      ready.then((h) => h.paginateBack(roomId: roomId, count: count));
+      ready.then(
+        (h) => h.paginateBack(roomId: roomId, count: count, thread: _thread),
+      );
   @override
   Future<void> fillPreviews() => ready.then((h) => h.fillPreviews());
 
   /// The last message each room was asked to send.
-  final _sending = <String, Future<void>>{};
+  Map<String, Future<void>> _sending = {};
 
   /// Runs [send] once every message sent to the room before it is queued, or
   /// has failed. The core prepares each message before queueing it, so two
@@ -603,7 +638,10 @@ class LiveSession
 
   @override
   Future<void> sendText({required String roomId, required String body}) =>
-      _inTurn(roomId, (h) => h.sendText(roomId: roomId, body: body));
+      _inTurn(
+        roomId,
+        (h) => h.sendText(roomId: roomId, body: body, thread: _thread),
+      );
   @override
   Future<void> sendLocation({
     required String roomId,
@@ -611,7 +649,12 @@ class LiveSession
     required String geoUri,
   }) => _inTurn(
     roomId,
-    (h) => h.sendLocation(roomId: roomId, body: body, geoUri: geoUri),
+    (h) => h.sendLocation(
+      roomId: roomId,
+      body: body,
+      geoUri: geoUri,
+      thread: _thread,
+    ),
   );
   @override
   Future<void> react({
@@ -622,6 +665,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.reaction(key: key),
     );
   }
@@ -635,6 +679,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.vote(answers: answers),
     );
   }
@@ -649,6 +694,7 @@ class LiveSession
           answers: poll.answers,
           maxSelections: poll.maxSelections,
           disclosed: poll.disclosed,
+          thread: _thread,
         ),
       );
 
@@ -657,6 +703,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: const rust.TimelineAction.endPoll(),
     );
   }
@@ -670,6 +717,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.edit(body: body),
     );
   }
@@ -837,6 +885,7 @@ class LiveSession
   ) async => await (await ready).timelineAction(
     roomId: roomId,
     itemId: itemId,
+    thread: _thread,
     action: a,
   );
 
@@ -851,19 +900,31 @@ class LiveSession
     String? upTo,
   }) async {
     final rust.LoomSession session = await ready;
-    if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
+    final LiveSession account = _account ?? this;
+    if ((await GhostController.forSession(account)).isRoomProtected(roomId)) {
       throw StateError("Ghost Mode is active");
     }
-    final Control policy = await Control.forSession(this);
-    final rust.ReadMark mark = await session.markRead(
-      roomId: roomId,
-      private:
-          private ||
-          policy.value("privateReceipts", false, scope: roomScope(roomId)),
-      upTo: upTo,
-    );
+    final Control policy = await Control.forSession(account);
+    final bool hidden =
+        private ||
+        policy.value("privateReceipts", false, scope: roomScope(roomId));
+    final rust.ReadMark mark = switch (_thread) {
+      final String thread => await session.markThreadRead(
+        roomId: roomId,
+        thread: thread,
+        private: hidden,
+        upTo: upTo,
+      ),
+      null => await session.markRead(
+        roomId: roomId,
+        private: hidden,
+        upTo: upTo,
+      ),
+    };
     switch (mark) {
       case rust.ReadMark.sent:
+      // A message nobody has answered has no thread to read.
+      case rust.ReadMark.nothing when _thread != null:
         return;
       case rust.ReadMark.nothing:
         throw StateError("No event available for the read marker.");
@@ -1114,7 +1175,9 @@ class LiveSession
 
   @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>
-      ready.then((h) => h.hideForMe(roomId: roomId, itemId: itemId));
+      ready.then(
+        (h) => h.hideForMe(roomId: roomId, itemId: itemId, thread: _thread),
+      );
   @override
   Future<void> retry({required String roomId, required String itemId}) =>
       _act(roomId, itemId, const rust.TimelineAction.retry());
@@ -1156,6 +1219,7 @@ class LiveSession
           waveform: waveform == null ? null : Float32List.fromList(waveform),
           thumbnail: thumbnail,
           replyTo: replyTo,
+          thread: _thread,
         ),
       );
     } on Object catch (e, stack) {

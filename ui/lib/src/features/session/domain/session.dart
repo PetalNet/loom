@@ -260,28 +260,20 @@ abstract interface class RoomModerator {
   Future<void> unban({required String roomId, required String userId});
 }
 
-abstract interface class LoomSession {
-  String userId();
-  Stream<String> startSync();
-  Stream<List<RoomSummary>> rooms();
+/// A message's thread: its room, and the event ID of the thread's root (#236).
+typedef ThreadRef = ({String room, String root});
+
+/// Reading, sending and acting on messages, in the chat of each room or in one
+/// thread of it. An item ID holds only for the view its timeline came from.
+abstract interface class RoomMessages {
+  /// A chat's timeline has each thread's summary on its root and no replies
+  /// in threads. A thread's has the root, once history reaches back to it,
+  /// and the replies.
   Stream<List<TimelineEntry>> timeline({required String roomId});
+
+  /// Loads older messages. True once there are none, which a thread can take
+  /// back when a sync leaves some of its replies out.
   Future<bool> paginateBack({required String roomId, required int count});
-
-  /// Asks the homeserver for messages containing [term] in [rooms], newest
-  /// first (#256); [nextBatch] is the last page's, for older hits. A server
-  /// can only read rooms that are not encrypted, so only those are asked
-  /// about, and the page names them: the rest are searched from what is
-  /// loaded on this device.
-  Future<MessageSearchPage> searchMessages({
-    required List<String> rooms,
-    required String term,
-    String? nextBatch,
-  });
-
-  /// Fetches the newest events of every room the inbox has no preview or
-  /// time for yet, so its row fills in without being opened. A call during
-  /// a fill makes it go round again for rooms that arrived since.
-  Future<void> fillPreviews();
   Future<void> sendText({required String roomId, required String body});
 
   /// Shares a location as m.location; [geoUri] is an RFC 5870 `geo:` URI
@@ -316,6 +308,98 @@ abstract interface class LoomSession {
   /// Ends a poll this account started or, as someone who may delete other
   /// people's messages there, anyone's.
   Future<void> endPoll({required String roomId, required String itemId});
+
+  /// Marks the view read up to the event [upTo], or its newest, with a read
+  /// receipt, private when [private] (#250). For a chat that also moves the
+  /// fully-read marker and clears its unread count. Throws
+  /// [ServerUnreachable] when it is worth sending again later.
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  });
+
+  /// [itemId] is the original's item ID or, when it has one, its event ID.
+  Future<void> reply({
+    required String roomId,
+    required String itemId,
+    required String body,
+  });
+
+  /// "Delete for me": hides a message on this account's devices only; the
+  /// list lives in account data and nothing is sent to the room.
+  Future<void> hideForMe({required String roomId, required String itemId});
+
+  /// Removes a sent message (redaction) for everyone.
+  Future<void> redact({required String roomId, required String itemId});
+
+  /// Re-sends a failed message with its original transaction ID, so a send
+  /// that actually reached the server is never duplicated.
+  Future<void> retry({required String roomId, required String itemId});
+
+  /// Re-sends this account's failed tapback [key] on the item.
+  Future<void> retryReaction({
+    required String roomId,
+    required String itemId,
+    required String key,
+  });
+
+  /// Drops a failed or queued message that has not gone out.
+  Future<void> cancel({required String roomId, required String itemId});
+  Future<void> sendMedia({
+    required String roomId,
+    required List<int> bytes,
+    required String filename,
+    required String mimetype,
+    String? caption,
+    int? width,
+    int? height,
+
+    /// A video's length, sent as `info.duration`.
+    int? durationMs,
+
+    /// A recorded voice note's loudness over time, each level from 0 to 1.
+    List<double>? waveform,
+
+    /// A video's poster frame or a downscaled photo, sent beside the file
+    /// so other clients show it without downloading everything.
+    MediaThumbnail? thumbnail,
+
+    /// The message it answers: its item ID or, when it has one, its event ID.
+    String? replyTo,
+  });
+}
+
+/// An account whose rooms can have threads (#236).
+abstract interface class Threads {
+  /// The messages of the thread under [root], in the room each call names.
+  RoomMessages inThread(String root);
+
+  /// The root of the thread a message is in, or null when it is in none.
+  /// Asks the server for a message this device lacks.
+  Future<String?> threadOf({required String roomId, required String eventId});
+}
+
+abstract interface class LoomSession implements RoomMessages {
+  String userId();
+  Stream<String> startSync();
+  Stream<List<RoomSummary>> rooms();
+
+  /// Asks the homeserver for messages containing [term] in [rooms], newest
+  /// first (#256); [nextBatch] is the last page's, for older hits. A server
+  /// can only read rooms that are not encrypted, so only those are asked
+  /// about, and the page names them: the rest are searched from what is
+  /// loaded on this device.
+  Future<MessageSearchPage> searchMessages({
+    required List<String> rooms,
+    required String term,
+    String? nextBatch,
+  });
+
+  /// Fetches the newest events of every room the inbox has no preview or
+  /// time for yet, so its row fills in without being opened. A call during
+  /// a fill makes it go round again for rooms that arrived since.
+  Future<void> fillPreviews();
   Future<void> recover({required String recoveryKey});
 
   /// Turns encryption on for an account no client has set it up for and
@@ -367,16 +451,6 @@ abstract interface class LoomSession {
   /// The newest event the server has given the room.
   Future<String?> newestEvent({required String roomId});
 
-  /// Marks the room read up to the event [upTo], or its newest: the
-  /// fully-read marker and a read receipt, private when [private] (#250).
-  /// Clears its unread count. Throws [ServerUnreachable] when it is worth
-  /// sending again later.
-  Future<void> markRead({
-    required String roomId,
-    bool private = false,
-    String? upTo,
-  });
-
   /// Starts or stops this account's typing notice in the room (#249).
   Future<void> sendTyping({required String roomId, required bool typing});
 
@@ -417,17 +491,6 @@ abstract interface class LoomSession {
   Future<void> setMuted({required String roomId, required bool on});
   Future<void> markUnread({required String roomId});
 
-  /// [itemId] is the original's item ID or, when it has one, its event ID.
-  Future<void> reply({
-    required String roomId,
-    required String itemId,
-    required String body,
-  });
-
-  /// "Delete for me": hides a message on this account's devices only; the
-  /// list lives in account data and nothing is sent to the room.
-  Future<void> hideForMe({required String roomId, required String itemId});
-
   /// The Matrix users this account ignores (`m.ignored_user_list`), sorted;
   /// a new list on every change, from this device or another (#252).
   Stream<List<String>> ignoredUsers();
@@ -435,45 +498,6 @@ abstract interface class LoomSession {
   /// Ignores a Matrix user or stops ignoring them. The list follows the
   /// account, and their messages leave every chat while they are on it.
   Future<void> setIgnored({required String userId, required bool on});
-
-  /// Removes a sent message (redaction) for everyone.
-  Future<void> redact({required String roomId, required String itemId});
-
-  /// Re-sends a failed message with its original transaction ID, so a send
-  /// that actually reached the server is never duplicated.
-  Future<void> retry({required String roomId, required String itemId});
-
-  /// Re-sends this account's failed tapback [key] on the item.
-  Future<void> retryReaction({
-    required String roomId,
-    required String itemId,
-    required String key,
-  });
-
-  /// Drops a failed or queued message that has not gone out.
-  Future<void> cancel({required String roomId, required String itemId});
-  Future<void> sendMedia({
-    required String roomId,
-    required List<int> bytes,
-    required String filename,
-    required String mimetype,
-    String? caption,
-    int? width,
-    int? height,
-
-    /// A video's length, sent as `info.duration`.
-    int? durationMs,
-
-    /// A recorded voice note's loudness over time, each level from 0 to 1.
-    List<double>? waveform,
-
-    /// A video's poster frame or a downscaled photo, sent beside the file
-    /// so other clients show it without downloading everything.
-    MediaThumbnail? thumbnail,
-
-    /// The message it answers: its item ID or, when it has one, its event ID.
-    String? replyTo,
-  });
 
   /// The preview service's card for a web link (the device never fetches
   /// the page), or null when it has none or no service is configured.
@@ -678,6 +702,13 @@ abstract class Event with _$Event {
 
     /// A poll's answers and votes; [body] is its question (#237).
     Poll? poll,
+
+    /// The event ID of the root of the thread this is a reply in (#236).
+    String? threadRoot,
+
+    /// The thread under this message, when it has replies: how many, who
+    /// wrote them and the latest. Only a chat's messages have it.
+    ThreadSummary? thread,
   }) = _Event;
 }
 

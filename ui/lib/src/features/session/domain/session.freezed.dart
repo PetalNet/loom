@@ -872,7 +872,10 @@ mixin _$Event {
 /// account or the whole room, or the account's push rules highlight it
 /// (#239).
  bool get mentionsMe;/// A poll's answers and votes; [body] is its question (#237).
- Poll? get poll;
+ Poll? get poll;/// The event ID of the root of the thread this is a reply in (#236).
+ String? get threadRoot;/// The thread under this message, when it has replies: how many, who
+/// wrote them and the latest. Only a chat's messages have it.
+ ThreadSummary? get thread;
 /// Create a copy of Event
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -884,20 +887,20 @@ $EventCopyWith<Event> get copyWith => _$EventCopyWithImpl<Event>(this as Event, 
 @override
 bool operator ==(Object other) {
   final _this = this as Event;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Event&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.roomId, _this.roomId) || other.roomId == _this.roomId)&&(identical(other.body, _this.body) || other.body == _this.body)&&(identical(other.time, _this.time) || other.time == _this.time)&&(identical(other.delivery, _this.delivery) || other.delivery == _this.delivery)&&(identical(other.written, _this.written) || other.written == _this.written)&&(identical(other.uploadPercent, _this.uploadPercent) || other.uploadPercent == _this.uploadPercent)&&(identical(other.readAt, _this.readAt) || other.readAt == _this.readAt)&&const DeepCollectionEquality().equals(other.reactions, _this.reactions)&&(identical(other.media, _this.media) || other.media == _this.media)&&(identical(other.reply, _this.reply) || other.reply == _this.reply)&&const DeepCollectionEquality().equals(other.readers, _this.readers)&&(identical(other.rejected, _this.rejected) || other.rejected == _this.rejected)&&const DeepCollectionEquality().equals(other.myReactions, _this.myReactions)&&const DeepCollectionEquality().equals(other.tapbacks, _this.tapbacks)&&(identical(other.eventId, _this.eventId) || other.eventId == _this.eventId)&&(identical(other.geo, _this.geo) || other.geo == _this.geo)&&(identical(other.html, _this.html) || other.html == _this.html)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.senderName, _this.senderName) || other.senderName == _this.senderName)&&(identical(other.senderAvatar, _this.senderAvatar) || other.senderAvatar == _this.senderAvatar)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.edited, _this.edited) || other.edited == _this.edited)&&(identical(other.mentionsMe, _this.mentionsMe) || other.mentionsMe == _this.mentionsMe)&&(identical(other.poll, _this.poll) || other.poll == _this.poll));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Event&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.roomId, _this.roomId) || other.roomId == _this.roomId)&&(identical(other.body, _this.body) || other.body == _this.body)&&(identical(other.time, _this.time) || other.time == _this.time)&&(identical(other.delivery, _this.delivery) || other.delivery == _this.delivery)&&(identical(other.written, _this.written) || other.written == _this.written)&&(identical(other.uploadPercent, _this.uploadPercent) || other.uploadPercent == _this.uploadPercent)&&(identical(other.readAt, _this.readAt) || other.readAt == _this.readAt)&&const DeepCollectionEquality().equals(other.reactions, _this.reactions)&&(identical(other.media, _this.media) || other.media == _this.media)&&(identical(other.reply, _this.reply) || other.reply == _this.reply)&&const DeepCollectionEquality().equals(other.readers, _this.readers)&&(identical(other.rejected, _this.rejected) || other.rejected == _this.rejected)&&const DeepCollectionEquality().equals(other.myReactions, _this.myReactions)&&const DeepCollectionEquality().equals(other.tapbacks, _this.tapbacks)&&(identical(other.eventId, _this.eventId) || other.eventId == _this.eventId)&&(identical(other.geo, _this.geo) || other.geo == _this.geo)&&(identical(other.html, _this.html) || other.html == _this.html)&&(identical(other.sender, _this.sender) || other.sender == _this.sender)&&(identical(other.senderName, _this.senderName) || other.senderName == _this.senderName)&&(identical(other.senderAvatar, _this.senderAvatar) || other.senderAvatar == _this.senderAvatar)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.edited, _this.edited) || other.edited == _this.edited)&&(identical(other.mentionsMe, _this.mentionsMe) || other.mentionsMe == _this.mentionsMe)&&(identical(other.poll, _this.poll) || other.poll == _this.poll)&&(identical(other.threadRoot, _this.threadRoot) || other.threadRoot == _this.threadRoot)&&(identical(other.thread, _this.thread) || other.thread == _this.thread));
 }
 
 
 @override
 int get hashCode {
   final _this = this as Event;
-  return Object.hashAll([runtimeType,_this.id,_this.roomId,_this.body,_this.time,_this.delivery,_this.written,_this.uploadPercent,_this.readAt,const DeepCollectionEquality().hash(_this.reactions),_this.media,_this.reply,const DeepCollectionEquality().hash(_this.readers),_this.rejected,const DeepCollectionEquality().hash(_this.myReactions),const DeepCollectionEquality().hash(_this.tapbacks),_this.eventId,_this.geo,_this.html,_this.sender,_this.senderName,_this.senderAvatar,_this.kind,_this.edited,_this.mentionsMe,_this.poll]);
+  return Object.hashAll([runtimeType,_this.id,_this.roomId,_this.body,_this.time,_this.delivery,_this.written,_this.uploadPercent,_this.readAt,const DeepCollectionEquality().hash(_this.reactions),_this.media,_this.reply,const DeepCollectionEquality().hash(_this.readers),_this.rejected,const DeepCollectionEquality().hash(_this.myReactions),const DeepCollectionEquality().hash(_this.tapbacks),_this.eventId,_this.geo,_this.html,_this.sender,_this.senderName,_this.senderAvatar,_this.kind,_this.edited,_this.mentionsMe,_this.poll,_this.threadRoot,_this.thread]);
 }
 
 @override
 String toString() {
   final _this = this as Event;
-  return 'Event(id: ${_this.id}, roomId: ${_this.roomId}, body: ${_this.body}, time: ${_this.time}, delivery: ${_this.delivery}, written: ${_this.written}, uploadPercent: ${_this.uploadPercent}, readAt: ${_this.readAt}, reactions: ${_this.reactions}, media: ${_this.media}, reply: ${_this.reply}, readers: ${_this.readers}, rejected: ${_this.rejected}, myReactions: ${_this.myReactions}, tapbacks: ${_this.tapbacks}, eventId: ${_this.eventId}, geo: ${_this.geo}, html: ${_this.html}, sender: ${_this.sender}, senderName: ${_this.senderName}, senderAvatar: ${_this.senderAvatar}, kind: ${_this.kind}, edited: ${_this.edited}, mentionsMe: ${_this.mentionsMe}, poll: ${_this.poll})';
+  return 'Event(id: ${_this.id}, roomId: ${_this.roomId}, body: ${_this.body}, time: ${_this.time}, delivery: ${_this.delivery}, written: ${_this.written}, uploadPercent: ${_this.uploadPercent}, readAt: ${_this.readAt}, reactions: ${_this.reactions}, media: ${_this.media}, reply: ${_this.reply}, readers: ${_this.readers}, rejected: ${_this.rejected}, myReactions: ${_this.myReactions}, tapbacks: ${_this.tapbacks}, eventId: ${_this.eventId}, geo: ${_this.geo}, html: ${_this.html}, sender: ${_this.sender}, senderName: ${_this.senderName}, senderAvatar: ${_this.senderAvatar}, kind: ${_this.kind}, edited: ${_this.edited}, mentionsMe: ${_this.mentionsMe}, poll: ${_this.poll}, threadRoot: ${_this.threadRoot}, thread: ${_this.thread})';
 }
 
 
@@ -908,7 +911,7 @@ abstract mixin class $EventCopyWith<$Res>  {
   factory $EventCopyWith(Event value, $Res Function(Event) _then) = _$EventCopyWithImpl;
 @useResult
 $Res call({
- String id, String roomId, String body, DateTime time, Delivery delivery, DateTime? written, int? uploadPercent, DateTime? readAt, Map<String, List<String>> reactions, MediaInfo? media, ReplyQuote? reply, List<ReadReceipt> readers, String? rejected, Map<String, String> myReactions, Map<String, Tapback> tapbacks, String? eventId, String? geo, String? html, String? sender, String? senderName, String? senderAvatar, String kind, bool edited, bool mentionsMe, Poll? poll
+ String id, String roomId, String body, DateTime time, Delivery delivery, DateTime? written, int? uploadPercent, DateTime? readAt, Map<String, List<String>> reactions, MediaInfo? media, ReplyQuote? reply, List<ReadReceipt> readers, String? rejected, Map<String, String> myReactions, Map<String, Tapback> tapbacks, String? eventId, String? geo, String? html, String? sender, String? senderName, String? senderAvatar, String kind, bool edited, bool mentionsMe, Poll? poll, String? threadRoot, ThreadSummary? thread
 });
 
 
@@ -925,7 +928,7 @@ class _$EventCopyWithImpl<$Res>
 
 /// Create a copy of Event
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? roomId = null,Object? body = null,Object? time = null,Object? delivery = null,Object? written = freezed,Object? uploadPercent = freezed,Object? readAt = freezed,Object? reactions = null,Object? media = freezed,Object? reply = freezed,Object? readers = null,Object? rejected = freezed,Object? myReactions = null,Object? tapbacks = null,Object? eventId = freezed,Object? geo = freezed,Object? html = freezed,Object? sender = freezed,Object? senderName = freezed,Object? senderAvatar = freezed,Object? kind = null,Object? edited = null,Object? mentionsMe = null,Object? poll = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? roomId = null,Object? body = null,Object? time = null,Object? delivery = null,Object? written = freezed,Object? uploadPercent = freezed,Object? readAt = freezed,Object? reactions = null,Object? media = freezed,Object? reply = freezed,Object? readers = null,Object? rejected = freezed,Object? myReactions = null,Object? tapbacks = null,Object? eventId = freezed,Object? geo = freezed,Object? html = freezed,Object? sender = freezed,Object? senderName = freezed,Object? senderAvatar = freezed,Object? kind = null,Object? edited = null,Object? mentionsMe = null,Object? poll = freezed,Object? threadRoot = freezed,Object? thread = freezed,}) {
   return _then(Event(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,roomId: null == roomId ? _self.roomId : roomId // ignore: cast_nullable_to_non_nullable
@@ -952,7 +955,9 @@ as String?,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_no
 as String,edited: null == edited ? _self.edited : edited // ignore: cast_nullable_to_non_nullable
 as bool,mentionsMe: null == mentionsMe ? _self.mentionsMe : mentionsMe // ignore: cast_nullable_to_non_nullable
 as bool,poll: freezed == poll ? _self.poll : poll // ignore: cast_nullable_to_non_nullable
-as Poll?,
+as Poll?,threadRoot: freezed == threadRoot ? _self.threadRoot : threadRoot // ignore: cast_nullable_to_non_nullable
+as String?,thread: freezed == thread ? _self.thread : thread // ignore: cast_nullable_to_non_nullable
+as ThreadSummary?,
   ));
 }
 
@@ -1037,10 +1042,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll,  String? threadRoot,  ThreadSummary? thread)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Event() when $default != null:
-return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll);case _:
+return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll,_that.threadRoot,_that.thread);case _:
   return orElse();
 
 }
@@ -1058,10 +1063,10 @@ return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll,  String? threadRoot,  ThreadSummary? thread)  $default,) {final _that = this;
 switch (_that) {
 case _Event():
-return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll);case _:
+return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll,_that.threadRoot,_that.thread);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -1078,10 +1083,10 @@ return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String roomId,  String body,  DateTime time,  Delivery delivery,  DateTime? written,  int? uploadPercent,  DateTime? readAt,  Map<String, List<String>> reactions,  MediaInfo? media,  ReplyQuote? reply,  List<ReadReceipt> readers,  String? rejected,  Map<String, String> myReactions,  Map<String, Tapback> tapbacks,  String? eventId,  String? geo,  String? html,  String? sender,  String? senderName,  String? senderAvatar,  String kind,  bool edited,  bool mentionsMe,  Poll? poll,  String? threadRoot,  ThreadSummary? thread)?  $default,) {final _that = this;
 switch (_that) {
 case _Event() when $default != null:
-return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll);case _:
+return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that.written,_that.uploadPercent,_that.readAt,_that.reactions,_that.media,_that.reply,_that.readers,_that.rejected,_that.myReactions,_that.tapbacks,_that.eventId,_that.geo,_that.html,_that.sender,_that.senderName,_that.senderAvatar,_that.kind,_that.edited,_that.mentionsMe,_that.poll,_that.threadRoot,_that.thread);case _:
   return null;
 
 }
@@ -1093,7 +1098,7 @@ return $default(_that.id,_that.roomId,_that.body,_that.time,_that.delivery,_that
 
 
 class _Event implements Event {
-  const _Event({required this.id, required this.roomId, required this.body, required this.time, required this.delivery, this.written, this.uploadPercent, this.readAt, this.reactions = const <String, List<String>>{}, this.media, this.reply, this.readers = const <ReadReceipt>[], this.rejected, this.myReactions = const <String, String>{}, this.tapbacks = const <String, Tapback>{}, this.eventId, this.geo, this.html, this.sender, this.senderName, this.senderAvatar, this.kind = "text", this.edited = false, this.mentionsMe = false, this.poll});
+  const _Event({required this.id, required this.roomId, required this.body, required this.time, required this.delivery, this.written, this.uploadPercent, this.readAt, this.reactions = const <String, List<String>>{}, this.media, this.reply, this.readers = const <ReadReceipt>[], this.rejected, this.myReactions = const <String, String>{}, this.tapbacks = const <String, Tapback>{}, this.eventId, this.geo, this.html, this.sender, this.senderName, this.senderAvatar, this.kind = "text", this.edited = false, this.mentionsMe = false, this.poll, this.threadRoot, this.thread});
   
 
 @override final  String id;
@@ -1151,6 +1156,11 @@ class _Event implements Event {
 @override@JsonKey() final  bool mentionsMe;
 /// A poll's answers and votes; [body] is its question (#237).
 @override final  Poll? poll;
+/// The event ID of the root of the thread this is a reply in (#236).
+@override final  String? threadRoot;
+/// The thread under this message, when it has replies: how many, who
+/// wrote them and the latest. Only a chat's messages have it.
+@override final  ThreadSummary? thread;
 
 /// Create a copy of Event
 /// with the given fields replaced by the non-null parameter values.
@@ -1162,18 +1172,18 @@ _$EventCopyWith<_Event> get copyWith => __$EventCopyWithImpl<_Event>(this, _$ide
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Event&&(identical(other.id, id) || other.id == id)&&(identical(other.roomId, roomId) || other.roomId == roomId)&&(identical(other.body, body) || other.body == body)&&(identical(other.time, time) || other.time == time)&&(identical(other.delivery, delivery) || other.delivery == delivery)&&(identical(other.written, written) || other.written == written)&&(identical(other.uploadPercent, uploadPercent) || other.uploadPercent == uploadPercent)&&(identical(other.readAt, readAt) || other.readAt == readAt)&&const DeepCollectionEquality().equals(other.reactions, reactions)&&(identical(other.media, media) || other.media == media)&&(identical(other.reply, reply) || other.reply == reply)&&const DeepCollectionEquality().equals(other.readers, readers)&&(identical(other.rejected, rejected) || other.rejected == rejected)&&const DeepCollectionEquality().equals(other.myReactions, myReactions)&&const DeepCollectionEquality().equals(other.tapbacks, tapbacks)&&(identical(other.eventId, eventId) || other.eventId == eventId)&&(identical(other.geo, geo) || other.geo == geo)&&(identical(other.html, html) || other.html == html)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.senderName, senderName) || other.senderName == senderName)&&(identical(other.senderAvatar, senderAvatar) || other.senderAvatar == senderAvatar)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.edited, edited) || other.edited == edited)&&(identical(other.mentionsMe, mentionsMe) || other.mentionsMe == mentionsMe)&&(identical(other.poll, poll) || other.poll == poll));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Event&&(identical(other.id, id) || other.id == id)&&(identical(other.roomId, roomId) || other.roomId == roomId)&&(identical(other.body, body) || other.body == body)&&(identical(other.time, time) || other.time == time)&&(identical(other.delivery, delivery) || other.delivery == delivery)&&(identical(other.written, written) || other.written == written)&&(identical(other.uploadPercent, uploadPercent) || other.uploadPercent == uploadPercent)&&(identical(other.readAt, readAt) || other.readAt == readAt)&&const DeepCollectionEquality().equals(other.reactions, reactions)&&(identical(other.media, media) || other.media == media)&&(identical(other.reply, reply) || other.reply == reply)&&const DeepCollectionEquality().equals(other.readers, readers)&&(identical(other.rejected, rejected) || other.rejected == rejected)&&const DeepCollectionEquality().equals(other.myReactions, myReactions)&&const DeepCollectionEquality().equals(other.tapbacks, tapbacks)&&(identical(other.eventId, eventId) || other.eventId == eventId)&&(identical(other.geo, geo) || other.geo == geo)&&(identical(other.html, html) || other.html == html)&&(identical(other.sender, sender) || other.sender == sender)&&(identical(other.senderName, senderName) || other.senderName == senderName)&&(identical(other.senderAvatar, senderAvatar) || other.senderAvatar == senderAvatar)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.edited, edited) || other.edited == edited)&&(identical(other.mentionsMe, mentionsMe) || other.mentionsMe == mentionsMe)&&(identical(other.poll, poll) || other.poll == poll)&&(identical(other.threadRoot, threadRoot) || other.threadRoot == threadRoot)&&(identical(other.thread, thread) || other.thread == thread));
 }
 
 
 @override
 int get hashCode {
-    return Object.hashAll([runtimeType,id,roomId,body,time,delivery,written,uploadPercent,readAt,const DeepCollectionEquality().hash(reactions),media,reply,const DeepCollectionEquality().hash(readers),rejected,const DeepCollectionEquality().hash(myReactions),const DeepCollectionEquality().hash(tapbacks),eventId,geo,html,sender,senderName,senderAvatar,kind,edited,mentionsMe,poll]);
+    return Object.hashAll([runtimeType,id,roomId,body,time,delivery,written,uploadPercent,readAt,const DeepCollectionEquality().hash(reactions),media,reply,const DeepCollectionEquality().hash(readers),rejected,const DeepCollectionEquality().hash(myReactions),const DeepCollectionEquality().hash(tapbacks),eventId,geo,html,sender,senderName,senderAvatar,kind,edited,mentionsMe,poll,threadRoot,thread]);
 }
 
 @override
 String toString() {
-    return 'Event(id: $id, roomId: $roomId, body: $body, time: $time, delivery: $delivery, written: $written, uploadPercent: $uploadPercent, readAt: $readAt, reactions: $reactions, media: $media, reply: $reply, readers: $readers, rejected: $rejected, myReactions: $myReactions, tapbacks: $tapbacks, eventId: $eventId, geo: $geo, html: $html, sender: $sender, senderName: $senderName, senderAvatar: $senderAvatar, kind: $kind, edited: $edited, mentionsMe: $mentionsMe, poll: $poll)';
+    return 'Event(id: $id, roomId: $roomId, body: $body, time: $time, delivery: $delivery, written: $written, uploadPercent: $uploadPercent, readAt: $readAt, reactions: $reactions, media: $media, reply: $reply, readers: $readers, rejected: $rejected, myReactions: $myReactions, tapbacks: $tapbacks, eventId: $eventId, geo: $geo, html: $html, sender: $sender, senderName: $senderName, senderAvatar: $senderAvatar, kind: $kind, edited: $edited, mentionsMe: $mentionsMe, poll: $poll, threadRoot: $threadRoot, thread: $thread)';
 }
 
 
@@ -1184,7 +1194,7 @@ abstract mixin class _$EventCopyWith<$Res> implements $EventCopyWith<$Res> {
   factory _$EventCopyWith(_Event value, $Res Function(_Event) _then) = __$EventCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String roomId, String body, DateTime time, Delivery delivery, DateTime? written, int? uploadPercent, DateTime? readAt, Map<String, List<String>> reactions, MediaInfo? media, ReplyQuote? reply, List<ReadReceipt> readers, String? rejected, Map<String, String> myReactions, Map<String, Tapback> tapbacks, String? eventId, String? geo, String? html, String? sender, String? senderName, String? senderAvatar, String kind, bool edited, bool mentionsMe, Poll? poll
+ String id, String roomId, String body, DateTime time, Delivery delivery, DateTime? written, int? uploadPercent, DateTime? readAt, Map<String, List<String>> reactions, MediaInfo? media, ReplyQuote? reply, List<ReadReceipt> readers, String? rejected, Map<String, String> myReactions, Map<String, Tapback> tapbacks, String? eventId, String? geo, String? html, String? sender, String? senderName, String? senderAvatar, String kind, bool edited, bool mentionsMe, Poll? poll, String? threadRoot, ThreadSummary? thread
 });
 
 
@@ -1201,7 +1211,7 @@ class __$EventCopyWithImpl<$Res>
 
 /// Create a copy of Event
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? roomId = null,Object? body = null,Object? time = null,Object? delivery = null,Object? written = freezed,Object? uploadPercent = freezed,Object? readAt = freezed,Object? reactions = null,Object? media = freezed,Object? reply = freezed,Object? readers = null,Object? rejected = freezed,Object? myReactions = null,Object? tapbacks = null,Object? eventId = freezed,Object? geo = freezed,Object? html = freezed,Object? sender = freezed,Object? senderName = freezed,Object? senderAvatar = freezed,Object? kind = null,Object? edited = null,Object? mentionsMe = null,Object? poll = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? roomId = null,Object? body = null,Object? time = null,Object? delivery = null,Object? written = freezed,Object? uploadPercent = freezed,Object? readAt = freezed,Object? reactions = null,Object? media = freezed,Object? reply = freezed,Object? readers = null,Object? rejected = freezed,Object? myReactions = null,Object? tapbacks = null,Object? eventId = freezed,Object? geo = freezed,Object? html = freezed,Object? sender = freezed,Object? senderName = freezed,Object? senderAvatar = freezed,Object? kind = null,Object? edited = null,Object? mentionsMe = null,Object? poll = freezed,Object? threadRoot = freezed,Object? thread = freezed,}) {
   return _then(_Event(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,roomId: null == roomId ? _self.roomId : roomId // ignore: cast_nullable_to_non_nullable
@@ -1228,7 +1238,9 @@ as String?,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_no
 as String,edited: null == edited ? _self.edited : edited // ignore: cast_nullable_to_non_nullable
 as bool,mentionsMe: null == mentionsMe ? _self.mentionsMe : mentionsMe // ignore: cast_nullable_to_non_nullable
 as bool,poll: freezed == poll ? _self.poll : poll // ignore: cast_nullable_to_non_nullable
-as Poll?,
+as Poll?,threadRoot: freezed == threadRoot ? _self.threadRoot : threadRoot // ignore: cast_nullable_to_non_nullable
+as String?,thread: freezed == thread ? _self.thread : thread // ignore: cast_nullable_to_non_nullable
+as ThreadSummary?,
   ));
 }
 

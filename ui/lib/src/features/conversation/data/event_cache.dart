@@ -60,6 +60,23 @@ Map<String, Object?> eventToJson(Event e) => {
       "r": p.revealed,
       "e": p.ended,
     },
+  "tr": ?e.threadRoot,
+  // Offline, the summary is all that leads to a thread's replies.
+  if (e.thread case final t?)
+    "t": {
+      "n": t.count,
+      "p": [
+        for (final p in t.people) {"id": p.userId, "n": p.name, "a": p.avatar},
+      ],
+      if (t.latest case final l?)
+        "l": {
+          "eid": l.eventId,
+          "s": l.sender,
+          "sn": l.senderName,
+          "b": l.body,
+          "ts": l.ts.toInt(),
+        },
+    },
 };
 
 Event eventFromJson(Map<String, Object?> m) => Event(
@@ -104,6 +121,32 @@ Event eventFromJson(Map<String, Object?> m) => Event(
       ended: p["e"]! as bool,
     ),
     // A cache from before polls kept their answers has the question only.
+    _ => null,
+  },
+  // Caches from before threads (#236) have neither.
+  threadRoot: m["tr"] as String?,
+  thread: switch (m["t"]) {
+    final Map<String, Object?> t => ThreadSummary(
+      count: t["n"]! as int,
+      people: [
+        for (final p in (t["p"]! as List<Object?>).cast<Map<String, Object?>>())
+          Typer(
+            userId: p["id"]! as String,
+            name: p["n"]! as String,
+            avatar: p["a"] as String?,
+          ),
+      ],
+      latest: switch (t["l"]) {
+        final Map<String, Object?> l => ThreadReply(
+          eventId: l["eid"] as String?,
+          sender: l["s"]! as String,
+          senderName: l["sn"] as String?,
+          body: l["b"]! as String,
+          ts: BigInt.from(l["ts"]! as int),
+        ),
+        _ => null,
+      },
+    ),
     _ => null,
   },
 );

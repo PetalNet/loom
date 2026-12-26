@@ -78,6 +78,16 @@ class NetworkRegistry {
   /// Never fall back to another provider for a stale or ambiguous address.
   NetworkAdapter forRoom(String id) => adapters.singleWhere((a) => a.owns(id));
 
+  /// How to talk to a room, or to the thread in it under the message
+  /// [thread]. A thread is never answered in the chat instead.
+  ChatAdapter chatIn(String room, String? thread) {
+    final ChatAdapter chat = forRoom(room).chat;
+    return thread == null
+        ? chat
+        : chat.inThread(thread) ??
+              (throw StateError("This network has no threads"));
+  }
+
   Future<void> fillPreviews(Iterable<String> ids) async {
     final Set<NetworkAdapter> owners = ids.map(forRoom).toSet();
     await Future.wait(owners.map((a) => a.fillPreviews()));
