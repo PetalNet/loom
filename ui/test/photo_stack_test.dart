@@ -257,7 +257,10 @@ void main() {
           session.tried.clear();
           await show(t, [
             for (final (i, id) in ["a", "b", "c"].indexed)
-              id == on ? reacted(event(id, i * 3), step) : event(id, i * 3),
+              if (id == on)
+                reacted(event(id, i * 3), step)
+              else
+                event(id, i * 3),
           ]);
           check(find.byType(PhotoStack).evaluate()).length.equals(1);
           await t.tap(find.text(line));

@@ -91,7 +91,7 @@ class _Loom extends MockLoom {
   @override
   Future<ReadMarker?> fullyRead({required String roomId}) async {
     await markers?.future;
-    return super.fullyRead(roomId: roomId);
+    return await super.fullyRead(roomId: roomId);
   }
 
   /// What marking the chat read does besides, and how often that fails.

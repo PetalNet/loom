@@ -9,7 +9,8 @@ import "package:loom_ui_shell/src/features/conversation/application/composer.dar
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/network_swipe.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/voice_bar.dart";
-import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart" show newPick;
+import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart"
+    show newPick;
 import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -226,12 +227,10 @@ void main() {
       await t.pump(typingPause);
       final Composer composer = chatContainer(t)
           .read(composerProvider.notifier);
-      for (final ComposerState busy in [
+      for (final busy in [
         const ComposerState(uploading: true),
         ComposerState(
-          picks: [
-            newPick(XFile.fromData(Uint8List(3), name: "menu.pdf")),
-          ].lock,
+          picks: [newPick(XFile.fromData(Uint8List(3), name: "menu.pdf"))].lock,
         ),
         ComposerState(
           editing: chatContainer(t).read(shownTimelineProvider).events.last,
@@ -251,7 +250,7 @@ void main() {
     await open(t, gestures: const EdgeInsets.only(left: 24, right: 24));
     final Endpoint before = current(t);
     final (_, double dir) = other(t);
-    for (final Offset at in [
+    for (final at in [
       Offset(10, t.getCenter(bar).dy),
       Offset(t.getRect(bar).right - 10, t.getCenter(bar).dy),
     ]) {
