@@ -142,7 +142,7 @@ class RoomAboutCard extends HookConsumerWidget {
                   // In line with the words above it.
                   padding: const EdgeInsetsDirectional.fromSTEB(68, 0, 16, 14),
                   child: Text(
-                    "Not offered: ${keptBot.value} looks like a bridge's bot",
+                    "Encryption isn't offered: ${keptBot.value} looks like a bridge's bot",
                     style: type(13, FontWeight.w400, cs.onSurfaceVariant),
                   ),
                 ),

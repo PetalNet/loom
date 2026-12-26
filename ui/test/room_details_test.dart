@@ -716,7 +716,8 @@ void main() {
   testWidgets("whose name keeps encryption from being offered is said", (
     tester,
   ) async {
-    const says = "Not offered: @bridge:example.org looks like a bridge's bot";
+    const says =
+        "Encryption isn't offered: @bridge:example.org looks like a bridge's bot";
     await _open(
       tester,
       _Account(plain: {_walks})..bridgeBot = "@bridge:example.org",
