@@ -5917,16 +5917,16 @@ async fn is_broadcast(room: &matrix_sdk::Room, bot: &str, id: &str) -> bool {
 /// network share a bot's name. An on-device bridge matched by that shared name also
 /// has to be the one named by `claimed`, what its own event calls it: a
 /// portal the cloud bridge made stays the cloud bridge's after the account
-/// has moved the network to a device (#414).
+/// has moved the network to a device (#414). One keyed with its account,
+/// `local-<network>_ba_<account>`, is only that of the server named for both.
 fn own_bridges<'a>(
     accounts: &'a serde_json::Value,
     bot: &'a str,
     claimed: Option<&'a str>,
 ) -> impl Iterator<Item = (&'a str, &'a serde_json::Value)> {
-    let name = bot
-        .strip_prefix('@')
-        .and_then(|id| id.split_once(':'))
-        .and_then(|(local, _)| local.strip_suffix("bot"));
+    let id = bot.strip_prefix('@').and_then(|id| id.split_once(':'));
+    let name = id.and_then(|(local, _)| local.strip_suffix("bot"));
+    let device = id.and_then(|(_, server)| local_server(server));
     accounts["bridges"]
         .as_object()
         .into_iter()
@@ -5935,6 +5935,11 @@ fn own_bridges<'a>(
             name.is_some_and(|name| {
                 *key == name
                     || (key.strip_prefix("local-") == Some(name) && claimed == Some(key.as_str()))
+                    || device.is_some_and(|(account, network)| {
+                        network == name
+                            && claimed == Some(key.as_str())
+                            && **key == format!("local-{network}_ba_{account}")
+                    })
             })
         })
         .map(|(key, account)| (key.as_str(), account))
@@ -10548,6 +10553,7 @@ mod tests {
             // Its entry does not say who runs it. It is still this account's.
             "sh-signal": {"bridgeState": {"bridgeType": "signal"}, "remoteState": {"2": {"remote_id": "2"}}},
             "local-gvoice": {"remoteState": {"3": {"remote_id": "3"}}},
+            "local-signal_ba_ab12": {"remoteState": {"4": {"remote_id": "4"}}},
         }});
         let login = |name: &str, id: &str| Some(json!([name, id]).to_string());
         let event = |sender: &str, name: &str, bot: Option<&str>| {
@@ -10617,6 +10623,35 @@ mod tests {
                     Some("@gvoicebot:beeper.local"),
                 )],
                 login("local-gvoice", "3"),
+            ),
+            // One the account lists with its bridge account, from its own
+            // server and no other.
+            (
+                "!keyed:x.test",
+                vec![event(
+                    "@signalbot:ba_ab12.local-signal.localhost",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:ba_ab12.local-signal.localhost"),
+                )],
+                login("local-signal_ba_ab12", "4"),
+            ),
+            (
+                "!elsewhere:x.test",
+                vec![event(
+                    "@signalbot:ba_cd34.local-signal.localhost",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:ba_cd34.local-signal.localhost"),
+                )],
+                None,
+            ),
+            (
+                "!cloud:x.test",
+                vec![event(
+                    "@signalbot:beeper.local",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:beeper.local"),
+                )],
+                None,
             ),
             // Nor does a member's claim undo what the bridge says.
             (
