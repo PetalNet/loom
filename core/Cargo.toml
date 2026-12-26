@@ -39,6 +39,10 @@ matrix-sdk = { version = "0.20.1", features = ["bundled-sqlite", "markdown"] }
 matrix-sdk-ui = "0.20.1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 webpki-root-certs = "1"
+# For local.rs, which answers the SDK's requests about chats on this device.
+bytes = "1"
+http = "1"
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 # Web: IndexedDB instead of SQLite, the browser's fetch and TLS instead of rustls.
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -51,4 +55,5 @@ matrix-sdk-ui = { version = "0.20.1", default-features = false, features = ["js"
 tokio = { version = "1", features = ["test-util"] }
 # MatrixMockServer for the preview fill test.
 matrix-sdk = { version = "0.20.1", features = ["testing"] }
+matrix-sdk-test = "0.20.1"
 wiremock = { version = "0.6", default-features = false }

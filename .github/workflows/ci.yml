@@ -153,13 +153,14 @@ jobs:
           sdk=$(printf '%s\n' "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
           main=ui/android/app/src/main/kotlin/dev
           tests=tool/openbubbles_private/test
-          shared=("$main"/petalnet/loom_ui_shell/{AppleFiles,LiveHistory}.kt "$main/petalcat/loom/openbubbles/EngineKeyAliases.kt")
+          shared=("$main"/petalnet/loom_ui_shell/{AppleFiles,ChatKey,LiveHistory}.kt "$main/petalcat/loom/openbubbles/EngineKeyAliases.kt")
           kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/drafts.jar" \
             "${shared[@]}" "$main/petalnet/loom_ui_shell/DraftFiles.kt" "$tests"/{AtomicFileStub,DraftFilesTest}.kt
           java -cp "$RUNNER_TEMP/drafts.jar:$json:$sdk" dev.petalnet.loom_ui_shell.DraftFilesTestKt
           kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/erase.jar" \
-            "${shared[@]}" "$tests/SignOutEraseTest.kt"
+            "${shared[@]}" "$tests"/{AtomicFileStub,ChatKeyTest,SignOutEraseTest}.kt
           java -cp "$RUNNER_TEMP/erase.jar:$json:$sdk" dev.petalnet.loom_ui_shell.SignOutEraseTestKt
+          java -cp "$RUNNER_TEMP/erase.jar:$json:$sdk" dev.petalnet.loom_ui_shell.ChatKeyTestKt
 
       - uses: actions/cache@v4
         with:

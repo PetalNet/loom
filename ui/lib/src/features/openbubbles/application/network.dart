@@ -11,15 +11,9 @@ import "package:flutter/widgets.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 
 import "../../media/data/media_drafts.dart";
-import "../../media/data/staged_drafts.dart" show levels;
-import "../../networks/reaction_catalog.dart";
 import "../data/backup.dart";
 import "../data/store.dart";
 import "alerts.dart";
-import "contacts.dart" show localRoomId;
-import "unsent.dart";
-
-export "../../networks/reaction_catalog.dart" show tapbacks;
 
 bool get localAndroid =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -31,7 +25,7 @@ final localIMessageProvider = Provider<bool>((_) => localAndroid);
 
 final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
   final bool android = localAndroid && Platform.isAndroid;
-  final network = OpenBubblesNetwork(unsent: android ? UnsentItems() : null);
+  final network = OpenBubblesNetwork();
   ref.onDispose(network.dispose);
   if (android) {
     unawaited(network.loadHistory());
@@ -47,7 +41,6 @@ final openBubblesProvider = Provider<OpenBubblesNetwork>((ref) {
 });
 
 typedef Wire = Map<String, Object?>;
-typedef Direct = ({String sender, String peer});
 
 String? address(String input) {
   final String raw = input.trim();
@@ -84,55 +77,26 @@ String _uuid() {
   ].join("-");
 }
 
-bool canRespond(Wire? row) =>
-    row != null &&
-    row["actionable"] == true &&
-    row["unsent"] != true &&
-    row["pendingAction"] == null &&
-    row["actionError"] == null;
+/// What takes in what the worker says, and lets go of it.
+abstract interface class AppleChats {
+  /// The worker's messages, all of them or those that are new.
+  void heard(Wire state);
 
-bool canChange(Wire row, {required bool unsend}) {
-  if (!canRespond(row) ||
-      row["mine"] != true ||
-      row["status"] != "submitted" ||
-      (!unsend && row["media"] != null) ||
-      (!unsend && (row["editCount"] as int? ?? 0) >= 5) ||
-      row["time"] is! int) {
-    return false;
-  }
-  final int elapsed =
-      DateTime.now().millisecondsSinceEpoch - (row["time"]! as int);
-  return elapsed >= 0 &&
-      elapsed < Duration(minutes: unsend ? 2 : 15).inMilliseconds;
+  /// The history was cleared here.
+  void cleared();
+
+  /// iMessage is being signed out: nothing of it may stay. Throws if it does.
+  Future<void> erase();
+
+  /// It is signed out, and nothing more is kept of it.
+  Future<void> erased();
 }
 
-/// A message the worker never took, and its file if it is one.
-typedef _Refused = ({String id, String text, String? file, bool bare});
-
-/// This owner never passes Apple handles, chat IDs or messages to LoomSession.
-/// Only an explicit connection starts the private worker.
+/// The connection to iMessage on this phone. It sets it up and passes on what
+/// it says; the chats themselves are the core's, as Matrix rooms (see
+/// `docs/local-networks.md`). It never passes Apple handles, chat IDs or
+/// messages to a server. Only an explicit connection starts the worker.
 class OpenBubblesNetwork extends ChangeNotifier {
-  new({this._unsent});
-
-  /// Saves what is waiting to go out, in case the app is closed on it.
-  final UnsentItems? _unsent;
-
-  /// What an earlier run gave the worker without hearing back, by room, until
-  /// the worker says what became of it.
-  final _unconfirmed =
-      <String, ({Direct route, String? scope, Map<String, Wire> rows})>{};
-
-  /// The chats whose draft holds what was never sent, by an earlier run or
-  /// because it failed, and since when. They stay listed even while the worker
-  /// has no message there.
-  final _waiting = <Direct, int>{};
-
-  /// When the unsent draft of a chat with no messages was written.
-  int? waitingSince(Direct route) => _waiting[route];
-
-  /// Goes up as the history is cleared.
-  int _clears = 0;
-
   static const _channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final _store = const HistoryStore();
   Backup? backup;
@@ -195,7 +159,12 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (!allowed() || state["challengeId"] != null) return;
       if (state["errorCode"] == "runtime_failed" ||
           state["errorCode"] == "native_owner_restart_required") {
-        if (!await _request("stop", const {}, recovering: true) || !allowed()) {
+        final Wire? stopped = await _request(
+          "stop",
+          const {},
+          recovering: true,
+        );
+        if (!_done(stopped) || !allowed()) {
           return;
         }
       }
@@ -248,9 +217,56 @@ class OpenBubblesNetwork extends ChangeNotifier {
   List<String> get handles => (state["handles"] as List<Object?>? ?? const [])
       .whereType<String>()
       .toList();
-  final Map<Direct, Map<String, Wire>> chats = {};
 
+  /// What shows the messages.
+  AppleChats? _chats;
+
+  /// Gives everything the worker says from here on to [chats], beginning
+  /// with all that is saved.
+  Future<void> attach(AppleChats chats) async {
+    _chats = chats;
+    await repeat();
+  }
+
+  void detach(AppleChats chats) {
+    if (identical(_chats, chats)) _chats = null;
+  }
+
+  /// The account they stand in is gone from here, and they with it.
+  void detachAll() => _chats = null;
+
+  /// Has the next answer hold every message again, not only what is new.
+  Future<void> repeat() async {
+    _lastResponse = null;
+    try {
+      await _channel.invokeMethod<void>("repeat");
+    } on MissingPluginException {
+      // Not this phone's own iMessage.
+    }
+  }
+
+  /// The key the chats are kept with, made if there is none yet.
+  Future<Uint8List> chatKey() async =>
+      (await _channel.invokeMethod<Uint8List>("chatKey"))!;
+
+  final _historyLoaded = Completer<void>();
+
+  /// Completes once [backup] was read, or could not be.
+  Future<void> get historyLoaded => _historyLoaded.future;
+
+  /// Whether [backup] says what is saved: it was read, and did not fail.
+  bool get historyRead => _historyLoaded.isCompleted && !historyFailed;
   Future<void> loadHistory() async {
+    try {
+      await _loadHistory();
+    } finally {
+      if (!_historyLoaded.isCompleted) _historyLoaded.complete();
+    }
+    // Only now does [historyRead] say so.
+    if (!_closed) notifyListeners();
+  }
+
+  Future<void> _loadHistory() async {
     final int revision = _revision;
     try {
       final Backup? value = await _store.load();
@@ -263,7 +279,6 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (_closed || revision != _revision) return;
       historyFailed = true;
     }
-    notifyListeners();
   }
 
   /// Reading a backup can outlast the [login] it was picked under. Signed out
@@ -280,150 +295,6 @@ class OpenBubblesNetwork extends ChangeNotifier {
 
   String? _scope;
   String? get historyScope => _scope;
-
-  /// Reserve a destination without sending a message or manufacturing an
-  /// event. A new conversation can now start with media or an encrypted draft.
-  bool beginDirect(Direct route) {
-    if (_closed || !_validRoute(route)) return false;
-    if (!chats.containsKey(route)) {
-      chats[route] = {};
-      notifyListeners();
-    }
-    return true;
-  }
-
-  void releaseDirect(Direct route, String? scope) {
-    if (_closed ||
-        scope != historyScope ||
-        _waiting.containsKey(route) ||
-        chats[route]?.isEmpty != true) {
-      return;
-    }
-    chats.remove(route);
-    notifyListeners();
-  }
-
-  bool _validRoute(Direct route) =>
-      connected &&
-      handles.contains(route.sender) &&
-      address(route.peer) == route.peer &&
-      !handles.any((h) => h.toLowerCase() == route.peer.toLowerCase());
-
-  /// Brings back what an earlier run of the app was closed on, for the chat
-  /// with [route]: into its draft if the worker never had it, and into the
-  /// chat as unconfirmed if it did (#447). Its place among the drafts is taken
-  /// as this is called, so a draft read after it finds everything.
-  Future<void> recoverUnsent(Direct route) async {
-    final int login = _login;
-    final int clears = _clears;
-    final String? scope = _scope;
-    final String room = localRoomId(route, scope);
-    final List<UnsentItem> handed = await _unsent?.recover(room) ?? const [];
-    if (_closed || login != _login || clears != _clears || handed.isEmpty) {
-      return;
-    }
-    _unconfirmed[room] ??= (
-      route: route,
-      scope: scope,
-      rows: {
-        for (final item in handed)
-          item.id: {
-            "id": item.id,
-            "sender": route.sender,
-            "recipient": route.peer,
-            "time": item.time,
-            "text": item.text.isEmpty ? item.file ?? "" : item.text,
-            "replyTo": ?item.reply,
-            "mine": true,
-            "status": "uncertain",
-            "actionable": false,
-          },
-      },
-    );
-    if (_showUnconfirmed()) notifyListeners();
-  }
-
-  /// Lists every chat an earlier run left something unsent in. The first
-  /// message to someone new is in no row of the worker's, so nothing else
-  /// would show that it is still here.
-  Future<void> _findUnsent(String scope) async {
-    final int login = _login;
-    final List<({UnsentChat chat, bool draft, int time})> found =
-        await _unsent?.chats(scope) ?? const [];
-    for (final (:chat, :draft, :time) in found) {
-      if (_closed || login != _login || scope != _scope) return;
-      final Direct route = (sender: chat.sender, peer: chat.peer);
-      if (draft) _waiting[route] = time;
-      await recoverUnsent(route);
-    }
-    if (!_closed && login == _login && _showUnconfirmed()) notifyListeners();
-  }
-
-  /// Puts the unconfirmed messages in their chats, but for those the worker
-  /// has a row of its own for, and lists the chats still [_waiting]. Returns
-  /// whether a chat changed.
-  bool _showUnconfirmed() {
-    var changed = false;
-    for (final Direct route in _waiting.keys) {
-      if (chats.containsKey(route) || !_validRoute(route)) continue;
-      chats[route] = {};
-      changed = true;
-    }
-    for (final MapEntry(key: room, value: held) in _unconfirmed.entries) {
-      if (!connected || held.scope != _scope) continue;
-      held.rows.removeWhere((id, row) {
-        final Wire? known = chats[held.route]?[id];
-        if (known == null) {
-          (chats[held.route] ??= {})[id] = row;
-          changed = true;
-        } else if (!identical(known, row)) {
-          _unsent?.remove(room, id, sent: true);
-          return true;
-        }
-        return false;
-      });
-    }
-    return changed;
-  }
-
-  bool isTyping(Direct route) =>
-      connected &&
-      (state["typing"] as List<Object?>? ?? const []).whereType<Wire>().any(
-        (entry) =>
-            entry["sender"] == route.sender && entry["peer"] == route.peer,
-      );
-
-  // Ephemeral signals must not occupy the composer busy state, replace a
-  // newer snapshot, trigger a restore or be replayed after a disconnect.
-  Future<void> signal(Direct route, {bool? typing, String? read}) async {
-    if (_closed ||
-        _signingOut ||
-        !_validRoute(route) ||
-        (typing == null) == (read == null)) {
-      return;
-    }
-    if (read != null) {
-      final Wire? row = chats[route]?[read];
-      if (row == null || row["mine"] != false || !canRespond(row)) return;
-    }
-    try {
-      await _channel.invokeMethod<String>(
-        "request",
-        jsonEncode({
-          "type": typing == null ? "read" : "typing",
-          "sender": route.sender,
-          "recipient": route.peer,
-          "at": DateTime.now().millisecondsSinceEpoch,
-          "share": true,
-          if (typing != null) ...{"id": _uuid(), "active": typing},
-          "targetId": ?read,
-        }),
-      );
-    } on Object {
-      // Never queue an activity signal.
-    }
-  }
-
   static const int _limit = 16 * 1024 * 1024;
 
   static Future<Wire> _blob(Wire fields) async {
@@ -434,28 +305,111 @@ class OpenBubblesNetwork extends ChangeNotifier {
     return jsonDecode(result!) as Wire;
   }
 
-  static Future<Uint8List> mediaBytes(
-    String source, {
-    Completer<void>? cancellation,
-  }) async {
-    if (!RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$").hasMatch(source)) {
+  /// What the worker keeps an attachment under.
+  static final _source = RegExp(r"^loom-imessage:[A-Za-z0-9_-]{32}$");
+
+  /// Asks the worker for what the core's connector worded: to send something,
+  /// or for a file. Answers with the error it gave, if any. Null if nobody
+  /// knows whether it was done; nothing here ever asks for it again.
+  Future<({Wire answer, Uint8List file})?> ask(
+    Wire question,
+    Uint8List file,
+  ) async {
+    final none = Uint8List(0);
+    ({Wire answer, Uint8List file}) said([String? error]) =>
+        (answer: <String, Object?>{"errorCode": ?error}, file: none);
+    final type = question["type"]! as String;
+    if (type == "file") {
+      final Uint8List bytes = await mediaBytes(question["source"]! as String);
+      return (answer: const <String, Object?>{}, file: bytes);
+    }
+    // The wait below can outlast the login the chat is with (#447).
+    final int login = _login;
+    final Object? scope = question["login"];
+    bool online() =>
+        !_closed &&
+        !_signingOut &&
+        _login == login &&
+        connected &&
+        _scope != null &&
+        handles.isNotEmpty;
+    bool ready() =>
+        online() && scope == _scope && handles.contains(question["sender"]);
+    // Waiting for a connection helps only where that is what is missing.
+    String cause() => online() ? "not_this_login" : "offline";
+    final Wire fields = {...question}
+      ..remove("type")
+      ..remove("login");
+    if (type == "typing" || type == "read") {
+      if (ready()) await _signal(type, fields);
+      return said();
+    }
+    if (!ready()) return said(cause());
+    if (type == "sendMedia") {
+      if (!await _stage(fields["id"]! as String, _scope!, file, ready)) {
+        return said(ready() ? "invalid_send" : cause());
+      }
+      fields["sha256"] = sha256.convert(file).toString();
+    }
+    // It takes one request at a time, and would turn this one away.
+    while (busy && !_closed) {
+      await _answer();
+    }
+    if (!ready()) return said(cause());
+    final Wire? answer = await _request(type, fields);
+    return answer == null ? null : said(answer["errorCode"] as String?);
+  }
+
+  // Ephemeral signals must not occupy the busy state, replace a newer
+  // snapshot, trigger a restore or be replayed after a disconnect.
+  Future<void> _signal(String type, Wire fields) async {
+    try {
+      await _channel.invokeMethod<String>(
+        "request",
+        jsonEncode({
+          "type": type,
+          "sender": fields["sender"],
+          "recipient": fields["recipient"],
+          "at": DateTime.now().millisecondsSinceEpoch,
+          "share": true,
+          if (type == "typing") ...{
+            "id": fields["id"],
+            "active": fields["active"],
+          } else
+            "targetId": fields["targetId"],
+        }),
+      );
+    } on Object {
+      // Never queue an activity signal.
+    }
+  }
+
+  Completer<void>? _idle;
+
+  /// Completes with the answer the worker is [busy] on.
+  Future<void> _answer() => (_idle ??= Completer<void>()).future;
+
+  /// Has everything waiting for an [_answer] look again at what it waits for.
+  void _wake() {
+    _idle?.complete();
+    _idle = null;
+  }
+
+  static Future<Uint8List> mediaBytes(String source) async {
+    if (!_source.hasMatch(source)) {
       throw StateError("Invalid local attachment");
     }
-    if (_outgoing[source] case final bytes?) return bytes;
-    final String held = _workerSource[source] ?? source;
     final String ticket = _uuid();
     final clock = Stopwatch()..start();
     final int reads = _reads;
     Future<Wire> request(String op, [int? offset]) async {
       // A request after a sign-out would start the worker again.
-      if (reads != _reads ||
-          (cancellation?.isCompleted ?? false) ||
-          clock.elapsed > const Duration(minutes: 3)) {
+      if (reads != _reads || clock.elapsed > const Duration(minutes: 3)) {
         throw StateError("Attachment request cancelled");
       }
       final Wire result = await _blob({
         "ticket": ticket,
-        "source": held,
+        "source": source,
         "op": op,
         "offset": ?offset,
       });
@@ -500,100 +454,13 @@ class OpenBubblesNetwork extends ChangeNotifier {
         if (reads == _reads) {
           await _blob({
             "ticket": ticket,
-            "source": held,
+            "source": source,
             "op": "media_release",
           });
         }
       } on Object {
         // Worker jobs also expire on their own.
       }
-    }
-  }
-
-  /// The bytes of files on their way, by the source their row shows them
-  /// from. The worker has a source for a file only once it has uploaded.
-  static final _outgoing = <String, Uint8List>{};
-
-  /// Where the worker keeps a file sent from here, by the source its row was
-  /// first shown with. The row keeps that one, so the photo on screen stays
-  /// instead of loading again.
-  static final _workerSource = <String, String>{};
-
-  /// Like [send], for a file.
-  Future<bool> sendMedia(
-    Direct route,
-    Uint8List bytes, {
-    required String name,
-    required String mime,
-    String caption = "",
-    bool voice = false,
-    int? voiceMs,
-    List<double>? voiceBars,
-    String? fileId,
-  }) async {
-    final String? scope = _scope;
-    final bool Function() ready = _stillFor(route);
-    if (scope == null || !ready()) return false;
-    if (bytes.isEmpty || bytes.length > _limit || caption.length > 16384) {
-      error = "Choose a nonempty attachment up to 16 MB and a shorter caption.";
-      return false;
-    }
-    final String id = _uuid();
-    final filename = voice ? "voice.m4a" : name;
-    final source = "loom-imessage:${_uuid().replaceAll("-", "")}";
-    _outgoing[source] = bytes;
-    try {
-      return await _show(
-        route,
-        {
-          "id": id,
-          "text": caption.isEmpty ? filename : caption,
-          "media": {
-            "source": source,
-            "filename": filename,
-            "mimetype": mime,
-            "size": bytes.length,
-            "voice": voice,
-            if (caption.isNotEmpty) "caption": caption,
-          },
-        },
-        saved: UnsentItem(
-          id: id,
-          text: caption,
-          time: DateTime.now().millisecondsSinceEpoch,
-          file: voice ? "Voice message" : name,
-          fileId: fileId,
-        ),
-        file: (
-          id: fileId,
-          name: name,
-          mime: mime,
-          bytes: bytes,
-          caption: "",
-          voiceMs: voiceMs,
-          voiceBars: levels(voiceBars),
-        ),
-        (room) async {
-          if (!await _stage(id, scope, bytes, ready)) return false;
-          return await _requestWhenFree(
-            "sendMedia",
-            ready: ready,
-            waiting: room,
-            {
-              "id": id,
-              "sender": route.sender,
-              "recipient": route.peer,
-              "name": filename,
-              "mime": mime,
-              "voice": voice,
-              "caption": caption,
-              "sha256": sha256.convert(bytes).toString(),
-            },
-          );
-        },
-      );
-    } finally {
-      _outgoing.remove(source);
     }
   }
 
@@ -627,312 +494,15 @@ class OpenBubblesNetwork extends ChangeNotifier {
     return ready();
   }
 
-  /// Whether iMessage is still what it was when something for [route] was
-  /// tapped: the same login, not signed out, and able to send there. Checked
-  /// again whenever the message had to wait (#447).
-  bool Function() _stillFor(Direct route) {
-    final String? scope = _scope;
-    final int login = _login;
-    return () =>
-        !_closed &&
-        !_signingOut &&
-        _login == login &&
-        _scope == scope &&
-        _validRoute(route);
-  }
+  /// Asks the worker for something, and says whether it was done.
+  Future<bool> request(String type, [Wire fields = const {}]) async =>
+      _done(await _request(type, fields));
 
-  /// Shows the message in its chat at once, as still sending, then sends
-  /// it (#447). The worker's own row takes its place under the same id. A
-  /// send the worker never took leaves the chat again, so the caller can
-  /// hand the text back.
-  Future<bool> send(Direct route, String text, {String? replyTo}) async {
-    final bool Function() still = _stillFor(route);
-    bool ready({bool soon = false}) =>
-        still() &&
-        (replyTo == null || canRespond(_target(route, replyTo, soon: soon)));
-    if (text.trim().isEmpty || text.length > 16384 || !ready(soon: true)) {
-      return false;
-    }
-    final String id = _uuid();
-    return await _show(
-      route,
-      {"id": id, "text": text, "replyTo": ?replyTo},
-      saved: UnsentItem(
-        id: id,
-        text: text,
-        time: DateTime.now().millisecondsSinceEpoch,
-        reply: replyTo,
-      ),
-      (room) async {
-        if (replyTo != null) await _untilSettled(route, replyTo, still);
-        return await _requestWhenFree("send", ready: ready, waiting: room, {
-          "id": id,
-          "sender": route.sender,
-          "recipient": route.peer,
-          "text": text,
-          "replyTo": ?replyTo,
-        });
-      },
-    );
-  }
+  static bool _done(Wire? answer) =>
+      answer != null && answer["errorCode"] == null;
 
-  /// The message a reply or change is for. [soon] gives it as it will be
-  /// once the change still pending on it is confirmed.
-  Wire? _target(Direct route, String id, {required bool soon}) {
-    final Wire? row = chats[route]?[id];
-    if (!soon || row?["pendingAction"] == null) return row;
-    return {...row!}..remove("pendingAction");
-  }
-
-  /// How long a change waits for the one before it on the same message.
-  static const _settling = Duration(seconds: 20);
-
-  /// Waits for Apple to confirm a change to [target] that the worker has only
-  /// handed over, as it takes one at a time (#447). The polls bring the
-  /// answer. Past [_settling] the row is left pending, and whoever waited is
-  /// turned away.
-  Future<void> _untilSettled(
-    Direct route,
-    String target,
-    bool Function() still,
-  ) async {
-    while (busy && !_closed) {
-      await _answer();
-    }
-    bool pending() =>
-        still() && chats[route]?[target]?["pendingAction"] != null;
-    if (!pending()) return;
-    var late = false;
-    final limit = Timer(_settling, () {
-      late = true;
-      _wake();
-    });
-    while (!late && pending()) {
-      await _answer();
-    }
-    limit.cancel();
-  }
-
-  /// Whether the worker has no message in the chat, only this app.
-  bool _bare(Direct route) =>
-      chats[route]?.values.every(
-        (row) => const {"sending", "uncertain"}.contains(row["status"]),
-      ) ??
-      true;
-
-  /// Puts [message] in the chat as still sending, and keeps a [saved] copy
-  /// with its [file] in case the app is closed, while [send] waits its turn
-  /// and runs, and takes it out again if the worker never took it.
-  Future<bool> _show(
-    Direct route,
-    Wire message,
-    Future<bool> Function(String room) send, {
-    required UnsentItem saved,
-    DraftItem? file,
-  }) async {
-    final id = message["id"]! as String;
-    final int time = saved.time;
-    final String? scope = _scope;
-    final String room = localRoomId(route, scope);
-    _unsent?.add(
-      room,
-      scope == null
-          ? null
-          : (scope: scope, sender: route.sender, peer: route.peer),
-      saved,
-      file,
-    );
-    final Wire echo = {
-      ...message,
-      "sender": route.sender,
-      "recipient": route.peer,
-      "time": time,
-      "mine": true,
-      "status": "sending",
-      "actionable": false,
-    };
-    (chats[route] ??= {})[id] = echo;
-    _sent[id] = (
-      time: time,
-      source: (message["media"] as Wire?)?["source"] as String?,
-    );
-    if (_sent.length > 512) _forget(_sent.keys.first);
-    notifyListeners();
-    final bool sent = await _inTurn(() => send(room));
-    if (sent) _waiting.remove(route);
-    if (!sent && identical(chats[route]?[id], echo)) {
-      chats[route]!.remove(id);
-      if (_unsent != null && _bare(route)) _waiting[route] ??= time;
-      _forget(id);
-      if (!_closed) notifyListeners();
-    }
-    if (sent) {
-      _unsent?.remove(room, id, sent: true);
-    } else if (_unsent != null) {
-      (_refused[room] ??= []).add((
-        id: id,
-        text: saved.text,
-        file: file == null ? null : file.id ?? id,
-        bare: _bare(route),
-      ));
-    }
-    return sent;
-  }
-
-  /// What [send] and [sendMedia] answered false for, by room, whose saved copy
-  /// stays until [handedBack] says it is somewhere else.
-  final _refused = <String, List<_Refused>>{};
-
-  /// The saved draft of [room] holds a [text], or a [file] by its ID, that
-  /// could not be sent, so the copy of it can go. Without this it goes back
-  /// into the draft on the next start (#447).
-  void handedBack(String room, String text, {String? file}) {
-    final List<_Refused>? items = _refused[room];
-    final int i =
-        items?.indexWhere(
-          (item) => item.file == file && (file != null || item.text == text),
-        ) ??
-        -1;
-    if (i < 0) return;
-    final _Refused item = items!.removeAt(i);
-    if (items.isEmpty) _refused.remove(room);
-    _unsent?.remove(room, item.id, sent: false, bare: item.bare);
-  }
-
-  /// When each message sent from here was tapped out, and the source its file
-  /// was shown from. The worker stamps a message as it is handed over, which
-  /// for one that waited its turn is later than a message tapped after it and
-  /// still waiting. The chat is in time order, so the row keeps the time it
-  /// was shown with and never trades places with its neighbours while the
-  /// queue drains (#447).
-  final _sent = <String, ({int time, String? source})>{};
-
-  void _forget(String id) => _workerSource.remove(_sent.remove(id)?.source);
-
-  /// The worker's [row] for a message sent from here, as it was first shown.
-  Wire _asShown(Wire row) {
-    final ({String? source, int time})? sent = _sent[row["id"]];
-    if (sent == null) return row;
-    final Object? media = row["media"];
-    if (sent.source case final source? when media is Wire) {
-      _workerSource[source] = media["source"]! as String;
-      return {
-        ...row,
-        "time": sent.time,
-        "media": {...media, "source": source},
-      };
-    }
-    return {...row, "time": sent.time};
-  }
-
-  Future<void> _outbox = Future.value();
-  Completer<void>? _idle;
-
-  /// Completes with the answer the worker is [busy] on.
-  Future<void> _answer() => (_idle ??= Completer<void>()).future;
-
-  /// Has everything waiting for an [_answer] look again at what it waits for.
-  void _wake() {
-    _idle?.complete();
-    _idle = null;
-  }
-
-  /// Runs a send or a change once every earlier one has had its answer, so
-  /// what is tapped right behind another goes in order (#447).
-  Future<bool> _inTurn(Future<bool> Function() send) {
-    final Future<bool> turn = _outbox.then((_) => send());
-    _outbox = turn.then<void>((_) {}, onError: (_) {});
-    return turn;
-  }
-
-  /// Waits for the worker to be free, so a send during a poll is not turned
-  /// away (#447). The wait can outlast the login or the message it was for,
-  /// so it only goes out while it is still [ready]. A message with a saved
-  /// copy says which room it is [waiting] in, to mark it as handed over.
-  Future<bool> _requestWhenFree(
-    String type,
-    Wire fields, {
-    required bool Function() ready,
-    String? waiting,
-  }) async {
-    while (busy && !_closed) {
-      await _answer();
-    }
-    if (_unsent case final unsent? when waiting != null && ready()) {
-      await unsent.handed(waiting, fields["id"]! as String);
-      // A poll may have gone out meanwhile.
-      while (busy && !_closed) {
-        await _answer();
-      }
-    }
-    final bool asked = ready();
-    if (asked && await _request(type, fields)) return true;
-    // The worker says these before it sends anything. After any other answer
-    // it may have been sent, and its copy goes on saying so.
-    if (waiting != null &&
-        (!asked ||
-            !_closed &&
-                const {
-                  "offline",
-                  "invalid_send",
-                }.contains(state["errorCode"]))) {
-      _unsent?.refused(waiting, fields["id"]! as String);
-    }
-    return false;
-  }
-
-  /// Adds or takes off a tapback, edits or unsends. It waits its turn like a
-  /// send, and goes out only if the message can still be changed by then. An
-  /// uncertain answer is final: nothing here is ever sent again.
-  Future<bool> changeMessage(
-    Direct route,
-    String targetId,
-    String action, {
-    String? text,
-    String? reaction,
-  }) async {
-    final bool Function() still = _stillFor(route);
-    bool ready({bool soon = false}) {
-      if (!still()) return false;
-      final Wire? row = _target(route, targetId, soon: soon);
-      if (row == null || !canRespond(row)) return false;
-      return switch (action) {
-        "reaction" => tapbacks.containsKey(reaction),
-        "edit" =>
-          text != null &&
-              text.trim().isNotEmpty &&
-              text.length <= 16384 &&
-              canChange(row, unsend: false),
-        "unsend" => canChange(row, unsend: true),
-        _ => false,
-      };
-    }
-
-    if (!ready(soon: true)) return false;
-    bool on() =>
-        (chats[route]?[targetId]?["reactions"] as Wire?)?[route.sender] ==
-        reaction;
-    // What the person saw when they tapped says whether it goes on or off.
-    final bool? enable = action == "reaction" ? !on() : null;
-    final Wire fields = {
-      "id": _uuid(),
-      "sender": route.sender,
-      "recipient": route.peer,
-      "targetId": targetId,
-      if (enable != null) ...{"reaction": reaction, "enable": enable},
-      if (action == "edit") "text": text,
-    };
-    return await _inTurn(() async {
-      await _untilSettled(route, targetId, still);
-      // Already as asked, as after a second tap: there is nothing to send.
-      if (enable != null && ready() && on() == enable) return true;
-      return await _requestWhenFree(action, fields, ready: ready);
-    });
-  }
-
-  Future<bool> request(String type, [Wire fields = const {}]) =>
-      _request(type, fields);
-  Future<bool> _request(
+  /// Null if it wasn't asked, or never answered.
+  Future<Wire?> _request(
     String type,
     Wire fields, {
     bool recovering = false,
@@ -941,7 +511,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         busy ||
         _signingOut ||
         (type == "clearHistory" && !connected)) {
-      return false;
+      return null;
     }
     final int login = _login;
     if (type == "stop" && !recovering) {
@@ -975,7 +545,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           ...fields,
         }),
       );
-      if (_closed || login != _login) return false;
+      if (_closed || login != _login) return null;
       final next = jsonDecode(value!) as Wire;
       publish = !poll || value != _lastResponse;
       _lastResponse = value;
@@ -986,33 +556,16 @@ class OpenBubblesNetwork extends ChangeNotifier {
           code == null) {
         // A temporary transport outage is not a different login.
         state = next;
+        _chats?.heard(const {});
         _poll = Timer(
           const Duration(seconds: 2),
           () => unawaited(request("poll")),
         );
-        return true;
+        return next;
       }
-      if (type == "clearHistory" && code == null) {
-        _unconfirmed.clear();
-        _clears++;
-        _unsent?.forget(_scope, [
-          for (final Direct route in chats.keys) localRoomId(route, _scope),
-        ]).ignore();
-      }
-      if (_scope != scope ||
-          next["historyRestored"] == true ||
-          type == "stop" ||
-          (type == "clearHistory" && code == null)) {
-        chats.clear();
-      }
+      if (type == "clearHistory" && code == null) _chats?.cleared();
       if (_scope != scope && poll) error = null;
-      if (scope == null &&
-          next["connected"] == true &&
-          next["historyUnavailable"] == true) {
-        chats.clear();
-      }
       final bool newlyConnected = !connected || scope != _scope;
-      if (scope != _scope) _waiting.clear();
       _scope = scope;
       state = next;
       if (connected && newlyConnected) MediaDrafts.keepApple();
@@ -1041,34 +594,10 @@ class OpenBubblesNetwork extends ChangeNotifier {
           _ => "The iMessage connection needs attention. Check your account and try again.",
         };
       }
-      // A persisted message remains visible when it leaves the worker’s
-      // live window, but actions require a currently verified native target.
-      if (publish && next["messages"] is List) {
-        for (final Map<String, Wire> chat in chats.values) {
-          chat.updateAll(
-            (_, row) =>
-                row["actionable"] == true ? {...row, "actionable": false} : row,
-          );
-        }
-      }
-      for (final Wire row
-          in (next["messages"] as List<Object?>? ?? const [])
-              .whereType<Wire>()) {
-        final mine = row["mine"] == true;
-        final ({String peer, String sender}) route = (
-          sender: row[mine ? "sender" : "recipient"]! as String,
-          peer: row[mine ? "recipient" : "sender"]! as String,
-        );
-        (chats[route] ??= {})[row["id"]! as String] = mine
-            ? _asShown(row)
-            : row;
-      }
-      _showUnconfirmed();
-      if (type == "stop") chats.clear();
+      if (publish) _chats?.heard(type == "stop" ? const {} : next);
       if (connected) {
         _attempts = 0;
         _reconnect?.cancel();
-        if (newlyConnected && scope != null) _findUnsent(scope).ignore();
         if (newlyConnected &&
             localAndroid &&
             !_resuming &&
@@ -1081,7 +610,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
             // A failed service start must not invalidate a live connection.
             error ??= "Check iMessage in Background delivery.";
           }
-          if (_closed || login != _login) return false;
+          if (_closed || login != _login) return null;
         }
       } else if (code == "runtime_failed" ||
           code == "native_owner_restart_required") {
@@ -1096,16 +625,17 @@ class OpenBubblesNetwork extends ChangeNotifier {
         );
       }
 
-      return code == null;
+      return next;
     } on Object {
-      if (login != _login) return false;
+      if (login != _login) return null;
       publish = true;
       state = const {"stage": "unavailable"};
+      _chats?.heard(const {});
       if (poll) _retryConnection();
       error = mutation
           ? "Send unconfirmed. Check the chat before trying again."
           : "The local worker is unavailable. Stop it and reconnect.";
-      return false;
+      return null;
     } finally {
       busy = false;
       _wake();
@@ -1157,20 +687,18 @@ class OpenBubblesNetwork extends ChangeNotifier {
       } on Object {
         // The erase below stops delivery itself and fails if it can't.
       }
+      await _chats?.erase();
       await MediaDrafts.eraseApple(() async {
         if (await _channel.invokeMethod<bool>("signOut") != true) {
           throw StateError("iMessage is still signed in");
         }
       });
+      await _chats?.erased();
       // A request cut off by the stop reports a missing worker. Let it land
       // first, so setting iMessage up again doesn't find the worker busy.
       for (var i = 0; busy && i < 100; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-      _unsent?.reset();
-      _refused.clear();
-      _unconfirmed.clear();
-      _waiting.clear();
       ++_revision;
       await _store.save(null);
       if (_closed) return;
@@ -1181,7 +709,6 @@ class OpenBubblesNetwork extends ChangeNotifier {
       // The worker may be gone even when the erase failed, so nothing here
       // goes on looking connected.
       _poll?.cancel();
-      chats.clear();
       state = const {};
       _scope = null;
       _lastResponse = null;

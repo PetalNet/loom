@@ -606,11 +606,13 @@ impl LoomClient {
     /// Loom writes the same account data itself so it reads back the same.
     pub async fn set_archived(&self, room_id: &str, on: bool) -> Result<()> {
         let room = self.room(room_id)?;
-        let beeper = self
-            .client
-            .unstable_features()
-            .await
-            .is_ok_and(|f| f.iter().any(|f| f.as_str() == "com.beeper.inbox_state"));
+        // No server is told of a chat that is on this device alone.
+        let beeper = !matrix_sdk::local_rooms::is_local(room.room_id())
+            && self
+                .client
+                .unstable_features()
+                .await
+                .is_ok_and(|f| f.iter().any(|f| f.as_str() == "com.beeper.inbox_state"));
         if !beeper {
             let now = u64::from(matrix_sdk::ruma::MilliSecondsSinceUnixEpoch::now().0);
             let content =
@@ -688,6 +690,11 @@ impl LoomClient {
     pub async fn set_muted(&self, room_id: &str, on: bool) -> Result<()> {
         use matrix_sdk::notification_settings::RoomNotificationMode as M;
         let room = self.room(room_id)?;
+        #[cfg(not(target_family = "wasm"))]
+        if matrix_sdk::local_rooms::is_local(room.room_id()) {
+            let network = self.locals.get(room.room_id());
+            return network.context("not connected")?.set_muted(room_id, on);
+        }
         self.set_room_rule(&room, on.then_some(M::Mute)).await?;
         // Refresh the cached mode the room list reads.
         room.user_defined_notification_mode().await;
@@ -903,6 +910,10 @@ impl LoomClient {
     pub async fn set_mentions_only(&self, room_id: &str, on: bool) -> Result<()> {
         use matrix_sdk::notification_settings::RoomNotificationMode as M;
         let room = self.room(room_id)?;
+        anyhow::ensure!(
+            !matrix_sdk::local_rooms::is_local(room.room_id()),
+            "this chat has no mentions"
+        );
         if on {
             self.set_room_rule(&room, Some(M::MentionsAndKeywordsOnly))
                 .await?;
@@ -1253,6 +1264,16 @@ impl LoomClient {
             source: source.clone(),
             format: MediaFormat::File,
         };
+        // A file on this device alone has no smaller picture, and no server
+        // may hear of it.
+        if thumbnail.is_some() && here_only(&source) {
+            let whole = timeout(media.get_media_content(&file, true), patience * 3).await;
+            return match whole {
+                Ok(Ok(bytes)) => Ok(bytes),
+                Ok(Err(e)) => Err(Why::of(&e).with(e)),
+                Err(_) => Err(Why::TimedOut.with(anyhow::anyhow!("media load timed out"))),
+            };
+        }
         let (MediaSource::Plain(_), Some((w, h))) = (&source, thumbnail) else {
             return media
                 .get_media_content(&file, true)
@@ -1318,6 +1339,9 @@ impl LoomClient {
         let MediaSource::Plain(uri) = &file.source else {
             return Err(anyhow::anyhow!("media: not a plain file").into());
         };
+        if here_only(&file.source) {
+            return Err(anyhow::anyhow!("media: not on the homeserver").into());
+        }
         let client = self.client();
         let kept = client
             .media_store()
@@ -7428,4 +7452,15 @@ mod alert_rule_tests {
         loom.set_mentions_only(room.as_str(), false).await.unwrap();
         assert!(sent(&server).await.is_empty());
     }
+}
+
+/// Whether a file is on this device alone, in one of its own chats.
+fn here_only(source: &matrix_sdk::ruma::events::room::MediaSource) -> bool {
+    use matrix_sdk::ruma::events::room::MediaSource;
+    let uri = match source {
+        MediaSource::Plain(uri) => uri,
+        MediaSource::Encrypted(file) => &file.url,
+    };
+    uri.server_name()
+        .is_ok_and(|server| server.as_str().ends_with(matrix_sdk::local_rooms::SUFFIX))
 }

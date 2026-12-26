@@ -39,7 +39,7 @@ private class Aliases(val held: MutableSet<String>, var stuck: String? = null) :
 }
 
 // Standalone JVM exercise: compile with EngineKeyAliases.kt, LiveHistory.kt,
-// AppleFiles.kt, android.jar and org.json. A JCEKS store in memory stands in for the Android
+// AppleFiles.kt, ChatKey.kt, android.jar and org.json. A JCEKS store in memory stands in for the Android
 // Keystore; no device, account or network is used.
 fun main() {
     val instance = "4a647738-8024-4208-9114-d81159fc0409"
@@ -86,6 +86,9 @@ fun main() {
     // Every draft of the login is filed as one of its own, not as Matrix's.
     for (owner in listOf("local:imessage", "local:imessage:text", "local:imessage:unsent"))
         check(isAppleDraft("""["loom.media.v1","$owner","local:imessage:room:id"]"""))
+    val room = "!${"a".repeat(64)}:imessage.loom.localhost"
+    check(isAppleDraft("""["loom.media.v1","@lena:example.org","$room"]"""))
+    check(!isAppleDraft("""["loom.media.v1","@lena:example.org","$room.example.org"]"""))
     check(!isAppleDraft("""["loom.media.v1","@lena:example.org","!room:example.org"]"""))
     check(!isAppleDraft("""["loom.media.v1","@lena:example.org","local:imessage:room"]"""))
 
@@ -129,6 +132,7 @@ fun main() {
             dir.resolve("loom-live-$a"), dir.resolve("loom-live-$a.bak"),
             dir.resolve("openbubbles-history"), dir.resolve("openbubbles-history.bak"),
             dir.resolve("imessage-draft-$draft.new"),
+            dir.resolve("imessage-chats-key"), dir.resolve("imessage-chats-key.bak"),
         )) {
             file.writeText("x")
             check(hasAppleData(dir)) { file.name }
@@ -140,13 +144,15 @@ fun main() {
         state.deleteRecursively()
         val matrix = dir.list()!!.sorted() - "local-people.json"
         val liveKey = "dev.petalnet.loom.live.v1.$a"
+        val chatKey = "dev.petalnet.loom.chats.v1.imessage"
         fun login() {
             state.mkdirs()
             for (file in listOf(
                 state.resolve("loom-history-scope"), dir.resolve("loom-live-$a"), dir.resolve("loom-live-$a.new"),
                 dir.resolve("imessage-draft-$draft"), dir.resolve("local-people.json"),
+                dir.resolve("imessage-chats-key"),
             )) file.writeText("x")
-            held.held.addAll(listOf(engine.physical("identity"), liveKey, APPLE_DRAFT_KEY))
+            held.held.addAll(listOf(engine.physical("identity"), liveKey, chatKey, APPLE_DRAFT_KEY))
         }
         fun gone() = dir.list()!!.sorted() == matrix &&
             held.held == setOf(matrixKey) && !hasAppleData(dir)
@@ -156,7 +162,7 @@ fun main() {
 
         // Whichever key can't be removed, the sign-out fails and the phone
         // still says that a login is here, so it can be tried again.
-        for (key in listOf(engine.physical("identity"), liveKey, APPLE_DRAFT_KEY)) {
+        for (key in listOf(engine.physical("identity"), liveKey, chatKey, APPLE_DRAFT_KEY)) {
             login()
             held.stuck = key
             check(runCatching { eraseAppleLogin(dir, keys) }.isFailure) { key }

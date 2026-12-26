@@ -34,7 +34,6 @@
 import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
-import "../../openbubbles/application/unified_rooms.dart" show isArchive;
 import "../../session/domain/session.dart";
 
 /// The four states of the lock, strongest first.
@@ -327,16 +326,16 @@ ChatTrust chatTrust(
         }
       : net.label;
 
-  // iMessage that Loom runs itself. These rooms are made on this device
-  // and their IDs are not Matrix room IDs, so no server can send one.
+  // iMessage that Loom runs itself. These rooms are made on this device, and
+  // the core takes none from a server under such an ID.
   if (isLocalRoom(room.id)) {
-    if (isArchive(room.id)) {
+    if (room.readOnly) {
       return const ChatTrust(
         level: TrustLevel.own,
         title: "Stored on this device",
         summary:
-            "This is imported history. It is kept encrypted on this device "
-            "and nothing in it is sent anywhere.",
+            "This is saved history. It is on this device only, and nothing "
+            "in it is sent anywhere.",
         nodes: [you],
         links: [],
         privacy: null,

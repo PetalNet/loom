@@ -5,13 +5,12 @@ class MatrixAdapter implements NetworkAdapter {
   final LoomSession session;
   final Control prefs;
   @override
-  bool owns(String id) => !id.startsWith("local:");
+  bool owns(String id) => !isLocalRoom(id);
   @override
   bool get deviceOnly => false;
   @override
-  bool get readOnly => false;
-  @override
-  late final ChatAdapter chat = MatrixChatAdapter(session);
+  ChatAdapter get chat => _matrixChat;
+  late final _matrixChat = MatrixChatAdapter(session);
   @override
   String? senderLabel(String id) {
     final String? account = prefs.account(id);
@@ -36,8 +35,13 @@ class MatrixAdapter implements NetworkAdapter {
   @override
   Future<void> fillPreviews() => session.fillPreviews();
   @override
-  AsyncValue<IList<RoomSummary>> rooms(Ref ref) =>
-      ref.watch(roomListProvider(session));
+  AsyncValue<IList<RoomSummary>> rooms(Ref ref) => ref
+      .watch(roomListProvider(session))
+      .derive(
+        (rooms) => rooms.every((r) => owns(r.id))
+            ? rooms
+            : rooms.where((r) => owns(r.id)).toIList(),
+      );
   @override
   Stream<IList<Event>> timeline(Ref ref, String id) {
     // Room changes are drawn only for who asked for them (#241); a chat

@@ -21,8 +21,8 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../application/alerts.dart";
-import "../application/contacts.dart";
 import "../application/network.dart";
+import "../application/rooms.dart";
 import "../data/mac_code.dart";
 import "backup_section.dart";
 import "cloud_page.dart";
@@ -89,11 +89,6 @@ class LocalIMessagePage extends HookConsumerWidget {
               const BackupSection(),
             if (localAndroid) const IMessageDelivery(),
             if (ref.watch(localIMessageProvider)) const _SignOut(),
-            if (network.chats.isNotEmpty)
-              SettingsGroup("Direct messages", [
-                for (final route in network.chats.keys.toList().reversed)
-                  LocalChatRow(route: route),
-              ]),
           ],
         ),
       ),
@@ -519,19 +514,78 @@ class _Connection extends HookConsumerWidget {
   }
 }
 
-class LocalChatRow extends ConsumerWidget {
-  const new({required this.route, super.key});
-  final Direct route;
+/// Asks for an address to write to from [sender], and shows the chat with it.
+class DirectPage extends HookConsumerWidget {
+  const new({required this.sender, super.key});
+  final String sender;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    return SettingsRow(
-      appleHandleLabel(route.peer),
-      detail: "iMessage · ${appleHandleLabel(route.sender)}",
-      leading: _badge,
-      onTap: () =>
-          c.openPage<void>(DirectPage(sender: route.sender, peer: route.peer)),
+    final ImessageRooms? chats = ref.watch(imessageRoomsProvider(session));
+    final ValueNotifier<String?> opened = useState(null);
+    final TextEditingController to = useTextEditingController();
+    final ValueNotifier<bool> invalid = useState(false);
+    final ValueNotifier<bool> opening = useState(false);
+    final String? room = opened.value;
+    final Contact? person = room == null
+        ? null
+        : ref
+              .watch(contactsProvider(session))
+              .value
+              ?.where((p) => p.routes.any((r) => r.roomId == room))
+              .firstOrNull;
+    useEffect(() {
+      if (room == null) return null;
+      return () => unawaited(chats?.release(room));
+    }, [chats, room]);
+    if (room != null && person != null) {
+      return Conversation(
+        key: ValueKey(room),
+        person: person,
+        initialRoom: room,
+      );
+    }
+    Future<void> choose() async {
+      if (opening.value) return;
+      opening.value = true;
+      final String? peer = address(to.text);
+      final String? begun = peer == null
+          ? null
+          : await chats?.begin((sender: sender, peer: peer));
+      if (!c.mounted) return;
+      opening.value = false;
+      invalid.value = begun == null;
+      opened.value = begun;
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text("New iMessage")),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TextField(
+              controller: to,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: "Phone number or email",
+                helperText: "From ${appleHandleLabel(sender)}",
+                errorText: invalid.value
+                    ? "Check the address and connection."
+                    : null,
+              ),
+              onChanged: (_) => invalid.value = false,
+              onSubmitted: (_) => choose(),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: opening.value || room != null ? null : choose,
+              child: const Text("Continue"),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -539,94 +593,8 @@ class LocalChatRow extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(
-      FlagProperty("hasRoute", value: route.peer.isNotEmpty, ifTrue: "yes"),
+      FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"),
     );
-  }
-}
-
-class DirectPage extends HookConsumerWidget {
-  const new({required this.sender, super.key, this.peer});
-  final String sender;
-  final String? peer;
-  @override
-  Widget build(BuildContext c, WidgetRef ref) {
-    final LoomSession? session = ref.watch(accountProvider).value;
-    if (session == null) return const SizedBox.shrink();
-    final OpenBubblesNetwork n = useListenable(ref.watch(openBubblesProvider));
-    final ValueNotifier<String?> target = useState(peer);
-    final TextEditingController to = useTextEditingController();
-    final ValueNotifier<bool> invalid = useState(false);
-    final String? scope = useMemoized(() => n.historyScope, [n]);
-    final String? recipient = target.value;
-    final ({String peer, String sender}) route = (
-      sender: sender,
-      peer: recipient ?? "",
-    );
-    final String id = localRoomId(route, scope);
-    final Contact? person = recipient == null
-        ? null
-        : ref
-              .watch(contactsProvider(session))
-              .value
-              ?.where((p) => p.routes.any((r) => r.roomId == id))
-              .firstOrNull;
-    useEffect(() {
-      if (peer != null || recipient == null) return null;
-      return () => scheduleMicrotask(() => n.releaseDirect(route, scope));
-    }, [n, peer, recipient, route, scope]);
-    if (recipient == null && scope == n.historyScope) {
-      void choose() {
-        final String? dest = address(to.text);
-        if (dest == null || !n.beginDirect((sender: sender, peer: dest))) {
-          invalid.value = true;
-          return;
-        }
-        target.value = dest;
-      }
-
-      return Scaffold(
-        appBar: AppBar(title: const Text("New iMessage")),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              TextField(
-                controller: to,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: "Phone number or email",
-                  helperText: "From ${appleHandleLabel(sender)}",
-                  errorText: invalid.value
-                      ? "Check the address and connection."
-                      : null,
-                ),
-                onChanged: (_) => invalid.value = false,
-                onSubmitted: (_) => choose(),
-              ),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: choose, child: const Text("Continue")),
-            ],
-          ),
-        ),
-      );
-    }
-    if (person == null || scope != n.historyScope) {
-      return Scaffold(
-        appBar: AppBar(title: const Text("iMessage")),
-        body: const Center(
-          child: Text("Conversation unavailable. Reopen this chat."),
-        ),
-      );
-    }
-    return Conversation(key: ValueKey(id), person: person, initialRoom: id);
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"))
-      ..add(FlagProperty("newChat", value: peer == null, ifTrue: "yes"));
   }
 }
 

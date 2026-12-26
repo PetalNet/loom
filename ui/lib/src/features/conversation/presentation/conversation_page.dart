@@ -191,8 +191,9 @@ class ChatPage extends HookConsumerWidget {
       () => listenForAttachments(
         accepts: (point) {
           final ComposerState state = ref.read(composerProvider);
-          if (ref.read(chatAdapterProvider).readOnly ||
-              ref.read(chatRoomsProvider).local != null ||
+          final ChatRooms rooms = ref.read(chatRoomsProvider);
+          if (rooms.readOnly ||
+              rooms.local != null ||
               state.busy ||
               state.voice != null ||
               state.editing != null ||
@@ -211,7 +212,7 @@ class ChatPage extends HookConsumerWidget {
     // A chat opened at a keyboard is ready to type in, unless something is
     // already open over it.
     useEffect(() {
-      if (!c.canHover || ref.read(chatAdapterProvider).readOnly) return null;
+      if (!c.canHover || ref.read(chatRoomsProvider).readOnly) return null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!c.mounted) return;
         final BuildContext around = Navigator.of(c).context;

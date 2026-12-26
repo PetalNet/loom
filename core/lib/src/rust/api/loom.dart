@@ -10,7 +10,8 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `room_move`, `session`, `shared`, `typer`, `view`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -184,11 +185,18 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? reason,
   });
 
+  /// Takes a chat away again that `imessage_chat` made, if nothing was
+  /// done in it.
+  Future<void> dropUnusedImessageChat({required String roomId});
+
   Future<E2eeStatus> e2EeStatus();
 
   /// Turns on end-to-end encryption in the room, for everyone and for
   /// good. The room's row says so once sync does.
   Future<void> enableEncryption({required String roomId});
+
+  /// Takes the iMessage chats off this device, with all Loom keeps of them.
+  Future<void> eraseImessage();
 
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
@@ -210,6 +218,13 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? thread,
   });
 
+  /// Hides messages of an iMessage chat, by iMessage's own IDs for them, as
+  /// `hide_for_me` does.
+  Future<void> hideImessages({
+    required String roomId,
+    required List<String> messages,
+  });
+
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
 
@@ -218,6 +233,17 @@ abstract class LoomSession implements RustOpaqueInterface {
   Stream<List<String>> ignoredUsers({
     required SubscriptionCancellation cancellation,
   });
+
+  /// The room of the iMessage chat between the login's own address `me`
+  /// and `peer`, made if it is not there.
+  Future<String> imessageChat({
+    required String login,
+    required String me,
+    required String peer,
+  });
+
+  /// What iMessage's engine says, in its own words.
+  Future<void> imessageNews({required String news});
 
   /// A pending request from another of this account's devices, or from
   /// someone else.
@@ -292,6 +318,15 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// New messages the account's push rules say should notify, while the
   /// app is open (web notifications, #95). Subscribe once per session.
   Stream<InAppNotice> notifications();
+
+  /// Has this device's own iMessage chats stand among the others, kept
+  /// encrypted with `key`, which is for them alone. `engine` is asked
+  /// whatever is to be done on iMessage; no answer means nobody knows
+  /// whether it was. See `docs/local-networks.md`.
+  Future<void> openImessage({
+    required List<int> key,
+    required FutureOr<EngineAnswer?> Function(String, Uint8List) engine,
+  });
 
   /// Counts this window of the app, which may be on screen, for as long as
   /// Dart listens. Each event is its number, for `say_presence`.
@@ -782,6 +817,25 @@ class E2eeStatus {
           crossSigningComplete == other.crossSigningComplete &&
           deviceVerified == other.deviceVerified &&
           hasIdentity == other.hasIdentity;
+}
+
+/// What a network's engine answered, and a file with it if any.
+class EngineAnswer {
+  final String answer;
+  final Uint8List file;
+
+  const EngineAnswer({required this.answer, required this.file});
+
+  @override
+  int get hashCode => answer.hashCode ^ file.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EngineAnswer &&
+          runtimeType == other.runtimeType &&
+          answer == other.answer &&
+          file == other.file;
 }
 
 /// A message to notify about in the open app, from `notifications`.
@@ -1758,6 +1812,9 @@ class RoomSummary {
   /// another device.
   final bool localBridge;
 
+  /// Nothing can be sent here: a chat on this device that is only history.
+  final bool readOnly;
+
   /// The room's (or DM partner's) avatar, a source for `media_bytes`.
   final String? avatar;
 
@@ -1826,6 +1883,7 @@ class RoomSummary {
     required this.muted,
     required this.archived,
     this.localBridge = false,
+    this.readOnly = false,
     this.avatar,
     required this.faces,
     required this.reactions,
@@ -1877,6 +1935,7 @@ class RoomSummary {
       muted.hashCode ^
       archived.hashCode ^
       localBridge.hashCode ^
+      readOnly.hashCode ^
       avatar.hashCode ^
       faces.hashCode ^
       reactions.hashCode ^
@@ -1930,6 +1989,7 @@ class RoomSummary {
           muted == other.muted &&
           archived == other.archived &&
           localBridge == other.localBridge &&
+          readOnly == other.readOnly &&
           avatar == other.avatar &&
           faces == other.faces &&
           reactions == other.reactions &&

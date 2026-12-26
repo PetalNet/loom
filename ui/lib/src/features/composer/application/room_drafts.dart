@@ -1,9 +1,12 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:flutter/foundation.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "../../conversation/data/event_cache.dart";
+import "../../media/data/media_drafts.dart";
+import "../../openbubbles/application/contacts.dart";
 import "../../session/domain/session.dart";
 
 /// This login's draft keys in device settings.
@@ -40,7 +43,11 @@ class RoomDrafts {
   /// Signing out erases this [login]'s drafts from here on. A chat that closes
   /// or a send that fails after it writes none of them back. A sign-in starts
   /// another login, whose drafts are kept.
-  static void end(LoomSession login) => _ended[login] = true;
+  static void end(LoomSession login) {
+    _ended[login] = true;
+    // Whoever's they are: the files are erased with the login.
+    _local.clear();
+  }
 
   bool get ended => switch (login) {
     final LoomSession login => _ended[login] ?? false,
@@ -48,10 +55,74 @@ class RoomDrafts {
   };
   String _key(String room) => "draft.${jsonEncode([user, room])}";
 
+  /// The drafts of the chats that are on this device alone, as they would be
+  /// in [prefs]. Those are in the clear, and these chats are not, so they are
+  /// in the encrypted store of the files instead, all of them together.
+  static final _local = <String, String>{};
+  static const _owner = "loom:text";
+  static const _place = "!drafts:imessage.loom.localhost";
+  static bool _loaded = false;
+  static Future<void>? _saving;
+
+  /// Reads the drafts of [_local]. To be done before a chat can be opened.
+  static Future<void> loadLocal() async {
+    try {
+      await MediaDrafts.together(_load);
+    } on Object {
+      // Tried again before anything is saved over them.
+    }
+  }
+
+  static Future<void> _load(DraftAccess saved) async {
+    if (_loaded) return;
+    final List<DraftItem> items = await saved.readable(_owner, _place);
+    if (items case [final item, ...]) {
+      final all = jsonDecode(item.caption) as Map<String, Object?>;
+      // What was typed since is newer.
+      for (final MapEntry(:key, :value) in all.entries) {
+        _local.putIfAbsent(key, () => value! as String);
+      }
+    }
+    _loaded = true;
+  }
+
+  /// Writes the drafts of [_local] with the [saved] store in hand.
+  Future<void> saveLocal(DraftAccess saved) => _save(saved);
+  static Future<void> _save(DraftAccess saved) async {
+    await _load(saved);
+    await saved.save(_owner, _place, [
+      if (_local.isNotEmpty)
+        (
+          id: null,
+          name: "",
+          mime: "application/json",
+          bytes: Uint8List(0),
+          caption: jsonEncode(_local),
+          voiceMs: null,
+          voiceBars: null,
+        ),
+    ]);
+  }
+
+  /// Once for all that is typed until it is this one's turn.
+  static void _changed() => _saving ??= MediaDrafts.together((saved) {
+    _saving = null;
+    return _save(saved);
+  }).catchError((Object _) {});
+
+  @visibleForTesting
+  static void reset() {
+    _local.clear();
+    _loaded = false;
+    _saving = null;
+  }
+
   static final _pushing = <String, Future<void>>{};
 
   _Entry? _entry(String room) {
-    final String? raw = prefs?.getString(_key(room));
+    final String? raw = isLocalRoom(room)
+        ? _local[_key(room)]
+        : prefs?.getString(_key(room));
     return raw == null
         ? null
         : _decode(jsonDecode(raw) as Map<String, Object?>);
@@ -81,17 +152,25 @@ class RoomDrafts {
   };
 
   void _store(String room, _Entry e) {
-    if (ended) return;
-    unawaited(
-      prefs?.setString(
-        _key(room),
-        jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
-      ),
-    );
+    if (ended || (MediaDrafts.appleErased && isLocalRoom(room))) return;
+    final String raw = jsonEncode({
+      ..._encode(e),
+      "synced": e.synced,
+      "remote": e.remote,
+    });
+    if (isLocalRoom(room)) {
+      _local[_key(room)] = raw;
+      return _changed();
+    }
+    unawaited(prefs?.setString(_key(room), raw));
   }
 
   void _remove(String room) {
     final String key = _key(room);
+    if (isLocalRoom(room)) {
+      if (_local.remove(key) != null) _changed();
+      return;
+    }
     if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
   }
 
@@ -126,6 +205,8 @@ class RoomDrafts {
   /// time. Throws where the account can't take it (offline, or a device that
   /// hasn't been verified); the draft then stays here and is retried.
   Future<void> push(LoomSession session, String room) async {
+    // A chat that is on this device alone has its draft there alone.
+    if (isLocalRoom(room)) return;
     final String key = _key(room);
     // One upload per room at a time; it picks up whatever is newest.
     final Future<void> running = _pushing[key] ??= _push(session, room);
@@ -173,6 +254,7 @@ class RoomDrafts {
     LoomSession session,
     String room,
   ) async {
+    if (isLocalRoom(room)) return read(room);
     _Entry? theirs;
     try {
       final String? raw = await session.readDraft(roomId: room);
@@ -221,13 +303,7 @@ class RoomDrafts {
   /// Sends every draft the account doesn't have yet, then counts the ones
   /// that still exist only on this device.
   Future<int> flush(LoomSession session) async {
-    final List<String> rooms = [
-      for (final key in prefs?.getKeys() ?? const <String>{})
-        if (isAccountDraft(key, user))
-          (jsonDecode(key.substring("draft.".length)) as List<Object?>)[1]!
-              as String,
-    ];
-    for (final room in rooms) {
+    for (final String room in _rooms.toList()) {
       try {
         await push(session, room);
       } on Object {
@@ -240,13 +316,26 @@ class RoomDrafts {
   /// How many drafts exist only on this device.
   int get unsynced {
     var n = 0;
-    for (final String key in prefs?.getKeys() ?? const <String>{}) {
-      if (!isAccountDraft(key, user)) continue;
-      final _Entry e = _decode(
-        jsonDecode(prefs!.getString(key)!) as Map<String, Object?>,
-      );
+    for (final String room in _rooms.where((r) => !isLocalRoom(r))) {
+      final _Entry e = _entry(room)!;
       if (!e.synced && !_empty(e)) n++;
     }
     return n;
+  }
+
+  Iterable<String> get _rooms => [
+    for (final key in prefs?.getKeys() ?? const <String>{})
+      if (isAccountDraft(key, user))
+        (jsonDecode(key.substring("draft.".length)) as List<Object?>)[1]!
+            as String,
+  ];
+
+  /// Removes the drafts of the chats that are on this device alone.
+  Future<void> eraseLocal() async {
+    // The phone's iMessage goes for everyone who used Loom on it.
+    _local.clear();
+    _loaded = true;
+    // Signing out has erased the file already.
+    if (!MediaDrafts.appleErased) await MediaDrafts.together(_save);
   }
 }

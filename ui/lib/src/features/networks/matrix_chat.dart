@@ -28,8 +28,6 @@ base class MatrixChatAdapter extends ChatAdapter {
   }
 
   @override
-  bool get readOnly => false;
-  @override
   bool get members => true;
   @override
   bool get linkPreviews => true;

@@ -6,8 +6,10 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
+import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -16,17 +18,14 @@ import "package:loom_ui_shell/src/features/conversation/presentation/timeline_di
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/voice_recorder.dart";
+import "package:loom_ui_shell/src/features/networks/chat_adapter.dart";
+import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/unified_rooms.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/unsent.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
-import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
@@ -35,20 +34,13 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "chat_scope.dart";
+import "imessage_fake.dart";
 
-const Direct route = (
-  sender: "mailto:me@example.org",
-  peer: "tel:+14155550123",
-);
-const channel = MethodChannel("dev.petalnet.loom/local_imessage");
+final String _room = localRoomId(robin, login);
+const _peer = "@imessage_robin:imessage.loom.localhost";
 
-/// A session that keeps staged files on the device, as a signed-in one does.
-class _Stores extends MockLoom {
-  new() : super(now: DateTime.now().subtract(const Duration(days: 1)));
-
-  @override
-  bool get storesOnDevice => true;
-}
+/// Whose the words of [_HeldChat]'s drafts are.
+const _words = "held:text";
 
 /// A file that is saved at once, but takes until [ready] to read for sending.
 class _SlowFile extends XFile {
@@ -78,181 +70,361 @@ class _SlowFile extends XFile {
   }
 }
 
-class _Chat {
-  new({UnsentItems? unsent}) : network = OpenBubblesNetwork(unsent: unsent);
-  final OpenBubblesNetwork network;
-  final calls = <Wire>[];
-  String scope = "account-a";
-  String? code;
-  bool unavailable = false;
+/// An iMessage chat as the core has it, and what is asked of that.
+class _Chat extends DeviceLoom {
+  /// With [held], its network answers for a message only once that is sent.
+  /// With [stores], files are kept on the device, as with a signed-in login.
+  new({this.held = false, this.stores = false})
+    : super(now: DateTime.now().subtract(const Duration(days: 1)));
+  final bool held;
+  final bool stores;
 
-  /// While set, the worker's answer to a send or change waits for it.
+  @override
+  bool get storesOnDevice => stores;
+
+  final calls = <Wire>[];
+
+  /// While set, whatever is asked fails.
+  String? code;
+
+  /// While set, the answer to a send or change waits for it.
   Future<void>? hold;
-  final rows = <Wire>[
-    for (final mine in [true, false])
-      {
-        "id": mine ? "one" : "two",
-        "sender": mine ? route.sender : route.peer,
-        "recipient": mine ? route.peer : route.sender,
-        "mine": mine,
-        "text": mine ? "Mine" : "Theirs",
-        "status": mine ? "submitted" : "received",
-        "actionable": true,
-        "time": DateTime.now().millisecondsSinceEpoch,
-      },
+
+  /// What [_HeldChat] keeps of its messages until they are sent, or their
+  /// words are back in a saved draft. Each is under its ID.
+  final copies = <String, String>{};
+
+  late final rows = <TimelineEntry>[
+    row("one", "Mine", mine: true),
+    row("two", "Theirs"),
   ];
+
+  TimelineEntry row(
+    String id,
+    String body, {
+    bool mine = false,
+    MediaInfo? media,
+    String state = "sent",
+    Map<String, List<String>> reactions = const {},
+  }) => TimelineEntry(
+    id: id,
+    eventId: id,
+    sender: mine ? userId() : _peer,
+    senderName: mine ? null : "+14155550123",
+    body: body,
+    ts: BigInt.from(DateTime.now().millisecondsSinceEpoch),
+    isOwn: mine,
+    kind: media == null ? "text" : "file",
+    media: media,
+    edited: false,
+    delivery: mine ? state : null,
+    sendState: mine ? state : null,
+    reactions: reactions,
+    myReactions: [
+      for (final MapEntry(:key, :value) in reactions.entries)
+        if (value.contains(userId())) key,
+    ],
+    reactionStates: {
+      for (final MapEntry(:key, :value) in reactions.entries)
+        if (value.contains(userId())) key: "sent",
+    },
+    reactionBridge: const {},
+    tapbacks: const {},
+    readBy: const [],
+    readReceipts: const [],
+  );
+
+  final _news = StreamController<void>.broadcast();
+
+  @override
+  Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
+    if (roomId != list.single.id) {
+      yield* super.timeline(roomId: roomId);
+      return;
+    }
+    yield [...rows];
+    yield* _news.stream.map((_) => [...rows]);
+  }
+
+  /// Has the chat show [entry], or no longer show the message [id].
+  void _change(String id, [TimelineEntry? entry]) {
+    final int at = rows.indexWhere((row) => row.id == id);
+    if (at >= 0) rows.removeAt(at);
+    if (entry != null) rows.insert(at < 0 ? rows.length : at, entry);
+    _news.add(null);
+  }
+
+  Future<void> _tail = Future.value();
+
+  /// Takes one request at a time, and answers it.
+  Future<void> _ask(Wire call) {
+    final Future<void> done = _tail.then((_) async {
+      calls.add(call);
+      await hold;
+      if (code case final String code) throw StateError(code);
+    });
+    _tail = done.catchError((Object _) {});
+    return done;
+  }
+
+  @override
+  Future<void> sendText({required String roomId, required String body}) =>
+      _ask({"type": "send", "room": roomId, "text": body});
+  @override
+  Future<void> reply({
+    required String roomId,
+    required String itemId,
+    required String body,
+  }) => _ask({"type": "send", "room": roomId, "text": body, "replyTo": itemId});
+  @override
+  Future<void> react({
+    required String roomId,
+    required String itemId,
+    required String key,
+  }) => _ask({
+    "type": "reaction",
+    "room": roomId,
+    "targetId": itemId,
+    "reaction": key,
+  });
+  @override
+  Future<void> edit({
+    required String roomId,
+    required String itemId,
+    required String body,
+  }) =>
+      _ask({"type": "edit", "room": roomId, "targetId": itemId, "text": body});
+  @override
+  Future<void> redact({required String roomId, required String itemId}) =>
+      _ask({"type": "unsend", "room": roomId, "targetId": itemId});
 
   Future<void> open(
     WidgetTester t, {
     bool unified = false,
-    bool archive = false,
-    MockLoom? stores,
+    RoomSummary? archive,
   }) async {
-    const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+    final network = OpenBubblesNetwork();
+    addTearDown(network.dispose);
+    const record = MethodChannel("com.llfbandit.record/messages");
     final TestDefaultBinaryMessenger messenger =
-        t.binding.defaultBinaryMessenger..setMockMethodCallHandler(
-          alerts,
-          (_) async => {
-            "background": false,
-            "enabled": true,
-            "permission": false,
-            "preview": "private",
-          },
-        );
-    addTearDown(() => messenger.setMockMethodCallHandler(alerts, null));
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(channel, null);
-      network.dispose();
-    });
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      final request = jsonDecode(call.arguments! as String) as Wire;
-      if (!const {
-        "poll",
-        "restore",
-        "typing",
-        "read",
-      }.contains(request["type"])) {
-        calls.add(request);
-      }
-      if (request["op"] == "stage") {
-        final int length = base64Decode(request["data"]! as String).length;
-        return jsonEncode({"offset": (request["offset"]! as int) + length});
-      }
-      if (const {
-        "send",
-        "sendMedia",
-        "reaction",
-        "edit",
-        "unsend",
-      }.contains(request["type"])) {
-        await hold;
-      }
-      if (request["type"] == "clearHistory" && code == null) rows.clear();
-      return jsonEncode({
-        "stage": "registered",
-        "connected": true,
-        "handles": [route.sender],
-        "messages": rows,
-        "historyScope": scope,
-        "errorCode": code,
-        "historyUnavailable": unavailable,
-      });
-    });
-    await network.request("restore");
-    // The first message to someone new: the worker has none of the chat.
-    if (rows.isEmpty) network.beginDirect(route);
-    {
-      const record = MethodChannel("com.llfbandit.record/messages");
-      messenger.setMockMethodCallHandler(record, (_) async => null);
-      addTearDown(() => messenger.setMockMethodCallHandler(record, null));
-      // Preview chats sit at fixed times of today; yesterday keeps them older
-      // than this test's messages whatever hour or time zone it runs in.
-      final MockLoom session =
-          stores ??
-          MockLoom(now: DateTime.now().subtract(const Duration(days: 1)));
-      String room = localRoomId(route, scope);
-      if (archive) {
-        network.backup = Backup(
-          skipped: 0,
-          chats: [
-            BackupChat(
-              id: "archive-1",
-              title: "History",
-              messages: [
-                BackupMessage(
-                  id: "a1",
-                  sender: route.peer,
-                  text: "Archived message",
-                  mine: false,
-                  time: DateTime.now(),
-                  hasAttachments: false,
-                ),
-              ],
-            ),
-          ],
-        );
-        final container = ProviderContainer.test(
-          overrides: previewOverrides(session),
-        );
-        room = archiveSummaries(
-          network,
-          session.userId(),
-          container.read(controlProvider(session)),
-        ).single.id;
-      }
-      final Contact original = session.book.contacts.firstWhere(
-        (p) => p.id == "ines",
-      );
-      final person = Contact(
-        id: original.id,
-        name: original.name,
-        kind: original.kind,
-        routes: [
-          if (unified) ...original.routes,
-          Endpoint(roomId: room, network: Network.imessage, handle: route.peer),
+        t.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(record, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+    list = [archive ?? appleRoom(robin, last: "Theirs", time: DateTime.now())];
+    final String room = list.single.id;
+    final Contact original = book.contacts.firstWhere((p) => p.id == "ines");
+    final person = Contact(
+      id: original.id,
+      name: original.name,
+      kind: original.kind,
+      routes: [
+        if (unified) ...original.routes,
+        Endpoint(roomId: room, network: Network.imessage, handle: robin.peer),
+      ],
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...previewOverrides(this),
+          networkRegistryProvider(this).overrideWith((ref) {
+            final Control prefs = ref.read(controlProvider(this));
+            return NetworkRegistry([
+              MatrixAdapter(this, prefs),
+              if (held)
+                _HeldAdapter(this, prefs, network)
+              else
+                ImessageAdapter(this, prefs, network, null),
+            ]);
+          }),
+          openBubblesProvider.overrideWithValue(network),
+          contactsProvider(this).overrideWithValue(AsyncData([person].lock)),
         ],
-      );
-      await t.pumpWidget(
-        ProviderScope(
-          overrides: [
-            ...previewOverrides(session),
-            networkRegistryProvider(session).overrideWith((ref) {
-              final Control prefs = ref.read(controlProvider(session));
-              return NetworkRegistry([
-                MatrixAdapter(session, prefs),
-                OpenBubblesAdapter(session, prefs, network, readOnly: archive),
-              ]);
-            }),
-            openBubblesProvider.overrideWithValue(network),
-            contactsProvider(session)
-                .overrideWithValue(AsyncData([person].lock)),
-          ],
-          child: MaterialApp(
-            home: Conversation(person: person, initialRoom: room),
-          ),
+        child: MaterialApp(
+          home: Conversation(person: person, initialRoom: room),
         ),
-      );
-      await t.pumpAndSettle();
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+}
+
+/// A network that answers for a message only once it is sent, and shows it
+/// until then. It keeps its drafts in the encrypted store, which takes a
+/// while to read, and a copy of each message until that is somewhere else.
+class _HeldAdapter extends ImessageAdapter {
+  new(this._chat, Control prefs, OpenBubblesNetwork network)
+    : super(_chat, prefs, network, null);
+  final _Chat _chat;
+  late final _held = _HeldChat(_chat);
+  @override
+  ChatAdapter get chat => _held;
+}
+
+final class _HeldChat extends ChatAdapter {
+  new(this.chat);
+  final _Chat chat;
+  late final _core = MatrixChatAdapter(chat);
+  int _sent = 0;
+
+  @override
+  bool get showsBeforeConfirmed => true;
+
+  Future<String?> _send(String id, TimelineEntry echo, Wire call) async {
+    chat
+      ..copies[id] = echo.body
+      .._change(id, echo);
+    try {
+      await chat._ask(call);
+      chat
+        ..copies.remove(id)
+        .._change(id, chat.row(id, echo.body, mine: true, media: echo.media));
+      return null;
+    } on Object {
+      chat._change(id);
+      return "Reconnect before trying again.";
     }
   }
+
+  @override
+  Future<String?> send(
+    MutationTarget ref,
+    String room,
+    String plain,
+    String markdown,
+    Event? reply,
+  ) {
+    final id = "text-${_sent++}";
+    return _send(id, chat.row(id, plain, mine: true, state: "sending"), {
+      "type": "send",
+      "text": plain,
+      "replyTo": ?reply?.id,
+    });
+  }
+
+  @override
+  Future<String?> media(String room, ChatAttachment item, Event? reply) =>
+      _send(
+        item.id,
+        chat.row(
+          item.id,
+          item.caption,
+          mine: true,
+          state: "sending",
+          media: MediaInfo(
+            source: item.id,
+            filename: item.name,
+            mimetype: item.mime,
+            caption: item.caption,
+          ),
+        ),
+        {"type": "sendMedia", "name": item.name, "caption": item.caption},
+      );
+
+  @override
+  void handedBack(String room, String plain) {
+    for (final MapEntry(:key, :value) in chat.copies.entries) {
+      if (key.startsWith("text-") && value == plain) {
+        chat.copies.remove(key);
+        return;
+      }
+    }
+  }
+
+  @override
+  void handedBackFile(String room, ChatAttachment file) =>
+      chat.copies.remove(file.id);
+
+  @override
+  Future<ChatDraft> load(RoomDrafts cache, String room) async {
+    final List<DraftItem> saved = await MediaDrafts.load(_words, room);
+    return (text: saved.firstOrNull?.caption ?? "", reply: null);
+  }
+
+  @override
+  Future<void> save(RoomDrafts cache, String room, ChatDraft draft) =>
+      MediaDrafts.save(_words, room, [
+        if (draft.text.isNotEmpty)
+          (
+            id: null,
+            name: "",
+            mime: "text/plain",
+            bytes: Uint8List(0),
+            caption: draft.text,
+            voiceMs: null,
+            voiceBars: null,
+          ),
+      ]);
+  @override
+  Future<void> syncDraft(RoomDrafts cache, String room) async {}
+
+  // The rest is as with any room.
+  @override
+  bool get members => false;
+  @override
+  bool get linkPreviews => false;
+  @override
+  bool get canRetry => _core.canRetry;
+  @override
+  bool nativeVoice(Network service) => true;
+  @override
+  bool showBadge(Network service) => _core.showBadge(service);
+  @override
+  String removalNotice(Network service) => _core.removalNotice(service);
+  @override
+  String get draftOwner => _core.draftOwner;
+  @override
+  Widget? visibility(String room) => null;
+  @override
+  VoidCallback listenConnection(Ref ref, ValueChanged<Link> report) =>
+      _core.listenConnection(ref, report);
+  @override
+  Future<bool> older(String room) => _core.older(room);
+  @override
+  bool canReply(Event event) => true;
+  @override
+  bool canChange(Event event, {required bool unsend}) => true;
+  @override
+  bool canReact(Event event) => true;
+  @override
+  List<String>? reactions(Network service) => _core.reactions(service);
+  @override
+  bool multipleReactions(Network service) => _core.multipleReactions(service);
+  @override
+  Future<void> react(Event event, String emoji) => _core.react(event, emoji);
+  @override
+  Future<void> retry(Event event, {String? reaction}) =>
+      _core.retry(event, reaction: reaction);
+  @override
+  Future<void> hide(Control prefs, Event event) => _core.hide(prefs, event);
+  @override
+  Future<void> remove(Event event) => _core.remove(event);
+  @override
+  Future<bool> edit(
+    MutationTarget ref,
+    Event event,
+    String plain,
+    String markdown,
+  ) => _core.edit(ref, event, plain, markdown);
+  @override
+  Future<String?> location(String room, String body, String geo) =>
+      _core.location(room, body, geo);
+  @override
+  String? mediaIssue(String room, Event? reply) =>
+      _core.mediaIssue(room, reply);
 }
 
 @Dependencies([Composer])
 void main() {
+  setUp(RoomDrafts.reset);
   testWidgets(
     "choosing a new recipient opens Loom before any message is sent",
     (t) async {
-      // Preview chats sit at fixed times of today; yesterday keeps them older
-      // than this test's messages whatever hour or time zone it runs in.
-      final session = MockLoom(
-        now: DateTime.now().subtract(const Duration(days: 1)),
-      );
-      final network = OpenBubblesNetwork()
-        ..state = {
-          "connected": true,
-          "handles": [route.sender],
-        };
+      final phone = ApplePhone()..scope = login;
+      final session = DeviceLoom();
+      final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
+      await network.loadHistory();
+      await network.request("restore");
       const record = MethodChannel("com.llfbandit.record/messages");
       final TestDefaultBinaryMessenger messenger =
           t.binding.defaultBinaryMessenger
@@ -268,20 +440,29 @@ void main() {
           child: Consumer(
             builder: (context, ref, child) {
               ref.watch(accountProvider);
-              return MaterialApp(home: DirectPage(sender: route.sender));
+              return MaterialApp(home: DirectPage(sender: robin.sender));
             },
           ),
         ),
       );
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField), route.peer);
+      await t.enterText(find.byType(TextField), robin.peer);
       await t.tap(find.text("Continue"));
       await t.pumpAndSettle();
       check(find.byType(Conversation)).findsOne();
-      check(network.chats[route]!).isEmpty();
+      check(session.list.map((r) => r.id)).deepEquals([_room]);
+      check(session.asked).contains("chat ${robin.peer}");
       await t.pumpWidget(const SizedBox.shrink());
-      await t.pump();
-      check(network.chats).isEmpty();
+      // Its files are looked for first, which takes real time.
+      for (var i = 0; i < 20 && session.list.isNotEmpty; i++) {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump();
+      }
+      // Nothing was written, so nothing is left of it.
+      check(session.list).isEmpty();
+      check(phone.requests.map((r) => r["type"])).deepEquals(["restore"]);
     },
   );
 
@@ -299,50 +480,52 @@ void main() {
     "A backup uses the shared history without exposing a composer or live actions",
     (t) async {
       final chat = _Chat();
-      await chat.open(t, archive: true);
+      final String room = archiveRoom(
+        "!${"c" * 64}:imessage.loom.localhost",
+        "History",
+      ).id;
+      await chat.open(t, archive: archiveRoom(room, "History", last: "Mine"));
       check(find.text("Read-only history")).findsOne();
       check(find.byType(EditableText)).findsNothing();
-      await menu(t, "Archived message");
+      await menu(t, "Theirs");
       check(find.text("Copy")).findsOne();
       check(find.text("Reply")).findsNothing();
-      check(find.text("Delete for me")).findsNothing();
       check(chat.calls).isEmpty();
     },
   );
 
-  testWidgets(
-    "Combined chat sends, replies and reacts through the local bridge",
-    (t) async {
-      final chat = _Chat();
-      await chat.open(t, unified: true);
-      check(find.text("Theirs")).findsOne();
-      await menu(t, "Theirs");
-      check(find.text("More reactions")).findsNothing();
-      await tap(t, "👍");
-      check(chat.calls.last["type"]).equals("reaction");
-      check(chat.calls.last["reaction"]).equals("like");
-      check(chat.calls.last["targetId"]).equals("two");
-      await menu(t, "Theirs");
-      await tap(t, "Reply");
-      await t.enterText(find.byType(EditableText), "Reply here");
-      await t.pumpAndSettle();
-      await t.tap(find.byTooltip("Send message"));
-      await t.pumpAndSettle();
-      check(chat.calls.last["type"]).equals("send");
-      check(chat.calls.last["recipient"]).equals(route.peer);
-      check(chat.calls.last["replyTo"]).equals("two");
-      check(chat.calls.last["text"]).equals("Reply here");
-      await menu(t, "Mine");
-      await tap(t, "Edit");
-      await t.enterText(find.byType(EditableText), "Edited here");
-      await t.pumpAndSettle();
-      await t.tap(find.byTooltip("Send message"));
-      await t.pumpAndSettle();
-      check(chat.calls.last["type"]).equals("edit");
-      check(chat.calls.last["targetId"]).equals("one");
-      check(chat.calls.last["text"]).equals("Edited here");
-    },
-  );
+  testWidgets("Combined chat sends, replies and reacts in the room picked", (
+    t,
+  ) async {
+    final chat = _Chat();
+    await chat.open(t, unified: true);
+    check(find.text("Theirs")).findsOne();
+    await menu(t, "Theirs");
+    check(find.text("More reactions")).findsNothing();
+    await tap(t, "👍");
+    check(chat.calls.last["type"]).equals("reaction");
+    check(chat.calls.last["reaction"]).equals("👍");
+    check(chat.calls.last["targetId"]).equals("two");
+    await menu(t, "Theirs");
+    await tap(t, "Reply");
+    await t.enterText(find.byType(EditableText), "Reply here");
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.last["type"]).equals("send");
+    check(chat.calls.last["room"]).equals(_room);
+    check(chat.calls.last["replyTo"]).equals("two");
+    check(chat.calls.last["text"]).equals("Reply here");
+    await menu(t, "Mine");
+    await tap(t, "Edit");
+    await t.enterText(find.byType(EditableText), "Edited here");
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.last["type"]).equals("edit");
+    check(chat.calls.last["targetId"]).equals("one");
+    check(chat.calls.last["text"]).equals("Edited here");
+  });
 
   Future<void> write(WidgetTester t, String text) async {
     await t.enterText(find.byType(EditableText), text);
@@ -357,7 +540,7 @@ void main() {
   testWidgets("sends that fail one after another all return to the bar", (
     t,
   ) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -373,14 +556,14 @@ void main() {
     check(chat.calls.where((c) => c["type"] == "send").map((c) => c["text"]))
         .deepEquals(["First thought", "Second thought"]);
     // Neither stays in the chat, and neither is lost.
-    check(chat.network.chats[route]!.keys).deepEquals(["one", "two"]);
+    check(chat.rows.map((r) => r.id)).deepEquals(["one", "two"]);
     check(bar(t)).equals("First thought\nSecond thought");
   });
 
   testWidgets("a send that fails under a message being typed keeps both", (
     t,
   ) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -405,7 +588,7 @@ void main() {
   testWidgets("a send that fails during an edit returns after the edit", (
     t,
   ) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -460,7 +643,7 @@ void main() {
   ];
 
   testWidgets("messages can follow a file that is still uploading", (t) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -480,7 +663,7 @@ void main() {
   });
 
   testWidgets("files that fail return with what was typed since", (t) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -490,7 +673,7 @@ void main() {
     chat.code = "offline";
     gate.complete();
     await t.pumpAndSettle();
-    check(chat.network.chats[route]!.keys).deepEquals(["one", "two"]);
+    check(chat.rows.map((r) => r.id)).deepEquals(["one", "two"]);
     check(composer(t).staged().map((f) => (f.file.name, f.caption)))
         .deepEquals([("a.pdf", "The lease\nStill typing"), ("b.pdf", "")]);
     check(find.text("Retry failed attachments")).findsOne();
@@ -504,7 +687,7 @@ void main() {
   testWidgets("a file that fails waits for a voice note to leave the bar", (
     t,
   ) async {
-    final chat = _Chat();
+    final chat = _Chat(held: true);
     await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
@@ -547,11 +730,11 @@ void main() {
     );
     // Drafts are packed on another isolate, which needs real time to pass.
     MediaDrafts.reset();
-    final String room = localRoomId(route, "account-a");
+    final chat = _Chat(held: true, stores: true);
     Future<List<(String, String)>> saved() async {
       List<(String, String)>? files;
       unawaited(
-        StagedDrafts.load(localApple, room).then(
+        StagedDrafts.load(chat.userId(), _room).then(
           (draft) =>
               files = [for (final f in draft.items) (f.file.name, f.caption)],
         ),
@@ -565,8 +748,7 @@ void main() {
       return files!;
     }
 
-    final chat = _Chat();
-    await chat.open(t, stores: _Stores());
+    await chat.open(t);
     final gate = Completer<void>();
     chat.hold = gate.future;
     await attach(t, ["a.pdf"], "The lease");
@@ -578,11 +760,14 @@ void main() {
     check(await saved()).deepEquals([("a.pdf", "The lease")]);
   });
 
-  testWidgets("what the app was closed on is back in the bar", (t) async {
+  testWidgets("words on their way are in the draft or with the network", (
+    t,
+  ) async {
     const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
     final kept = <String, Uint8List>{};
     var typed = false;
     var lost = false;
+    final chat = _Chat(held: true, stores: true);
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(drafts, (
       call,
     ) async {
@@ -594,9 +779,11 @@ void main() {
         kept[key! as String] = value as Uint8List;
       }
       // At no moment are the words in neither the draft nor the copy.
-      final bool there = kept.values.any(
-        (bytes) => latin1.decode(bytes).contains("Second thought"),
-      );
+      final bool there =
+          chat.copies.containsValue("Second thought") ||
+          kept.values.any(
+            (bytes) => latin1.decode(bytes).contains("Second thought"),
+          );
       typed |= there;
       lost |= typed && !there;
       return null;
@@ -608,9 +795,9 @@ void main() {
       ),
     );
     MediaDrafts.reset();
-    var chat = _Chat(unsent: UnsentItems());
-    await chat.open(t, stores: _Stores());
-    chat.hold = Completer<void>().future;
+    await chat.open(t);
+    final gate = Completer<void>();
+    chat.hold = gate.future;
     await write(t, "First thought");
     await t.enterText(find.byType(EditableText), "Second thought");
     await t.pump(const Duration(seconds: 1));
@@ -623,27 +810,22 @@ void main() {
     check(typed).isTrue();
     check(lost).isFalse();
 
-    // The phone closed the app: a new run starts from what was saved, before
-    // the old one could tidy up.
-    final Map<String, Uint8List> before = Map.of(kept);
-    await t.pumpWidget(const SizedBox());
+    chat.code = "offline";
+    gate.complete();
     await t.pumpAndSettle();
-    kept
-      ..clear()
-      ..addAll(before);
-    MediaDrafts.reset();
-    chat = _Chat(unsent: UnsentItems());
-    await chat.open(t, stores: _Stores());
-    check(bar(t)).equals("Second thought\nThird thought\nStill typing");
-    // The one the worker had is in the chat, and says so.
-    check(find.text("First thought")).findsOne();
-    await t.pump(const Duration(seconds: 10));
-    check(chat.calls).isEmpty();
+    await t.pump(const Duration(seconds: 1));
+    check(lost).isFalse();
+    check(chat.copies).isEmpty();
+    check(bar(t))
+        .equals("First thought\nSecond thought\nThird thought\nStill typing");
   });
 
   group("an unsent draft", () {
     const drafts = MethodChannel("dev.petalnet.loom/media_drafts");
     late Map<String, Uint8List> kept;
+
+    /// Whose the files of the drafts are.
+    final String files = _Chat().userId();
 
     /// While set, nothing saved can be read.
     Completer<void>? reading;
@@ -664,7 +846,7 @@ void main() {
       broken = null;
     });
 
-    Future<_Chat> run(WidgetTester t, {bool fresh = false}) async {
+    Future<_Chat> run(WidgetTester t) async {
       // The phone closed the app: what the old run does as it goes is lost.
       final Map<String, Uint8List> before = Map.of(kept);
       await t.pumpWidget(const SizedBox());
@@ -685,7 +867,7 @@ void main() {
           return kept[key];
         }
         final [Object? key, Object? value] = call.arguments as List<Object?>;
-        if (full && value != null && "$key".contains(appleTextDrafts)) {
+        if (full && value != null && "$key".contains(_words)) {
           throw PlatformException(code: "full");
         }
         if (call.method == "replace") {
@@ -702,22 +884,22 @@ void main() {
           null,
         ),
       );
-      final chat = _Chat(unsent: UnsentItems());
-      if (fresh) chat.rows.clear();
-      await chat.open(t, stores: _Stores());
+      final chat = _Chat(held: true, stores: true);
+      await chat.open(t);
       return chat;
     }
 
-    /// Closed on two texts and a file behind a send with no answer, then
-    /// opened again with what was saved still to be read.
+    /// Closed on two texts and a file still to be sent, then opened again with
+    /// what was saved of them still to be read.
     @Dependencies([Composer])
     Future<_Chat> closedOn(WidgetTester t, {bool file = false}) async {
-      final _Chat chat = await run(t);
-      chat.hold = Completer<void>().future;
-      await write(t, "First thought");
-      await write(t, "Second thought");
-      await write(t, "Third thought");
-      if (file) await attach(t, ["a.pdf"], "The lease");
+      await run(t);
+      if (file) composer(t).addPhotos([pdf("a.pdf")]);
+      await t.enterText(
+        find.byType(EditableText),
+        "Second thought\nThird thought${file ? "\nThe lease" : ""}",
+      );
+      await t.pump(const Duration(seconds: 1));
       reading = Completer();
       return await run(t);
     }
@@ -796,7 +978,7 @@ void main() {
       await t.pumpAndSettle();
       check(bar(t)).equals("Mine");
       // Only the draft holds them now, and the app is closed on the edit.
-      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      check(chat.copies).isEmpty();
       await run(t);
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals([("a.pdf", "The lease\nFirst thought"), ("b.pdf", "")]);
@@ -818,16 +1000,9 @@ void main() {
       return ready;
     }
 
-    /// What is saved of the chat's messages, apart from its draft.
-    Iterable<String> copies() => kept.keys.where(
-      (key) =>
-          key.contains(":unsent") &&
-          key.contains(localRoomId(route, "account-a")),
-    );
-
-    /// Leaves the chat with someone new, then fails its first message.
-    Future<void> failOnceLeft(WidgetTester t) async {
-      final _Chat chat = await run(t, fresh: true);
+    /// Leaves the chat, then fails the message it was left on.
+    Future<_Chat> failOnceLeft(WidgetTester t) async {
+      final _Chat chat = await run(t);
       final gate = Completer<void>();
       chat.hold = gate.future;
       await write(t, "First thought");
@@ -838,20 +1013,19 @@ void main() {
       reading = Completer();
       gate.complete();
       await t.pump(const Duration(seconds: 1));
-      check(copies()).isNotEmpty();
+      check(chat.copies).isNotEmpty();
       await read(t);
+      return chat;
     }
 
-    testWidgets("to someone new is found again if it failed once left", (
+    testWidgets("is found again if it failed once its chat was left", (
       t,
     ) async {
-      await failOnceLeft(t);
-      check(copies()).isEmpty();
+      final _Chat left = await failOnceLeft(t);
+      check(left.copies).isEmpty();
       // More than one start later, too.
       for (var i = 0; i < 2; i++) {
-        final _Chat chat = await run(t, fresh: true);
-        // Listed because of what it holds, not because it is open.
-        check(chat.network.waitingSince(route)).isNotNull();
+        final _Chat chat = await run(t);
         check(bar(t)).equals("First thought");
         check(chat.calls).isEmpty();
       }
@@ -860,15 +1034,10 @@ void main() {
     testWidgets("is kept apart while the draft it goes to can't be read", (
       t,
     ) async {
-      broken = appleTextDrafts;
-      await failOnceLeft(t);
-      check(copies()).isNotEmpty();
-      broken = null;
-      final _Chat chat = await run(t, fresh: true);
-      check(chat.network.waitingSince(route)).isNotNull();
-      check(bar(t)).equals("First thought");
-      check(find.text("First thought")).findsOne();
-      check(chat.calls).isEmpty();
+      broken = _words;
+      final _Chat left = await failOnceLeft(t);
+      // Its network is not told to let go of what is saved nowhere else.
+      check(left.copies.values).deepEquals(["First thought"]);
     });
 
     testWidgets("is kept apart until its draft could be saved", (t) async {
@@ -878,11 +1047,11 @@ void main() {
       await write(t, "First thought");
       await t.pump(const Duration(seconds: 1));
       check(bar(t)).equals("First thought");
-      check(copies()).isNotEmpty();
+      check(chat.copies).isNotEmpty();
       full = false;
       await t.enterText(find.byType(EditableText), "First thought again");
       await t.pump(const Duration(seconds: 1));
-      check(copies()).isEmpty();
+      check(chat.copies).isEmpty();
       await run(t);
       check(bar(t)).equals("First thought again");
     });
@@ -902,10 +1071,10 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       check(chatContainer(t).read(composerProvider).uploading).isTrue();
       // The network let go of them, so the draft has them already.
-      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      check(chat.copies).isEmpty();
       check(
         kept.entries
-            .where((e) => e.key.contains(appleTextDrafts))
+            .where((e) => e.key.contains(_words))
             .map((e) => latin1.decode(e.value)),
       ).single.contains("First thought\nSecond thought");
       chat.code = null;
@@ -937,7 +1106,7 @@ void main() {
     testWidgets("outlives a visit during which it can't be read", (t) async {
       await closedOn(t);
       await read(t);
-      broken = appleTextDrafts;
+      broken = _words;
       await run(t);
       check(bar(t)).equals("");
       check(find.text("Could not restore this draft.")).findsOne();
@@ -951,7 +1120,7 @@ void main() {
     testWidgets("joins what was typed once it can be read again", (t) async {
       await closedOn(t);
       await read(t);
-      broken = appleTextDrafts;
+      broken = _words;
       await run(t);
       await t.enterText(find.byType(EditableText), "Still");
       await t.pump(const Duration(seconds: 1));
@@ -973,7 +1142,7 @@ void main() {
     ) async {
       await closedOn(t, file: true);
       await read(t);
-      broken = localApple;
+      broken = files;
       await run(t);
       check(composer(t).staged()).isEmpty();
       composer(t).addPhotos([pdf("b.pdf")]);
@@ -986,7 +1155,7 @@ void main() {
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals([("a.pdf", lease)]);
       // Picked while they can't be read, it joins them once they can.
-      broken = localApple;
+      broken = files;
       await run(t);
       composer(t).addPhotos([pdf("b.pdf")]);
       await t.pumpAndSettle();
@@ -1018,7 +1187,7 @@ void main() {
       await run(t);
       await t.enterText(find.byType(EditableText), "Before");
       await t.pump(const Duration(seconds: 1));
-      damage(appleTextDrafts);
+      damage(_words);
       await run(t);
       check(find.text("Could not restore this draft.")).findsOne();
       await t.enterText(find.byType(EditableText), "After");
@@ -1034,7 +1203,7 @@ void main() {
       await run(t);
       await t.enterText(find.byType(EditableText), "Before");
       await t.pump(const Duration(seconds: 1));
-      damage(appleTextDrafts);
+      damage(_words);
       await run(t);
       await t.enterText(find.byType(EditableText), "After");
       await t.pumpWidget(const SizedBox());
@@ -1054,7 +1223,7 @@ void main() {
       await run(t);
       composer(t).addPhotos([pdf("a.pdf")]);
       await t.pump(const Duration(seconds: 1));
-      damage(localApple);
+      damage(files);
       await run(t);
       composer(t).addPhotos([pdf("b.pdf")]);
       await t.pump();
@@ -1062,7 +1231,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       await run(t);
       check(names()).deepEquals(["b.pdf"]);
-      damage(localApple);
+      damage(files);
       await run(t);
       composer(t).addPhotos([pdf("c.pdf")]);
       for (var i = 0; i < 4; i++) {
@@ -1119,7 +1288,7 @@ void main() {
       await run(t);
       await t.enterText(find.byType(EditableText), "Before");
       await t.pump(const Duration(seconds: 1));
-      broken = appleTextDrafts;
+      broken = _words;
       await run(t);
       await t.enterText(find.byType(EditableText), "After");
       for (var i = 0; i < 6; i++) {
@@ -1141,7 +1310,7 @@ void main() {
       await run(t);
       composer(t).addPhotos([pdf("a.pdf")]);
       await t.pump(const Duration(seconds: 1));
-      broken = localApple;
+      broken = files;
       await run(t);
       composer(t).addPhotos([pdf("b.pdf")]);
       await t.pump(const Duration(seconds: 1));
@@ -1202,7 +1371,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals([("a.pdf", "The lease")]);
-      check(kept.keys.where((key) => key.contains(":unsent"))).isEmpty();
+      check(chat.copies).isEmpty();
       await reopen(t);
       check(composer(t).staged()).length.equals(1);
       await run(t);
@@ -1230,17 +1399,17 @@ void main() {
       final gate = Completer<void>();
       chat.hold = gate.future;
       await attach(t, ["a.pdf"], "The lease");
-      await reopen(t, () => broken = localApple);
+      await reopen(t, () => broken = files);
       chat.code = "offline";
       gate.complete();
       await t.pump(const Duration(seconds: 1));
       await t.pump(const Duration(seconds: 1));
-      check(copies()).isNotEmpty();
+      check(chat.copies).isNotEmpty();
       broken = null;
       for (var i = 0; i < 4; i++) {
         await t.pump(const Duration(seconds: 1));
       }
-      check(copies()).isEmpty();
+      check(chat.copies).isEmpty();
       check(composer(t).staged().map((f) => (f.file.name, f.caption)))
           .deepEquals([("a.pdf", "The lease")]);
       await run(t);
@@ -1385,7 +1554,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       const all = "First thought\nSecond thought\nStill typing";
       check(bar(t)).equals(all);
-      check(copies()).isEmpty();
+      check(chat.copies).isEmpty();
       await reopen(t);
       check(bar(t)).equals(all);
       await run(t);
@@ -1438,24 +1607,6 @@ void main() {
     });
   });
 
-  testWidgets("restored history is never presented as an uncertain send", (
-    t,
-  ) async {
-    final chat = _Chat();
-    chat.rows.first.addAll({
-      "restored": true,
-      "status": "historical",
-      "actionable": false,
-    });
-    await chat.open(t);
-    check(find.textContaining("Unconfirmed")).findsNothing();
-    await tap(t, "Mine");
-    check(find.textContaining("unconfirmed")).findsNothing();
-    await menu(t, "Mine");
-    check(find.text("Edit")).findsNothing();
-    check(chat.calls).isEmpty();
-  });
-
   testWidgets(
     "iMessage uses Loom's chat controls, and a tap opens nothing under a bubble",
     (t) async {
@@ -1502,8 +1653,7 @@ void main() {
       await t.pumpAndSettle();
       final Wire call = chat.calls.single;
       check(call["type"]).equals("send");
-      check(call["sender"]).equals(route.sender);
-      check(call["recipient"]).equals(route.peer);
+      check(call["room"]).equals(_room);
       check(call["replyTo"]).equals("two");
       check(call["text"]).equals("Reply body");
       check(find.byTooltip("Cancel reply")).findsNothing();
@@ -1514,10 +1664,13 @@ void main() {
     "holding a shared tapback shows both people without changing it",
     (t) async {
       final chat = _Chat();
-      chat.rows.last["reactions"] = {
-        route.sender: "heart",
-        route.peer: "heart",
-      };
+      chat.rows.last = chat.row(
+        "two",
+        "Theirs",
+        reactions: {
+          "❤️": [chat.userId(), _peer],
+        },
+      );
       await chat.open(t);
       await menu(t, "❤️");
       // Your own row is a person like any other, by your account's name,
@@ -1530,12 +1683,16 @@ void main() {
     },
   );
 
-  testWidgets("holding a restored tapback shows only that emoji’s sender", (
-    t,
-  ) async {
+  testWidgets("holding a tapback shows only that emoji’s sender", (t) async {
     final chat = _Chat();
-    chat.rows.last["actionable"] = false;
-    chat.rows.last["reactions"] = {route.sender: "heart", route.peer: "like"};
+    chat.rows.last = chat.row(
+      "two",
+      "Theirs",
+      reactions: {
+        "❤️": [chat.userId()],
+        "👍": [_peer],
+      },
+    );
     await chat.open(t);
     await menu(t, "👍");
     check(find.text("+14155550123")).findsOne();
@@ -1554,8 +1711,7 @@ void main() {
         await t.tap(find.text("Theirs"));
         await t.pumpAndSettle();
       }
-      check(chat.calls.single["reaction"]).equals("heart");
-      check(chat.calls.single["enable"]).equals(true);
+      check(chat.calls.single["reaction"]).equals("❤️");
     },
   );
 
@@ -1563,7 +1719,13 @@ void main() {
     "double tap offers choices before replacing an existing tapback",
     (t) async {
       final chat = _Chat();
-      chat.rows.last["reactions"] = {route.sender: "like"};
+      chat.rows.last = chat.row(
+        "two",
+        "Theirs",
+        reactions: {
+          "👍": [chat.userId()],
+        },
+      );
       await chat.open(t);
       await t.tap(find.text("Theirs"));
       await t.pump(const Duration(milliseconds: 80));
@@ -1574,26 +1736,30 @@ void main() {
     },
   );
 
-  testWidgets(
-    "tapback toggles by own handle and uncertain changes never retry",
-    (t) async {
-      final chat = _Chat();
-      chat.rows.last["reactions"] = {route.sender: "heart"};
-      await chat.open(t);
-      await menu(t, "Theirs");
-      chat.code = "send_uncertain";
-      await t.tap(find.text("❤️").last);
-      await t.pumpAndSettle();
-      final Wire call = chat.calls.single;
-      check(call["type"]).equals("reaction");
-      check(call["targetId"]).equals("two");
-      check(call["reaction"]).equals("heart");
-      check(call["enable"]).equals(false);
-      check(find.textContaining("Reaction not confirmed")).findsOne();
-      await t.pump(const Duration(seconds: 10));
-      check(chat.calls).length.equals(1);
-    },
-  );
+  testWidgets("a tapback that was not confirmed is never tried again", (
+    t,
+  ) async {
+    final chat = _Chat();
+    chat.rows.last = chat.row(
+      "two",
+      "Theirs",
+      reactions: {
+        "❤️": [chat.userId()],
+      },
+    );
+    await chat.open(t);
+    await menu(t, "Theirs");
+    chat.code = "send_uncertain";
+    await t.tap(find.text("❤️").last);
+    await t.pumpAndSettle();
+    final Wire call = chat.calls.single;
+    check(call["type"]).equals("reaction");
+    check(call["targetId"]).equals("two");
+    check(call["reaction"]).equals("❤️");
+    check(find.textContaining("Reaction not confirmed")).findsOne();
+    await t.pump(const Duration(seconds: 10));
+    check(chat.calls).length.equals(1);
+  });
 
   testWidgets("edit preserves the composer, and unsend requires confirmation", (
     t,
@@ -1618,7 +1784,6 @@ void main() {
     await tap(t, "Delete");
     await tap(t, "Delete");
     check(chat.calls.last["type"]).equals("unsend");
-    check(chat.calls.last["id"]).not((it) => it.equals(chat.calls.first["id"]));
     check(chat.calls.last["targetId"]).equals("one");
   });
 
@@ -1662,7 +1827,7 @@ void main() {
     t,
   ) async {
     final chat = _Chat();
-    chat.rows.add({...chat.rows.first, "id": "three", "text": "Also mine"});
+    chat.rows.add(chat.row("three", "Also mine", mine: true));
     await chat.open(t);
     await t.enterText(find.byType(EditableText), "Unrelated draft");
     await menu(t, "Mine");
@@ -1744,31 +1909,4 @@ void main() {
     check(bar(t)).equals("");
     check(find.textContaining("Edit not confirmed")).findsNothing();
   });
-
-  testWidgets(
-    "account switch and history clear remove old messages only on success",
-    (t) async {
-      final chat = _Chat();
-      await chat.open(t);
-      chat.rows.removeLast();
-      await chat.network.request("poll");
-      check(canRespond(chat.network.chats[route]?["two"])).isFalse();
-      chat
-        ..code = "history_unavailable"
-        ..unavailable = true;
-      await chat.network.request("clearHistory");
-      await t.pump();
-      check(chat.network.chats[route]!).length.equals(2);
-      check(chat.network.state["historyUnavailable"]).equals(true);
-      chat
-        ..code = null
-        ..unavailable = false;
-      await chat.network.request("clearHistory");
-      check(chat.network.chats).isEmpty();
-      chat.scope = "account-b";
-      await chat.network.request("poll");
-      await t.pumpAndSettle();
-      check(find.text("Theirs")).findsNothing();
-    },
-  );
 }

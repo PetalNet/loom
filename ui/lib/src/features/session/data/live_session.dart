@@ -40,6 +40,7 @@ class LiveSession
         RoomControl,
         RoomInvites,
         AccountAlerts,
+        DeviceChats,
         ReadMarkers,
         RoomTrustSource,
         RoomStarter,
@@ -935,6 +936,50 @@ class LiveSession
   @override
   Future<bool> mentionsOnly({required String roomId}) =>
       ready.then((h) => h.mentionsOnly(roomId: roomId));
+  @override
+  Future<void> openImessage({
+    required Uint8List key,
+    required Future<({String answer, Uint8List file})?> Function(
+      String question,
+      Uint8List file,
+    )
+    engine,
+  }) => ready.then(
+    (h) => h.openImessage(
+      key: key,
+      engine: (question, file) async {
+        try {
+          final ({String answer, Uint8List file})? said = await engine(
+            question,
+            file,
+          );
+          return said == null
+              ? null
+              : rust.EngineAnswer(answer: said.answer, file: said.file);
+        } on Object {
+          // What it threw at may have been done.
+          return null;
+        }
+      },
+    ),
+  );
+  @override
+  Future<void> imessageNews(String news) =>
+      ready.then((h) => h.imessageNews(news: news));
+  @override
+  Future<String> imessageChat({
+    required String login,
+    required String me,
+    required String peer,
+  }) => ready.then((h) => h.imessageChat(login: login, me: me, peer: peer));
+  @override
+  Future<void> hideImessages(String roomId, List<String> messages) =>
+      ready.then((h) => h.hideImessages(roomId: roomId, messages: messages));
+  @override
+  Future<void> dropUnusedImessageChat(String roomId) =>
+      ready.then((h) => h.dropUnusedImessageChat(roomId: roomId));
+  @override
+  Future<void> eraseImessage() => ready.then((h) => h.eraseImessage());
   @override
   Future<void> setMentionsOnly({required String roomId, required bool on}) =>
       ready.then((h) => h.setMentionsOnly(roomId: roomId, on_: on));

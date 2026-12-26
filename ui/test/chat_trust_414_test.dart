@@ -13,7 +13,6 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
-import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/security_page.dart";
 import "package:loom_ui_shell/src/features/verification/presentation/verification_page.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -229,7 +228,7 @@ void main() {
       // Apple hands out the keys and nothing is compared, so it is not the
       // verified lock.
       final ChatTrust apple = chatTrust(
-        _room("imessage", id: "$localApple:abc123"),
+        _room("imessage", id: "!abc123:imessage.loom.localhost"),
         me: _me,
       );
       check(apple.level).equals(TrustLevel.own);
@@ -239,7 +238,7 @@ void main() {
       final ChatTrust group = chatTrust(
         _room(
           "imessage",
-          id: "$localApple:group9",
+          id: "!group9:imessage.loom.localhost",
           name: "Allotment",
           members: 4,
         ),
@@ -605,7 +604,7 @@ void main() {
     // Nothing left of a name falls back to the Matrix ID.
     check(personName(_person(name: "\u202E\n"))).equals("@ines:far.test");
     final ChatTrust apple = chatTrust(
-      _room("imessage", id: "$localApple:a", name: name),
+      _room("imessage", id: "!a:imessage.loom.localhost", name: name),
       me: _me,
     );
     check(_words(apple)).not((s) => s.contains("\u202E"));
@@ -662,7 +661,7 @@ void main() {
     // This device's own iMessage is not from that list.
     check(
       chatTrust(
-        _room("imessage", id: "$localApple:a"),
+        _room("imessage", id: "!a:imessage.loom.localhost"),
         me: _me,
         cached: true,
       ).level,
@@ -686,7 +685,7 @@ void main() {
 
     // A Matrix room that calls itself iMessage is a bridge, not this
     // device's own iMessage.
-    check(_level(_room("imessage", id: "!local:imessage:evil.test")))
+    check(_level(_room("imessage", id: "!imessage.loom.localhost:evil.test")))
         .equals(TrustLevel.thirdParty);
 
     // Bridge puppets are never "verified people".

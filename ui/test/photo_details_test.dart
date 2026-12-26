@@ -12,8 +12,6 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart"
-    show isLocalRoom;
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -92,8 +90,7 @@ Future<List<String>> _delivery(
     const MethodChannel("com.llfbandit.record/messages"),
     (_) async => null,
   );
-  // The server has none of the rooms this device makes itself.
-  final session = _Bytes([if (listed && !isLocalRoom(room.id)) room]);
+  final session = _Bytes([if (listed) room]);
   final apple = OpenBubblesNetwork();
   addTearDown(apple.dispose);
   final person = Contact(
@@ -134,7 +131,7 @@ Future<List<String>> _delivery(
           final Control prefs = ref.read(controlProvider(session));
           return NetworkRegistry([
             MatrixAdapter(session, prefs),
-            OpenBubblesAdapter(session, prefs, apple, readOnly: false),
+            ImessageAdapter(session, prefs, apple, null),
           ]);
         }),
         openBubblesProvider.overrideWithValue(apple),
@@ -211,7 +208,7 @@ void main() {
       ["Came through Bridge", "via a bridge"],
     ),
     "iMessage that Loom runs itself": (
-      _room("$localApple:quill", "imessage"),
+      _room("!quill:imessage.loom.localhost", "imessage"),
       ["Came through iMessage", "without a bridge"],
     ),
     "Matrix": (

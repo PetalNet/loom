@@ -4,7 +4,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../media/application/source_resolver.dart";
 import "../../media/data/save_attachment.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
@@ -209,7 +208,7 @@ class MessageActions extends _$MessageActions {
       "File not downloaded.",
       () async => await saveAttachment(
         bytes: Uint8List.fromList(
-          await session.resolveMediaBytes(source: media.source),
+          await session.mediaBytes(source: media.source),
         ),
         filename: switch (name) {
           "" || "." || ".." => "attachment",

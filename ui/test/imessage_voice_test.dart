@@ -4,34 +4,6 @@ import "dart:typed_data";
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/media/data/caf.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/session/domain/session.dart";
-
-const Direct _direct = (
-  sender: "mailto:me@example.org",
-  peer: "tel:+14155550123",
-);
-
-Wire _row(String text, [Wire? media]) => {
-  "id": "note",
-  "sender": _direct.peer,
-  "recipient": _direct.sender,
-  "mine": false,
-  "time": 1000,
-  "text": text,
-  "status": "received",
-  "media": ?media,
-};
-
-Wire _voice(String mime, {String? caption}) => {
-  "source": "loom-imessage:${"a" * 32}",
-  "filename": "Audio Message.caf",
-  "mimetype": mime,
-  "size": 12,
-  "voice": true,
-  "caption": ?caption,
-};
 
 /// A CAF file with [packets] of variable size at 24 kHz, 20 ms each.
 Uint8List _caf(
@@ -102,32 +74,6 @@ List<({int flags, int time, List<List<int>> packets})> _pages(Uint8List ogg) {
 }
 
 void main() {
-  test("a saved voice note is audio, whatever type its sender gave", () {
-    for (final mime in [
-      "audio/x-caf",
-      "audio/amr",
-      "application/octet-stream",
-    ]) {
-      final Event event = localEvents("me", "room", _direct, {
-        "note": _row("Voice message", _voice(mime)),
-      }).single;
-      check(event.kind).equals("audio");
-      check(event.media!.mimetype!).startsWith("audio/");
-      check(event.body).equals("Voice message");
-    }
-  });
-
-  test("the attachment placeholder never reaches a preview", () {
-    check(localBody(_row("[Attachment]", _voice("audio/x-caf"))))
-        .equals("Voice message");
-    check(
-      localBody(_row("[Attachment]hi", _voice("audio/x-caf", caption: "hi"))),
-    ).equals("hi");
-    // Rows saved before attachments were kept have nothing left to play.
-    check(localBody(_row("[Attachment]"))).equals("Attachment unavailable");
-    check(localBody(_row("hello"))).equals("hello");
-  });
-
   test("a CAF voice note becomes Ogg with the same Opus packets", () {
     // 0x48 is one 20 ms frame.
     final List<List<int>> packets = [

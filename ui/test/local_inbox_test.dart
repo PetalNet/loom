@@ -4,50 +4,36 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
-import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+
+import "imessage_fake.dart";
 
 void main() {
   testWidgets(
     "local and imported iMessages use the normal inbox preview in date order",
     (t) async {
-      final session = MockLoom();
+      final time = DateTime.now();
+      final session = DeviceLoom()
+        ..list = [
+          // Each network's chats are in order, as the core has them.
+          appleRoom(robin, last: "Alpha live", time: time),
+          archiveRoom(
+            "!${"c" * 64}:imessage.loom.localhost",
+            "Test archive",
+            last: "Alpha older",
+            time: time.subtract(const Duration(days: 2)),
+          ),
+          appleRoom(
+            lena,
+            id: "!garden:example.org",
+            last: "Alpha between",
+            time: time.subtract(const Duration(days: 1)),
+          ),
+        ];
       final network = OpenBubblesNetwork();
       addTearDown(network.dispose);
-      const ({String peer, String sender}) route = (
-        peer: "tel:+14155550100",
-        sender: "tel:+14155550200",
-      );
-      final time = DateTime.now();
-      network.chats[route] = {
-        "test": {
-          "text": "Alpha live",
-          "time": time.millisecondsSinceEpoch,
-          "mine": false,
-        },
-      };
-      network.backup = Backup(
-        skipped: 0,
-        chats: [
-          BackupChat(
-            id: "opaque",
-            title: "Test archive",
-            messages: [
-              BackupMessage(
-                id: "saved",
-                sender: "Another",
-                text: "Alpha older",
-                mine: false,
-                time: time.subtract(const Duration(days: 1)),
-                hasAttachments: false,
-              ),
-            ],
-          ),
-        ],
-      );
       await t.pumpWidget(
         ProviderScope(
           overrides: [
@@ -63,9 +49,12 @@ void main() {
       await t.pumpAndSettle();
       final Finder live = find.text("Alpha live", findRichText: true);
       final Finder saved = find.text("Alpha older", findRichText: true);
+      final Finder between = find.text("Alpha between", findRichText: true);
       check(live).findsOne();
+      check(between).findsOne();
       check(saved).findsOne();
-      check(t.getTopLeft(live).dy).isLessThan(t.getTopLeft(saved).dy);
+      check(t.getTopLeft(live).dy).isLessThan(t.getTopLeft(between).dy);
+      check(t.getTopLeft(between).dy).isLessThan(t.getTopLeft(saved).dy);
       check(find.textContaining("iMessage ·")).findsNothing();
     },
   );

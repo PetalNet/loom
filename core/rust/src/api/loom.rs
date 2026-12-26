@@ -4,7 +4,12 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use flutter_rust_bridge::frb;
+use flutter_rust_bridge::{DartFnFuture, frb};
+#[cfg(not(target_family = "wasm"))]
+use loom_core::local::{
+    connector::{Engine, Parcel},
+    imessage::IMessage,
+};
 use loom_core::{ChatView, LoomClient, beeper, edits::ListEdits};
 use tokio::sync::Notify;
 
@@ -102,6 +107,9 @@ pub struct RoomSummary {
     /// another device.
     #[frb(default = false)]
     pub local_bridge: bool,
+    /// Nothing can be sent here: a chat on this device that is only history.
+    #[frb(default = false)]
+    pub read_only: bool,
     /// The room's (or DM partner's) avatar, a source for `media_bytes`.
     pub avatar: Option<String>,
     /// A group without an avatar: up to two of its people, most recently
@@ -560,6 +568,30 @@ impl SubscriptionCancellation {
     }
 }
 
+/// What a network's engine answered, and a file with it if any.
+pub struct EngineAnswer {
+    pub answer: String,
+    pub file: Vec<u8>,
+}
+
+/// An engine the app speaks to.
+#[cfg(not(target_family = "wasm"))]
+struct AppEngine<F>(F);
+
+#[cfg(not(target_family = "wasm"))]
+impl<F> Engine for AppEngine<F>
+where
+    F: Fn(String, Vec<u8>) -> DartFnFuture<Option<EngineAnswer>> + Send + Sync,
+{
+    fn ask(&self, (question, file): Parcel) -> DartFnFuture<Result<Parcel>> {
+        let asked = (self.0)(question.to_string(), file);
+        Box::pin(async move {
+            let answer = asked.await.ok_or_else(|| anyhow::anyhow!("no answer"))?;
+            Ok((serde_json::from_str(&answer.answer)?, answer.file))
+        })
+    }
+}
+
 #[frb(opaque)]
 pub struct LoomSession {
     inner: Arc<Shared>,
@@ -909,6 +941,103 @@ impl LoomSession {
         }
     }
 
+    /// Has this device's own iMessage chats stand among the others, kept
+    /// encrypted with `key`, which is for them alone. `engine` is asked
+    /// whatever is to be done on iMessage; no answer means nobody knows
+    /// whether it was. See `docs/local-networks.md`.
+    pub async fn open_imessage(
+        &self,
+        key: Vec<u8>,
+        engine: impl Fn(String, Vec<u8>) -> DartFnFuture<Option<EngineAnswer>> + Send + Sync + 'static,
+    ) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            let key: [u8; 32] = key.try_into().map_err(|_| anyhow::anyhow!("not a key"))?;
+            on_rt(async move {
+                c.open_local(Arc::new(IMessage), Arc::new(AppEngine(engine)), &key)
+                    .await
+            })
+            .await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (key, engine);
+            anyhow::bail!("iMessage needs the Android app")
+        }
+    }
+
+    /// What iMessage's engine says, in its own words.
+    pub async fn imessage_news(&self, news: String) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            on_rt(async move { c.hear_local("imessage", &serde_json::from_str(&news)?) }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = news;
+            anyhow::bail!("iMessage needs the Android app")
+        }
+    }
+
+    /// The room of the iMessage chat between the login's own address `me`
+    /// and `peer`, made if it is not there.
+    pub async fn imessage_chat(&self, login: String, me: String, peer: String) -> Result<String> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            let chat = IMessage.direct(&login, &me, &peer);
+            on_rt(async move { c.begin_local("imessage", chat).await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (login, me, peer);
+            anyhow::bail!("iMessage needs the Android app")
+        }
+    }
+
+    /// Hides messages of an iMessage chat, by iMessage's own IDs for them, as
+    /// `hide_for_me` does.
+    pub async fn hide_imessages(&self, room_id: String, messages: Vec<String>) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            on_rt(async move { c.hide_local(&room_id, &messages).await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (room_id, messages);
+            Ok(())
+        }
+    }
+
+    /// Takes a chat away again that `imessage_chat` made, if nothing was
+    /// done in it.
+    pub async fn drop_unused_imessage_chat(&self, room_id: String) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            on_rt(async move { c.drop_unused_local(&room_id).await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = room_id;
+            Ok(())
+        }
+    }
+
+    /// Takes the iMessage chats off this device, with all Loom keeps of them.
+    pub async fn erase_imessage(&self) -> Result<()> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let c = self.inner.clone();
+            on_rt(async move { c.erase_local("imessage").await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        Ok(())
+    }
+
     pub async fn start_sync(&self, sink: StreamSink<String>) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.observe_sync(move |s| sink.add(s).is_ok()).await }).await
@@ -966,6 +1095,7 @@ impl LoomSession {
                             muted: r.muted,
                             archived: r.archived,
                             local_bridge: r.local_bridge,
+                            read_only: r.read_only,
                             avatar: r.avatar,
                             faces: r.faces.into_iter().map(typer).collect(),
                             reactions: r.reactions,

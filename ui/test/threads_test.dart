@@ -5,13 +5,17 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/networks/chat_adapter.dart";
 import "package:loom_ui_shell/src/features/networks/matrix_chat.dart";
-import "package:loom_ui_shell/src/features/networks/openbubbles_chat.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "imessage_fake.dart";
 
 /// A Matrix room and a bridged one, as the core gives them.
 class _Rooms extends MockLoom {
@@ -71,8 +75,18 @@ void main() {
     check(matrix.canThread(sent, null)).isTrue();
     check(matrix.canThread(sent, sms)).isFalse();
     check(matrix.canThread(_event(eventId: null), plain)).isFalse();
-    final apple = OpenBubblesChatAdapter(OpenBubblesNetwork(), session);
-    check(apple.canThread(sent, plain)).isFalse();
+    // iMessage has none, which its rooms say like any other's.
+    final prefs = Control(session.userId(), null);
+    addTearDown(prefs.dispose);
+    final network = OpenBubblesNetwork();
+    addTearDown(network.dispose);
+    final ChatAdapter apple = ImessageAdapter(
+      session,
+      prefs,
+      network,
+      null,
+    ).chat;
+    check(apple.canThread(sent, appleRoom(robin))).isFalse();
   });
 
   test("the saved room list keeps which networks have threads", () async {

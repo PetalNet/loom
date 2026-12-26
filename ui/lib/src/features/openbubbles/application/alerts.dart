@@ -108,7 +108,7 @@ Future<void> syncIMessageAlerts(Control control) async {
   await _settings({
     "enabled": enabled,
     "preview": preview.name,
-    "mutedRooms": control.mutedAppleRooms.toList(),
+    "mutedRooms": ?control.mutedAppleRooms,
   });
 }
 
@@ -182,14 +182,14 @@ void useIMessageAlerts(Control control, {required bool local}) {
     final resume = AppLifecycleListener(onResume: sync);
     (bool, String, bool, String) last = (
       control.valid,
-      control.mutedAppleRooms.join(),
+      control.mutedAppleRooms?.join() ?? "",
       control.value("notifications", true, scope: localApple),
       control.value("notificationPreview", "full", scope: localApple),
     );
     void changed() {
       final (bool, String, bool, String) current = (
         control.valid,
-        control.mutedAppleRooms.join(),
+        control.mutedAppleRooms?.join() ?? "",
         control.value("notifications", true, scope: localApple),
         control.value("notificationPreview", "full", scope: localApple),
       );

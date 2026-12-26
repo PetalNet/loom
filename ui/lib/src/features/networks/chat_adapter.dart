@@ -40,7 +40,6 @@ enum Link { connected, offline, reconnecting }
 /// transport.
 abstract class ChatAdapter {
   const new();
-  bool get readOnly;
   bool get members;
   bool get linkPreviews;
   bool get canRetry;

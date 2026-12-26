@@ -4,7 +4,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
-import "package:loom_ui_shell/src/features/openbubbles/application/drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 
 class _Large extends XFile {
   new() : super("large.bin");
@@ -71,18 +71,26 @@ void main() {
           return null;
         });
   });
-  test("Apple text, reply and media drafts use distinct scopes", () async {
-    const local = "local:imessage:room";
-    await saveAppleDraft(local, "Draft", "guid");
-    await MediaDrafts.save("local:imessage", local, [image]);
-    check(storage).length.equals(2);
-    check(await loadAppleDraft(local)).equals((text: "Draft", reply: "guid"));
-    check((await loadAppleDraft("local:imessage:other")).text).isEmpty();
+  test("files of a chat on this device alone go with its network", () async {
+    final String local = localRoomId((
+      sender: "mailto:me@example.org",
+      peer: "tel:+14155550123",
+    ), "a" * 32);
+    await MediaDrafts.save(user, local, [image]);
+    await MediaDrafts.save(user, room, [image]);
+    await check(MediaDrafts.eraseApple(() => throw StateError("not erased")))
+        .throws<StateError>();
+    await MediaDrafts.save(user, local, [voice]);
+    check((await MediaDrafts.load(user, local)).single.voiceMs).equals(1200);
+    await MediaDrafts.eraseApple(() async => storage.clear());
+    // What an open chat saves after that is not written back.
+    await MediaDrafts.save(user, local, [image]);
+    await MediaDrafts.save(user, room, [image]);
     check(await MediaDrafts.load(user, local)).isEmpty();
-    await saveAppleDraft(local, "", null);
-    check(storage).length.equals(1);
-    check((await MediaDrafts.load("local:imessage", local)).single.name)
-        .equals("🌿.png");
+    check(await MediaDrafts.load(user, room)).length.equals(1);
+    MediaDrafts.keepApple();
+    await MediaDrafts.save(user, local, [image]);
+    check(await MediaDrafts.load(user, local)).length.equals(1);
   });
   test(
     "binary media and captions survive reload, scoped to user and room",

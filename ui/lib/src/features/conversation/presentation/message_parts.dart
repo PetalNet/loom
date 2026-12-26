@@ -27,7 +27,6 @@ import "../../../components/preview_label.dart";
 import "../../../components/small_image.dart";
 import "../../../shared/native_image.dart";
 import "../../media/application/media.dart";
-import "../../media/application/source_resolver.dart";
 import "../../media/data/caf.dart";
 import "../../media/presentation/audio_player.dart";
 import "../../media/presentation/waveform.dart";
@@ -213,7 +212,7 @@ class MediaView extends HookConsumerWidget {
         key: ValueKey((session, media.source)),
         load: () async {
           final bytes = Uint8List.fromList(
-            await session.resolveMediaBytes(source: media.source),
+            await session.mediaBytes(source: media.source),
           );
           // Apple's own players open these files as they are.
           return !kIsWeb && defaultTargetPlatform == TargetPlatform.android

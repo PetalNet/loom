@@ -203,9 +203,11 @@ class Composer extends _$Composer {
   late NetworkRegistry _registry;
   late Endpoint _route;
 
-  /// The rooms of on-device bridges. Kept here because the draft is saved
-  /// while the chat closes, when no provider can be read.
-  late ISet<String> _onDevice;
+  /// The rooms nothing can be sent in from here: saved history, and those of
+  /// an on-device bridge, whose messages never pass through the server
+  /// (#146). Kept here because the draft is saved while the chat closes, when
+  /// no provider can be read.
+  late ISet<String> _closed;
   late RoomDrafts _drafts;
   late _Bars _bars;
   late bool _persistMedia;
@@ -234,11 +236,11 @@ class Composer extends _$Composer {
         roomMapProvider(_session).select(
           (rooms) => ISet({
             for (final r in rooms.value?.values ?? const <RoomSummary>[])
-              if (r.localBridge) r.id,
+              if (r.localBridge || r.readOnly) r.id,
           }),
         ),
         fireImmediately: true,
-        (_, next) => _onDevice = next,
+        (_, next) => _closed = next,
       );
     // Opened again on another room, or the person's routes changed. Providers
     // can't change while widgets build.
@@ -324,11 +326,7 @@ class Composer extends _$Composer {
   FocusNode get _field => _controls.text.field;
   ChatAdapter _chat(String room) => _registry.forRoom(room).chat;
   bool get _readOnly => _cannotSend(_route.roomId);
-
-  /// Imported history, or an on-device bridge's room: that bridge's messages
-  /// never pass through the server, so nothing can be sent from here (#146).
-  bool _cannotSend(String room) =>
-      _chat(room).readOnly || _onDevice.contains(room);
+  bool _cannotSend(String room) => _closed.contains(room);
   void _tick() => ref.read(preferencesProvider.notifier).tick();
 
   bool _carries(String room, bool Function(RoomSummary) feature) =>

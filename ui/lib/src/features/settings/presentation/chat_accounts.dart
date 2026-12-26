@@ -912,7 +912,7 @@ class _AccountPage extends HookConsumerWidget {
             DateTime.fromMillisecondsSinceEpoch(last),
           )
         : null;
-    final int count = apple ? local.chats.length : rooms.length;
+    final int count = rooms.length;
     final int reacting = rooms.where((r) => r.reactions).length;
     final String status = apple
         ? (local.connected ? "Connected" : "Setup · ${local.stage}")
@@ -1070,7 +1070,7 @@ class _AccountPage extends HookConsumerWidget {
                   "Saved history",
                   detail: local.historyFailed
                       ? "Couldn’t open history"
-                      : "${_count(local.chats.length)} · ${local.backup == null ? "No backup open" : "Backup available"}",
+                      : "${_count(count)} · ${local.backup == null ? "No backup open" : "Backup available"}",
                 ),
               ]),
             if (pushSupported && apple) const IMessageDelivery(),

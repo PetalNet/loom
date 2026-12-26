@@ -15,7 +15,7 @@ import "../../conversation/presentation/conversation_page.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
-import "../application/unified_rooms.dart";
+import "../application/contacts.dart";
 import "../data/backup.dart";
 
 /// Search only the local backup. Results open in the same timeline as live rooms.
@@ -204,7 +204,13 @@ class BackupHistory extends HookConsumerWidget {
                                             initialRoom: room,
                                             matches: [
                                               for (final hit in hits)
-                                                (room, chat.messages[hit].id),
+                                                (
+                                                  room,
+                                                  archiveEventId(
+                                                    room,
+                                                    chat.messages[hit].id,
+                                                  ),
+                                                ),
                                             ],
                                           ),
                                         ),

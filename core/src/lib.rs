@@ -17,6 +17,8 @@ pub mod current;
 mod drafts;
 pub mod edits;
 pub mod faults;
+#[cfg(not(target_family = "wasm"))]
+pub mod local;
 pub mod log_text;
 mod members;
 pub mod moderation;
@@ -291,6 +293,9 @@ pub struct RoomSummary {
     /// A Beeper on-device bridge's room, to [`Self::network`]: the messages
     /// live on another device and the server serves no timeline (#146).
     pub local_bridge: bool,
+    /// Nothing can be sent here: a chat of a network on this device whose
+    /// login is gone, or that was read out of a backup.
+    pub read_only: bool,
     /// Archived in Beeper (`com.beeper.inbox.done`) with no activity since,
     /// or everyone else left and nothing happened for [`ALONE_ARCHIVE`].
     pub archived: bool,
@@ -947,6 +952,23 @@ async fn sync_once(
             }
         }
     }
+    /// Whether these are the rooms of a response. News of a chat on this
+    /// device can come at any time, and names nothing else.
+    fn of_response(updates: &matrix_sdk::sync::RoomUpdates) -> bool {
+        let mut rooms = updates.iter_all_room_ids().peekable();
+        rooms.peek().is_none() || !rooms.all(|id| matrix_sdk::local_rooms::is_local(id))
+    }
+    /// The rooms of the response, once it is applied.
+    async fn response(
+        applied: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdates>,
+    ) -> Option<matrix_sdk::sync::RoomUpdates> {
+        loop {
+            match applied.recv().await {
+                Ok(updates) if !of_response(&updates) => {}
+                other => return other.ok(),
+            }
+        }
+    }
     let mut told = Told(members, false);
     struct Clear<'a>(&'a tokio::sync::watch::Sender<Option<Option<String>>>);
     impl Drop for Clear<'_> {
@@ -964,18 +986,24 @@ async fn sync_once(
     let mut sync = std::pin::pin!(client.sync_once(settings));
     tokio::select! {
         biased;
-        updates = applied.recv() => {
-            if let Ok(updates) = updates {
+        updates = response(&mut applied) => {
+            if let Some(updates) = updates {
                 members.synced(&updates);
                 told.1 = true;
             }
         },
         res = &mut sync => {
             // It can end in the same poll as it reports its rooms.
-            match applied.try_recv() {
-                Ok(updates) => members.synced(&updates),
-                Err(tokio::sync::broadcast::error::TryRecvError::Empty) => {},
-                Err(_) => return res,
+            loop {
+                match applied.try_recv() {
+                    Ok(updates) if !of_response(&updates) => {}
+                    Ok(updates) => {
+                        members.synced(&updates);
+                        break;
+                    }
+                    Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+                    Err(_) => return res,
+                }
             }
             told.1 = res.is_ok();
             return res;
@@ -1243,6 +1271,9 @@ pub struct LoomClient {
     shared_store: Option<Arc<SharedStore>>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
     client: Client,
+    /// The networks that run on this device.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) locals: Arc<local::Networks>,
     data_dir: PathBuf,
     /// Subscribers have independent caches. A push lookup must never consume
     /// an invalidation that the inbox also needs.
@@ -1911,6 +1942,8 @@ impl LoomClient {
         }
         let queue_updates = client.send_queue().subscribe();
         let loom = Self {
+            #[cfg(not(target_family = "wasm"))]
+            locals: Default::default(),
             client,
             data_dir,
             shared_store: None,
@@ -3769,7 +3802,90 @@ impl LoomClient {
         Ok(room.room_id().to_string())
     }
 
+    /// Connects a network that runs on this device, whose chats then stand
+    /// among the others. `key` encrypts Loom's own copy of them, and is for
+    /// that alone. See `docs/local-networks.md`.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn open_local(
+        &self,
+        connector: Arc<dyn local::connector::Connector>,
+        engine: Arc<dyn local::connector::Engine>,
+        key: &[u8; 32],
+    ) -> Result<()> {
+        self.locals
+            .open(
+                &self.client,
+                connector,
+                engine,
+                &self.data_dir,
+                key,
+                self.changes.clone(),
+            )
+            .await
+    }
+
+    /// What the engine of the network `id` says, in its own words.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn hear_local(&self, id: &str, news: &serde_json::Value) -> Result<()> {
+        self.locals.named(id).context("not connected")?.hear(news)
+    }
+
+    /// The room of a chat on a network of this device's, which is made if it
+    /// is not there.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn begin_local(&self, id: &str, chat: local::connector::Chat) -> Result<String> {
+        self.locals
+            .named(id)
+            .context("not connected")?
+            .begin(chat)
+            .await
+    }
+
+    /// Hides messages of a chat on this device, named by the network's own
+    /// IDs, as [`Self::hide_for_me`] does.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn hide_local(&self, id: &str, remotes: &[String]) -> Result<()> {
+        let room = matrix_sdk::ruma::RoomId::parse(id)?;
+        for event in self
+            .locals
+            .get(&room)
+            .context("not open")?
+            .events_of(id, remotes)?
+        {
+            self.hide_event(event).await?;
+        }
+        Ok(())
+    }
+
+    /// Takes a chat away again that [`Self::begin_local`] made and nothing
+    /// was done in.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn drop_unused_local(&self, id: &str) -> Result<()> {
+        let room = matrix_sdk::ruma::RoomId::parse(id)?;
+        // Sent, but still on its way from the SDK to the store. It leaves the
+        // one only once it is in the other, so this comes first.
+        if let Some(room) = self.client.get_room(&room)
+            && !room.send_queue().subscribe().await.sdk()?.0.is_empty()
+        {
+            return Ok(());
+        }
+        self.locals.get(&room).context("not open")?.drop_unused(id)
+    }
+
+    /// Signs a network of this device's out and erases its chats.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn erase_local(&self, id: &str) -> Result<()> {
+        let erased = self.locals.erase(&self.client, id, &self.data_dir).await;
+        let _ = self.changes.send(Stale {
+            all: true,
+            ..Default::default()
+        });
+        erased
+    }
+
     pub async fn stop(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        self.locals.close_all();
         self.syncing
             .store(false, std::sync::atomic::Ordering::SeqCst);
         for t in self.tasks.lock().unwrap().drain(..) {
@@ -5273,6 +5389,10 @@ async fn event_host<'e>(
     if !sent_by_bridge(event, bot) || !has_joined(room, bot).await {
         return None;
     }
+    // Loom runs this one itself, and nobody else can have made its rooms.
+    if matrix_sdk::local_rooms::is_local(room.room_id()) {
+        return Some((bot, "local"));
+    }
     let claimed = event["content"]["com.beeper.bridge_name"].as_str();
     Some((bot, bridge_host_in(accounts, bot, claimed)?))
 }
@@ -5491,6 +5611,14 @@ async fn bridge_info(
                 if let Some(id) = id {
                     owners.insert(serde_json::json!([name, id]).to_string());
                 }
+            }
+            // Only this device can have made such a room.
+            #[cfg(not(target_family = "wasm"))]
+            if matrix_sdk::local_rooms::is_local(room.room_id())
+                && let (Some(name), Some(own)) =
+                    (c["protocol"]["id"].as_str(), c[local::OWN].as_str())
+            {
+                owners.insert(serde_json::json!([name, own]).to_string());
             }
             // Beeper's per-account rooms carry a bridge UUID, not a protocol.
             let id = c["protocol"]["id"]
@@ -6866,8 +6994,9 @@ async fn summarize_in(
                 .and_then(|i| i.order)
         }),
         low_priority: room.is_low_priority(),
-        muted: room.user_defined_notification_mode().await
-            == Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute),
+        muted: muted_here(room).await
+            || room.user_defined_notification_mode().await
+                == Some(matrix_sdk::notification_settings::RoomNotificationMode::Mute),
         // A local bridge's room never has a timeline here; it is not dead
         // (#146). A pinned room stays where the user pinned it.
         archived: archived(room, last_ts).await
@@ -6887,6 +7016,7 @@ async fn summarize_in(
         },
         avatar: avatar.and_then(|u| avatar_source(&u)),
         local_bridge,
+        read_only: read_only(room).await,
         reactions: features.reactions,
         formatting: features.formatting,
         replies: features.replies,
@@ -6906,6 +7036,18 @@ async fn summarize_in(
     }
     let inviter = inviter(room).await;
     unanswered_invite(row, inviter)
+}
+
+/// Whether `room` is on this device and closed to this account. A server's
+/// room is left to say so when something is sent.
+async fn read_only(room: &matrix_sdk::Room) -> bool {
+    use matrix_sdk::ruma::events::MessageLikeEventType;
+    if !matrix_sdk::local_rooms::is_local(room.room_id()) {
+        return false;
+    }
+    room.power_levels().await.is_ok_and(|levels| {
+        !levels.user_can_send_message(room.own_user_id(), MessageLikeEventType::RoomMessage)
+    })
 }
 
 /// Who sent this account's invite to `room`: the sender of its own membership
@@ -7537,6 +7679,19 @@ async fn dm_avatar(
         }
     }
     None
+}
+
+/// Whether a room on this device is muted. No push rule says so: those are
+/// the homeserver's, which does not know of the room.
+async fn muted_here(room: &matrix_sdk::Room) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    if matrix_sdk::local_rooms::is_local(room.room_id()) {
+        let raw = room.account_data(local::MUTED.into()).await.ok().flatten();
+        let raw = raw.and_then(|raw| raw.get_field::<serde_json::Value>("content").ok()?);
+        return raw.is_some_and(|content| content["muted"] == true);
+    }
+    let _ = room;
+    false
 }
 
 /// Archived while nothing happened after it was archived: Beeper brings a

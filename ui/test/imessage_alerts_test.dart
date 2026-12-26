@@ -4,11 +4,14 @@ import "package:flutter_hooks/flutter_hooks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
+
+import "imessage_fake.dart";
 
 void main() {
   const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
@@ -180,13 +183,13 @@ void main() {
       check(visible.last["local"]).equals(local);
       check(visible.last["chat"]).equals(peer);
       check(prefs["preview"]).equals("full");
-      final String hash = "a" * 64;
-      final String scope = roomScope("$localApple:$hash");
-      await control.set("muted", true, scope: roomScope("matrix"));
-      await control.set("muted", true, scope: scope);
+      // Until the chats are here, nobody knows which are muted.
+      check(prefs["mutedRooms"]).isNull();
+      final String? hash = localRoomHash(appleRoom(robin).id);
+      control.updateRooms([appleRoom(robin, muted: true), appleRoom(lena)]);
       await t.pump();
-      check((prefs["mutedRooms"]! as List).single).equals(hash);
-      await control.set("muted", false, scope: scope);
+      check(prefs["mutedRooms"]! as List).deepEquals([hash]);
+      control.updateRooms([appleRoom(robin), appleRoom(lena)]);
       await t.pump();
       check(prefs["mutedRooms"]! as List).isEmpty();
       await control.set("notificationPreview", "full");

@@ -227,7 +227,7 @@ class MessageContent extends ConsumerWidget {
             accent: own ? ink : scheme.primary,
             // Voting names the poll's event, which a poll still being
             // sent does not have yet.
-            onVote: actions.chat(e.roomId).readOnly || e.eventId == null
+            onVote: e.eventId == null
                 ? null
                 : (answers) => unawaited(actions.vote(e, answers)),
           )
