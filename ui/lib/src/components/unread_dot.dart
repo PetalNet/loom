@@ -1,12 +1,17 @@
+import "package:flutter/foundation.dart"
+    show DiagnosticPropertiesBuilder, StringProperty;
 import "package:material_ui/material_ui.dart";
 
 /// Something here is unread, where there is no room or need for a number.
 class UnreadDot extends StatelessWidget {
-  const new({super.key});
+  const new({this.label = "Unread", super.key});
+
+  /// What a screen reader says.
+  final String label;
 
   @override
   Widget build(BuildContext c) => Semantics(
-    label: "Unread",
+    label: label,
     child: Container(
       width: 8,
       height: 8,
@@ -16,4 +21,10 @@ class UnreadDot extends StatelessWidget {
       ),
     ),
   );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("label", label));
+  }
 }

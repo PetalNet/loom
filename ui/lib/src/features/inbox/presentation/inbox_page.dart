@@ -1719,7 +1719,10 @@ class _Toolbar extends StatelessWidget {
 /// (#42): chats go there by themselves, and Chats' Unread leaves them out.
 /// It takes no room of its own, so a tab is the same size with and without.
 class _ChannelsDot extends ConsumerWidget {
-  const new();
+  const new({this.label = "Unread"});
+
+  /// What a screen reader says: more where no tab names the channels.
+  final String label;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -1729,7 +1732,13 @@ class _ChannelsDot extends ConsumerWidget {
     return AnimatedOpacity(
       opacity: unread ? 1 : 0,
       duration: c.motion,
-      child: const UnreadDot(),
+      child: UnreadDot(label: label),
     );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("label", label));
   }
 }

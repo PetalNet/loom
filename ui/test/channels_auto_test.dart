@@ -129,6 +129,51 @@ void main() {
       );
     }
 
+    testWidgets(
+      "shows on the rail with no panel open, beside its count of chats",
+      (t) async {
+        final SemanticsHandle semantics = t.ensureSemantics();
+        final MockLoom session = await allRead();
+        final String room = channelRooms(session).first;
+        // So short that most chats are not on the rail.
+        await start(t, session, size: const Size(683, 480));
+        final Finder dot = find.bySemanticsLabel("Unread in Channels");
+        final Finder count = find.bySemanticsLabel(RegExp("more unread"));
+        final Finder button = find.byTooltip("Find a chat");
+        check(find.byType(ChoiceChip), because: "no panel").findsNothing();
+        check(dot).findsNothing();
+        // An unread chat is the count's, not the dot's.
+        await session.markUnread(roomId: remy);
+        await t.pumpAndSettle();
+        check(dot).findsNothing();
+
+        await session.markUnread(roomId: room);
+        await t.pumpAndSettle();
+        check(dot).findsOne();
+        check(find.byType(ChoiceChip)).findsNothing();
+        check(t.getRect(dot).overlaps(t.getRect(button))).isTrue();
+        check(count).findsOne();
+        check(t.getRect(dot).overlaps(t.getRect(count))).isFalse();
+
+        await session.setMuted(roomId: room, on: true);
+        await t.pumpAndSettle();
+        // What a screen reader has: the finder above remembers a faded label.
+        final SemanticsFinder said = find.semantics.byLabel(
+          "Unread in Channels",
+        );
+        check(said.evaluate(), because: "muted").isEmpty();
+        await session.setMuted(roomId: room, on: false);
+        await t.pumpAndSettle();
+        check(said.evaluate()).length.equals(1);
+        // It is in the way of nothing.
+        await t.tapAt(t.getCenter(dot), kind: PointerDeviceKind.mouse);
+        await t.pumpAndSettle();
+        check(find.byType(ChoiceChip)).findsExactly(2);
+        semantics.dispose();
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.linux}),
+    );
+
     testWidgets("an unread chat is not an unread channel", (t) async {
       final SemanticsHandle semantics = t.ensureSemantics();
       final MockLoom session = await allRead();
