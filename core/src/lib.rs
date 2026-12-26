@@ -921,7 +921,9 @@ impl SyncPresence {
 }
 
 /// Tells the server this account's presence at once. False if it is worth
-/// another try, which a server that keeps no presence is not.
+/// another try, which a server that keeps no presence is not. One that just
+/// told what this account's is keeps it: a 501 to leaving is then something
+/// in between, and the account would stay online for good.
 async fn tell_presence(client: &Client, online: bool) -> bool {
     use matrix_sdk::ruma::api::client::presence::{get_presence, set_presence};
     use std::time::Duration;
@@ -938,12 +940,14 @@ async fn tell_presence(client: &Client, online: bool) -> bool {
         .with_request_config(once(3))
         .await;
     let mut request = set_presence::v3::Request::new(me.to_owned(), presence_state(online));
+    let kept = before.is_ok();
     request.status_msg = before.ok().and_then(|now| now.status_msg);
     match client.send(request).with_request_config(once(10)).await {
         Ok(_) => true,
         Err(e) => e.as_client_api_error().is_some_and(|e| {
             let code = e.status_code;
-            code.is_client_error() && code.as_u16() != 429 || code.as_u16() == 501
+            code.is_client_error() && code.as_u16() != 429
+                || code.as_u16() == 501 && (online || !kept)
         }),
     }
 }
@@ -8521,8 +8525,35 @@ mod tests {
                 .respond_with(wiremock::ResponseTemplate::new(code))
                 .mount(server.server())
                 .await;
-            assert_eq!(super::tell_presence(&client, true).await, !again, "{code}");
+            for online in [true, false] {
+                let done = super::tell_presence(&client, online).await;
+                assert_eq!(done, !again, "{code} {online}");
+            }
         }
+    }
+
+    /// Coming back is said by the next /sync too. Leaving is said only once.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_stray_501_to_leaving_is_worth_another_try() {
+        use wiremock::{Mock, ResponseTemplate, matchers};
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let mock = |verb: &str| {
+            Mock::given(matchers::method(verb)).and(matchers::path_regex("/presence/"))
+        };
+        mock("PUT")
+            .respond_with(ResponseTemplate::new(501))
+            .mount(server.server())
+            .await;
+        mock("GET")
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"presence": "online"})),
+            )
+            .mount(server.server())
+            .await;
+        assert!(!super::tell_presence(&client, false).await);
+        assert!(super::tell_presence(&client, true).await);
     }
 
     /// Every answer is taken, whenever the presence changes: here again and
