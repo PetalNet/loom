@@ -104,9 +104,8 @@ Finder _listed(String title) => find.byWidgetPredicate(
 Finder _row(String title) => find.widgetWithText(SettingsRow, title);
 
 void main() {
-  testWidgets("Security says in plain words that keys are not backed up yet", (
-    t,
-  ) async {
+  testWidgets("Security and verification say in plain words that keys are not "
+      "backed up yet", (t) async {
     await _settings(
       t,
       session: _Session()
@@ -115,6 +114,10 @@ void main() {
     await _tap(t, _listed("Security"));
     const keys = "3 message keys aren’t backed up yet";
     check(find.text("$keys · Recovery is set up")).findsOne();
+    await _tap(t, _row("This device isn’t verified"));
+    check(_row(keys)).findsOne();
+    check(_row("Recovery is set up")).findsOne();
+    check(find.text("Enabled")).findsNothing();
   });
 
   for (final width in [390.0, 1100.0]) {
