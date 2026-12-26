@@ -3591,6 +3591,7 @@ impl LoomClient {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
+                name_keys_unsent(&self.client, &theirs).await?;
                 send_own_signature(&self.client).await?;
                 set_keys_unsent(&self.client, None).await?;
             }
@@ -4146,6 +4147,7 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
                 // That setup may have ended before the last thing it sends.
                 // The mark stays until that is there too.
                 if marked && theirs == ours {
+                    name_keys_unsent(client, &ours).await?;
                     send_own_signature(client).await?;
                 }
                 set_keys_unsent(client, None).await?;
@@ -4278,6 +4280,19 @@ async fn set_keys_unsent(client: &Client, key: Option<&[u8]>) -> Result<()> {
             .sdk()?;
     } else {
         store.remove_custom_value(KEYS_UNSENT).await.sdk()?;
+    }
+    Ok(())
+}
+
+/// Makes a mark that names no key one about `key`, this device's own. What
+/// comes next can fail and leave it standing for a while, and it has to end
+/// with that key. Makes no mark where there is none.
+async fn name_keys_unsent(client: &Client, key: &str) -> Result<()> {
+    let store = client.state_store();
+    if store.get_custom_value(KEYS_UNSENT).await.sdk()?.as_deref() == Some(ANY_KEY) {
+        // First, as a mark that names a key is not looked into once checked.
+        store.remove_custom_value(KEYS_CHECKED).await.sdk()?;
+        set_keys_unsent(client, Some(key.as_bytes())).await?;
     }
     Ok(())
 }

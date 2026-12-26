@@ -4585,6 +4585,74 @@ mod recovery_tests {
         }
     }
 
+    /// Loom ended during a setup, so its mark names no key, and then the
+    /// signature is refused. The account can be set up anew elsewhere before
+    /// the next try: this device, verified there, has nothing unsent.
+    #[tokio::test]
+    async fn a_refused_signature_leaves_a_mark_that_ends_with_its_keys() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        for by in ["check", "setup"] {
+            for elsewhere in [true, false] {
+                let (server, loom) = fresh_account(false).await;
+                remembers_account_data(&server).await;
+                let refuse = Arc::new(AtomicBool::new(true));
+                let refused = refuse.clone();
+                Mock::given(method("POST"))
+                    .and(path_regex("/keys/signatures/upload"))
+                    .and(move |_: &wiremock::Request| refused.load(Ordering::SeqCst))
+                    .respond_with(
+                        ResponseTemplate::new(403).set_body_json(json!({"errcode": "M_FORBIDDEN"})),
+                    )
+                    .with_priority(1)
+                    .mount(server.server())
+                    .await;
+                assert!(loom.setup_recovery(None).await.is_err());
+                // As it is when Loom ends before it can say more, on a device
+                // that was checked before.
+                let store = loom.client.state_store();
+                store
+                    .set_custom_value(crate::KEYS_CHECKED, crate::CHECKED.to_vec())
+                    .await
+                    .unwrap();
+                crate::set_keys_unsent(&loom.client, Some(crate::ANY_KEY))
+                    .await
+                    .unwrap();
+                if by == "check" {
+                    assert!(crate::check_keys_sent(&loom.client).await.is_err());
+                } else {
+                    assert!(loom.setup_recovery(None).await.is_err());
+                }
+                assert_reads_not_set_up(&loom).await;
+                refuse.store(false, Ordering::SeqCst);
+
+                if !elsewhere {
+                    // The next try still sends it.
+                    crate::check_keys_sent(&loom.client).await.unwrap();
+                    assert!(checked(&loom).await, "{by}");
+                    assert_reads_set_up(&loom).await;
+                    continue;
+                }
+                let (other, theirs) = set_up_elsewhere(&server).await;
+                let enc = loom.client.encryption();
+                let me = loom.client.user_id().unwrap();
+                enc.request_user_identity(me).await.unwrap();
+                assert_eq!(master_key(&loom.client).await, Some(theirs));
+                // Verified there, it is given the account's keys, and reads
+                // so at once, whenever the next try is.
+                let store = other.encryption().secret_storage();
+                let store = store.create_secret_store().await.unwrap();
+                let key = store.secret_storage_key();
+                let store = enc.secret_storage().open_secret_store(&key).await.unwrap();
+                store.import_secrets().await.unwrap();
+                assert!(!crate::keys_unsent(&loom.client).await, "{by}");
+                assert_reads_set_up(&loom).await;
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_server_that_approves_keys_elsewhere_stays_not_set_up() {
         let (server, loom) = fresh_account(false).await;
