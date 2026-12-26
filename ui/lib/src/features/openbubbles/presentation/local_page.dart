@@ -630,28 +630,8 @@ class DirectPage extends HookConsumerWidget {
   }
 }
 
-Future<bool> _confirmClearHistory(BuildContext context) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Clear connection history?"),
-        content: const Text(
-          "Remove live messages and imported iCloud messages for this connection from this phone. File backups, iCloud previews and other devices are unaffected.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(c).colorScheme.error,
-              foregroundColor: Theme.of(c).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Clear history"),
-          ),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> _confirmClearHistory(BuildContext context) => context.confirm(
+  title: "Clear connection history?",
+  action: "Clear history",
+  note: "Remove live messages and imported iCloud messages for this connection from this phone. File backups, iCloud previews and other devices are unaffected.",
+);

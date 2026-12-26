@@ -1075,25 +1075,16 @@ class _PinTile extends HookConsumerWidget {
         return;
       }
       final AddressBook book = ref.read(addressBookProvider(session));
-      showDialog<void>(
-        context: c,
-        builder: (d) => AlertDialog(
-          title: Text(person.name),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(d),
-              child: const Text("Cancel"),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.pop(d);
-                unawaited(book.pin(id, false));
-              },
-              child: const Text("Unpin"),
-            ),
-          ],
-        ),
-      );
+      Future<void> unpin() async {
+        final bool sure = await c.confirm(
+          title: person.name,
+          action: "Unpin",
+          destructive: false,
+        );
+        if (sure) await book.pin(id, false);
+      }
+
+      unawaited(unpin());
     }
 
     return PinDrag(

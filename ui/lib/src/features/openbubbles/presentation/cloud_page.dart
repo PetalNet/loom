@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../components/confirm_dialog.dart";
 import "../application/network.dart";
 
 /// Only the local preview opens automatically. A deliberate tap authorizes
@@ -119,26 +120,12 @@ class _CloudHistoryState extends ConsumerState<CloudHistoryPage> {
   }
 
   Future<void> discard() async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Discard preview?"),
-        content: const Text(
-          "This removes downloaded preview data from this phone. Imported chats and iCloud stay intact.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Discard"),
-          ),
-        ],
-      ),
+    final bool sure = await context.confirm(
+      title: "Discard preview?",
+      action: "Discard",
+      note: "This removes downloaded preview data from this phone. Imported chats and iCloud stay intact.",
     );
-    if (ok == true && mounted) await run("discard");
+    if (sure && mounted) await run("discard");
   }
 
   @override

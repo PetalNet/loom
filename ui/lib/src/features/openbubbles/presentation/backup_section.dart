@@ -8,6 +8,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../../components/settings_rows.dart";
 import "../application/network.dart";
 import "../data/backup.dart";
@@ -70,30 +71,14 @@ class BackupSection extends HookConsumerWidget {
             : await pickOpenBubblesBackup(active: () => c.mounted);
         if (!c.mounted || (!clear && next == null)) return;
         if (backup != null) {
-          final bool? confirmed = await showDialog<bool>(
-            context: c,
-            builder: (context) => AlertDialog(
-              title: Text(
-                clear ? "Remove saved history?" : "Replace saved history?",
-              ),
-              content: Text(
-                clear
-                    ? "Loom will remove the imported chats from this device. The original backup stays intact."
-                    : "Loom will replace the imported chats on this device with the selected backup. Both original files stay intact.",
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text("Cancel"),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(clear ? "Remove" : "Replace"),
-                ),
-              ],
-            ),
+          final bool sure = await c.confirm(
+            title: clear ? "Remove saved history?" : "Replace saved history?",
+            action: clear ? "Remove" : "Replace",
+            note: clear
+                ? "Loom will remove the imported chats from this device. The original backup stays intact."
+                : "Loom will replace the imported chats on this device with the selected backup. Both original files stay intact.",
           );
-          if (!c.mounted || confirmed != true) return;
+          if (!c.mounted || !sure) return;
         }
         if (network.signingOut || network.login != login) {
           problem.value = "iMessage was signed out, so nothing was imported.";
