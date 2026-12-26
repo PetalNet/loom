@@ -10,8 +10,10 @@ const _base = 58.0;
 const _back = 31.75;
 const _hintAt = 60.0;
 
-/// The colour each network has in the thread, as in Loom's splash.
-Color _strandOf(Network n) => switch (n) {
+/// The colour each network has in the thread, as in Loom's splash. One without
+/// a colour of its own, or a black one, is gray.
+@visibleForTesting
+Color strandOf(Network n) => switch (n) {
   Network.matrix => const Color(0xff0dbd8b),
   Network.discord => const Color(0xff7983f5),
   Network.instagram => const Color(0xffe1457f),
@@ -28,7 +30,25 @@ Color _strandOf(Network n) => switch (n) {
   Network.groupme => const Color(0xff00aff0),
   Network.line => const Color(0xff06c755),
   Network.wechat => const Color(0xff07c160),
-  _ => blue,
+  Network.snapchat => const Color(0xfffffc00),
+  Network.teams => const Color(0xff7b83eb),
+  Network.tumblr => const Color(0xff4b6a8a),
+  Network.viber => const Color(0xff7360f2),
+  Network.zulip => const Color(0xff50adff),
+  Network.kakaotalk => const Color(0xfffee500),
+  Network.steam => const Color(0xff66c0f4),
+  Network.reddit => const Color(0xffff4500),
+  Network.mattermost => const Color(0xff4a8ae0),
+  Network.xmpp => const Color(0xff43a047),
+  Network.simplex => const Color(0xff70f0f9),
+  Network.zalo => const Color(0xff0068ff),
+  Network.tiktok => const Color(0xfffe2c55),
+  Network.qq => const Color(0xff12b7f5),
+  Network.rocketchat => const Color(0xfff5455c),
+  Network.tox => const Color(0xffff9500),
+  Network.twilio => const Color(0xfff22f46),
+  Network.skype => const Color(0xff00aff0),
+  Network.twitter || Network.irc || Network.bridge => const Color(0xff9aa0a6),
 };
 
 /// [color] far enough from the page to see as a thin line, light or dark.
@@ -371,22 +391,50 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
   }
 
   void _recolor(IList<ThreadRow> rows, ColorScheme cs, Duration motion) {
-    final Set<Network> networks = {
-      for (final row in rows)
-        for (final r in row.contact.routes) r.network,
-    };
     final LoomSession session = ref.read(currentSessionProvider);
+    // Each network, and each mark that is drawn in place of its own.
+    final ISet<(Network, String)> marks = ref.watch(
+      controlProvider(session).select(
+        (controls) => {
+          for (final row in rows)
+            for (final r in row.contact.routes)
+              (
+                r.network,
+                switch (controls.mark(r.roomId)) {
+                  final String app when app.startsWith(appMark) => "",
+                  final String mark => mark,
+                },
+              ),
+        }.lock,
+      ),
+    );
+    final Set<Network> networks = {for (final (Network n, _) in marks) n};
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted && networks.isNotEmpty) {
         ref.read(threadWordProvider(session).notifier).networks(networks);
       }
     });
+    final Set<Color> own = {
+      for (final (Network n, String data) in marks)
+        (data.isEmpty
+                ? null
+                : ref
+                      .watch(markColorProvider((session: session, data: data)))
+                      .value) ??
+            strandOf(n),
+    };
+    // Round the colour wheel, so each blends into the next without mud.
+    double hue(Color c) => HSVColor.fromColor(c).hue;
+    final List<Color> round = own.toList()
+      ..sort((a, b) {
+        final int by = hue(a).compareTo(hue(b));
+        return by == 0 ? a.toARGB32().compareTo(b.toARGB32()) : by;
+      });
     final List<Color> next = [
-      for (final n in Network.values)
-        if (networks.contains(n)) _legible(_strandOf(n), cs),
+      for (final color in round) _legible(color, cs),
       // Nothing to blend with but Loom's own.
-      if (networks.length < 2) _legible(blue, cs),
-      if (networks.isEmpty) _legible(_strandOf(Network.matrix), cs),
+      if (round.length < 2) _legible(blue, cs),
+      if (round.isEmpty) _legible(strandOf(Network.matrix), cs),
     ];
     if (listEquals(next, _colors)) return;
     _oldColors = _colors.isEmpty ? next : _colors;
@@ -940,7 +988,7 @@ class ThreadPainter extends CustomPainter {
     final double tone = threadBend(.72, 1, _now.at);
     final Color ground = Color.lerp(_cs.surface, _cs.surfaceContainer, _stuck)!;
     final Color Function(int i) color = tied.saying.knots.isEmpty
-        ? _networks(t, round / 2)
+        ? _networks(t)
         : _knots(t, tied.saying.knots);
     Color hue(int i, double back) {
       Color c = color(i);
@@ -1004,9 +1052,10 @@ class ThreadPainter extends CustomPainter {
     canvas.restore();
   }
 
-  /// The colours of the account's networks, blending along the thread: once
-  /// through them in about a bar's width.
-  Color Function(int i) _networks(ThreadTrack t, double width) {
+  /// The colours of the account's networks, blending along the thread. The
+  /// thread is this long without a word, so all of them always show, and stay
+  /// where they are when the word changes.
+  Color Function(int i) _networks(ThreadTrack t) {
     Color among(List<Color> c, double u) {
       final double v = u * c.length;
       final int n = v.floor() % c.length;
@@ -1014,7 +1063,10 @@ class ThreadPainter extends CustomPainter {
       return Color.lerp(c[n], c[(n + 1) % c.length], f * f * (3 - 2 * f))!;
     }
 
-    final double lap = width * math.max(1, _bar._colors.length / 4);
+    final double lap =
+        (t.from + t.last - t.ringAt) * threadStep +
+        t.points[t.ringAt].$1 -
+        t.points[t.from].$1;
     final double flowed = t == _bar._now?.track ? _bar._flowed : 0;
     return (i) {
       final double u = ((i - t.from) * threadStep / lap - flowed) % 1;
@@ -1029,7 +1081,7 @@ class ThreadPainter extends CustomPainter {
   /// the rest quiet.
   Color Function(int i) _knots(ThreadTrack t, IList<Network> knots) {
     final List<Color> colors = [
-      for (final n in knots) _legible(_strandOf(n), _cs),
+      for (final n in knots) _legible(strandOf(n), _cs),
     ];
     final Color red = _legible(const Color(0xffe53935), _cs);
     final double each = (t.wordRight - t.wordLeft) / knots.length;

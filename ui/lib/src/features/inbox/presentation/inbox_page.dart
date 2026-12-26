@@ -46,6 +46,7 @@ import "../../../components/empty_state.dart";
 import "../../../components/history_progress.dart";
 import "../../../components/hold_picker.dart";
 import "../../../components/identity.dart";
+import "../../../components/mark_color.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../components/preview_label.dart";
