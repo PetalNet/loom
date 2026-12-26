@@ -311,6 +311,14 @@ class _Popover extends ConsumerWidget {
       }
     }
 
+    // The homeserver sees that somebody is typing when one is saved there.
+    children.add(
+      Text(
+        "Drafts still sync while you type",
+        style: text.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+      ),
+    );
+
     final card = Material(
       color: cs.surfaceContainerHigh,
       elevation: 3,

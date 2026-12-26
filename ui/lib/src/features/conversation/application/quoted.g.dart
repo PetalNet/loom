@@ -10,26 +10,26 @@ part of 'quoted.dart';
 // ignore_for_file: type=lint, type=warning
 /// The message [id] a draft from another device replies to, as this device
 /// knows it (#465): in the chat, or looked up. It has no value until it is
-/// found, and may never be.
+/// found, and may never be. The homeserver may be asked for it, so only once.
 
 @ProviderFor(quoted)
 final quotedProvider = QuotedFamily._();
 
 /// The message [id] a draft from another device replies to, as this device
 /// knows it (#465): in the chat, or looked up. It has no value until it is
-/// found, and may never be.
+/// found, and may never be. The homeserver may be asked for it, so only once.
 
 final class QuotedProvider
     extends $FunctionalProvider<AsyncValue<Event?>, Event?, FutureOr<Event?>>
     with $FutureModifier<Event?>, $FutureProvider<Event?> {
   /// The message [id] a draft from another device replies to, as this device
   /// knows it (#465): in the chat, or looked up. It has no value until it is
-  /// found, and may never be.
+  /// found, and may never be. The homeserver may be asked for it, so only once.
   QuotedProvider._({
     required QuotedFamily super.from,
     required (LoomSession, String, String) super.argument,
   }) : super(
-         retry: null,
+         retry: noRetry,
          name: r'quotedProvider',
          isAutoDispose: true,
          dependencies: null,
@@ -68,11 +68,11 @@ final class QuotedProvider
   }
 }
 
-String _$quotedHash() => r'0b61e439d186057fa60274c8b4d5a36d9a056835';
+String _$quotedHash() => r'8894f58cab5f286d26ff801a56733bbc5b52c2fb';
 
 /// The message [id] a draft from another device replies to, as this device
 /// knows it (#465): in the chat, or looked up. It has no value until it is
-/// found, and may never be.
+/// found, and may never be. The homeserver may be asked for it, so only once.
 
 final class QuotedFamily extends $Family
     with
@@ -82,7 +82,7 @@ final class QuotedFamily extends $Family
         > {
   QuotedFamily._()
     : super(
-        retry: null,
+        retry: noRetry,
         name: r'quotedProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
@@ -91,7 +91,7 @@ final class QuotedFamily extends $Family
 
   /// The message [id] a draft from another device replies to, as this device
   /// knows it (#465): in the chat, or looked up. It has no value until it is
-  /// found, and may never be.
+  /// found, and may never be. The homeserver may be asked for it, so only once.
 
   QuotedProvider call(LoomSession session, String room, String id) =>
       QuotedProvider._(argument: (session, room, id), from: this);
