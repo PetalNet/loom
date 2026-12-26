@@ -6770,16 +6770,27 @@ impl Spaces {
 /// chat of two that nobody marked direct (#42): more than two people are in
 /// it or invited, or its join rule lets in people nobody invited. A count
 /// that is not known yet, which the SDK gives as 0, settles nothing.
+///
+/// The service members the room declares, such as a helper bot, are no
+/// people. All of them are taken off, not `active_service_members_count`:
+/// that leaves out one whose membership has not been loaded, and the room
+/// would move for a bot. One that has left makes the count too low, which
+/// only keeps the room in Chats.
 fn belongs_to_its_space(room: &matrix_sdk::Room) -> bool {
     use matrix_sdk::ruma::events::room::join_rules::JoinRule as J;
-    match room.active_members_count() {
-        0 => false,
-        1 | 2 => matches!(
-            room.join_rule(),
-            Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
-        ),
-        _ => true,
-    }
+    let active = room.active_members_count();
+    let bots = room.service_members().map_or(0, |declared| {
+        declared
+            .iter()
+            .filter(|id| **id != room.own_user_id())
+            .count() as u64
+    });
+    active.saturating_sub(bots) > 2
+        || active > 0
+            && matches!(
+                room.join_rule(),
+                Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
+            )
 }
 
 /// A row that takes its `server` from a Matrix space: a room that is Matrix's
@@ -9684,6 +9695,148 @@ mod tests {
                 (row.is_channel, row.server.as_deref()),
                 (channel, Some("Garden Club")),
                 "{id}"
+            );
+        }
+    }
+
+    /// The people in a space's private room are counted without the service
+    /// members it declares, such as a helper bot (#42). One declared whose
+    /// membership is not known here may be in the room, so it is taken to be.
+    /// A bot nobody declared counts as anyone does.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_declared_bot_makes_a_private_room_of_two_no_channel() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        const ROBIN: &str = "@robin:loom.test";
+        const WREN: &str = "@wren:loom.test";
+        const HELPER: &str = "@helper:loom.test";
+        const RELAY: &str = "@relay:loom.test";
+        // (room, known members, joined, declared, join rule, is a channel)
+        type Case<'a> = (&'a str, &'a [&'a str], u64, &'a [&'a str], &'a str, bool);
+        let cases: [Case; 9] = [
+            (
+                "two-and-bot",
+                &[ROBIN, HELPER],
+                3,
+                &[HELPER],
+                "invite",
+                false,
+            ),
+            (
+                "two-and-bots",
+                &[ROBIN, HELPER, RELAY],
+                4,
+                &[HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            (
+                "three-and-bot",
+                &[ROBIN, WREN, HELPER],
+                4,
+                &[HELPER],
+                "invite",
+                true,
+            ),
+            ("undeclared-bot", &[ROBIN, HELPER], 3, &[], "invite", true),
+            // Members are loaded as they are needed.
+            ("bot-not-loaded", &[ROBIN], 3, &[HELPER], "invite", false),
+            (
+                "one-bot-not-loaded",
+                &[ROBIN, HELPER],
+                4,
+                &[HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            // More declared than are in the room.
+            (
+                "more-declared",
+                &[ROBIN],
+                2,
+                &[ROBIN, HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            (
+                "public-and-bot",
+                &[ROBIN, HELPER],
+                3,
+                &[HELPER],
+                "public",
+                true,
+            ),
+            (
+                "restricted-more-declared",
+                &[HELPER],
+                2,
+                &[HELPER, RELAY, WREN],
+                "restricted",
+                true,
+            ),
+        ];
+        let mut rooms = serde_json::Map::new();
+        let mut garden = vec![
+            event("m.room.member", &me, json!({"membership": "join"})),
+            event(
+                "m.room.create",
+                "",
+                json!({"type": "m.space", "room_version": "11"}),
+            ),
+            event("m.room.name", "", json!({"name": "Garden Club"})),
+        ];
+        for (id, members, joined, declared, rule, _) in cases {
+            let id = format!("!{id}:loom.test");
+            garden.push(event("m.space.child", &id, json!({"via": ["loom.test"]})));
+            let mut events = vec![
+                event("m.room.member", &me, json!({"membership": "join"})),
+                event("m.room.join_rules", "", json!({"join_rule": rule})),
+            ];
+            events.extend(
+                members
+                    .iter()
+                    .map(|m| event("m.room.member", m, json!({"membership": "join"}))),
+            );
+            if !declared.is_empty() {
+                events.push(event(
+                    "io.element.functional_members",
+                    "",
+                    json!({"service_members": declared}),
+                ));
+            }
+            rooms.insert(
+                id,
+                json!({"state": {"events": events}, "summary": {"m.joined_member_count": joined}}),
+            );
+        }
+        rooms.insert(
+            "!garden:loom.test".into(),
+            json!({"state": {"events": garden}, "summary": {"m.joined_member_count": 5}}),
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, .., channel) in cases {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            assert_eq!(
+                row.is_channel,
+                channel,
+                "{id}: {:?}",
+                room.active_service_members_count()
             );
         }
     }

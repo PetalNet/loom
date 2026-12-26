@@ -34,7 +34,8 @@ its design references. Written for #42, #248 and #436, December 2026.
   when Loom is next started. Nobody sees it for whom nothing moved.
 - **The tab shows when a channel is unread.** Chats' Unread view lists no
   channels, so the Channels tab has a dot while a channel that isn't muted is
-  unread. It has no number.
+  unread. It has no number. In a narrow computer window, which has no tabs
+  until the panel is open, the dot is on the rail's search button.
 - **A whole space or community can go at once.** One with chats still in
   Chats has a tile in the server strip. Its page lists those chats under
   "Still in Chats" with one button, Move all to Channels. For a Matrix space
@@ -60,9 +61,11 @@ Some rooms keep the space's name and stay chats, until sent over by hand:
 
 - A room this account's `m.direct` lists.
 - A room with two people or fewer in it, counting those invited: a private
-  chat in a space need not be marked direct. One whose join rule is public or
-  restricted (`knock_restricted` too) is the space's however few are in it. A
-  room whose member count is not known yet waits in Chats.
+  chat in a space need not be marked direct. The service members a room
+  declares, such as a helper bot, are not counted; a bot that nobody declared
+  is. One whose join rule is public or restricted (`knock_restricted` too) is
+  the space's however few are in it. A room whose member count is not known
+  yet waits in Chats.
 - A room only listed by spaces that nobody else has joined. Such a space is
   often a folder of your own, and would move ordinary groups. This is Loom's
   default, not something the owner decided. When someone joins the space its
