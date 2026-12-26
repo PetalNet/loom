@@ -413,9 +413,14 @@ class UnsentItems {
         // One that was handed over as well shows as unconfirmed already. What
         // was written anew for this try is nowhere else.
         if (back.contains(item.fileId) || handed.contains(item.fileId)) {
+          // What the draft keeps can have joined them to other words, on a
+          // start that was cut off before the copies went.
           final bool said =
-              saved.any(
-                (file) => file.id == item.fileId && file.caption == item.text,
+              _holds(draft.text, item.text) ||
+              staged.any(
+                (file) =>
+                    (file.id == item.fileId || file == staged.first) &&
+                    _holds(file.caption, item.text),
               ) ||
               room.before.any(
                 (other) =>
@@ -477,6 +482,9 @@ class UnsentItems {
       // Still saved where it was, to try again on the next start.
     }
   }
+
+  static bool _holds(String all, String text) =>
+      "\n$all\n".contains("\n$text\n");
 
   static String _lines(List<String> words) =>
       words.where((text) => text.trim().isNotEmpty).join("\n");

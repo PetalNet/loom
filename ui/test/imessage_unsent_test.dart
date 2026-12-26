@@ -377,6 +377,84 @@ void main() {
     check(await files()).deepEquals([("a.pdf", "The new lease\nThe lease")]);
   });
 
+  DraftItem lease(String caption) => (
+    id: "a",
+    name: "a.pdf",
+    mime: "application/pdf",
+    bytes: Uint8List(2),
+    caption: caption,
+    voiceMs: null,
+    voiceBars: null,
+  );
+
+  test(
+    "words for a second try are not lost with the draft that held them",
+    () async {
+      final OpenBubblesNetwork before = await start();
+      silent = true;
+      for (final caption in ["The lease", "The new lease"]) {
+        unawaited(
+          before.sendMedia(
+            route,
+            Uint8List(2),
+            name: "a.pdf",
+            mime: "application/pdf",
+            caption: caption,
+            fileId: "a",
+          ),
+        );
+      }
+      // The app is closed before the draft lets go of the second try.
+      await MediaDrafts.save(local, room, [lease("The new lease")]);
+      await saved();
+      await (await start()).recoverUnsent(route);
+      check(await files()).isEmpty();
+      check((await text()).$1).equals("The new lease");
+    },
+  );
+
+  for (final handed in [false, true]) {
+    test(
+      "captions joined on a start that was cut off are not joined again, "
+      "${handed ? "after the first try went out" : "with none out"}",
+      () async {
+        final OpenBubblesNetwork before = await start();
+        silent = true;
+        // What went first was handed over, and the rest waits for it.
+        if (!handed) unawaited(before.send(route, "One"));
+        for (final caption in [if (handed) "The lease", "The new lease"]) {
+          unawaited(
+            before.sendMedia(
+              route,
+              Uint8List(2),
+              name: "a.pdf",
+              mime: "application/pdf",
+              caption: caption,
+              fileId: "a",
+            ),
+          );
+        }
+        await saveAppleDraft(room, "Typed since", null);
+        await saved();
+        final Map<String, Uint8List> copied = {
+          for (final key in copies()) key: storage[key]!,
+        };
+        await (await start()).recoverUnsent(route);
+        final List<(String, String)> once = await files();
+        final (String, String?) words = await text();
+        check([for (final (_, caption) in once) caption, words.$1])
+            .any((it) => it.equals("The new lease\nTyped since"));
+        await saved();
+
+        // The draft was saved, and the app closed before the copies went.
+        storage.addAll(copied);
+        await (await start()).recoverUnsent(route);
+        check(await files()).deepEquals(once);
+        check(await text()).equals(words);
+      },
+    );
+  }
+
   test("a voice note comes back as one", () async {
     final OpenBubblesNetwork before = await start();
     silent = true;
