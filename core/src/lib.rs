@@ -3401,10 +3401,29 @@ impl LoomClient {
         Ok(Some(Relation::Thread(threads::new_reply(&items, root))))
     }
 
+    /// What was typed, as the new message it makes in this room. Text that
+    /// begins "/me " is an action (`m.emote`) in a Matrix room (#260). No
+    /// bridge is known to carry one, so there it goes out as typed.
+    pub(crate) async fn typed_message(
+        &self,
+        room_id: &str,
+        body: &str,
+    ) -> RoomMessageEventContentWithoutRelation {
+        let formatting = self.formatting(room_id).await;
+        let call_room = self.may_call_room(room_id, body).await;
+        if let Some(action) = body.strip_prefix("/me ").map(str::trim_start)
+            && !action.is_empty()
+            && let Ok(room) = self.room(room_id)
+            && !has_bridge(&room).await
+        {
+            return as_emote(text_message(action, formatting, call_room));
+        }
+        text_message(body, formatting, call_room)
+    }
+
     pub async fn send_text(&self, view: impl Into<ChatView<'_>>, body: &str) -> Result<()> {
         let view = view.into();
-        let formatting = self.formatting(view.room).await;
-        let call_room = self.may_call_room(view.room, body).await;
+        let content = self.typed_message(view.room, body).await;
         let relation = self.relation_in(view).await?;
         self.timeline(view.room)
             .await?
@@ -3931,6 +3950,19 @@ pub(crate) fn text_message(
     let mut content = content.add_mentions(mentions);
     if let MessageType::Text(t) = &mut content.msgtype {
         t.body = plain;
+    }
+    content
+}
+
+/// The same words as an action: `m.emote` (#260).
+pub(crate) fn as_emote(
+    mut content: RoomMessageEventContentWithoutRelation,
+) -> RoomMessageEventContentWithoutRelation {
+    use matrix_sdk::ruma::events::room::message::EmoteMessageEventContent;
+    if let MessageType::Text(text) = content.msgtype {
+        let mut emote = EmoteMessageEventContent::plain(text.body);
+        emote.formatted = text.formatted;
+        content.msgtype = MessageType::Emote(emote);
     }
     content
 }
@@ -14399,6 +14431,48 @@ mod tests {
             text("hi [Alice](https://matrix.to/#/@alice:x.org)", false),
             ("hi Alice".to_owned(), None, true)
         );
+    }
+
+    /// "/me " at the very start of a message makes it an action in a Matrix
+    /// room, and nothing anywhere else (#260).
+    #[tokio::test]
+    async fn me_is_an_action_only_at_the_start_and_only_on_matrix() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        use serde_json::json;
+        let (_server, _client, loom) = crate::room_details::tests::joined(vec![]).await;
+        let room = crate::room_details::tests::ROOM;
+        let sent = loom.typed_message(room, "/me waves **twice**").await;
+        let MessageType::Emote(e) = sent.msgtype else {
+            panic!("not an emote")
+        };
+        assert_eq!(e.body, "waves **twice**");
+        assert!(e.formatted.unwrap().body.contains("<strong>twice</strong>"));
+        let link = "/me hugs [Alice](https://matrix.to/#/@alice:x.org)";
+        let sent = loom.typed_message(room, link).await;
+        assert!(sent.mentions.is_some_and(|m| m.user_ids.len() == 1));
+        assert!(matches!(sent.msgtype, MessageType::Emote(e) if e.body == "hugs Alice"));
+        for typed in [
+            "type /me waves",
+            " /me waves",
+            "/me",
+            "/me  ",
+            "/mean",
+            "/ME waves",
+        ] {
+            let sent = loom.typed_message(room, typed).await;
+            assert!(
+                matches!(&sent.msgtype, MessageType::Text(t) if t.body == typed),
+                "{typed:?}"
+            );
+        }
+
+        let (_server, _client, loom) = crate::room_details::tests::joined(vec![json!({
+            "type": "m.bridge", "state_key": "x", "sender": "@whatsappbot:loom.test",
+            "content": {"bridgebot": "@whatsappbot:loom.test", "protocol": {"id": "whatsapp"}},
+        })])
+        .await;
+        let sent = loom.typed_message(room, "/me waves").await;
+        assert!(matches!(&sent.msgtype, MessageType::Text(t) if t.body == "/me waves"));
     }
 
     #[test]

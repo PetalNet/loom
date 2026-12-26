@@ -185,7 +185,8 @@ impl LoomClient {
                 self.ensure_in_thread(room_id, root, &original).await?;
             }
             let tl = self.replies_to(room_id, &original, tl).await?;
-            tl.send_reply(text(body).await, original).await.sdk()?;
+            let content = self.typed_message(room_id, body).await;
+            tl.send_reply(content, original).await.sdk()?;
             return Ok(true);
         }
         let view_tl = tl;
@@ -220,6 +221,8 @@ impl LoomClient {
                     Some(MessageType::Location(_)) => {
                         anyhow::bail!("a location cannot be edited")
                     }
+                    // An action stays one.
+                    Some(MessageType::Emote(_)) => EditedContent::RoomMessage(crate::as_emote(new)),
                     _ => EditedContent::RoomMessage(new),
                 };
                 let edit = async { tl.edit(&id, content).await.sdk() };
@@ -233,7 +236,7 @@ impl LoomClient {
                 Ok(true)
             }
             ItemAction::Reply(body) => {
-                let content = text(&body).await;
+                let content = self.typed_message(room_id, &body).await;
                 // A sent local echo keeps its transaction ID until it syncs.
                 match (&id, event.event_id()) {
                     (_, Some(original)) => {

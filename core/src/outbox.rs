@@ -850,6 +850,45 @@ mod tests {
         .unwrap();
     }
 
+    /// What goes out for "/me " (#260), as a message and as a reply, and that
+    /// rewording an action keeps it one.
+    #[tokio::test]
+    async fn an_action_goes_out_as_an_emote_and_stays_one_when_edited() {
+        let home = Homeserver::new().await;
+        let loom = home.open().await;
+        home.online.store(true, Ordering::SeqCst);
+        loom.send_text(ROOM, "/me waves").await.unwrap();
+        loom.send_text(ROOM, "say /me waves").await.unwrap();
+        home.accepted(2).await;
+        act(&loom, "say /me waves", ItemAction::Reply("/me nods".into())).await;
+        home.accepted(3).await;
+        let all = entries(&loom, |all| all.iter().any(|e| e.kind == "emote")).await;
+        let action = all.iter().find(|e| e.kind == "emote").unwrap();
+        assert!(action.body.ends_with("waves"), "{action:?}");
+        let edit = ItemAction::Edit("waves twice".into());
+        loom.item_action(ROOM, &action.id, edit).await.unwrap();
+        let sent = home.accepted(4).await;
+        let kinds: Vec<_> = sent[..3]
+            .iter()
+            .map(|c| (c["msgtype"].as_str().unwrap(), c["body"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("m.emote", "waves"),
+                ("m.text", "say /me waves"),
+                ("m.emote", "nods")
+            ]
+        );
+        assert_eq!(original(&sent[2]), Some("$sent2"));
+        let edited = &sent[3]["m.new_content"];
+        assert_eq!(
+            (&edited["msgtype"], &edited["body"]),
+            (&json!("m.emote"), &json!("waves twice"))
+        );
+        loom.stop().await;
+    }
+
     #[tokio::test]
     async fn photos_wait_for_the_unsent_messages_they_answer() {
         let home = Homeserver::new().await;
