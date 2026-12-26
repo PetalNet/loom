@@ -1931,6 +1931,27 @@ impl LoomSession {
         on_rt(async move { c.fetch_draft(&room_id).await }).await
     }
 
+    /// Who wrote the message a draft replies to and what it says; `None` where
+    /// it can't be shown. Fails when it can't be found.
+    pub async fn quoted_message(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Option<ReplyQuote>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let quoted = c.quoted_message(&room_id, &event_id).await?;
+            Ok(quoted.map(|r| ReplyQuote {
+                event_id: r.event_id,
+                sender: r.sender,
+                sender_name: r.sender_name,
+                body: r.body,
+                media: r.media.map(media),
+            }))
+        })
+        .await
+    }
+
     /// Emits a room when a sync brought a new draft for it, and null when any
     /// room's may be new or readable only now.
     pub async fn draft_changes(

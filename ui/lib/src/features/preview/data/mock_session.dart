@@ -1171,6 +1171,26 @@ echo "$sheets sheets written to $out"''';
   Future<String?> fetchDraft({required String roomId}) async =>
       accountDrafts[roomId];
 
+  @override
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  }) async {
+    final Event? e = _events.values
+        .expand((events) => events)
+        .where((e) => e.roomId == roomId && (e.eventId ?? e.id) == eventId)
+        .firstOrNull;
+    return e == null
+        ? null
+        : ReplyQuote(
+            eventId: eventId,
+            sender: e.sender,
+            senderName: e.senderName,
+            body: e.body,
+            media: e.media,
+          );
+  }
+
   /// What a sync says of [accountDrafts].
   final draftNews = StreamController<String?>.broadcast();
   @override

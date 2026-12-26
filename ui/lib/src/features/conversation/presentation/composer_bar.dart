@@ -30,6 +30,7 @@ import "../../../components/preview_label.dart";
 import "../../../components/section.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
+import "../../composer/application/room_drafts.dart" show isReplyById;
 import "../../composer/application/send.dart";
 import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
@@ -48,6 +49,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
+import "../application/quoted.dart";
 import "../application/timeline.dart";
 import "../domain/sender_label.dart";
 import "body_text.dart";
@@ -917,6 +919,18 @@ class _ReplyBar extends ConsumerWidget {
     );
     final bool group = ref.watch(chatRoomsProvider.select((r) => r.group));
     final Composer composer = ref.watch(composerProvider.notifier);
+    final Event r = isReplyById(this.r)
+        ? ref
+                  .watch(
+                    quotedProvider(
+                      ref.watch(currentSessionProvider),
+                      this.r.roomId,
+                      _id,
+                    ),
+                  )
+                  .value ??
+              this.r
+        : this.r;
     final PreviewPresentation preview = eventPreview(r, previewOf);
     final bool thumb = r.media != null && QuoteThumb.shows(r.media!);
     final bool seeking = ref.watch(

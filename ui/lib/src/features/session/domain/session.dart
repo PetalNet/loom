@@ -516,6 +516,13 @@ abstract interface class LoomSession implements RoomMessages {
   /// sync has brought here yet.
   Future<String?> fetchDraft({required String roomId});
 
+  /// Who wrote the message a draft replies to and what it says, for a draft
+  /// that only names it; null where it can't be shown.
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  });
+
   /// A room whenever a sync brings a new draft for it, and null when any
   /// room's may be new, or readable only now that this device is verified.
   Stream<String?> draftChanges();

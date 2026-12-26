@@ -28,7 +28,28 @@ typedef _Entry = ({
   // The account may hold a draft for this room, so clearing it here has to
   // reach the account too.
   bool remote,
+  // The time of the account's draft this one was written over, 0 for none;
+  // null where a build that didn't note it wrote this. Later ones, whatever
+  // their time, are of a device that didn't know this text.
+  int? replaces,
+  // The time of the draft this device last gave the account.
+  int? sent,
 });
+
+/// A message to reply to of which only the ID is known, as a draft from
+/// another device has it.
+Event replyById(String room, String id) => Event(
+  id: id,
+  eventId: id,
+  roomId: room,
+  body: "…",
+  time: .fromMillisecondsSinceEpoch(0),
+  delivery: .received,
+);
+
+/// Whether [reply] is only an ID, by [replyById].
+bool isReplyById(Event reply) =>
+    reply.sender == null && reply.id == reply.eventId;
 
 /// Unsent text and reply targets, one per room. Device settings hold the
 /// working copy so typing never waits on the network; [push] and [pull] keep
@@ -147,22 +168,38 @@ class RoomDrafts {
       ts: m["ts"] as int? ?? 0,
       synced: m["synced"] as bool? ?? false,
       remote: m["remote"] as bool? ?? false,
+      replaces: m["replaces"] as int?,
+      sent: m["sent"] as int?,
     );
   }
-
-  static Map<String, Object?> _encode(_Entry e) => {
-    "text": e.text,
-    "reply": e.reply == null ? null : eventToJson(e.reply!),
-    "ts": e.ts,
-  };
 
   void _store(String room, _Entry e) {
     if (ended) return;
     _save(
       _key(room),
-      jsonEncode({..._encode(e), "synced": e.synced, "remote": e.remote}),
+      jsonEncode({
+        "text": e.text,
+        "reply": e.reply == null ? null : eventToJson(e.reply!),
+        "ts": e.ts,
+        "synced": e.synced,
+        "remote": e.remote,
+        "replaces": ?e.replaces,
+        "sent": ?e.sent,
+      }),
     );
   }
+
+  /// What goes to the account, as docs/draft-sync-msc.md has it. The message
+  /// replied to is only named: what it says is for each device to look up.
+  static String _payload(_Entry e, int replaces) => jsonEncode({
+    "body": e.text,
+    if (e.reply?.eventId case final id?)
+      "m.relates_to": {
+        "m.in_reply_to": {"event_id": id},
+      },
+    "replaces": replaces,
+    "ts": e.ts,
+  });
 
   void _save(String key, String? data) {
     if (prefs case final prefs?) {
@@ -229,6 +266,7 @@ class RoomDrafts {
     final _Entry? old = _entry(room);
     final bool remote = old?.remote ?? false;
     if (text.isEmpty && reply == null && !remote) return _remove(room);
+    final int cleared = _cleared(room);
     if (old != null &&
         old.text == text &&
         old.reply?.eventId == reply?.eventId) {
@@ -240,10 +278,16 @@ class RoomDrafts {
       // Strictly later than the copy it replaces, whatever the clock says.
       ts: max(
         DateTime.now().millisecondsSinceEpoch,
-        max(old?.ts ?? 0, _cleared(room)) + 1,
+        max(old?.ts ?? 0, cleared) + 1,
       ),
       synced: false,
       remote: remote,
+      replaces: old == null
+          ? max(cleared, 0)
+          : old.synced
+          ? old.ts
+          : old.replaces,
+      sent: old?.sent,
     ));
   }
 
@@ -266,37 +310,36 @@ class RoomDrafts {
     while (true) {
       final _Entry? e = _entry(room);
       if (e == null || e.synced) return;
-      // From here the account may hold it, even if the reply is lost.
-      if (!e.remote) {
-        _store(room, (
-          text: e.text,
-          reply: e.reply,
-          ts: e.ts,
-          synced: false,
-          remote: true,
-        ));
-      }
       // Account data has no way to replace only what was read, so look just
       // before: another device's newer draft is taken in, not written over.
-      final _Entry? theirs = _parse(await session.fetchDraft(roomId: room));
+      final _Entry? theirs = _parse(
+        room,
+        await session.fetchDraft(roomId: room),
+      );
       if (ended) return;
       if (theirs != null && _supersedes(room, theirs)) {
         _take(room, theirs);
         continue;
       }
       if (_entry(room)?.ts != e.ts) continue;
-      await session.writeDraft(roomId: room, data: jsonEncode(_encode(e)));
+      final int replaces = max(theirs?.ts ?? 0, e.replaces ?? 0);
+      _Entry as({required bool synced}) => (
+        text: e.text,
+        reply: e.reply,
+        ts: e.ts,
+        synced: synced,
+        remote: true,
+        replaces: replaces,
+        sent: e.ts,
+      );
+      // From here the account may hold it, even if the answer is lost.
+      _store(room, as(synced: false));
+      await session.writeDraft(roomId: room, data: _payload(e, replaces));
       final _Entry? now = _entry(room);
       if (now == null) return;
       if (now.ts != e.ts) continue;
       if (_empty(e)) return _clear(room, e.ts);
-      return _store(room, (
-        text: e.text,
-        reply: e.reply,
-        ts: e.ts,
-        synced: true,
-        remote: true,
-      ));
+      return _store(room, as(synced: true));
     }
   }
 
@@ -304,27 +347,52 @@ class RoomDrafts {
   static const _lastTime = 8640000000000000;
 
   /// The account's copy, or null for none or one that makes no sense.
-  static _Entry? _parse(String? raw) {
+  static _Entry? _parse(String room, String? raw) {
     if (raw == null) return null;
     try {
-      final _Entry e = _decode(jsonDecode(raw) as Map<String, Object?>);
-      // There has to be room for a later one.
-      return e.ts < 0 || e.ts > _lastTime ? null : e;
+      final draft = jsonDecode(raw) as Map<String, Object?>;
+      final ts = draft["ts"]! as int;
+      if (ts < 0 || ts > _lastTime) return null;
+      return (
+        text: draft["body"]! as String,
+        reply: switch (draft["m.relates_to"]) {
+          {"m.in_reply_to": {"event_id": final String id}} => replyById(
+            room,
+            id,
+          ),
+          _ => null,
+        },
+        ts: ts,
+        synced: true,
+        remote: true,
+        replaces: switch (draft["replaces"]) {
+          final int ts => ts,
+          _ => null,
+        },
+        sent: null,
+      );
     } on Object {
       return null;
     }
   }
 
-  /// Whether the account's copy replaces what is here. Of two written at the
+  /// Whether the account's copy changes what is here. Of two written at the
   /// same time the account's counts, as every device ends up with that one.
   bool _supersedes(String room, _Entry theirs) {
     if (_entry(room) case final mine?) {
+      if (theirs.ts < mine.ts) {
+        // Older, but nobody had seen it here when this was typed.
+        return !mine.synced &&
+            !_empty(theirs) &&
+            mine.replaces != null &&
+            theirs.ts > mine.replaces! &&
+            theirs.ts != mine.sent;
+      }
       return theirs.ts > mine.ts ||
-          (theirs.ts == mine.ts &&
-              !_same(
-                (text: theirs.text, reply: theirs.reply),
-                (text: mine.text, reply: mine.reply),
-              ));
+          !_same(
+            (text: theirs.text, reply: theirs.reply),
+            (text: mine.text, reply: mine.reply),
+          );
     }
     final int cleared = _cleared(room);
     return theirs.ts > cleared || (theirs.ts == cleared && !_empty(theirs));
@@ -336,32 +404,52 @@ class RoomDrafts {
     if (ended) return;
     final _Entry? mine = _entry(room);
     final _Draft had = (text: mine?.text ?? "", reply: mine?.reply);
-    _Draft next = (text: theirs.text, reply: theirs.reply);
-    if (mine != null && !mine.synced && !_empty(mine)) {
-      // What was typed here never reached the account, so the account's
-      // copy was written without knowing about it and can't stand in for
-      // it. Keep this text, add theirs after it if it says something else,
-      // and date the result after both so it goes out as the newest.
+    _Draft next = (
+      text: theirs.text,
+      // The message itself, where it is known here.
+      reply: theirs.reply?.eventId == mine?.reply?.eventId
+          ? mine?.reply
+          : theirs.reply,
+    );
+    // What was typed here never reached the account, or reached it only to be
+    // written over by a device that hadn't seen it.
+    final bool unseen =
+        mine != null &&
+        !_empty(mine) &&
+        (!mine.synced ||
+            (mine.sent == mine.ts &&
+                theirs.replaces != null &&
+                theirs.replaces! < mine.ts));
+    if (unseen) {
+      // The account's copy can't stand in for it. Keep this text, add theirs
+      // after it if it says something else, and date the result after both so
+      // it goes out as the newest.
       next = (
         text: _both(mine.text, theirs.text),
         reply: mine.reply ?? theirs.reply,
       );
+    }
+    if (unseen && !_same(next, (text: theirs.text, reply: theirs.reply))) {
       _store(room, (
         text: next.text,
         reply: next.reply,
-        ts: theirs.ts + 1,
+        ts: max(mine.ts, theirs.ts) + 1,
         synced: false,
         remote: true,
+        replaces: theirs.ts,
+        sent: mine.sent,
       ));
     } else if (_empty(theirs)) {
       _clear(room, theirs.ts);
     } else {
       _store(room, (
-        text: theirs.text,
-        reply: theirs.reply,
+        text: next.text,
+        reply: next.reply,
         ts: theirs.ts,
         synced: true,
         remote: true,
+        replaces: theirs.replaces,
+        sent: mine?.sent,
       ));
     }
     final String key = _key(room);
@@ -394,7 +482,7 @@ class RoomDrafts {
     if (thread == null) {
       _Entry? theirs;
       try {
-        theirs = _parse(await session.readDraft(roomId: room));
+        theirs = _parse(room, await session.readDraft(roomId: room));
       } on Object {
         // Not readable on this device: keep working from the copy here.
       }

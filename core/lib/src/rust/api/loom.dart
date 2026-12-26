@@ -377,6 +377,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Taken before Ghost Mode is looked up, for `say_presence`.
   Future<int> presenceTicket();
 
+  /// Who wrote the message a draft replies to and what it says; `None` where
+  /// it can't be shown. Fails when it can't be found.
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  });
+
   Future<String?> readContacts();
 
   /// The room's unsent draft as synced through the account (#413), as the

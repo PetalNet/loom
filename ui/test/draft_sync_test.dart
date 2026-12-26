@@ -21,6 +21,18 @@ class _Account extends MockLoom {
   bool reachable = true;
   int writes = 0;
 
+  /// Off, a write arrives but its answer doesn't.
+  bool answers = true;
+
+  /// What was sent in reply to which message.
+  final replies = <(String, String)>[];
+  @override
+  Future<void> reply({
+    required String roomId,
+    required String itemId,
+    required String body,
+  }) async => replies.add((itemId, body));
+
   /// The sync status, once a test takes it over.
   StreamController<String>? status;
   @override
@@ -38,7 +50,8 @@ class _Account extends MockLoom {
   Future<void> writeDraft({required String roomId, required String data}) {
     if (!reachable) throw StateError("Device verification required");
     writes++;
-    return super.writeDraft(roomId: roomId, data: data);
+    final Future<void> done = super.writeDraft(roomId: roomId, data: data);
+    return answers ? done : throw StateError("Connection lost");
   }
 }
 
@@ -79,11 +92,7 @@ void main() {
   /// Another device signed in to the same account saves [text].
   void elsewhere(String text) {
     final int ts = DateTime.now().millisecondsSinceEpoch + 60000;
-    account.accountDrafts[room] = jsonEncode({
-      "text": text,
-      "reply": null,
-      "ts": ts,
-    });
+    account.accountDrafts[room] = jsonEncode({"body": text, "ts": ts});
   }
 
   test("a draft survives signing out and back in", () async {
@@ -348,11 +357,7 @@ void main() {
       );
       // The account holds an older copy and answers late, as it does while
       // the session is still restoring after a cold start.
-      account.accountDrafts[chat] = jsonEncode({
-        "text": "Bring the",
-        "reply": null,
-        "ts": 1,
-      });
+      account.accountDrafts[chat] = jsonEncode({"body": "Bring the", "ts": 1});
       account.restoring = Completer<void>();
       drafts.write(chat, "Bring the folding chairs", null);
       await tester.pumpWidget(
@@ -395,8 +400,7 @@ void main() {
     drafts.write(chat, "Bring the folding chairs", null);
     await drafts.push(account, chat);
     account.accountDrafts[chat] = jsonEncode({
-      "text": "Bring the folding chairs and a tarp",
-      "reply": null,
+      "body": "Bring the folding chairs and a tarp",
       "ts": DateTime.now().millisecondsSinceEpoch + 60000,
     });
     account.restoring = Completer<void>();
@@ -455,8 +459,7 @@ void main() {
     final mine =
         jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
     account.accountDrafts[room] = jsonEncode({
-      "text": "Is Thursday still good?",
-      "reply": null,
+      "body": "Is Thursday still good?",
       "ts": mine["ts"],
     });
     check((await drafts.pull(account, room)).text)
@@ -469,6 +472,160 @@ void main() {
     elsewhere("Bring the folding chairs");
     check((await drafts.pull(account, room)).text)
         .equals("Bring the folding chairs");
+  });
+
+  test("a draft another device wrote over unseen is not lost", () async {
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    // Written in the same moment, so without having read this one.
+    void over(String text) => account.accountDrafts[room] = jsonEncode({
+      "body": text,
+      "replaces": 0,
+      "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+    });
+    over("Is Thursday still good?");
+    const both = "Bring the folding chairs\nIs Thursday still good?";
+    check((await drafts.pull(account, room)).text).equals(both);
+    await drafts.push(account, room);
+    check(account.accountDrafts[room]!).contains(jsonEncode(both));
+    // Nor is it by a clear that didn't know of it.
+    over("");
+    check((await drafts.pull(account, room)).text).equals(both);
+  });
+
+  test("an older draft that was never seen here is not written over", () async {
+    account.accountDrafts[room] = jsonEncode({
+      "body": "Is Thursday still good?",
+      "replaces": 0,
+      "ts": 7,
+    });
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    check(drafts.read(room).text)
+        .equals("Bring the folding chairs\nIs Thursday still good?");
+    check(drafts.unsynced).equals(0);
+  });
+
+  test("an upload whose answer was lost is not taken for another's", () async {
+    drafts.write(room, "Bring the chairs", null);
+    account.answers = false;
+    await check(drafts.push(account, room)).throws<StateError>();
+    account.answers = true;
+    drafts.write(room, "Bring the folding chairs", null);
+    await drafts.push(account, room);
+    check(drafts.read(room).text).equals("Bring the folding chairs");
+  });
+
+  group("the synced draft", () {
+    final original = Event(
+      id: "item-4",
+      eventId: r"$original:example.org",
+      roomId: room,
+      body: "Dinner at 7?",
+      time: DateTime(2026, 12, 1, 18),
+      delivery: Delivery.received,
+      sender: "@theo:example.org",
+      senderName: "Theo",
+      senderAvatar: "mxc://example.org/theo",
+    );
+    Map<String, Object?> held() =>
+        jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
+
+    test("has the text and only the ID of what it replies to", () async {
+      drafts.write(room, "On my way", original);
+      await drafts.push(account, room);
+      final Map<String, Object?> draft = held();
+      check(draft["ts"]).isA<int>();
+      check(draft..remove("ts")).deepEquals({
+        "body": "On my way",
+        "m.relates_to": {
+          "m.in_reply_to": {"event_id": r"$original:example.org"},
+        },
+        "replaces": 0,
+      });
+      // This device still knows the message itself.
+      check(drafts.read(room).reply?.body).equals("Dinner at 7?");
+      drafts.write(room, "", null);
+      await drafts.push(account, room);
+      check(held().keys).unorderedEquals(["body", "replaces", "ts"]);
+    });
+
+    test("opens with its reply, and with fields not known here", () async {
+      account.accountDrafts[room] = jsonEncode({
+        "body": "On my way",
+        "m.relates_to": {
+          "m.in_reply_to": {"event_id": r"$original:example.org"},
+          "rel_type": "com.example.other",
+        },
+        "ts": 7,
+        "com.example.mood": ["hungry"],
+      });
+      final (:String text, :Event? reply) = await drafts.pull(account, room);
+      check(text).equals("On my way");
+      check(reply?.eventId).equals(r"$original:example.org");
+      check(isReplyById(reply!)).isTrue();
+      // And after a restart.
+      check(RoomDrafts(store, account.userId()).read(room).reply?.eventId)
+          .equals(r"$original:example.org");
+    });
+
+    test("doesn't make this device forget the message", () async {
+      drafts.write(room, "On my way", original);
+      await drafts.push(account, room);
+      account.accountDrafts[room] = jsonEncode({
+        ...held(),
+        "body": "On my way!",
+        "replaces": held()["ts"],
+        "ts": (held()["ts"]! as int) + 1,
+      });
+      final (:String text, :Event? reply) = await drafts.pull(account, room);
+      check(text).equals("On my way!");
+      check(reply?.body).equals("Dinner at 7?");
+    });
+
+    test("one that makes no sense is none", () async {
+      for (final Object? bad in [
+        <Object?>[],
+        {"ts": 7},
+        {"body": 1, "ts": 7},
+        {"body": "On my way", "ts": -1},
+        {"body": "On my way", "ts": 8640000000000001},
+        {"body": "On my way"},
+      ]) {
+        account.accountDrafts[room] = jsonEncode(bad);
+        check((await drafts.pull(account, room)).text).equals("");
+      }
+    });
+
+    test("one saved on this device before it synced this way loads", () async {
+      // As builds until December 2026 wrote it.
+      await store.setString(
+        "draft.${jsonEncode([account.userId(), room])}",
+        jsonEncode({
+          "text": "On my way",
+          "reply": {
+            "id": "item-4",
+            "eid": r"$original:example.org",
+            "room": room,
+            "body": "Dinner at 7?",
+            "ts": 1764612000000,
+            "d": "received",
+            "s": "@theo:example.org",
+            "sn": "Theo",
+          },
+          "ts": 1764612060000,
+          "synced": true,
+          "remote": true,
+        }),
+      );
+      final (:String text, :Event? reply) = drafts.read(room);
+      check(text).equals("On my way");
+      check(reply?.senderName).equals("Theo");
+      check(isReplyById(reply!)).isFalse();
+      drafts.write(room, "On my way!", reply);
+      await drafts.push(account, room);
+      check(held()["replaces"]).equals(1764612060000);
+    });
   });
 
   test("signing out leaves nothing behind of a draft that was sent", () async {
@@ -526,8 +683,7 @@ void main() {
     /// A sync brings [text], written on another device.
     Future<void> arrives(WidgetTester tester, String text) async {
       account.accountDrafts[chat] = jsonEncode({
-        "text": text,
-        "reply": null,
+        "body": text,
         "ts": DateTime.now().millisecondsSinceEpoch + 60000,
       });
       account.draftNews.add(chat);
@@ -594,7 +750,7 @@ void main() {
       check(drafts.read(chat).text).equals("");
       check(jsonDecode(account.accountDrafts[chat]!))
           .isA<Map<String, Object?>>()
-          .has((m) => m["text"] ?? m["body"], "text")
+          .has((m) => m["body"], "body")
           .equals("");
     });
 
@@ -680,6 +836,53 @@ void main() {
       check(account.writes).equals(before);
     });
 
+    /// The account has a draft in reply to [id], which this device never saw.
+    void replying(String id) => account.accountDrafts[chat] = jsonEncode({
+      "body": "On my way",
+      "m.relates_to": {
+        "m.in_reply_to": {"event_id": id},
+      },
+      "replaces": 0,
+      "ts": 7,
+    });
+
+    testWidgets("a reply that is only an ID shows and answers its message", (
+      tester,
+    ) async {
+      final List<TimelineEntry> chatted = (await tester.runAsync(
+        () => account.timeline(roomId: chat).first,
+      ))!;
+      final TimelineEntry target = chatted.first;
+      final String id = target.eventId!;
+      replying(id);
+      await open(tester);
+      check(shown(tester)).equals("On my way");
+      final Finder bar = find.bySemanticsLabel(
+        RegExp(RegExp.escape(target.body)),
+      );
+      check(bar.evaluate()).isNotEmpty();
+      final int before = account.writes;
+      await tester.pump(const Duration(seconds: 3));
+      // Looking it up changes no draft.
+      check(account.writes).equals(before);
+      await tester.tap(find.byTooltip("Send message"));
+      await tester.pumpAndSettle();
+      check(account.replies).deepEquals([(id, "On my way")]);
+      await close(tester);
+    });
+
+    testWidgets("a reply to a message that can't be found keeps its text", (
+      tester,
+    ) async {
+      replying(r"$gone:example.org");
+      await open(tester);
+      check(tester.takeException()).isNull();
+      check(shown(tester)).equals("On my way");
+      check(find.text("…").evaluate()).isNotEmpty();
+      await close(tester);
+      check(drafts.read(chat).reply?.eventId).equals(r"$gone:example.org");
+    });
+
     for (final late in [false, true]) {
       testWidgets("a contact opens on the network whose draft is in the account"
           "${late ? ", once a sync brings it" : ""}", (tester) async {
@@ -689,8 +892,7 @@ void main() {
         chat = p.routes.last.roomId;
         Future<void> arrive() async {
           account.accountDrafts[chat] = jsonEncode({
-            "text": "Is Thursday still good?",
-            "reply": null,
+            "body": "Is Thursday still good?",
             "ts": 7,
           });
           account.draftNews.add(chat);

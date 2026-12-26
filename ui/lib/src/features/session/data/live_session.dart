@@ -1147,6 +1147,11 @@ class LiveSession
   Future<String?> fetchDraft({required String roomId}) =>
       ready.then((h) => h.fetchDraft(roomId: roomId));
   @override
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  }) => ready.then((h) => h.quotedMessage(roomId: roomId, eventId: eventId));
+  @override
   Stream<String?> draftChanges() async* {
     final rust.LoomSession session = await ready;
     final rust.SubscriptionCancellation stop =

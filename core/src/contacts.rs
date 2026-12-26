@@ -372,6 +372,18 @@ impl LoomClient {
     }
 
     pub(crate) async fn derived_contact_key(&self) -> Result<Option<DerivedKeys>> {
+        let Some((public_key, seed)) = self.self_signing_key().await? else {
+            return Ok(None);
+        };
+        Ok(Some(DerivedKeys {
+            book: BookKey::derive(&public_key, &seed)?,
+            first: derive_cross_signing_key(&public_key, &seed)?,
+        }))
+    }
+
+    /// This account's self-signing key, public and private, both in base64;
+    /// None on a device that hasn't been verified.
+    pub(crate) async fn self_signing_key(&self) -> Result<Option<(String, Zeroizing<String>)>> {
         let Some(crypto) = &self.crypto_store else {
             return Ok(None);
         };
@@ -392,11 +404,7 @@ impl LoomClient {
         else {
             return Ok(None);
         };
-        let seed = Zeroizing::new(seed);
-        Ok(Some(DerivedKeys {
-            book: BookKey::derive(&public_key, &seed)?,
-            first: derive_cross_signing_key(&public_key, &seed)?,
-        }))
+        Ok(Some((public_key, Zeroizing::new(seed))))
     }
 
     async fn contact_keys(&self) -> Result<(Option<DerivedKeys>, Option<Arc<SecretStore>>)> {
@@ -559,6 +567,16 @@ impl LoomClient {
     /// publishes treats it as empty and the next write replaces it. A device
     /// still holding an older identity must not overwrite a newer book.
     async fn replaced_book(&self) -> Result<HeadState> {
+        ensure!(
+            self.identity_is_published().await?,
+            "Contact store key changed"
+        );
+        Ok(HeadState::Empty)
+    }
+
+    /// Whether this device's cross-signing identity is the one the server
+    /// publishes now, asked of the server.
+    pub(crate) async fn identity_is_published(&self) -> Result<bool> {
         let crypto = self
             .crypto_store
             .as_ref()
@@ -582,11 +600,7 @@ impl LoomClient {
             .await
             .sdk()?
             .and_then(|identity| identity.master_key().get_first_key());
-        ensure!(
-            mine.is_some() && mine == published,
-            "Contact store key changed"
-        );
-        Ok(HeadState::Empty)
+        Ok(mine.is_some() && mine == published)
     }
 
     async fn read_chunks(&self, cipher: &ContactCipher<'_>, m: &Manifest) -> Result<String> {
@@ -714,7 +728,7 @@ impl LoomClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -823,7 +837,7 @@ mod tests {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    mod integration {
+    pub(crate) mod integration {
         use super::*;
         use matrix_sdk::{
             Client, SessionMeta, SessionTokens, SqliteCryptoStore, SqliteStateStore,
@@ -900,7 +914,7 @@ mod tests {
             store
         }
 
-        async fn make_device(
+        pub(crate) async fn make_device(
             server: &MatrixMockServer,
             dir: &std::path::Path,
             device: &str,
@@ -944,15 +958,15 @@ mod tests {
             (loom, crypto)
         }
 
-        struct TempDir(std::path::PathBuf);
+        pub(crate) struct TempDir(std::path::PathBuf);
         impl TempDir {
-            fn new() -> Self {
+            pub(crate) fn new() -> Self {
                 let p = std::env::temp_dir()
                     .join(format!("loom-contacts-test-{}", TransactionId::new()));
                 std::fs::create_dir_all(&p).unwrap();
                 Self(p)
             }
-            fn path(&self) -> &std::path::Path {
+            pub(crate) fn path(&self) -> &std::path::Path {
                 &self.0
             }
         }
@@ -962,14 +976,14 @@ mod tests {
             }
         }
 
-        struct CrossSigningFixture {
+        pub(crate) struct CrossSigningFixture {
             bundle: matrix_sdk_base::crypto::types::SecretsBundle,
-            master_pub: serde_json::Value,
-            ssk_pub: serde_json::Value,
-            usk_pub: serde_json::Value,
+            pub(crate) master_pub: serde_json::Value,
+            pub(crate) ssk_pub: serde_json::Value,
+            pub(crate) usk_pub: serde_json::Value,
         }
 
-        async fn verify_with_cross_signing(
+        pub(crate) async fn verify_with_cross_signing(
             client: &Client,
             existing: Option<&CrossSigningFixture>,
         ) -> CrossSigningFixture {
