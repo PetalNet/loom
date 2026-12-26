@@ -34,6 +34,9 @@ typedef _Entry = ({
   int? replaces,
   // The time of the draft this device last gave the account.
   int? sent,
+  // The times of the drafts of builds before 2027 that are in this one, as
+  // the core lists them; docs/drafts.md.
+  List<int> old,
 });
 
 /// A message to reply to of which only the ID is known, as a draft from
@@ -149,10 +152,29 @@ class RoomDrafts {
 
   _Entry? _entry(String room) {
     final String? raw = prefs?.getString(_key(room));
-    return raw == null
-        ? null
-        : _decode(jsonDecode(raw) as Map<String, Object?>);
+    if (raw == null) return null;
+    final _Entry e = _decode(jsonDecode(raw) as Map<String, Object?>);
+    if (!_tooLate(e.ts)) return e;
+    // Saved by a clock that was wrong by more than a century. No device would
+    // read it with that time.
+    final _Entry now = (
+      text: e.text,
+      reply: e.reply,
+      ts: DateTime.now().millisecondsSinceEpoch,
+      synced: false,
+      remote: true,
+      replaces: 0,
+      sent: null,
+      old: e.old,
+    );
+    _store(room, now);
+    return now;
   }
+
+  /// Whether [ts] is further ahead than any clock is wrong: 36500 days. A
+  /// draft with such a time is none, or there might be no later one.
+  static bool _tooLate(int ts) =>
+      ts - DateTime.now().millisecondsSinceEpoch > 36500 * 24 * 60 * 60 * 1000;
 
   static _Entry _decode(Map<String, Object?> m) {
     final reply = m["reply"] as Map<String, Object?>?;
@@ -170,6 +192,7 @@ class RoomDrafts {
       remote: m["remote"] as bool? ?? false,
       replaces: m["replaces"] as int?,
       sent: m["sent"] as int?,
+      old: _times(m["old"]),
     );
   }
 
@@ -185,21 +208,37 @@ class RoomDrafts {
         "remote": e.remote,
         "replaces": ?e.replaces,
         "sent": ?e.sent,
+        if (e.old.isNotEmpty) "old": e.old,
       }),
     );
   }
 
   /// What goes to the account, as docs/draft-sync-msc.md has it. The message
   /// replied to is only named: what it says is for each device to look up.
-  static String _payload(_Entry e, int replaces) => jsonEncode({
+  static String _payload(_Entry e) => jsonEncode({
     "body": e.text,
     if (e.reply?.eventId case final id?)
       "m.relates_to": {
         "m.in_reply_to": {"event_id": id},
       },
-    "replaces": replaces,
+    "replaces": e.replaces,
     "ts": e.ts,
+    if (e.old.isNotEmpty) _old: e.old,
   });
+
+  /// The field of a draft with the same times.
+  static const _old = "dev.petalnet.loom.old";
+
+  static List<int> _times(Object? list) => switch (list) {
+    final List<Object?> times => times.whereType<int>().toList(),
+    _ => const [],
+  };
+
+  /// [a] and [b], of which the core reads no more than the latest 32.
+  static List<int> _joined(List<int> a, List<int> b) {
+    final List<int> all = {...a, ...b}.toList()..sort();
+    return all.sublist(max(0, all.length - 32));
+  }
 
   void _save(String key, String? data) {
     if (prefs case final prefs?) {
@@ -221,8 +260,11 @@ class RoomDrafts {
     _remove(room);
   }
 
-  int _cleared(String room) =>
-      int.tryParse(prefs?.getString(_clearedKey(room)) ?? "") ?? -1;
+  int _cleared(String room) {
+    final int ts =
+        int.tryParse(prefs?.getString(_clearedKey(room)) ?? "") ?? -1;
+    return _tooLate(ts) ? -1 : ts;
+  }
 
   static bool _empty(_Entry e) => e.text.isEmpty && e.reply == null;
 
@@ -288,6 +330,7 @@ class RoomDrafts {
           ? old.ts
           : old.replaces,
       sent: old?.sent,
+      old: old?.old ?? const [],
     ));
   }
 
@@ -322,19 +365,19 @@ class RoomDrafts {
         continue;
       }
       if (_entry(room)?.ts != e.ts) continue;
-      final int replaces = max(theirs?.ts ?? 0, e.replaces ?? 0);
       _Entry as({required bool synced}) => (
         text: e.text,
         reply: e.reply,
         ts: e.ts,
         synced: synced,
         remote: true,
-        replaces: replaces,
+        replaces: max(theirs?.ts ?? 0, e.replaces ?? 0),
         sent: e.ts,
+        old: _joined(e.old, theirs?.old ?? const []),
       );
       // From here the account may hold it, even if the answer is lost.
       _store(room, as(synced: false));
-      await session.writeDraft(roomId: room, data: _payload(e, replaces));
+      await session.writeDraft(roomId: room, data: _payload(as(synced: true)));
       final _Entry? now = _entry(room);
       if (now == null) return;
       if (now.ts != e.ts) continue;
@@ -343,16 +386,13 @@ class RoomDrafts {
     }
   }
 
-  /// The last moment Dart and JavaScript can tell.
-  static const _lastTime = 8640000000000000;
-
   /// The account's copy, or null for none or one that makes no sense.
   static _Entry? _parse(String room, String? raw) {
     if (raw == null) return null;
     try {
       final draft = jsonDecode(raw) as Map<String, Object?>;
       final ts = draft["ts"]! as int;
-      if (ts < 0 || ts > _lastTime) return null;
+      if (ts < 0 || _tooLate(ts)) return null;
       return (
         text: draft["body"]! as String,
         reply: switch (draft["m.relates_to"]) {
@@ -370,6 +410,7 @@ class RoomDrafts {
           _ => null,
         },
         sent: null,
+        old: _times(draft[_old]),
       );
     } on Object {
       return null;
@@ -381,12 +422,13 @@ class RoomDrafts {
   bool _supersedes(String room, _Entry theirs) {
     if (_entry(room) case final mine?) {
       if (theirs.ts < mine.ts) {
-        // Older, but nobody had seen it here when this was typed.
+        // Older, but nobody had seen it here when this was typed. A build
+        // that didn't note what it had seen may not have either.
+        final int seen = mine.replaces ?? 0;
         return !mine.synced &&
             !_empty(theirs) &&
-            mine.replaces != null &&
-            theirs.ts > mine.replaces! &&
-            theirs.ts != mine.sent;
+            ((theirs.ts > seen && theirs.ts != mine.sent) ||
+                theirs.old.any((ts) => ts != seen && !mine.old.contains(ts)));
       }
       return theirs.ts > mine.ts ||
           !_same(
@@ -438,6 +480,7 @@ class RoomDrafts {
         remote: true,
         replaces: theirs.ts,
         sent: mine.sent,
+        old: _joined(mine.old, theirs.old),
       ));
     } else if (_empty(theirs)) {
       _clear(room, theirs.ts);
@@ -450,6 +493,7 @@ class RoomDrafts {
         remote: true,
         replaces: theirs.replaces,
         sent: mine?.sent,
+        old: _joined(mine?.old ?? const [], theirs.old),
       ));
     }
     final String key = _key(room);
@@ -514,20 +558,21 @@ class RoomDrafts {
     }
   }
 
+  /// The rooms with a draft here. A thread's has its root after the room.
+  List<String> get _rooms => [
+    for (final key in prefs?.getKeys() ?? const <String>{})
+      if (_isDraft(key, user))
+        if (jsonDecode(key.substring("draft.".length)) case [
+          _,
+          final String room,
+        ])
+          room,
+  ];
+
   /// Sends every draft the account doesn't have yet, then counts the ones
   /// that still exist only on this device.
   Future<int> flush(LoomSession session) async {
-    final List<String> rooms = [
-      for (final key in prefs?.getKeys() ?? const <String>{})
-        if (_isDraft(key, user))
-          // A thread's has its root after the room.
-          if (jsonDecode(key.substring("draft.".length)) case [
-            _,
-            final String room,
-          ])
-            room,
-    ];
-    for (final room in rooms) {
+    for (final String room in _rooms) {
       try {
         await push(session, room);
       } on Object {
@@ -538,15 +583,76 @@ class RoomDrafts {
   }
 
   /// How many drafts exist only on this device.
-  int get unsynced {
+  int get unsynced => _count((_, e) => !e.synced);
+
+  int _count(bool Function(String key, _Entry e) which) {
     var n = 0;
     for (final String key in prefs?.getKeys() ?? const <String>{}) {
       if (!_isDraft(key, user)) continue;
       final _Entry e = _decode(
         jsonDecode(prefs!.getString(key)!) as Map<String, Object?>,
       );
-      if (!e.synced && !_empty(e)) n++;
+      if (!_empty(e) && which(key, e)) n++;
     }
     return n;
+  }
+
+  /// Before signing out erases this device's drafts: sends what the account
+  /// doesn't have, and asks for the rest again. After the account's identity
+  /// was reset it can't return what it was given before. Counts the drafts
+  /// that would be lost, and those that weren't checked within [limit].
+  Future<({int unsynced, int unchecked})> settle(
+    LoomSession session,
+    Duration limit,
+  ) async {
+    final safe = <String>{};
+    final Iterator<String> rooms = _rooms.iterator;
+    Future<void> some() async {
+      while (rooms.moveNext()) {
+        final String room = rooms.current;
+        try {
+          await _check(session, room);
+          safe.add(_key(room));
+        } on Object {
+          // Counted below.
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 8; i++) some()])
+        .timeout(limit, onTimeout: () => const []);
+    return (
+      unsynced: unsynced,
+      unchecked: _count((key, e) => e.synced && !safe.contains(key)),
+    );
+  }
+
+  /// Has the account's copy of [room] match this one. Throws where it can't.
+  Future<void> _check(LoomSession session, String room) async {
+    final _Entry? e = _entry(room);
+    if (e == null) return;
+    if (e.synced) {
+      final _Entry? theirs = _parse(
+        room,
+        await session.fetchDraft(roomId: room),
+      );
+      if (_entry(room)?.ts == e.ts) {
+        if (theirs != null && _supersedes(room, theirs)) {
+          _take(room, theirs);
+        } else if (theirs == null || theirs.ts < e.ts) {
+          _store(room, (
+            text: e.text,
+            reply: e.reply,
+            ts: e.ts,
+            synced: false,
+            remote: true,
+            replaces: e.replaces ?? 0,
+            sent: e.sent,
+            old: e.old,
+          ));
+        }
+      }
+    }
+    await push(session, room);
   }
 }

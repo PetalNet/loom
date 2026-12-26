@@ -110,6 +110,13 @@ The plaintext is a JSON object:
 Clients MUST ignore fields they don't know, and MUST treat a draft that lacks a
 required field, or has one of the wrong type or range, as no draft.
 
+The same goes for a draft whose `ts` is more than 36500 days, about a century,
+ahead of the reading device's clock. As each draft must be later than the ones
+before it, one at the end of the range would otherwise leave no room for
+another, not even to clear it. The margin is that wide because clocks are wrong:
+a device whose clock fell back to 1970 still reads today's drafts, and doesn't
+write over them as if there were none.
+
 The reply is only an event ID. A client MUST NOT put the quoted text, its
 sender's name or picture, or other copies of the message in the draft: each
 device looks the message up as it would for any reply. If it can't be found the
@@ -175,7 +182,9 @@ derive the old one again. An entry with another `key_id` is read as no draft. A
 device replaces such an entry only if its own identity is the one the server
 publishes at that time; one that still holds the replaced identity MUST NOT.
 Text still on a device isn't lost: that device writes it again under the new
-key when it is next edited.
+key when it is next edited. Before a client discards its own copy, as when it
+signs out, it SHOULD check that the homeserver's entry can still be read, and
+write the draft again if not.
 
 **An unknown `algorithm`** is read as no draft, and MUST NOT be replaced: a
 newer client wrote it.
@@ -198,7 +207,7 @@ and `replaces` let devices notice what that lost.
 
 **Writing.** Just before it writes, a client reads the entry from the
 homeserver, and first handles what it finds there as below. `ts` is the current
-time, but MUST be greater than the `ts` of every entry the client has seen for
+time, but MUST be greater than the `ts` of every draft the client has seen for
 the room, whatever its clock says. `replaces` is the `ts` of the entry it has
 just read. A client doesn't write a draft that has not changed.
 
@@ -312,6 +321,11 @@ self-signing key, which it has already. It can tell a cleared draft from a long
 one, and see from the time of writing that somebody is typing. Clients that
 offer to hide typing should say that syncing drafts still shows this to the
 homeserver.
+
+A device that opens a draft with a reply and doesn't have the message replied
+to asks the homeserver for that event. This tells the homeserver which message
+an unsent draft answers. A client should look among the messages it has first,
+and not repeat a request that failed by itself.
 
 **What the homeserver can do**: hold back an entry, delete it, or bring back an
 old one of the same room and account, as nothing in Matrix orders account data

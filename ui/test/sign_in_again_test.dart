@@ -168,7 +168,8 @@ void main() {
     check(syncEnded("offline")).isFalse();
   });
 
-  // Drafts follow the account (#413): only what hasn't synced goes.
+  // Drafts follow the account (#413): only what it doesn't have goes, which
+  // can be one that synced before the account's identity was reset.
   for (final String status in const [staleKeys, signedOut]) {
     testWidgets("says what signing out removes on $status", (t) async {
       final session = _Account();
@@ -190,7 +191,7 @@ void main() {
       check(note)
         ..contains("encryption keys")
         ..contains("unsent messages")
-        ..contains("drafts that haven't synced");
+        ..contains("drafts that only this device still has");
       check("drafts".allMatches(note)).length.equals(1);
     });
   }

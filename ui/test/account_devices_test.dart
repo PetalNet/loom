@@ -383,6 +383,12 @@ void main() {
     check(signOutLoss(text: 0, media: 3)).equals("Media drafts: 3");
     check(signOutLoss(text: 1, media: null))
         .equals("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    // One that couldn't be asked for again may be lost.
+    check(signOutLoss(text: 1, unchecked: 2, media: 0)).equals(
+      "Text drafts not synced yet: 1\nText drafts that couldn’t be checked: 2",
+    );
+    check(signOutLoss(text: 0, unchecked: 1, media: 0))
+        .equals("Text drafts that couldn’t be checked: 1");
     // The server may never have heard of a sign-out from a session it ended.
     const listed = "This device may still be listed there.";
     check(plain).not((it) => it.contains(listed));

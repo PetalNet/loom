@@ -67,11 +67,16 @@ String signOutNote({required bool apple, bool ended = false}) => [
 ].join("\n\n");
 
 /// The drafts signing out would lose, or null for none: [text] drafts that
-/// couldn't sync, and [media] drafts, which stay on the device.
-String? signOutLoss({required int text, required int? media}) =>
-    text > 0 || media != 0
+/// couldn't sync, [unchecked] ones the account may no longer have, and [media]
+/// drafts, which stay on the device.
+String? signOutLoss({
+  required int text,
+  required int? media,
+  int unchecked = 0,
+}) => text > 0 || unchecked > 0 || media != 0
     ? [
         if (text > 0) "Text drafts not synced yet: $text",
+        if (unchecked > 0) "Text drafts that couldn’t be checked: $unchecked",
         if (media != 0) "Media drafts: ${media ?? "unknown"}",
       ].join("\n")
     : null;
@@ -311,15 +316,14 @@ class _Devices extends ConsumerState<AccountDevices> {
           return;
         }
       }
-      // Drafts travel with the account. Send any that haven't gone yet, so
-      // the confirmation only counts what would really be lost.
+      // Drafts travel with the account. Send any that haven't gone yet or
+      // that it no longer has, so the confirmation only counts what could
+      // really be lost.
       final drafts = RoomDrafts(prefs, user, login);
-      final int text = await drafts
-          .flush(login)
-          .timeout(
-            const Duration(seconds: 5),
-            onTimeout: () => drafts.unsynced,
-          );
+      final (:int unsynced, :int unchecked) = await drafts.settle(
+        login,
+        const Duration(seconds: 5),
+      );
       int? media;
       try {
         media = await MediaDrafts.count();
@@ -337,7 +341,12 @@ class _Devices extends ConsumerState<AccountDevices> {
               // What would be lost comes first: on a short screen the rest
               // may have to be scrolled to.
               children: [
-                if (signOutLoss(text: text, media: media) case final loss?)
+                if (signOutLoss(
+                      text: unsynced,
+                      unchecked: unchecked,
+                      media: media,
+                    )
+                    case final loss?)
                   Text(loss),
                 _Recoverable(login),
                 Text(user),

@@ -1,0 +1,10 @@
+{
+  "new": {"body": "Bring chairs", "replaces": 1766707000000, "ts": 1766707500000},
+  "old": {"text": "On my way", "reply": null, "ts": 1766707200000},
+  "read": {
+    "body": "On my way\nBring chairs",
+    "dev.petalnet.loom.old": [1766707200000],
+    "replaces": 1766707000000,
+    "ts": 1766707500001
+  }
+}

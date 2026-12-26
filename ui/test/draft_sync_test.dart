@@ -1,10 +1,12 @@
 import "dart:async";
 import "dart:convert";
+import "dart:io";
 
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/composer/data/sign_outs.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -44,6 +46,26 @@ class _Account extends MockLoom {
   Future<String?> readDraft({required String roomId}) async {
     await restoring?.future;
     return await super.readDraft(roomId: roomId);
+  }
+
+  /// While set, asking the server for a draft ends as this does.
+  Future<Never>? asked;
+  @override
+  Future<String?> fetchDraft({required String roomId}) =>
+      asked ?? super.fetchDraft(roomId: roomId);
+
+  /// How often a message was looked up, each time without an answer.
+  int? lookups;
+  @override
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  }) {
+    if (lookups case final int n) {
+      lookups = n + 1;
+      throw Exception("Connection lost");
+    }
+    return super.quotedMessage(roomId: roomId, eventId: eventId);
   }
 
   @override
@@ -516,6 +538,236 @@ void main() {
     check(drafts.read(room).text).equals("Bring the folding chairs");
   });
 
+  group("before signing out", () {
+    const limit = Duration(milliseconds: 50);
+
+    test("a draft the account can't return is sent again", () async {
+      // Synced, then the account's identity was reset on another device: the
+      // entry of the one before reads as none.
+      drafts.write(room, "Bring the folding chairs", null);
+      await drafts.push(account, room);
+      account.accountDrafts.clear();
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 0, unchecked: 0));
+      check(account.accountDrafts[room]!).contains("Bring the folding chairs");
+      // Where this device can't write under the new one either, it counts.
+      account.accountDrafts.clear();
+      account.reachable = false;
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 1, unchecked: 0));
+    });
+
+    test(
+      "one that can't be checked may be lost, and holds nothing up",
+      () async {
+        drafts
+          ..write(room, "Bring the folding chairs", null)
+          ..write("!away:example.org", "Is Thursday still good?", null);
+        await drafts.flush(account);
+        final Object error = StateError("Offline");
+        account.asked = Future<Never>.error(error)..ignore();
+        check(await drafts.settle(account, limit))
+            .equals((unsynced: 0, unchecked: 2));
+        final clock = Stopwatch()..start();
+        account.asked = Completer<Never>().future;
+        check(await drafts.settle(account, limit))
+            .equals((unsynced: 0, unchecked: 2));
+        check(clock.elapsed).isLessThan(const Duration(seconds: 2));
+        // They weren't changed for that.
+        account.asked = null;
+        final int before = account.writes;
+        check(await drafts.settle(account, limit))
+            .equals((unsynced: 0, unchecked: 0));
+        check(account.writes).equals(before);
+      },
+    );
+
+    test("one sent on another device since is not brought back", () async {
+      drafts.write(room, "On my way", null);
+      await drafts.push(account, room);
+      final int before = account.writes;
+      elsewhere("");
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 0, unchecked: 0));
+      check(drafts.read(room).text).equals("");
+      check(account.writes).equals(before);
+    });
+
+    test("a thread's draft counts and is not sent", () async {
+      RoomDrafts(
+        store,
+        account.userId(),
+        null,
+        r"$root",
+      ).write(room, "In the thread", null);
+      check(await drafts.settle(account, limit))
+          .equals((unsynced: 1, unchecked: 0));
+      check(account.accountDrafts).isEmpty();
+    });
+  });
+
+  group("a draft an older build left in the account", () {
+    const field = "dev.petalnet.loom.old";
+    Map<String, Object?> held() =>
+        jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
+
+    test("joins the newer one and the text here, and is noted", () async {
+      // What the core reads from both entries; its own test has the same file.
+      final example = jsonDecode(
+        File("../core/testdata/draft_both_formats.json").readAsStringSync(),
+      ) as Map<String, Object?>;
+      final Object? read = example["read"];
+      account.accountDrafts[room] = jsonEncode(read);
+      drafts.write(room, "Is Thursday still good?", null);
+      await drafts.push(account, room);
+      const all = "Is Thursday still good?\nOn my way\nBring chairs";
+      check(drafts.read(room).text).equals(all);
+      check(held()["body"]).equals(all);
+      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
+      check(drafts.unsynced).equals(0);
+      // Sending it keeps the note, so the old one isn't read again.
+      drafts.write(room, "", null);
+      await drafts.push(account, room);
+      check(held()["body"]).equals("");
+      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
+      drafts.write(room, "Hello", null);
+      await drafts.push(account, room);
+      check(held()[field]).isA<List<Object?>>().deepEquals([1766707200000]);
+    });
+
+    /// What the core reads once an old entry of [old] has arrived.
+    void arrives(String body, int ts, List<int> old) =>
+        account.accountDrafts[room] = jsonEncode({
+          "body": body,
+          "replaces": 0,
+          "ts": ts,
+          field: old,
+        });
+
+    test("is taken in when it has the time of one read before", () async {
+      arrives("On my way\nBring chairs", 11, [7]);
+      await drafts.pull(account, room);
+      drafts.write(room, "On my way\nBring chairs, please", null);
+      // Another one, typed before that one and uploaded after it.
+      arrives("Running late\nBring chairs", 11, [5]);
+      await drafts.push(account, room);
+      check(
+        held()["body"],
+      ).equals("On my way\nBring chairs, please\nRunning late\nBring chairs");
+      check(held()[field]).isA<List<Object?>>().deepEquals([5, 7]);
+    });
+
+    test("doesn't bring back what was sent since", () async {
+      drafts.write(room, "On my way", null);
+      await drafts.push(account, room);
+      final sent = held()["ts"]! as int;
+      // The clear had read that draft, and an old build typed after it.
+      account.accountDrafts[room] = jsonEncode({
+        "body": "Running late",
+        "replaces": sent,
+        "ts": sent + 9,
+        field: [sent + 9],
+      });
+      check((await drafts.pull(account, room)).text).equals("Running late");
+    });
+
+    test("and text of one here that hasn't synced are both kept", () async {
+      // Typed offline before the update: it didn't note what it had seen.
+      await store.setString(
+        "draft.${jsonEncode([account.userId(), room])}",
+        jsonEncode({
+          "text": "Is Thursday still good?",
+          "reply": null,
+          "ts": 20,
+          "synced": false,
+          "remote": true,
+        }),
+      );
+      account.accountDrafts[room] = jsonEncode({
+        "body": "Bring chairs",
+        "replaces": 0,
+        "ts": 10,
+      });
+      await drafts.push(account, room);
+      check(held()["body"]).equals("Is Thursday still good?\nBring chairs");
+    });
+  });
+
+  test("a time no clock is wrong by doesn't block the room", () async {
+    account.accountDrafts[room] = jsonEncode({
+      "body": "Far away",
+      "ts": 8640000000000000,
+    });
+    drafts.write(room, "On my way", null);
+    await drafts.push(account, room);
+    check(account.accountDrafts[room]!).contains("On my way");
+    drafts.write(room, "", null);
+    await drafts.push(account, room);
+    check(account.accountDrafts[room]!).contains(jsonEncode(""));
+    // Nor does one that is already on this device.
+    final String here = jsonEncode([account.userId(), room]);
+    await store.setString("drafted.$here", "8640000000000000");
+    await store.setString(
+      "draft.$here",
+      jsonEncode({
+        "text": "Bring chairs",
+        "reply": null,
+        "ts": 8640000000000000,
+        "synced": true,
+        "remote": true,
+      }),
+    );
+    check(drafts.read(room).text).equals("Bring chairs");
+    drafts.write(room, "", null);
+    await drafts.push(account, room);
+    final cleared =
+        jsonDecode(account.accountDrafts[room]!) as Map<String, Object?>;
+    check(cleared["body"]).equals("");
+    check(cleared["ts"]! as int)
+        .isLessThan(DateTime(2100).millisecondsSinceEpoch);
+    check(store.getKeys().where((k) => k.startsWith("draft."))).isEmpty();
+  });
+
+  group("with no chat open", () {
+    for (final verified in [true, false]) {
+      testWidgets(
+        "a draft goes out once ${verified ? "the device is verified" : "there is a connection again"}",
+        (tester) async {
+          account.status = StreamController<String>()..add("synced");
+          addTearDown(account.status!.close);
+          account.reachable = false;
+          drafts.write(room, "Bring the folding chairs", null);
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [
+                deviceSettingsProvider.overrideWithValue(store),
+                ...previewOverrides(account),
+              ],
+              child: const LoomApp(),
+            ),
+          );
+          await tester.pumpAndSettle();
+          check(find.byType(Conversation).evaluate()).isEmpty();
+          if (!verified) {
+            account.status!.add("error: reconnecting");
+            await tester.pump(const Duration(seconds: 3));
+          }
+          check(account.accountDrafts).isEmpty();
+          account.reachable = true;
+          verified
+              ? account.draftNews.add(null)
+              : account.status!.add("synced");
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 1));
+          check(account.accountDrafts[room] ?? "")
+              .contains("Bring the folding chairs");
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 3));
+        },
+      );
+    }
+  });
+
   group("the synced draft", () {
     final original = Event(
       id: "item-4",
@@ -589,7 +841,13 @@ void main() {
         {"ts": 7},
         {"body": 1, "ts": 7},
         {"body": "On my way", "ts": -1},
-        {"body": "On my way", "ts": 8640000000000001},
+        {"body": "On my way", "ts": 8640000000000000},
+        {
+          "body": "On my way",
+          "ts": DateTime.now()
+              .add(const Duration(days: 36501))
+              .millisecondsSinceEpoch,
+        },
         {"body": "On my way"},
       ]) {
         account.accountDrafts[room] = jsonEncode(bad);
@@ -881,6 +1139,15 @@ void main() {
       check(find.text("…").evaluate()).isNotEmpty();
       await close(tester);
       check(drafts.read(chat).reply?.eventId).equals(r"$gone:example.org");
+    });
+
+    testWidgets("a reply's message is asked for only once", (tester) async {
+      account.lookups = 0;
+      replying(r"$gone:example.org");
+      await open(tester);
+      await tester.pump(const Duration(minutes: 5));
+      check(account.lookups).equals(1);
+      await close(tester);
     });
 
     for (final late in [false, true]) {
