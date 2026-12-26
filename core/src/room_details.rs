@@ -1173,6 +1173,12 @@ pub(crate) mod tests {
             vec![plain("@_slackpuppet_bot:example.org")],
             vec![plain("@_skypepuppet_bot:example.org")],
             vec![plain("@slackpuppet:example.org")],
+            vec![plain("@slackbridgebot:example.org")],
+            vec![plain("@ircbridgebot:example.org")],
+            vec![plain("@bridge:example.org")],
+            vec![plain("@_bridge:example.org")],
+            vec![plain("@hookshot:example.org")],
+            vec![plain("@_bifrost_bot:example.org")],
             // One of Beeper's, or of an on-device bridge, with someone else.
             vec![plain("@examplechatbot:beeper.local"), fern()],
             vec![plain("@examplechat_1:beeper.local"), fern()],
@@ -1214,6 +1220,8 @@ pub(crate) mod tests {
                 with("@cambridgebot:example.org", "join", json!({})),
                 with("@signal.fern:example.org", "join", json!({})),
                 with("@cambridge:example.org", "join", json!({})),
+                with("@golden-gate-bridge:example.org", "join", json!({})),
+                with("@bifrost:example.org", "join", json!({})),
                 with(
                     "@fern:far.test",
                     "join",

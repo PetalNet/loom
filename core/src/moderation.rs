@@ -332,12 +332,17 @@ fn of_a_bridge(member: &serde_json::Value) -> bool {
 
 /// Whether the localpart `name` is one a bridge's bot goes by:
 /// `whatsappbot`, `sh-whatsappbot`, `_discord_bot`, `telegram-bridge`,
-/// `_slackpuppet_bot`, or `bridgebot` and `matterbridge` without a network.
+/// `_slackpuppet_bot`, `slackbridgebot`, or `bridge`, `bridgebot`,
+/// `matterbridge`, `hookshot` and `_bifrost_bot` without a network.
 /// The bot of anything else, such as `weatherbot`, is not.
 fn bridge_bot_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     // One of several has a number after it.
     let name = name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+    // Alone it is a bridge's; `golden-gate-bridge` need not be.
+    if name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric()) == "bridge" {
+        return true;
+    }
     let bot = name.strip_suffix("bot");
     let bridge = name.strip_suffix("bridge");
     bot.or(bridge)
@@ -345,10 +350,13 @@ fn bridge_bot_name(name: &str) -> bool {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .chain(name.split(|c: char| !c.is_ascii_alphanumeric()))
         .any(|word| {
-            matches!(word, "heisenbridge" | "matterbridge" | "appservice")
-                || (bot.is_some() && word == "bridge")
+            matches!(
+                word,
+                "heisenbridge" | "matterbridge" | "appservice" | "hookshot"
+            ) || (bot.is_some() && matches!(word, "bridge" | "bifrost"))
                 || word
                     .strip_suffix("puppet")
+                    .or_else(|| word.strip_suffix("bridge"))
                     .is_some_and(|network| NETWORKS.contains(&network))
                 || ((bot.is_some() || bridge.is_some())
                     && NETWORKS
