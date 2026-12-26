@@ -59,8 +59,9 @@ Not confirmed:
 - **The thread is the chat window, over the chat.** It opens and closes as any
   page does, and Back leaves the chat where it was. The bar over it says
   "Thread", whose chat it is in and when the original was sent. A notification
-  or a link closes it first, whichever chat that leads to, so that an answer
-  never goes to somebody else. It stays on the original's own room,
+  or a link closes it first, whichever chat that leads to and also when another
+  chat was opened from it, so that an answer never goes to somebody else. What
+  was being written there is kept. It stays on the original's own room,
   so a person on several networks has none to pick there. Where the network
   carries no threads it can still be read, without a message box.
 - **Reply in thread** is in a sent message's menu and beside it under the
@@ -94,8 +95,16 @@ Not confirmed:
     thread, in its summary on screen, or by the chat saying "New reply in a
     thread" over its messages. While anything is unseen the chat stays unread,
     also when a thread of it is read. Your own replies need no seeing.
-  - "Unseen" goes by time: what is later than the chat was read to and later
-    than its thread was seen to. The app keeps both in `SeenUpTo`.
+  - "Unseen" goes by the reply itself, not only its time, as one can arrive
+    late with an earlier time than what was seen. A thread that changed to an
+    older reply without growing only lost a deleted one, and has nothing new.
+    Time alone decides for what came in while the chat was closed, and for a
+    thread whose original was not loaded when the chat was last read. The app
+    keeps all of it in `SeenUpTo`.
+  - **What was seen under Ghost Mode stays unread** after it is turned off,
+    in the chat and in its threads, whatever else is read in a thread. It is
+    not told of again. Opening the chat or that thread again reads it, and so
+    does something new coming in there.
 - **A new reply out of sight is told of.** While the summary is not on screen,
   "New reply in a thread" stands under the chat's header until the summary or
   the thread is seen, and opens that thread. The pill for unread messages

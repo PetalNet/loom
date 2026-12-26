@@ -8,53 +8,91 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 void main() {
   const room = "!garden:example.org";
   const me = "@me:example.org";
-  const ThreadRef tools = (room: room, root: r"$tools");
-  const ThreadRef seeds = (room: room, root: r"$seeds");
 
   /// A message sent at [ts], with the latest reply of its thread at [reply].
-  Event message(String id, int ts, {int? reply, String by = "@pell:x.org"}) =>
+  Event message(String name, int ts, {int? reply, String? id, int count = 1}) =>
       Event(
-        id: id,
-        eventId: "\$$id",
+        id: name,
+        eventId: "\$$name",
         roomId: room,
         time: DateTime.fromMillisecondsSinceEpoch(ts),
-        body: id,
+        body: name,
         delivery: Delivery.received,
         thread: reply == null
             ? null
             : ThreadSummary(
-                count: 1,
+                count: count,
                 people: const [],
                 latest: ThreadReply(
-                  eventId: "\$$id-$reply",
-                  sender: by,
+                  eventId: "\$${id ?? "$name-$reply"}",
+                  sender: "@pell:x.org",
                   body: "",
                   ts: BigInt.from(reply),
                 ),
               ),
       );
 
+  final Event late = message("tools", 10, reply: 12, id: "late", count: 2);
+
   test("a chat is read once its messages and every thread were seen", () {
-    final seen = SeenUpTo.of(MockLoom())..readChat(room, 20, r"$seeds");
-    int? now(List<Event> events) => seen.unmarked(room, events, me);
-    check(now([message("tools", 10, reply: 15), message("seeds", 20)]))
-        .isNull();
+    final seen = SeenUpTo.of(MockLoom());
+    bool now(List<Event> events) => seen.unmarked(room, events, me);
+    final List<Event> before = [
+      message("tools", 10, reply: 15),
+      message("seeds", 20),
+    ];
+    seen.openChat(room, 20, before, all: true);
+    check(now(before)).isFalse();
     // Two threads have something new.
     final List<Event> events = [
       message("tools", 10, reply: 30),
       message("seeds", 20, reply: 40),
     ];
-    seen.seeThread(tools, 30);
-    check(now(events)).isNull();
-    seen.seeThread(seeds, 40);
-    check(now(events)).equals(40);
+    final [ThreadNews tools, ThreadNews seeds] = threadNews(
+      events,
+      me,
+    ).toList();
+    seen.seeThread(tools);
+    check(now(events)).isFalse();
+    seen.seeThread(seeds);
+    check(now(events)).isTrue();
     // A message nobody saw, whatever its time says.
-    check(now([...events, message("late", 5)])).isNull();
+    check(now([...events, message("late", 5)])).isFalse();
     // Marked read, there is nothing left to mark.
-    seen.readChat(room, 40, r"$seeds");
-    check(now(events)).isNull();
-    // An answer of one's own needs no seeing.
-    check(now([message("tools", 10, reply: 50, by: me), events.last])).isNull();
+    seen.readChat(room, events, me);
+    check(now(events)).isFalse();
+  });
+
+  test("a reply is told by its ID, and one uncovered by a deletion is old", () {
+    final seen = SeenUpTo.of(MockLoom())
+      ..openChat(room, 20, [message("tools", 10, reply: 15)], all: true);
+    ThreadNews of(Event e) => threadNews([e], me).single;
+    check(seen.saw(of(message("tools", 10, reply: 15)))).isTrue();
+    check(seen.saw(of(late))).isFalse();
+    check(seen.saw(of(message("tools", 10, reply: 12, id: "older")))).isTrue();
+  });
+
+  test("what was seen under Ghost Mode alone holds the chat back", () {
+    final seen = SeenUpTo.of(MockLoom());
+    final List<Event> before = [message("tools", 10), message("seeds", 20)];
+    seen.openChat(room, 20, before, all: true);
+    final List<Event> events = [
+      message("tools", 10, reply: 30),
+      message("seeds", 20, reply: 40),
+    ];
+    final [ThreadNews tools, ThreadNews seeds] = threadNews(
+      events,
+      me,
+    ).toList();
+    seen
+      ..peekThread(seeds)
+      ..peekChat(room, events, me)
+      ..seeThread(tools);
+    check(seen.unmarked(room, events, me)).isFalse();
+    check(seen.fresh(room, events, me)).isFalse();
+    check(seen.fresh(room, [...events, message("new", 50)], me)).isTrue();
+    seen.release(room);
+    check(seen.peekedReply(seeds)).isFalse();
   });
 
   test("how far a chat was read, from the marker or by counting back", () {

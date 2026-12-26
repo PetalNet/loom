@@ -1945,6 +1945,7 @@ echo "$sheets sheets written to $out"''';
     MediaInfo? media,
     String? thread,
     ReplyQuote? quote,
+    DateTime? time,
     bool own = true,
   }) {
     final Contact p = _people.singleWhere(
@@ -1962,7 +1963,7 @@ echo "$sheets sheets written to $out"''';
       Event(
         id: transactionId,
         roomId: roomId,
-        time: last.add(const Duration(minutes: 1)),
+        time: time ?? last.add(const Duration(minutes: 1)),
         body: body.trim(),
         delivery: own ? Delivery.sent : Delivery.received,
         sender: own ? null : "@${p.id}:example.org",

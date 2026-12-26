@@ -299,6 +299,7 @@ void main() {
     ThemeData? theme,
     bool still = false,
     bool cold = true,
+    String room = _room,
   }) async {
     t.view.physicalSize = window;
     t.view.devicePixelRatio = 1;
@@ -330,7 +331,7 @@ void main() {
           data: MediaQuery.of(c).copyWith(disableAnimations: still),
           child: child!,
         ),
-        home: Conversation(person: person ?? theo(loom), initialRoom: _room),
+        home: Conversation(person: person ?? theo(loom), initialRoom: room),
       ),
     );
     if (loom.unread > 0) {
@@ -1222,6 +1223,189 @@ void main() {
       await t.pump(const Duration(seconds: 2));
       await t.pumpAndSettle();
       check(loom.marked).length.equals(2);
+    });
+
+    Future<void> ghost(WidgetTester t, _Loom loom, {required bool on}) async {
+      await ProviderScope.containerOf(t.element(find.byType(Conversation)))
+          .read(ghostProvider(loom))
+          .setGlobal(on ? ghostForever : null);
+      await t.pumpAndSettle();
+    }
+
+    /// Two threads: "3 replies", and "1 reply" under "And who drives?".
+    (_Loom, String root, String other) two() {
+      final (_Loom loom, String root) = seed();
+      final String other = loom.post(_room, "And who drives?", own: false);
+      loom.post(_room, "Not me", thread: other, own: false);
+      return (loom, root, other);
+    }
+
+    testWidgets("a summary seen under Ghost Mode isn't read with another "
+        "thread", (t) async {
+      final (_Loom loom, String root, String other) = two();
+      await show(t, loom, window: const Size(1000, 800));
+      loom.marked.clear();
+      await ghost(t, loom, on: true);
+      loom.post(_room, "Pell will", thread: other, own: false);
+      await t.pumpAndSettle();
+      check(text("Pell will")).findsOne();
+      await ghost(t, loom, on: false);
+      check(cue).findsNothing();
+      await t.tap(find.text("3 replies"));
+      await t.pumpAndSettle();
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.threadReads).isNotEmpty();
+      check(loom.marked).isEmpty();
+      // Nor by coming back from it, or going there again.
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(cue).findsNothing();
+      await t.tap(find.text("4 replies"));
+      await t.pumpAndSettle();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(loom.marked).isEmpty();
+      // A new message reads the chat, as ever.
+      loom.post(_room, "Leaving now", own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).isNotEmpty();
+    });
+
+    testWidgets("a thread opened under Ghost Mode isn't read with another", (
+      t,
+    ) async {
+      final (_Loom loom, String root, String other) = two();
+      await show(t, loom);
+      loom.marked.clear();
+      await t.tap(find.text("1 reply"));
+      await t.pumpAndSettle();
+      loom
+        ..threadReads.clear()
+        ..marked.clear();
+      // Covered only while the thread is in front.
+      final ProviderContainer scope = ProviderScope.containerOf(
+        t.element(find.byType(Conversation)),
+      );
+      await scope.read(ghostProvider(loom)).setGlobal(ghostForever);
+      loom.post(_room, "Pell will", thread: other, own: false);
+      await t.pumpAndSettle();
+      await scope.read(ghostProvider(loom)).setGlobal(null);
+      await t.pumpAndSettle();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(cue).findsNothing();
+      check(loom.marked).isEmpty();
+      await t.tap(find.text("3 replies"));
+      await t.pumpAndSettle();
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.threadReads.map((r) => r.$2).toSet()).deepEquals({root});
+      check(loom.marked).isEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(loom.marked).isEmpty();
+      // Opened again, it is read, and with it the chat.
+      await t.tap(find.text("2 replies"));
+      await t.pumpAndSettle();
+      check(loom.threadReads.last.$2).equals(other);
+      check(loom.marked).isNotEmpty();
+    });
+
+    for (final first in [true, false]) {
+      testWidgets("a late reply is told of whatever its time, "
+          "${first ? "the first" : "one of several"}", (t) async {
+        final (_Loom loom, String root) = seed(replies: first ? 0 : 3);
+        bury(loom);
+        await show(t, loom);
+        loom
+          ..marked.clear()
+          ..post(
+            _room,
+            "Sent long ago",
+            thread: root,
+            own: false,
+            time: DateTime(2020),
+          );
+        await t.pumpAndSettle();
+        check(cue).findsOne();
+        check(loom.marked).length.equals(1);
+        await t.tap(cue);
+        await t.pumpAndSettle();
+        check(text("Sent long ago")).findsOne();
+        await t.pageBack();
+        await t.pumpAndSettle();
+        check(cue).findsNothing();
+      });
+    }
+
+    testWidgets("what a deleted reply uncovers is not new", (t) async {
+      final (_Loom loom, String root) = seed();
+      loom.post(_room, "And then?", thread: root, own: false);
+      bury(loom);
+      await show(t, loom);
+      final String last = (await held(t, loom, root: root)).last.id;
+      await loom.hideForMe(roomId: _room, itemId: last);
+      await t.pumpAndSettle();
+      check(cue).findsNothing();
+    });
+
+    testWidgets("a summary behind the message bar is not seen yet", (t) async {
+      final loom = _Loom();
+      bury(loom);
+      final String root = loom.post(_room, "Where do we eat?", own: false);
+      loom.post(_room, "Noodles", thread: root, own: false);
+      await show(t, loom);
+      final double bar = t.getTopLeft(find.byType(ComposerBar)).dy;
+      // The newest summary is just above the bar, and seen there.
+      check(t.getCenter(pill).dy).isLessThan(bar);
+      loom.post(_room, "Or soup", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(cue).findsNothing();
+      final ScrollPosition at = Scrollable.of(t.element(pill)).position;
+      at.jumpTo(at.pixels + bar + 10 - t.getCenter(pill).dy);
+      await t.pumpAndSettle();
+      check(t.getCenter(pill).dy).isGreaterThan(bar);
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(cue).findsOne();
+    });
+
+    testWidgets("a room added while the chat is open is read too", (t) async {
+      final loom = _Loom();
+      final Contact ines = loom.book.contacts.firstWhere((p) => p.id == "ines");
+      final String added = ines.routes.last.roomId;
+      check(added).not((it) => it.equals(ines.routes.first.roomId));
+      final String root = loom.post(added, "Where do we eat?", own: false);
+      loom.post(added, "Noodles", thread: root, own: false);
+      final Contact before = ines.copyWith(
+        routes: [
+          for (final r in ines.routes)
+            if (r.roomId != added) r,
+        ],
+      );
+      // Wide, for the test font.
+      const window = Size(1000, 800);
+      await show(
+        t,
+        loom,
+        person: before,
+        room: before.routes.first.roomId,
+        window: window,
+      );
+      check(loom.marked).not((it) => it.contains(added));
+      await show(
+        t,
+        loom,
+        person: ines,
+        room: before.routes.first.roomId,
+        window: window,
+      );
+      check(loom.marked).contains(added);
+      loom.marked.clear();
+      loom.post(added, "Or soup", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).contains(added);
     });
 
     testWidgets("Ghost Mode keeps a thread unread", (t) async {

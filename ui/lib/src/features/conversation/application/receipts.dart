@@ -20,9 +20,6 @@ import "timeline.dart";
 
 part "receipts.g.dart";
 
-/// An event, and when it was sent.
-typedef _Mark = ({String id, int ts});
-
 /// What an open chat tells of what is new in it: the threads with a reply
 /// that came in where nobody saw it, the latest last, and up to when each room
 /// had been read as the chat opened, once that is known.
@@ -42,16 +39,16 @@ class Receipts extends _$Receipts {
   /// The unread count of each room as the chat opened, until how far it was
   /// read then is worked out.
   final _unread = <String, int>{};
-  bool _counted = false;
+  final _counted = <String>{};
 
   /// The account's read markers from then. Null until they are here.
   Map<String, ReadMarker>? _markers;
 
-  /// The threads told of, and the time of the reply that did it.
-  Map<ThreadRef, int> _cue = {};
+  /// The threads told of, and the ID of the reply that did it.
+  Map<ThreadRef, String> _cue = {};
 
   /// Those that were on screen before this frame.
-  Map<ThreadRef, int> _told = {};
+  Map<ThreadRef, String> _told = {};
 
   bool Function(ThreadRef thread)? _summaryShows;
 
@@ -83,19 +80,15 @@ class Receipts extends _$Receipts {
       );
     } else {
       // A notification can open a chat before the rooms are here.
-      ref.listen(roomMapProvider(session), (_, rooms) {
-        if (_counted || !rooms.hasValue && !rooms.hasError) return;
-        _counted = true;
-        final Map<String, PendingRead> pending = ref.read(
-          roomReadsProvider(session),
-        );
-        for (final Endpoint r in person.routes) {
-          _unread[r.roomId] = pending.containsKey(r.roomId)
-              ? 0
-              : rooms.value?[r.roomId]?.unread.toInt() ?? 0;
-        }
-        _schedule();
-      }, fireImmediately: true);
+      ref
+        ..listen(roomMapProvider(session), (_, _) => _count())
+        // A room can be added to the person while the chat is open.
+        ..listen(currentChatProvider, (_, _) => _count());
+      for (final Endpoint r in person.routes) {
+        // Opened again, the chat is read as any other.
+        _seen.release(r.roomId);
+      }
+      _count();
       unawaited(_loadMarkers());
     }
     final lifecycle = AppLifecycleListener(onResume: _schedule);
@@ -105,6 +98,27 @@ class Receipts extends _$Receipts {
     });
     _schedule();
     return (threads: const IListConst([]), opened: const IMapConst({}));
+  }
+
+  /// Takes down how much is unread in the rooms not counted yet.
+  void _count() {
+    final LoomSession session = ref.read(currentSessionProvider);
+    final AsyncValue<Map<String, RoomSummary>> rooms = ref.read(
+      roomMapProvider(session),
+    );
+    if (!rooms.hasValue && !rooms.hasError) return;
+    final Map<String, PendingRead> pending = ref.read(
+      roomReadsProvider(session),
+    );
+    var added = false;
+    for (final Endpoint r in ref.read(currentChatProvider).person.routes) {
+      if (!_counted.add(r.roomId)) continue;
+      added = true;
+      _unread[r.roomId] = pending.containsKey(r.roomId)
+          ? 0
+          : rooms.value?[r.roomId]?.unread.toInt() ?? 0;
+    }
+    if (added) _schedule();
   }
 
   Future<void> _loadMarkers() async {
@@ -138,10 +152,11 @@ class Receipts extends _$Receipts {
   Timer? _retry;
   bool _scheduled = false;
 
-  /// Rooms looked at while Ghost Mode covered them, with the newest incoming
-  /// message then. Turning Ghost Mode off never reads them retroactively;
-  /// a new incoming message, or opening the chat again, does.
-  final _peeked = <String, String?>{};
+  /// Set in a thread looked at while Ghost Mode covered it, to the newest
+  /// incoming reply then. Turning Ghost Mode off never reads it
+  /// retroactively; a new incoming reply, or opening it again, does.
+  /// [SeenUpTo] has the same of the chat, for its threads to know.
+  ({String? id})? _peeked;
 
   // The initial snapshot can be a disk cache. Wait for the frame so that
   // background tabs, covered routes and history readers never send a receipt.
@@ -167,32 +182,55 @@ class Receipts extends _$Receipts {
         .read(shownTimelineProvider)
         .events
         .unlockView;
+    final GhostController ghost = ref.read(ghostProvider(session));
     if (ref.read(currentChatProvider).thread case final thread?) {
-      if (_newest && events.isNotEmpty) {
-        _seen.seeThread(thread, newestIn(events, thread.room, me));
+      if (!_newest || events.isEmpty) return;
+      final String? id = lastReceived(events, thread.room);
+      final ({String? id})? before = _peeked;
+      if (ghost.isRoomProtected(thread.room)) {
+        _peeked = (id: id);
+      } else if (id != null && id != before?.id) {
+        _peeked = null;
       }
+      _seen.seeReplies(
+        thread,
+        events,
+        threadNews(
+          _chatOf(session, thread.room),
+          me,
+        ).where((n) => n.thread == thread).firstOrNull,
+        peek: _peeked != null,
+      );
       return;
     }
     _open(events, me);
+    for (final String room in state.opened.keys) {
+      if (!ghost.isRoomProtected(room) && _seen.fresh(room, events, me)) {
+        _seen.release(room);
+      }
+    }
     _told = _cue;
-    final cue = <ThreadRef, int>{};
+    final cue = <ThreadRef, ThreadNews>{};
     for (final ThreadNews n in threadNews(events, me)) {
       if (!state.opened.containsKey(n.thread.room)) continue;
       // Told of, it stays until it is seen itself.
       final bool seen = _cue.containsKey(n.thread)
           ? _seen.sawReply(n)
           : _seen.saw(n);
-      if (seen) continue;
+      if (seen || _seen.peekedReply(n)) continue;
       if (_summaryShows?.call(n.thread) ?? false) {
-        _seen.seeThread(n.thread, n.ts);
+        ghost.isRoomProtected(n.thread.room)
+            ? _seen.peekThread(n)
+            : _seen.seeThread(n);
       } else {
-        cue[n.thread] = n.ts;
+        cue[n.thread] = n;
       }
     }
-    if (mapEquals(cue, _cue)) return;
-    _cue = cue;
+    final Map<ThreadRef, String> told = cue.map((k, n) => MapEntry(k, n.id));
+    if (mapEquals(told, _cue)) return;
+    _cue = told;
     final List<ThreadRef> latest = cue.keys.toList()
-      ..sort((a, b) => cue[a]!.compareTo(cue[b]!));
+      ..sort((a, b) => cue[a]!.ts.compareTo(cue[b]!.ts));
     state = (threads: latest.lockUnsafe, opened: state.opened);
     // It is on screen from the next frame.
     _schedule();
@@ -214,13 +252,13 @@ class Receipts extends _$Receipts {
         marker: markers[room],
       );
       state = (threads: state.threads, opened: state.opened.add(room, to));
-      final String? last = lastReceived(events, room);
-      final bool read = events
-          .where((e) => e.roomId == room && e.delivery == Delivery.received)
-          .every((e) => e.time.millisecondsSinceEpoch <= to);
-      _seen.readChat(room, to, read ? last : null);
+      _seen.openChat(room, to, events, all: unread <= 0);
     }
   }
+
+  /// What the chat [room] holds, for a thread of it.
+  List<Event> _chatOf(LoomSession session, String room) =>
+      ref.read(timelineProvider(session, room)).value?.unlockView ?? const [];
 
   void _send() {
     final LoomSession session = ref.read(currentSessionProvider);
@@ -232,79 +270,54 @@ class Receipts extends _$Receipts {
     );
     final Control policy = ref.read(controlProvider(session));
     final GhostController ghost = ref.read(ghostProvider(session));
-    final incoming = <String, _Mark>{};
-    final newest = <String, _Mark>{};
-    final List<Endpoint> routes = person.routes;
-    final bool watch =
-        _peeked.isNotEmpty ||
-        routes.any((r) => ghost.isRoomProtected(r.roomId));
-    for (final Event e in events.unlockView.reversed) {
-      final _Mark mark = (
-        id: e.eventId ?? e.id,
-        ts: e.time.millisecondsSinceEpoch,
-      );
-      newest.putIfAbsent(e.roomId, () => mark);
-      if (e.delivery == Delivery.received) {
-        incoming.putIfAbsent(e.roomId, () => mark);
-      }
-      if (newest.length == routes.length &&
-          (!watch || incoming.length == routes.length)) {
-        break;
-      }
-    }
-    // A reply in a thread shows here as its summary, and is read with the
-    // chat, which counts it. By time, so it is the same one whether the chat
-    // still shows it by itself or its original has loaded since.
     final String me = session.userId();
-    // Rooms with a reply in a thread that nobody can have seen yet.
-    final unseen = <String>{};
-    for (final e in events) {
-      final ThreadReply? reply = e.thread?.latest;
-      if (reply == null) continue;
-      if (reply.eventId case final id?) {
-        final _Mark mark = (id: id, ts: reply.ts.toInt());
-        _Mark later(_Mark was) => mark.ts > was.ts ? mark : was;
-        newest.update(e.roomId, later, ifAbsent: () => mark);
-        if (reply.sender != me) {
-          incoming.update(e.roomId, later, ifAbsent: () => mark);
-        }
-      }
+    final List<Event> all = events.unlockView;
+    // The newest message of each room. A chat's threads are told apart by
+    // SeenUpTo: a reply can come late, and then isn't the newest.
+    final newest = <String, String>{};
+    for (final Event e in all.reversed) {
+      newest.putIfAbsent(e.roomId, () => e.eventId ?? e.id);
+      if (newest.length == person.routes.length) break;
     }
+    // Rooms with a reply in a thread that nobody can have seen yet, and those
+    // with one that came in since they were read.
+    final unseen = <String>{};
+    final behind = <String>{};
     if (thread == null) {
-      for (final ThreadNews n in threadNews(events, me)) {
+      for (final ThreadNews n in threadNews(all, me)) {
         if (!state.opened.containsKey(n.thread.room) ||
-            !_seen.saw(n) && _told[n.thread] != n.ts) {
+            !_seen.saw(n) && _told[n.thread] != n.id) {
           unseen.add(n.thread.room);
         }
+        if (!_seen.readWithChat(n)) behind.add(n.thread.room);
       }
     }
-    for (final route in routes) {
+    for (final Endpoint route in person.routes) {
       final String room = route.roomId;
       if (shown != null && room != shown) continue;
       if (ghost.isRoomProtected(room)) {
-        _peeked[room] = incoming[room]?.id;
+        if (thread == null) _seen.peekChat(room, all, me);
         policy.record(room, "Skipped · Ghost Mode");
         continue;
       }
-      if (_peeked.containsKey(room)) {
-        final String? fresh = incoming[room]?.id;
-        if (fresh == null || fresh == _peeked[room]) {
+      if (thread != null ? _peeked != null : _seen.peeked(room)) {
+        // Read all the same once nothing in it was seen under Ghost Mode
+        // alone.
+        if (thread != null || !_seen.unmarked(room, all, me)) {
           policy.record(room, "Waiting for a new incoming message");
           continue;
         }
-        _peeked.remove(room);
+        _seen.release(room);
       }
       if (unseen.contains(room)) continue;
-      final String? id = newest[room]?.id;
+      final String? id = newest[room];
       if (id == null) continue;
-      if (id != _readUpTo[room]) {
+      if (id != _readUpTo[room] || behind.contains(room)) {
         if (!_reading.add(room)) continue;
-        final int to = newestIn(events, room, me);
-        final String? last = lastReceived(events.unlockView, room);
         unawaited(
           _acknowledge(room, () async {
             if (thread == null) {
-              await _markChat(session, room, to, last);
+              await _markChat(session, room, all, me);
             } else {
               final ChatAdapter chat = ref
                   .read(networkRegistryProvider(session))
@@ -323,13 +336,9 @@ class Receipts extends _$Receipts {
         );
       } else if (thread != null) {
         // With the thread read, the chat may be too.
-        final List<Event> chat =
-            ref.read(timelineProvider(session, room)).value?.unlockView ??
-            const [];
-        final int? to = _seen.unmarked(room, chat, me);
-        if (to == null || !_reading.add(room)) continue;
-        final String? last = lastReceived(chat, room);
-        unawaited(_acknowledge(room, () => _markChat(session, room, to, last)));
+        final List<Event> chat = _chatOf(session, room);
+        if (!_seen.unmarked(room, chat, me) || !_reading.add(room)) continue;
+        unawaited(_acknowledge(room, () => _markChat(session, room, chat, me)));
       }
     }
   }
@@ -337,11 +346,11 @@ class Receipts extends _$Receipts {
   Future<void> _markChat(
     LoomSession session,
     String room,
-    int to,
-    String? last,
+    List<Event> events,
+    String me,
   ) async {
     await ref.read(roomReadsProvider(session).notifier).mark(room);
-    _seen.readChat(room, to, last);
+    _seen.readChat(room, events, me);
   }
 
   Future<void> _acknowledge(String room, Future<void> Function() mark) async {
