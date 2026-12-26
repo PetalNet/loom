@@ -77,6 +77,15 @@ fun main() {
     history.disconnect()
     check(restored().getString("receipt") == "read")
 
+    // One delivered again, to a new worker, keeps the time it had.
+    val time = row.getLong("time")
+    row.put("time", time + 60000)
+    val again = reply(rows = listOf(row)).getJSONArray("messages").getJSONObject(0)
+    check(again.getLong("time") == time)
+    history.disconnect()
+    check(restored().getLong("time") == time)
+    row.put("time", time)
+
     // An attachment keeps its description and opaque name, nothing else.
     val source = "loom-imessage:" + "a".repeat(32)
     val media = JSONObject().put("source", source).put("filename", "voice.caf")

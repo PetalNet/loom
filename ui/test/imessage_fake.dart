@@ -237,7 +237,7 @@ class ApplePhone {
   List<Wire> typing = [];
 
   /// Whether the next answer has all messages there are, not the latest.
-  bool _all = false;
+  bool all = false;
 
   /// Whether some of them can't be read.
   bool torn = false;
@@ -267,7 +267,7 @@ class ApplePhone {
   Future<Object?> _bridge(MethodCall call) async {
     if (call.method != "request") {
       if (call.method case "repeat" || "signOut") asked.add(call.method);
-      if (call.method == "repeat") _all = true;
+      if (call.method == "repeat") all = true;
       return switch (call.method) {
         "hasData" => saved,
         "chatKey" => Uint8List.fromList(List.filled(32, 7)),
@@ -287,15 +287,15 @@ class ApplePhone {
     }
     if (type != "poll") await hold;
     if (gone && type != "poll") throw PlatformException(code: "worker_gone");
-    final bool all = connected && (_all || type == "restore");
-    if (connected) _all = false;
+    final bool whole = connected && (all || type == "restore");
+    if (connected) all = false;
     return jsonEncode({
       "stage": connected ? "registered" : "stopped",
       "connected": connected,
       if (connected) "historyScope": scope,
       if (connected) "handles": handles,
       "messages": rows,
-      if (all) "historyRestored": true,
+      if (whole) "historyRestored": true,
       if (torn) "historyUnavailable": true,
       if (typing.isNotEmpty) "typing": typing,
       if (type != "poll" && type != "restore") "errorCode": ?code,

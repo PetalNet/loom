@@ -1268,3 +1268,70 @@ async fn a_chat_can_be_set_up_as_soon_as_it_was_heard_of() {
         .await;
     phone.kept_to_itself().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_after_what_it_answers() {
+    let phone = Phone::new().await;
+    // What came in was delivered again after both answers to it, and saved
+    // with that time.
+    phone.hear(json!([
+        row(1, false, "tea?", json!({})),
+        row(2, true, "answer to four", json!({"replyTo": id(7)})),
+        row(3, true, "answer to three", json!({"replyTo": id(6)})),
+        row(4, false, "one", json!({})),
+        row(5, false, "two", json!({})),
+        row(6, false, "three", json!({})),
+        row(7, false, "four", json!({})),
+        row(8, false, "five", json!({})),
+        // Two that say they answer each other end somewhere.
+        row(9, false, "a", json!({"replyTo": id(10)})),
+        row(10, false, "b", json!({"replyTo": id(9)})),
+    ]));
+    phone.message("b", |_| true).await;
+    let mut said = every(&phone, &room()).await;
+    said.reverse();
+    let said: Vec<(&str, u64)> = said
+        .iter()
+        .filter(|e| e["type"] == "m.room.message")
+        .map(|e| {
+            let body = e["content"]["body"].as_str().unwrap();
+            (body, e["origin_server_ts"].as_u64().unwrap())
+        })
+        .collect();
+    let order: Vec<&str> = said.iter().map(|(body, _)| *body).collect();
+    assert_eq!(
+        order[..8],
+        [
+            "tea?",
+            "one",
+            "two",
+            "three",
+            "four",
+            "answer to four",
+            "answer to three",
+            "five"
+        ]
+    );
+    assert_eq!(order.len(), 10);
+    assert!(said.is_sorted_by_key(|(_, time)| *time));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_what_was_sent_in_one_go_moves_with_what_was_answered() {
+    let phone = Phone::new().await;
+    let later = |n: u32, by: u64| json!({"time": *START + u64::from(n) * 100 + by});
+    phone.hear(json!([
+        row(1, true, "sure", json!({"replyTo": id(3)})),
+        row(2, false, "home yet?", later(2, 0)),
+        row(3, false, "dinner?", later(3, 3_600_000)),
+    ]));
+    phone.message("dinner?", |_| true).await;
+    let mut said = every(&phone, &room()).await;
+    said.reverse();
+    let order: Vec<&str> = said
+        .iter()
+        .filter(|e| e["type"] == "m.room.message")
+        .map(|e| e["content"]["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(order, ["dinner?", "sure", "home yet?"]);
+}

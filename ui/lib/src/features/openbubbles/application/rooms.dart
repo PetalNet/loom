@@ -70,6 +70,9 @@ class ImessageRooms implements AppleChats {
   String? _moved;
   Backup? _archived;
 
+  /// The login all of whose messages were told of in this run.
+  String? _whole;
+
   Future<T> _next<T>(Future<T> Function() work) {
     final Future<T> done = _tail.then((_) => work());
     _tail = done.then<void>((_) {}, onError: (_) {});
@@ -123,18 +126,26 @@ class ImessageRooms implements AppleChats {
   Future<void> _heard(Wire state) async {
     final scope = state["historyScope"] as String?;
     if (_closed || (scope == null && !_open)) return;
+    if (state["historyRestored"] == true ||
+        state["historyUnavailable"] == true) {
+      _whole = scope;
+    }
     final List<Wire> rows;
     try {
       await _ready();
       final Map<String, String> replies = backupReplies(_network.backup);
       rows = [
-        for (final row
-            in (state["messages"] as List<Object?>? ?? const [])
-                .whereType<Wire>())
-          if (replies[row["id"]] case final reply? when row["replyTo"] == null)
-            {...row, "replyTo": reply}
-          else
-            row,
+        // An answer from before all were asked for has the latest alone, and
+        // older ones would then come after those. It has nothing they lack.
+        if (_whole == scope)
+          for (final row
+              in (state["messages"] as List<Object?>? ?? const [])
+                  .whereType<Wire>())
+            if (replies[row["id"]] case final reply?
+                when row["replyTo"] == null)
+              {...row, "replyTo": reply}
+            else
+              row,
       ];
       await _chats.imessageNews(
         jsonEncode({

@@ -513,6 +513,7 @@ impl Network {
                     let id = room_id(&*self.connector, &chat);
                     messages.retain(|m| seen.get(&(id.clone(), m.id.clone())) != Some(m));
                     messages.sort_by_key(|m| m.time);
+                    answers_last(&mut messages);
                     if chat.login.is_none() {
                         archives.insert(id.clone());
                     }
@@ -1489,4 +1490,46 @@ fn redaction(id: &str, sender: &str, time: u64, target: &str, reason: Option<&st
     }
     json!({"type": "m.room.redaction", "event_id": id, "sender": sender,
         "origin_server_ts": time, "redacts": target, "content": content})
+}
+
+/// How far apart messages somebody sent in one go can be.
+const RUN: u64 = 5 * 60 * 1000;
+
+/// Puts what was answered before its answer, in `messages` by time. Earlier
+/// versions gave a message that was delivered twice the time of the second,
+/// and another device's clock can be ahead. What the same person sent right
+/// before it was as early, and goes along.
+fn answers_last(messages: &mut [Message]) {
+    let places = |messages: &[Message]| -> HashMap<String, usize> {
+        let ids = messages.iter().enumerate();
+        ids.map(|(i, m)| (m.id.clone(), i)).collect()
+    };
+    if messages.iter().all(|m| m.reply_to.is_none()) {
+        return;
+    }
+    let mut place = places(messages);
+    // Two that answer each other would go on for ever.
+    let mut left = messages.len();
+    let mut at = 0;
+    while at < messages.len() {
+        let answered = messages[at].reply_to.as_ref().and_then(|id| place.get(id));
+        let Some(&last) = answered.filter(|&&i| i > at && left > 0) else {
+            at += 1;
+            continue;
+        };
+        let mut first = last;
+        while first - 1 > at
+            && messages[first - 1].from == messages[last].from
+            && messages[first].time - messages[first - 1].time <= RUN
+        {
+            first -= 1;
+        }
+        let time = messages[at].time;
+        for message in &mut messages[first..=last] {
+            message.time = time;
+        }
+        messages[at..=last].rotate_right(last - first + 1);
+        place = places(messages);
+        left -= 1;
+    }
 }

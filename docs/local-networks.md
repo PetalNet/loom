@@ -95,6 +95,8 @@ still has every message of theirs, and says all of them at each start, so a move
 that was cut off is done over and nothing is there twice. The core knows a
 message by its ID alone.
 
+- Messages go in by time, but none before what it answers: earlier versions gave
+  a message that Apple delivered twice the later time.
 - Settings such as mute and archive are set once the chat's room is there. One
   that can't be set stays saved and is tried again; until then Android goes on
   treating a muted chat as one.

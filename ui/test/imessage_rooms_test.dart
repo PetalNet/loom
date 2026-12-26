@@ -107,6 +107,24 @@ void main() {
       check(core.asked).isEmpty();
     });
 
+    test("of the latest messages waits for all of them", () async {
+      await start();
+      phone
+        ..all = false
+        ..rows = [appleRow("two", "Or coffee?", time: 2000)];
+      await hear();
+      check(core.news.last["messages"]! as List).isEmpty();
+      phone.rows = [
+        appleRow("one", "Tea?"),
+        appleRow("two", "Or coffee?", time: 2000),
+      ];
+      await hear("restore");
+      check(core.news.last["messages"]! as List).length.equals(2);
+      phone.rows = [appleRow("three", "Anyone?", time: 3000)];
+      await hear();
+      check(core.news.last["messages"]! as List).length.equals(1);
+    });
+
     test("isn't needed to read what an earlier run saved", () async {
       phone.saved = true;
       await start();
