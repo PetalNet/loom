@@ -1,8 +1,15 @@
 import "package:checks/checks.dart";
 import "package:flutter/gestures.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/body_blocks.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/chat_visuals.dart"
+    show mentionFill;
 import "package:loom_ui_shell/src/features/conversation/presentation/html_body.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart"
+    show PlainBubble;
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_ui/material_ui.dart";
 
 const _style = TextStyle(fontSize: 15, color: Color(0xff000000));
@@ -182,4 +189,156 @@ void main() {
     await t.pump();
     check(copied).equals("a\n• b\n• c\nd");
   });
+
+  /// The colours [text] is drawn in, in a bubble of [fill] whose own ink is
+  /// [ink].
+  TextStyle drawn(
+    String html,
+    String text, {
+    Color fill = const Color(0xffffffff),
+    Color ink = const Color(0xff000000),
+    bool spoilers = false,
+  }) => _leaf(
+    htmlBlocks(
+      html,
+      TextStyle(fontSize: 15, color: ink),
+      link: _link,
+      fill: fill,
+      revealSpoilers: spoilers,
+      recognizerFor: (_) => TapGestureRecognizer(),
+    )!.single.span,
+    text,
+  ).$1;
+
+  test("a sender's colours are taken only as #rrggbb (#260)", () {
+    const red = Color(0xffaa0000);
+    check(drawn('<span data-mx-color="#aa0000">a</span>', "a").color)
+        .equals(red);
+    check(drawn('<font color="#AA0000">a</font>', "a").color).equals(red);
+    check(drawn('<font data-mx-color="#aa0000">a</font>', "a").color)
+        .equals(red);
+    final TextStyle on = drawn(
+      '<span data-mx-bg-color="#ffee00">a</span>',
+      "a",
+    );
+    check(on.backgroundColor).equals(const Color(0xffffee00));
+    check(on.color).equals(const Color(0xff000000));
+    for (final bad in [
+      "red",
+      "#a00",
+      "#aa0000ff",
+      "aa0000",
+      " #aa0000",
+      "#aa00zz",
+      "rgb(170,0,0)",
+      "#aa0000;",
+    ]) {
+      final TextStyle st = drawn(
+        '<font color="$bad" data-mx-color="$bad" '
+            'data-mx-bg-color="$bad">a</font>',
+        "a",
+      );
+      check(because: bad, st.color).equals(const Color(0xff000000));
+      check(because: bad, st.backgroundColor).isNull();
+    }
+    // Only where the spec has them.
+    check(drawn('<b data-mx-color="#aa0000">a</b>', "a").color)
+        .equals(const Color(0xff000000));
+  });
+
+  test("a hidden spoiler hides whatever its colours", () {
+    const both = 'data-mx-color="#aa0000" data-mx-bg-color="#ffffff"';
+    for (final html in [
+      "<span data-mx-spoiler $both>a</span>",
+      '<span data-mx-spoiler><font color="#aa0000">a</font></span>',
+      '<font color="#aa0000"><span data-mx-spoiler>a</span></font>',
+    ]) {
+      final TextStyle st = drawn(html, "a");
+      check(because: html, st.color).equals(const Color(0x00000000));
+      check(
+        because: html,
+        st.backgroundColor,
+      ).equals(const Color(0xff000000).withValues(alpha: .85));
+    }
+  });
+
+  for (final Brightness look in Brightness.values) {
+    testWidgets("coloured text can be read in every bubble, ${look.name}", (
+      t,
+    ) async {
+      final ColorScheme colors = ColorScheme.fromSeed(
+        seedColor: const Color(0xff6750a4),
+        brightness: look,
+      );
+      final body = StringBuffer();
+      for (final hex in [
+        "#ffffff",
+        "#000000",
+        "#808080",
+        "#ffff00",
+        "#0000ff",
+        "#7f7f00",
+      ]) {
+        body
+          ..write('<font color="$hex">ink$hex</font> ')
+          ..write('<span data-mx-bg-color="$hex">on$hex ')
+          ..write('<a href="https://x.test">link$hex</a></span> ')
+          ..write('<span data-mx-color="$hex" data-mx-bg-color="$hex">')
+          ..write("<code>same$hex</code></span> ");
+      }
+      for (final (bool own, bool mention) in [
+        (true, false),
+        (false, false),
+        (false, true),
+      ]) {
+        await t.pumpWidget(
+          ProviderScope(
+            overrides: [...previewOverrides(MockLoom())],
+            child: MaterialApp(
+              theme: ThemeData(colorScheme: colors),
+              home: SingleChildScrollView(
+                child: PlainBubble(
+                  "x",
+                  own: own,
+                  html: "$body",
+                  mention: mention,
+                ),
+              ),
+            ),
+          ),
+        );
+        final Color fill = own
+            ? colors.primaryContainer
+            : mention
+            ? mentionFill(colors)
+            : colors.surfaceContainerHigh;
+        var seen = 0;
+        void walk(InlineSpan s, TextStyle above) {
+          if (s is! TextSpan) return;
+          final TextStyle st = above.merge(s.style);
+          final String text = s.text ?? "";
+          if (text.contains("#")) {
+            seen++;
+            final Color ground = st.backgroundColor == null
+                ? fill
+                : Color.alphaBlend(st.backgroundColor!, fill);
+            check(
+              because: "$text own $own mention $mention",
+              contrastOf(Color.alphaBlend(st.color!, ground), ground),
+            ).isGreaterOrEqual(4.5);
+          }
+          for (final InlineSpan c in s.children ?? const <InlineSpan>[]) {
+            walk(c, st);
+          }
+        }
+
+        for (final RichText r in t.widgetList<RichText>(
+          find.byType(RichText),
+        )) {
+          walk(r.text, const TextStyle());
+        }
+        check(seen).equals(24);
+      }
+    });
+  }
 }

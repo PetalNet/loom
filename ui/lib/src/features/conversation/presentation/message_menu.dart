@@ -109,6 +109,11 @@ class PlainBubble extends ConsumerWidget {
     final TextStyle style = bubbleText(
       own ? s.onPrimaryContainer : s.onSurface,
     );
+    final Color fill = own
+        ? s.primaryContainer
+        : mention
+        ? mentionFill(s)
+        : s.surfaceContainerHigh;
     Widget body(MentionNames? names) {
       final List<BodyBlock>? rich = html == null
           ? null
@@ -118,6 +123,7 @@ class PlainBubble extends ConsumerWidget {
               link: own ? s.onPrimaryContainer : s.primary,
               me: session.userId(),
               mentioned: names,
+              fill: fill,
             );
       return rich == null ? Text(text, style: style) : BodyBlocks(rich);
     }
@@ -126,11 +132,7 @@ class PlainBubble extends ConsumerWidget {
       constraints: const BoxConstraints(maxWidth: 480),
       padding: bubblePadding,
       decoration: BoxDecoration(
-        color: own
-            ? s.primaryContainer
-            : mention
-            ? mentionFill(s)
-            : s.surfaceContainerHigh,
+        color: fill,
         borderRadius: BorderRadius.circular(20),
         boxShadow: shadow
             ? const [
