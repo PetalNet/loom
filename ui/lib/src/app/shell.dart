@@ -27,6 +27,7 @@ import "../features/session/data/live_session.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
 import "../shared/debug.dart";
+import "pane_switch.dart";
 import "theme.dart";
 
 /// Exposes which contact is open in the detail pane so the sidebar or the
@@ -73,6 +74,10 @@ class _Sidebar {
   final GlobalKey rail = GlobalKey();
   final panel = ValueNotifier<RailPanel?>(null);
   final panelPages = GlobalKey<NavigatorState>();
+
+  /// What is beside them, so that one chat also crosses to the next, or to
+  /// none, when that is another page.
+  final GlobalKey pane = GlobalKey();
 }
 
 /// Each session's sidebar.
@@ -230,24 +235,32 @@ class Shell extends HookConsumerWidget {
                 Expanded(
                   // The same chat as the window crosses [wide].
                   key: const ValueKey("chat pane"),
-                  child: chat == null
-                      ? const EmptyState(
-                          Symbols.forum_rounded,
-                          "No chat open",
-                          "Pick a chat on the left, or start one with +.",
-                        )
-                      // A route's modal barrier hides everything painted before it
-                      // from screen readers, up to the nearest semantics boundary.
-                      // This one keeps the inbox readable beside the chat.
-                      : Semantics(
-                          container: true,
-                          child: Navigator(
-                            key: chat.key,
-                            // A declarative page updates the sender even when the
-                            // same person's wide detail pane remains mounted.
-                            pages: [MaterialPage<void>(child: chat)],
-                            onDidRemovePage: (_) {},
-                          ),
+                  child: !front
+                      ? const SizedBox.shrink()
+                      : PaneSwitch(
+                          key: sidebar.pane,
+                          child: chat == null
+                              ? const EmptyState(
+                                  key: ValueKey("no chat"),
+                                  Symbols.forum_rounded,
+                                  "No chat open",
+                                  "Pick a chat on the left, or start one with +.",
+                                )
+                              // A route's modal barrier hides everything painted
+                              // before it from screen readers, up to the nearest
+                              // semantics boundary. This one keeps the inbox
+                              // readable beside the chat.
+                              : Semantics(
+                                  key: chat.key,
+                                  container: true,
+                                  child: Navigator(
+                                    // A declarative page updates the sender even
+                                    // when the same person's wide detail pane
+                                    // remains mounted.
+                                    pages: [MaterialPage<void>(child: chat)],
+                                    onDidRemovePage: (_) {},
+                                  ),
+                                ),
                         ),
                 ),
               ],
