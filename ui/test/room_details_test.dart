@@ -971,16 +971,17 @@ void main() {
     await tester.tap(find.text("Leave chat"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("Leave"));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     check(_count("Could not leave Weekend walks")).equals(1);
     check(await listed()).isTrue();
-    await tester.pump(const Duration(seconds: 2));
+    // It stays in the page, with a way to try again that asks again.
+    await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
+    check(_count("Could not leave Weekend walks")).equals(1);
+    check(_count("Encrypted, not checked")).equals(1);
 
     session.refuse = false;
-    await _menu(tester);
-    await tester.tap(find.text("Leave chat"));
+    await tester.tap(find.text("Try again"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("Leave"));
     await tester.pumpAndSettle();

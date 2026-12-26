@@ -13,6 +13,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
@@ -36,6 +37,29 @@ class _EditableField {
     controller.dispose();
     focusNode.dispose();
   }
+}
+
+/// Takes [p], saved as [id], out of Loom's contacts after asking. False when
+/// the answer was no.
+Future<bool> removeFromLoom(
+  BuildContext context,
+  AddressBook book,
+  Contact p,
+  String id,
+) async {
+  final bool sure = await context.confirm(
+    title: "Remove from Loom?",
+    action: "Remove",
+    icon: Symbols.person_remove_rounded,
+    note:
+        "Removes ${p.name} from your Loom Contacts without deleting your phone contacts or chats.",
+  );
+  if (!sure || !context.mounted) return false;
+  book.store
+    ..pin(id, false)
+    ..put("saved/$id", false);
+  await book.commit();
+  return true;
 }
 
 /// Apple-calm Material 3 full-page editor for a contact's structured details
@@ -188,35 +212,9 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Remove from Loom?"),
-        content: Text(
-          "Removes ${p.name} from your Loom Contacts without deleting your phone contacts or chats.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          FilledButton.tonal(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(c).colorScheme.errorContainer,
-              foregroundColor: Theme.of(c).colorScheme.onErrorContainer,
-            ),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Remove"),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    book.store
-      ..pin(id, false)
-      ..put("saved/$id", false);
-    await book.commit();
-    if (mounted) Navigator.of(context).pop(false);
+    if (await removeFromLoom(context, book, p, id) && mounted) {
+      Navigator.of(context).pop(false);
+    }
   }
 
   @override
