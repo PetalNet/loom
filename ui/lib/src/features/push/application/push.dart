@@ -126,7 +126,7 @@ const _generationKey = "alerts.generation";
 
 Future<int> _generation({bool reload = true}) async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
-  if (reload) await prefs.reload();
+  if (reload) await reloadPrefs(prefs);
   return prefs.getInt(_generationKey) ?? 0;
 }
 
@@ -452,7 +452,7 @@ Future<void> commitPush(
   Future<void> Function() post,
 ) async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
-  await prefs.reload();
+  await reloadPrefs(prefs);
   if ((prefs.getInt(_generationKey) ?? 0) != generation) return;
   final List<String>? seen = notified(
     prefs.getStringList(_seenKey) ?? [],
@@ -768,7 +768,7 @@ Future<void> _showMessage(
   RoomSummary? observed;
   Future<NoticePolicy?> currentPolicy({bool reload = true}) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    if (reload) await prefs.reload();
+    if (reload) await reloadPrefs(prefs);
     if ((prefs.getInt(_generationKey) ?? 0) != generation) return null;
     final snapshot = Control(session.userId(), prefs);
     final bool unknown = !snapshot.knows(roomId) && observed == null;
@@ -1003,7 +1003,7 @@ Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
     }
     if (!pushSupported) return;
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
+    await reloadPrefs(prefs);
     final String key = _stackKey(roomId);
     final String? before = prefs.getString(key);
     if (startedAtMs != null && before != null) {
@@ -1019,7 +1019,7 @@ Future<void> dismissRoom(String roomId, {int? startedAtMs}) async {
     await _notes.cancel(id: notificationId(roomId));
     // A headless push can update preferences while Android cancels.
     if (before != null) {
-      await prefs.reload();
+      await reloadPrefs(prefs);
       if (prefs.getString(key) == before) await prefs.remove(key);
     }
   } on Object {
@@ -1177,7 +1177,7 @@ Future<void> clearAccountPush() async {
       trace("No distributor available for unregistration");
     }
   }
-  await prefs.reload();
+  await reloadPrefs(prefs);
   for (final String key
       in prefs.getKeys().where((k) => k.startsWith("push.")).toList()) {
     await prefs.remove(key);

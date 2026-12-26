@@ -9,6 +9,8 @@ import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/push.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 const _me = "@one:example.org";
@@ -187,6 +189,59 @@ void main() {
     await ghost.setGlobal(null);
     check(drafts.read(_room).text).equals("");
   });
+
+  // Each of these reads what another engine may have saved.
+  for (final (String name, Future<void> Function() read) in [
+    ("settings are opened", () => Control.load(_me)),
+    ("a push comes", () => commitPush(r"$one", 0, () async {})),
+  ]) {
+    testWidgets("what is typed while $name stays", (t) async {
+      SharedPreferences.resetStatic();
+      final onDisk = <String, Object>{};
+      Completer<void>? slow;
+      const channel = MethodChannel("plugins.flutter.io/shared_preferences");
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method.startsWith("getAll")) {
+          final Map<String, Object> then = Map.of(onDisk);
+          await slow?.future;
+          return then;
+        }
+        final Map<Object?, Object?> to = call.arguments as Map;
+        final key = to["key"]! as String;
+        if (to["value"] case final Object value) {
+          onDisk[key] = value;
+        } else {
+          onDisk.remove(key);
+        }
+        return true;
+      });
+      addTearDown(
+        () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final drafts = RoomDrafts(prefs, _me, MockLoom())
+        ..write(_room, "Shall we", null);
+      await t.pump();
+      final Completer<void> hold = slow = Completer();
+      final Future<void> reading = read();
+      await t.pump();
+      drafts.write(_room, "Shall we walk?", null);
+      await t.pump();
+      // Another read right after it would hide what this one lost.
+      final Completer<void> next = slow = Completer();
+      hold.complete();
+      await t.pump();
+      check(drafts.read(_room).text).equals("Shall we walk?");
+      next.complete();
+      await reading;
+      check(drafts.read(_room).text).equals("Shall we walk?");
+    });
+  }
 
   testWidgets("a draft erased by signing out while Ghost Mode is read is not "
       "written back", (t) async {

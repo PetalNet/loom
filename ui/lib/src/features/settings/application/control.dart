@@ -130,7 +130,7 @@ class Control extends ChangeNotifier {
   StreamSubscription<void>? _events;
   Future<void> _refresh() async {
     try {
-      await store!.reload();
+      await reloadPrefs(store!);
       if (_disposed) return;
       _values.clear();
       _invalid = false;
@@ -185,7 +185,7 @@ class Control extends ChangeNotifier {
 
   static Future<Control> load(String userId) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
+    await reloadPrefs(prefs);
     return Control(userId, prefs);
   }
 

@@ -17,6 +17,7 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/storage.dart";
 import "../../openbubbles/application/alerts.dart";
 import "../../openbubbles/application/network.dart";
 import "../../session/application/account.dart";
@@ -473,7 +474,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     }
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      await prefs.reload();
+      await reloadPrefs(prefs);
       registration = prefs.getString("push.registration") ?? "Unknown";
       if (prefs.getInt("push.received") case final stamp?) {
         received = DateTime.fromMillisecondsSinceEpoch(stamp)
