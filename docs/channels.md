@@ -9,7 +9,8 @@ its design references. Written for #42, #248 and #436, December 2026.
   Channels on their own:
   - a Discord server's and a Slack workspace's channels, because those
     networks say plainly that a room is a channel;
-  - the rooms of a Matrix space you have joined, when the space has a name;
+  - the rooms of a Matrix space you have joined, when the space has a name,
+    other people are in it, and the room is plainly the space's (below);
   - a Telegram broadcast channel, where only its owners post.
 
   The owner decided this in December 2026. Until then a Matrix space's rooms
@@ -24,7 +25,16 @@ its design references. Written for #42, #248 and #436, December 2026.
   does a Matrix space's room or a Telegram channel that Loom placed. A Discord
   server's and a Slack workspace's own channels offer neither. The choice is
   stored with the contact (`channel/<id>`), so every verified device agrees,
-  and nothing Loom works out later changes it.
+  and nothing Loom works out later changes it. When a room is upgraded and
+  both rooms say so, the new one takes the choice over, unless it has one of
+  its own (#246).
+- **Loom says so, once.** The first time a chat that was in Chats goes to
+  Channels by itself, one line at the head of Chats says where it is and how
+  to have it back. It is said once on each device: it goes when dismissed, or
+  when Loom is next started. Nobody sees it for whom nothing moved.
+- **The tab shows when a channel is unread.** Chats' Unread view lists no
+  channels, so the Channels tab has a dot while a channel that isn't muted is
+  unread. It has no number.
 - **A whole space or community can go at once.** One with chats still in
   Chats has a tile in the server strip. Its page lists those chats under
   "Still in Chats" with one button, Move all to Channels. For a Matrix space
@@ -43,8 +53,21 @@ child list decides; a room that only claims a parent is ignored.
 A room in a space inside a space takes the outermost space, as a channel in
 a Discord category belongs to the server. A room in several spaces takes the
 first by name. A space nobody has named says nothing about its rooms, so they
-stay chats. So does a room this account's `m.direct` lists. Beeper's
-per-account bridge spaces are not communities and name nothing.
+stay chats. Beeper's per-account bridge spaces are not communities and name
+nothing.
+
+Some rooms keep the space's name and stay chats, until sent over by hand:
+
+- A room this account's `m.direct` lists.
+- A room with two people or fewer in it, counting those invited: a private
+  chat in a space need not be marked direct. One whose join rule is public or
+  restricted (`knock_restricted` too) is the space's however few are in it. A
+  room whose member count is not known yet waits in Chats.
+- A room only listed by spaces that nobody else has joined. Such a space is
+  often a folder of your own, and would move ordinary groups. This is Loom's
+  default, not something the owner decided. When someone joins the space its
+  rooms move, and a space whose member count is not known counts as yours
+  alone.
 
 In the app a space is then one more group on the Channels tab:
 
@@ -65,8 +88,8 @@ Decided, not missing:
   name stay two groups.
 
 The space map is built once and kept between room-list passes. When a space
-changes, only that space is read again, and only the Matrix rooms whose
-space changed are summarized again, so a room added to a space moves to
+changes, only that space is read again, and only the Matrix rooms for which
+it now says something else are summarized again, so a room added to a space moves to
 Channels at once, and one that is dropped moves back. Bridges add each new
 portal to a per-account space, so redoing every room on each space change
 would stall the web app (#100).

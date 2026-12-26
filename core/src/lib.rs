@@ -2657,13 +2657,21 @@ impl LoomClient {
                         .cloned()
                         .collect();
                     if !changed.is_empty() {
+                        // What the rows were made from: the space's name,
+                        // and whether others are in it (#42).
+                        let before: Vec<_> = rows
+                            .iter()
+                            .filter(|(_, (row, _))| names_its_space(row))
+                            .map(|(id, _)| (id.clone(), spaces.of(id), spaces.shares(id)))
+                            .collect();
                         spaces.refresh(&client, &changed).await;
                         touched.extend(
-                            rows.iter()
-                                .filter(|(id, (row, _))| {
-                                    names_its_space(row) && row.server != spaces.of(id)
+                            before
+                                .into_iter()
+                                .filter(|(id, name, shared)| {
+                                    *name != spaces.of(id) || *shared != spaces.shares(id)
                                 })
-                                .map(|(id, _)| id.clone()),
+                                .map(|(id, ..)| id),
                         );
                     }
                 }
@@ -6618,12 +6626,22 @@ async fn identity(
     }
 }
 
+/// A joined Matrix space.
+struct Space {
+    name: Option<String>,
+    children: std::collections::HashSet<OwnedRoomId>,
+    /// Someone else has joined it too. One that only this account is in is
+    /// often a folder of its own, not a community (#42). False while the
+    /// member count is not known.
+    shared: bool,
+}
+
 /// Every joined Matrix space with its name and the rooms it lists, read
 /// once and kept between room-list passes. Asking each space about each
 /// room cost a store read per space per room, and on the web every read is
 /// an IndexedDB round trip on the page's only thread (#100, #248).
 #[derive(Default)]
-struct Spaces(HashMap<OwnedRoomId, (Option<String>, std::collections::HashSet<OwnedRoomId>)>);
+struct Spaces(HashMap<OwnedRoomId, Space>);
 
 impl Spaces {
     async fn read(client: &Client) -> Self {
@@ -6689,7 +6707,15 @@ impl Spaces {
                 Some(N::Named(n) | N::Aliased(n)) => clean_name(&n),
                 _ => None,
             };
-            self.0.insert(id.clone(), (name, children));
+            let shared = space.joined_members_count() > 1;
+            self.0.insert(
+                id.clone(),
+                Space {
+                    name,
+                    children,
+                    shared,
+                },
+            );
         }
     }
 
@@ -6701,8 +6727,13 @@ impl Spaces {
     ) -> impl Iterator<Item = &'a OwnedRoomId> {
         self.0
             .iter()
-            .filter(move |(_, (name, children))| name.is_some() && children.contains(room))
+            .filter(move |(_, s)| s.name.is_some() && s.children.contains(room))
             .map(|(id, _)| id)
+    }
+
+    /// Whether a named space that other people are in lists `room`.
+    fn shares(&self, room: &matrix_sdk::ruma::RoomId) -> bool {
+        self.listing(room).any(|space| self.0[space].shared)
     }
 
     /// The Matrix space `room` sits in, by name; the first by name when it
@@ -6730,8 +6761,24 @@ impl Spaces {
         }
         outermost
             .into_iter()
-            .filter_map(|space| self.0[space].0.clone())
+            .filter_map(|space| self.0[space].name.clone())
             .min()
+    }
+}
+
+/// Whether a room that a space lists is plainly the space's and not a private
+/// chat of two that nobody marked direct (#42): more than two people are in
+/// it or invited, or its join rule lets in people nobody invited. A count
+/// that is not known yet, which the SDK gives as 0, settles nothing.
+fn belongs_to_its_space(room: &matrix_sdk::Room) -> bool {
+    use matrix_sdk::ruma::events::room::join_rules::JoinRule as J;
+    match room.active_members_count() {
+        0 => false,
+        1 | 2 => matches!(
+            room.join_rule(),
+            Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
+        ),
+        _ => true,
     }
 }
 
@@ -6905,9 +6952,14 @@ async fn summarize_in(
         .flatten();
     // A named space's room goes to Channels by itself (#42). One that this
     // account's `m.direct` lists is a direct chat to someone, however many
-    // are in it, and a bridge's bot is no community: both stay in Chats.
-    let is_channel =
-        bridge.channel || space.is_some() && !bridge.bot && room.direct_targets().is_empty();
+    // are in it, and a bridge's bot is no community: both stay in Chats. So
+    // does whatever only this account's own folders list.
+    let is_channel = bridge.channel
+        || space.is_some()
+            && !bridge.bot
+            && room.direct_targets().is_empty()
+            && spaces.shares(room.room_id())
+            && belongs_to_its_space(room);
     let server = bridge.server.clone().or(space);
     // The room ID names an on-device bridge, and before room version 12
     // whoever makes a room picks the text after the colon. So the ID alone
@@ -9114,9 +9166,9 @@ mod tests {
                     "origin_server_ts": 1, "content": {"name": name}}),
             ];
             events.extend(children);
-            json!({"state": {"events": events}})
+            json!({"state": {"events": events}, "summary": {"m.joined_member_count": 5}})
         };
-        let plain = json!({"state": {"events": [own]}});
+        let plain = json!({"state": {"events": [own]}, "summary": {"m.joined_member_count": 3}});
         let member = |name: &str, state: &str| {
             json!({"type": "m.room.member", "state_key": format!("@{name}:loom.test"),
                 "sender": format!("@{name}:loom.test"), "event_id": format!("$member-{name}"),
@@ -9481,8 +9533,9 @@ mod tests {
                             "origin_server_ts": 1, "content": {"type": "m.space", "room_version": "11"}},
                         {"type": "m.room.name", "state_key": "", "sender": me, "event_id": "$name",
                             "origin_server_ts": 1, "content": {"name": "Garden Club"}},
-                    ]}},
-                    "!seeds:loom.test": {"state": {"events": [own]}},
+                    ]}, "summary": {"m.joined_member_count": 5}},
+                    "!seeds:loom.test": {"state": {"events": [own]},
+                        "summary": {"m.joined_member_count": 3}},
                 }}}),
             )
             .mount_as_scoped()
@@ -9546,6 +9599,213 @@ mod tests {
             rooms: response.rooms.joined.keys().cloned().collect(),
         });
         while tokio::time::timeout(wait, rx.recv()).await.unwrap() != Some(Some((false, None))) {}
+        loom.stop().await;
+    }
+
+    /// A space's room moves by itself only when it is plainly the space's: more
+    /// than two people are in it, or its join rule lets in people beyond those
+    /// invited. A private room of two stays in Chats though `m.direct` does
+    /// not list it, and so does one whose size is not known (#42).
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_spaces_private_room_of_two_stays_a_chat() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        // (room, joined, invited, join rule, is a channel)
+        let cases = [
+            ("private-two", Some(2), 0, Some("invite"), false),
+            ("knock-two", Some(2), 0, Some("knock"), false),
+            ("no-rule-two", Some(2), 0, None, false),
+            ("odd-rule-two", Some(2), 0, Some("test.loom.odd"), false),
+            ("asked-one", Some(1), 1, Some("invite"), false),
+            ("alone", Some(1), 0, Some("invite"), false),
+            ("public-two", Some(2), 0, Some("public"), true),
+            ("restricted-two", Some(2), 0, Some("restricted"), true),
+            (
+                "knock-restricted-two",
+                Some(2),
+                0,
+                Some("knock_restricted"),
+                true,
+            ),
+            ("private-three", Some(3), 0, Some("invite"), true),
+            ("asked-two", Some(2), 1, Some("invite"), true),
+            ("no-count", None, 0, Some("invite"), false),
+            ("no-count-public", None, 0, Some("public"), false),
+        ];
+        let mut rooms = serde_json::Map::new();
+        let mut garden = vec![
+            event("m.room.member", &me, json!({"membership": "join"})),
+            event(
+                "m.room.create",
+                "",
+                json!({"type": "m.space", "room_version": "11"}),
+            ),
+            event("m.room.name", "", json!({"name": "Garden Club"})),
+        ];
+        for (id, joined, invited, rule, _) in cases {
+            let id = format!("!{id}:loom.test");
+            garden.push(event("m.space.child", &id, json!({"via": ["loom.test"]})));
+            let mut events = vec![event("m.room.member", &me, json!({"membership": "join"}))];
+            if let Some(rule) = rule {
+                events.push(event("m.room.join_rules", "", json!({"join_rule": rule})));
+            }
+            let mut room = json!({"state": {"events": events}});
+            if let Some(joined) = joined {
+                room["summary"] =
+                    json!({"m.joined_member_count": joined, "m.invited_member_count": invited});
+            }
+            rooms.insert(id, room);
+        }
+        rooms.insert(
+            "!garden:loom.test".into(),
+            json!({"state": {"events": garden}, "summary": {"m.joined_member_count": 5}}),
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, .., channel) in cases {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            // It is listed under the space once it is moved by hand.
+            assert_eq!(
+                (row.is_channel, row.server.as_deref()),
+                (channel, Some("Garden Club")),
+                "{id}"
+            );
+        }
+    }
+
+    /// A space that only this account is in is a folder of its own (#42): it
+    /// names its rooms and moves none. Someone joining it changes the space
+    /// alone, and its rooms still move at once, and back when they leave.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_space_of_your_own_names_its_rooms_and_moves_none() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let space = |name: &str, people: Option<u64>, children: &[&str]| {
+            let mut events = vec![
+                event("m.room.member", &me, json!({"membership": "join"})),
+                event(
+                    "m.room.create",
+                    "",
+                    json!({"type": "m.space", "room_version": "11"}),
+                ),
+                event("m.room.name", "", json!({"name": name})),
+            ];
+            events.extend(children.iter().map(|c| {
+                event(
+                    "m.space.child",
+                    &format!("!{c}:loom.test"),
+                    json!({"via": ["loom.test"]}),
+                )
+            }));
+            let mut room = json!({"state": {"events": events}});
+            if let Some(people) = people {
+                room["summary"] = json!({"m.joined_member_count": people});
+            }
+            room
+        };
+        let group = json!({"state": {"events": [
+            event("m.room.member", &me, json!({"membership": "join"}))]},
+            "summary": {"m.joined_member_count": 4}});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!mine:loom.test": space("My Folder", Some(1), &["climbers", "both", "club"]),
+                    "!unsure:loom.test": space("Unsure", None, &["potters"]),
+                    "!shared:loom.test": space("Shared", Some(5), &["both"]),
+                    "!club:loom.test": space("Club", Some(5), &["rowers"]),
+                    "!climbers:loom.test": group,
+                    "!potters:loom.test": group,
+                    "!both:loom.test": group,
+                    "!rowers:loom.test": group,
+                }}}),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(
+                rooms
+                    .into_iter()
+                    .filter(|r| !r.is_space)
+                    .map(|r| (r.id, (r.is_channel, r.server)))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+            );
+        })
+        .await
+        .unwrap();
+        let wait = Duration::from_secs(5);
+        let rows = tokio::time::timeout(wait, rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let row = |id: &str| {
+            let (channel, server) = &rows[&format!("!{id}:loom.test")];
+            (*channel, server.as_deref())
+        };
+        assert_eq!(row("climbers"), (false, Some("My Folder")));
+        // Who is in the space is not known yet.
+        assert_eq!(row("potters"), (false, Some("Unsure")));
+        // A space other people are in lists these two as well. The folder
+        // around it changes only the name, as before.
+        assert_eq!(row("both"), (true, Some("My Folder")));
+        assert_eq!(row("rowers"), (true, Some("My Folder")));
+
+        for (batch, people, moved) in [("s2", 2, true), ("s3", 1, false)] {
+            let next = server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({"next_batch": batch, "rooms": {"join": {"!mine:loom.test": {
+                        "summary": {"m.joined_member_count": people},
+                        "timeline": {"events": [{"type": "m.room.member",
+                            "state_key": "@robin:loom.test", "sender": "@robin:loom.test",
+                            "event_id": format!("$robin-{batch}"), "origin_server_ts": 2,
+                            "content": {"membership": if moved { "join" } else { "leave" }}}]}}}}}),
+                )
+                .mount_as_scoped()
+                .await;
+            let response = client.sync_once(Default::default()).await.unwrap();
+            drop(next);
+            let _ = loom.changes.send(super::Stale {
+                all: false,
+                rooms: response.rooms.joined.keys().cloned().collect(),
+            });
+            while tokio::time::timeout(wait, rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("never moved: {moved}"))
+                .unwrap()["!climbers:loom.test"]
+                != (moved, Some("My Folder".into()))
+            {}
+        }
         loom.stop().await;
     }
 
