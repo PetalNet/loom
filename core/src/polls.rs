@@ -1707,6 +1707,8 @@ mod sending {
         sent: Arc<Mutex<Vec<(String, Value)>>>,
         /// The server turns down whatever is sent.
         refuse: Arc<AtomicBool>,
+        /// Told of each event as the server gets it.
+        came: Arc<tokio::sync::Notify>,
         /// How long the server takes over an event, in milliseconds.
         slow: Arc<AtomicU64>,
         batch: AtomicU32,
@@ -1719,7 +1721,9 @@ mod sending {
             let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
             let refuse = Arc::new(AtomicBool::new(false));
             let slow = Arc::new(AtomicU64::new(0));
+            let came = Arc::new(tokio::sync::Notify::new());
             let (log, no, wait) = (sent.clone(), refuse.clone(), slow.clone());
+            let tell = came.clone();
             Mock::given(method("PUT"))
                 .and(path_regex(r"/rooms/.*/send/"))
                 .respond_with(move |request: &Request| {
@@ -1730,6 +1734,7 @@ mod sending {
                     let kind = request.url.path().rsplit('/').nth(1).unwrap().to_owned();
                     let mut log = log.lock().unwrap();
                     log.push((kind, request.body_json().unwrap()));
+                    tell.notify_one();
                     ResponseTemplate::new(200)
                         .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
                         .set_delay(Duration::from_millis(wait.load(Ordering::SeqCst)))
@@ -1744,6 +1749,7 @@ mod sending {
                 loom,
                 sent,
                 refuse,
+                came,
                 slow,
                 batch: AtomicU32::new(0),
             };
@@ -2276,6 +2282,9 @@ mod sending {
             let card = chat
                 .poll("first tap shows", |e| mine(e) == ["noodles"])
                 .await;
+            // The card shows a tap before the server has heard of it.
+            let came = tokio::time::timeout(Duration::from_secs(5), group.came.notified());
+            came.await.expect("the first vote never came");
             assert_eq!(group.sent.lock().unwrap().len(), 1);
             group.act(&card, choose(&["noodles", "soup"])).await
         });
