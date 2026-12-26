@@ -18,32 +18,38 @@ import "package:shared_preferences/shared_preferences.dart";
 const _me = "@a:test";
 const _garden = 'account:discord:["bridge","garden"]';
 const _books = 'account:discord:["bridge","books"]';
+const _unnamed = 'account:bridge:["bridge","garden"]';
 const _loose = "!loose:server";
 
-RoomSummary _room(String id, String? login, {String network = "discord"}) =>
-    RoomSummary(
-      id: id,
-      name: "Garden club",
-      unread: BigInt.zero,
-      faces: const [],
-      reactions: true,
-      previewSettled: true,
-      lastRead: false,
-      encrypted: true,
-      network: network,
-      bridgeAccount: login == null ? null : '["bridge","$login"]',
-      dmIdentifiers: const [],
-      isDirect: true,
-      markedUnread: false,
-      invite: false,
-      isSpace: false,
-      isChannel: false,
-      isBridgeBot: false,
-      favourite: false,
-      lowPriority: false,
-      muted: false,
-      archived: false,
-    );
+RoomSummary _room(
+  String id,
+  String? login, {
+  String network = "discord",
+  String? host,
+}) => RoomSummary(
+  id: id,
+  name: "Garden club",
+  unread: BigInt.zero,
+  faces: const [],
+  reactions: true,
+  previewSettled: true,
+  lastRead: false,
+  encrypted: true,
+  network: network,
+  bridgeAccount: login == null ? null : '["bridge","$login"]',
+  bridgeHost: host,
+  dmIdentifiers: const [],
+  isDirect: true,
+  markedUnread: false,
+  invite: false,
+  isSpace: false,
+  isChannel: false,
+  isBridgeBot: false,
+  favourite: false,
+  lowPriority: false,
+  muted: false,
+  archived: false,
+);
 
 final List<RoomSummary> _rooms = [
   _room("!garden:server", "garden"),
@@ -295,4 +301,121 @@ void main() {
       ) as Map,
     )["notifications"].equals(false);
   });
+
+  test(
+    "a choice outlives one carried over when an account is renamed",
+    () async {
+      const id = "!garden:server";
+      for (final on in [true, false]) {
+        for (final String holder in [_unnamed, _garden]) {
+          for (final claimed in [true, false]) {
+            final why = "$on under $holder, claimed first $claimed";
+            final SharedPreferences store = await _disk(old: false);
+            await store.setBool("network.$_me.bridge.notifications", false);
+            final p = Control(_me, store)
+              ..updateRooms([
+                _room(id, "garden", network: "pager", host: "self"),
+              ]);
+            check(because: why, p.account(id)).equals(_unnamed);
+            Future<void> choose() => p.set("notifications", on, scope: holder);
+            if (holder == _unnamed) await choose();
+            // The chat says Discord before its own bridge does.
+            if (claimed) p.updateRooms([_room(id, "garden")]);
+            if (holder == _garden) await choose();
+            p.updateRooms([_room(id, "garden", host: "self")]);
+            await pumpEventQueue();
+            final again = Control(_me, store);
+            for (final now in [p, again]) {
+              check(
+                because: why,
+                now.local("notifications", _garden),
+              ).equals(on);
+              check(because: why, _on(now, roomScope(id))).equals(on);
+              check(because: why, now.turnedOff(_garden)).equals(!on);
+              check(because: why, now.savedAccounts).deepEquals([_garden]);
+            }
+            check(
+              because: why,
+              (await NoticePolicy.load(_Cold(), "!new:server")).enabled,
+            ).equals(on);
+            p.dispose();
+            again.dispose();
+          }
+        }
+      }
+      // With nobody's choice under either name it is still carried over.
+      final SharedPreferences store = await _disk(old: false);
+      await store.setBool("network.$_me.bridge.notifications", false);
+      final p = Control(_me, store)
+        ..updateRooms([_room(id, "garden", network: "pager", host: "self")])
+        ..updateRooms([_room(id, "garden")])
+        ..updateRooms([_room(id, "garden", host: "self")]);
+      addTearDown(p.dispose);
+      check(_on(p, _garden)).isFalse();
+      check(p.turnedOff(_garden)).isFalse();
+    },
+  );
+
+  test("a chat with no account stays quiet until its account says "
+      "otherwise", () async {
+    final SharedPreferences store = await _disk(old: false);
+    final p = Control(_me, store)..updateRooms(_rooms);
+    addTearDown(p.dispose);
+    final String chat = roomScope(_loose);
+    const shed = 'account:discord:["bridge","shed"]';
+    void says(bool on, String label, {bool own = false}) {
+      check(because: label, _on(p, chat)).equals(on);
+      final Inherited from = inherited(p, "notifications", chat);
+      check(from.label).equals(label);
+      check(from.own).equals(own);
+    }
+
+    const older = "Follows an older Discord setting";
+    await p.set("notifications", true);
+    says(false, older);
+    // Its login is known at last. Nothing comes on by itself.
+    p.updateRooms([..._rooms, _room(_loose, "shed")]);
+    check(p.account(_loose)).equals(shed);
+    says(false, older);
+    await p.set("notifications", true, scope: shed);
+    says(true, "Follows the Discord account");
+    await p.set("notifications", false, scope: shed);
+    says(false, "Follows the Discord account");
+    // The chat's own choice is above them all, and can be given up.
+    await p.set("notifications", true, scope: chat);
+    says(true, "Only this chat", own: true);
+    await p.set("notifications", null, scope: chat);
+    says(false, "Follows the Discord account");
+  });
+
+  test("an account that follows the app takes its quiet chat along", () async {
+    final SharedPreferences store = await _disk(old: false);
+    final p = Control(_me, store)..updateRooms(_rooms);
+    addTearDown(p.dispose);
+    await p.set("notifications", true);
+    // Told to follow the app before its chat was known to be its own.
+    await p.set("notifications", null, scope: _garden);
+    p.updateRooms([..._rooms, _room(_loose, "garden")]);
+    check(_on(p, roomScope(_loose))).isTrue();
+    check(inherited(p, "notifications", roomScope(_loose)).label)
+        .equals("Follows Settings › Notifications");
+  });
+
+  test(
+    "chats missing from a list that came in part are not turned on",
+    () async {
+      final SharedPreferences store = await _disk();
+      Control(_me, store)
+        ..updateRooms(_rooms)
+        ..dispose();
+      await pumpEventQueue();
+      await store.setBool("network.$_me.discord.notifications", false);
+      final p = Control(_me, store)..updateRooms([_rooms.first]);
+      addTearDown(p.dispose);
+      await p.set("notifications", true);
+      for (final String scope in [_garden, _books, roomScope(_loose)]) {
+        check(because: scope, _on(p, scope)).isFalse();
+      }
+    },
+  );
 }
