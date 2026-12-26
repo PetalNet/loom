@@ -18,3 +18,27 @@ extension LatestE2eeStatus on AsyncValue<E2eeStatus> {
   /// an earlier answer may no longer be true.
   E2eeStatus? get latest => isLoading || hasError ? null : value;
 }
+
+extension E2eeWords on E2eeStatus {
+  /// The key backup and recovery of this device, in words. The SDK only knows
+  /// of a backup this device uses: whether the account has another it can't
+  /// say, so neither does this.
+  String get words {
+    final String keys = switch (backup) {
+      "Enabled" => "Key backup is on",
+      "Creating" ||
+      "Enabling" ||
+      "Resuming" ||
+      "Downloading" => "Key backup is being turned on",
+      "Disabling" => "Key backup is being turned off",
+      _ => "Key backup isn’t on for this device",
+    };
+    final String key = switch (recovery) {
+      "Enabled" => "Recovery is set up",
+      "Disabled" => "Recovery isn’t set up",
+      "Incomplete" => "Recovery isn’t finished on this device",
+      _ => "Recovery couldn’t be checked",
+    };
+    return "$keys · $key";
+  }
+}

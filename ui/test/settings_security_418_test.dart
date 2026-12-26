@@ -106,7 +106,7 @@ void main() {
       await _settings(t, width: width);
       await _tap(t, _listed("Security"));
       check(find.widgetWithText(AppBar, "Security")).findsOne();
-      check(find.text("Key backup Enabled · Recovery Enabled")).findsOne();
+      check(find.text("Key backup is on · Recovery is set up")).findsOne();
       check(find.text("2 signed in")).findsOne();
       for (final (String row, Type page) in [
         ("This device isn’t verified", VerificationPage),

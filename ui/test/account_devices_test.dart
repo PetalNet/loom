@@ -25,6 +25,7 @@ import "package:loom_ui_shell/src/features/settings/presentation/account_devices
 import "package:loom_ui_shell/src/features/settings/presentation/account_sessions.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/security_page.dart";
 import "package:loom_ui_shell/src/features/transcripts/application/transcripts.dart";
+import "package:loom_ui_shell/src/features/verification/application/e2ee_status.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -578,12 +579,12 @@ void main() {
         (
           "verified with a backup",
           () async => _keys(backup: "Enabled", recovery: "Enabled"),
-          "Key backup Enabled · Recovery Enabled",
+          "Key backup is on · Recovery is set up",
         ),
         (
           "missing a backup",
           () async => _keys(backup: "Unknown", recovery: "Disabled"),
-          "Key backup Unknown · Recovery Disabled",
+          "Key backup isn’t on for this device · Recovery isn’t set up",
         ),
         (
           "one that can't be checked",
@@ -600,6 +601,36 @@ void main() {
     });
   }
 
+  test("no state of backup and recovery is said in the SDK's words, or says "
+      "that there is no backup", () {
+    const backups = [
+      "Unknown",
+      "Creating",
+      "Enabling",
+      "Resuming",
+      "Enabled",
+      "Downloading",
+      "Disabling",
+    ];
+    for (final backup in backups) {
+      for (final recovery in ["Unknown", "Enabled", "Disabled", "Incomplete"]) {
+        final String says = _keys(backup: backup, recovery: recovery).words;
+        for (final word in [
+          ...backups,
+          "Disabled",
+          "Incomplete",
+          "exist",
+          "No backup",
+          "no backup",
+        ]) {
+          check(says).not((it) => it.contains(word));
+        }
+        check(says.contains("is on")).equals(backup == "Enabled");
+        check(says.contains("is set up")).equals(recovery == "Enabled");
+      }
+    }
+  });
+
   testWidgets("the sign-out confirmation doesn't wait for a slow check, and "
       "takes its answer", (t) async {
     final slow = Completer<E2eeStatus>();
@@ -608,7 +639,9 @@ void main() {
     check(find.text("Checking key backup and recovery…")).findsOne();
     slow.complete(_keys(backup: "Enabled", recovery: "Incomplete"));
     await t.pumpAndSettle();
-    check(find.text("Key backup Enabled · Recovery Incomplete")).findsOne();
+    check(
+      find.text("Key backup is on · Recovery isn’t finished on this device"),
+    ).findsOne();
   });
 
   testWidgets("the sign-out confirmation asks afresh, not from when the page "
@@ -620,7 +653,8 @@ void main() {
     );
     backup = "Unknown";
     await askToSignOut(t);
-    check(find.text("Key backup Unknown · Recovery Enabled")).findsOne();
+    check(find.text("Key backup isn’t on for this device · Recovery is set up"))
+        .findsOne();
   });
 
   for (final (String name, Future<E2eeStatus> Function() answer) in [

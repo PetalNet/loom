@@ -745,8 +745,7 @@ class _Recoverable extends ConsumerWidget {
       status.isLoading
           ? "Checking key backup and recovery…"
           : switch (status.latest) {
-              final E2eeStatus it? =>
-                "Key backup ${it.backup} · Recovery ${it.recovery}",
+              final E2eeStatus it? => it.words,
               null => "Couldn’t check key backup and recovery",
             },
     );
