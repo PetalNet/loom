@@ -68,9 +68,9 @@ homeserver, with no Loom server in between. Link previews don't work in the demo
 ### Error reports
 
 The project's own builds can send error reports to the maintainers. They are
-off unless you turn on **Settings › Advanced & about › Send error reports**. A
-report says where in the code Loom broke and which version and platform it
-was; it has no messages, names, IDs or keys. Builds you make yourself have no
+off unless you turn on **Settings › About › Send error reports**. A report
+says where in the code Loom broke and which version and platform it was; it
+has no messages, names, IDs or keys. Builds you make yourself have no
 reporting.
 
 ## Building
