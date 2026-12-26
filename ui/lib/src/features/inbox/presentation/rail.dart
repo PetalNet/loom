@@ -335,7 +335,8 @@ class _RailKeys extends HookConsumerWidget {
 }
 
 /// The way to every chat that is not on the rail, with how many of those are
-/// unread.
+/// unread. The rail lists no channels, so this is also where the Channels
+/// tab's dot shows while the panel that has the tab is closed.
 @Dependencies([inboxView])
 class _FindButton extends ConsumerWidget {
   const new({required this.seen, required this.open, required this.onPressed});
@@ -362,6 +363,14 @@ class _FindButton extends ConsumerWidget {
           constraints: const BoxConstraints.tightFor(width: 40, height: 40),
           padding: EdgeInsets.zero,
           icon: const Icon(Symbols.search_rounded),
+        ),
+        // Across from the count, so both can show.
+        const PositionedDirectional(
+          top: 4,
+          start: 4,
+          child: IgnorePointer(
+            child: _ChannelsDot(label: "Unread in Channels"),
+          ),
         ),
         if (unread > 0)
           PositionedDirectional(

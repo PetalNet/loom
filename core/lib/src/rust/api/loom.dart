@@ -1751,6 +1751,10 @@ class RoomSummary {
   final String? bridgeIcon;
   final String? bridgeAccount;
 
+  /// The network of the login in `bridge_account`, as its own bridge gives
+  /// it: `network` can be another member's claim.
+  final String? loginNetwork;
+
   /// Who runs the bridge: "beeper", "self" (self-hosted) or "local"
   /// (on-device); None when the room doesn't say.
   final String? bridgeHost;
@@ -1783,13 +1787,14 @@ class RoomSummary {
   /// A space, not a chat; the inbox hides these.
   final bool isSpace;
 
-  /// A bridged community channel (Discord guild or Slack workspace
-  /// channel): Channels tab.
+  /// In the Channels tab unless the user has chosen otherwise: a Discord
+  /// guild's or Slack workspace's channel, a Matrix space's room or a
+  /// Telegram broadcast channel.
   final bool isChannel;
 
-  /// The Discord server or Slack workspace of a channel. Also the Matrix
-  /// space of a Matrix room or the community of another network's group,
-  /// which both stay chats until sent to Channels by hand.
+  /// The Discord server or Slack workspace of a channel, or the Matrix
+  /// space of a Matrix room. Also the community of another network's
+  /// group, which stays a chat until sent to Channels by hand.
   final String? server;
 
   /// A bridge bot's management chat; kept out of Chats.
@@ -1864,6 +1869,7 @@ class RoomSummary {
     this.bridgeName,
     this.bridgeIcon,
     this.bridgeAccount,
+    this.loginNetwork,
     this.bridgeHost,
     required this.dmIdentifiers,
     this.dmUser,
@@ -1916,6 +1922,7 @@ class RoomSummary {
       bridgeName.hashCode ^
       bridgeIcon.hashCode ^
       bridgeAccount.hashCode ^
+      loginNetwork.hashCode ^
       bridgeHost.hashCode ^
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
@@ -1970,6 +1977,7 @@ class RoomSummary {
           bridgeName == other.bridgeName &&
           bridgeIcon == other.bridgeIcon &&
           bridgeAccount == other.bridgeAccount &&
+          loginNetwork == other.loginNetwork &&
           bridgeHost == other.bridgeHost &&
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&

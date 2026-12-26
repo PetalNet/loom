@@ -16,6 +16,7 @@ import "../session/domain/session.dart";
 import "../settings/application/control.dart";
 import "../settings/data/control_events.dart"
     if (dart.library.js_interop) "../settings/data/control_events_web.dart";
+import "window_turn.dart" if (dart.library.js_interop) "window_turn_web.dart";
 
 part "ghost_store.freezed.dart";
 
@@ -163,7 +164,7 @@ class GhostController extends ChangeNotifier {
           try {
             await _reload();
           } on Object {
-            return;
+            // Looked up again below, for as long as that takes.
           }
           if (!_disposed) unawaited(_presence());
         });
@@ -202,7 +203,7 @@ class GhostController extends ChangeNotifier {
   static Future<GhostController> load(String user) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     if (_writes[user] case final writing?) await writing;
-    await prefs.reload();
+    await reloadPrefs(prefs);
     return GhostController(user, prefs);
   }
 
@@ -377,14 +378,27 @@ class GhostController extends ChangeNotifier {
     _saves++;
     Future<bool> save() async {
       if (before != null) await before;
+      WindowTurn? turn;
       try {
         final SharedPreferences? prefs = store;
         if (prefs == null) return true;
-        final GhostState mine = _state;
-        try {
-          await prefs.reload().timeout(_patience);
-        } on Object {
-          // What this window knows of it has to do.
+        late GhostState mine;
+        // Again if another window took this one for closed meanwhile: it may
+        // have saved something since this one read.
+        while (turn == null || !turn.held()) {
+          turn?.done();
+          // Each window reads what is saved and writes it changed, so two at
+          // once would lose one of the changes.
+          turn = await windowTurn(
+            "saving ${ghostKey(user)}",
+            patience: _patience * 3,
+          );
+          mine = _state;
+          try {
+            await reloadPrefs(prefs).timeout(_patience);
+          } on Object {
+            // What this window knows of it has to do.
+          }
         }
         final GhostState? saved = _saved(prefs);
         if (saved == null && !replace) return true;
@@ -401,6 +415,7 @@ class GhostController extends ChangeNotifier {
         _unsaved = true;
         return false;
       } finally {
+        turn?.done();
         _saves--;
       }
     }
@@ -435,7 +450,7 @@ class GhostController extends ChangeNotifier {
     if (_writes[user] case final writing?) await writing;
     final SharedPreferences? prefs = store;
     if (prefs == null) return anyActive;
-    await prefs.reload().timeout(_patience);
+    await reloadPrefs(prefs).timeout(_patience);
     if (_saves > 0) return anyActive || _active(_saved(prefs));
     final GhostState? next = _saved(prefs);
     if (_unsaved || next == null) return anyActive || _active(next);

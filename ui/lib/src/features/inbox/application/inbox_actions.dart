@@ -25,7 +25,7 @@ enum ChatAction {
   combine,
   split,
 
-  /// Send a chat to Channels by hand, or bring it back (#426).
+  /// Send a chat to Channels, or bring one back to Chats (#426).
   moveChannel,
 }
 

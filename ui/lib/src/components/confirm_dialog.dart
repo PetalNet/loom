@@ -39,14 +39,22 @@ extension ConfirmDialog on BuildContext {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => Navigator.pop(c, value),
-                child: SizedBox(
-                  height: 48,
+                // Taller where large text takes more than one line.
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     spacing: 6,
                     children: [
                       if (i != null) Icon(i, size: 20, color: fg),
-                      Text(label, style: type(15, FontWeight.w600, fg)),
+                      Flexible(
+                        child: Text(
+                          label,
+                          textAlign: TextAlign.center,
+                          style: type(15, FontWeight.w600, fg),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -67,37 +75,49 @@ extension ConfirmDialog on BuildContext {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      title,
-                      style: type(
-                        22,
-                        FontWeight.w600,
-                        s.onSurface,
-                      ).copyWith(height: 28 / 22),
-                    ),
-                    if (subject != null) ...[
-                      const SizedBox(height: 14),
-                      subject,
-                    ],
-                    if (note != null) ...[
-                      const SizedBox(height: 14),
-                      Row(
-                        spacing: 8,
-                        children: [
-                          if (network != null) Mark(network, size: 16),
-                          Expanded(
-                            child: Text(
-                              note,
+                    // Scrolls when there is little height, so that the
+                    // buttons are always there.
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              title,
                               style: type(
-                                13.5,
-                                FontWeight.w400,
-                                s.onSurfaceVariant,
-                              ),
+                                22,
+                                FontWeight.w600,
+                                s.onSurface,
+                              ).copyWith(height: 28 / 22),
                             ),
-                          ),
-                        ],
+                            if (subject != null) ...[
+                              const SizedBox(height: 14),
+                              subject,
+                            ],
+                            if (note != null) ...[
+                              const SizedBox(height: 14),
+                              Row(
+                                spacing: 8,
+                                children: [
+                                  if (network != null) Mark(network, size: 16),
+                                  Expanded(
+                                    child: Text(
+                                      note,
+                                      style: type(
+                                        13.5,
+                                        FontWeight.w400,
+                                        s.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
-                    ],
+                    ),
                     const SizedBox(height: 20),
                     Row(
                       spacing: 8,

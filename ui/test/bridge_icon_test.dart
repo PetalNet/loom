@@ -20,6 +20,7 @@ RoomSummary _room(
   String? icon,
   String? host,
   String? account,
+  String? login,
   String? id,
 }) => RoomSummary(
   id: id ?? "!$network:server",
@@ -35,6 +36,7 @@ RoomSummary _room(
   bridgeIcon: icon,
   bridgeHost: host,
   bridgeAccount: account,
+  loginNetwork: login,
   dmIdentifiers: const [],
   isDirect: true,
   markedUnread: false,
@@ -205,6 +207,22 @@ void main() {
     p.updateRooms([_room("zalo", id: "!a:x", account: id)]);
     check(p.savedAccounts).deepEquals(["account:bridge:$id"]);
     p.updateRooms([_room("zalo", id: "!a:x", host: "self", account: id)]);
+    check(p.savedAccounts).deepEquals(["account:zalo:$id"]);
+    check(p.label("!a:x", "Zalo")).equals("Family");
+  });
+
+  test("they follow one whose own bridge names its network, though nothing "
+      "says who runs it", () async {
+    const id = '["sh-zalo","1"]';
+    final Control p = await Control.load("@me:test");
+    p.updateRooms([
+      _room("mystery", id: "!a:x", account: id, login: "mystery"),
+    ]);
+    await p.set("name", "Family", scope: p.account("!a:x"));
+    // Someone else in the room says it is another network's.
+    p.updateRooms([_room("whatsapp", id: "!a:x", account: id, login: "zalo")]);
+    check(p.savedAccounts).deepEquals(["account:bridge:$id"]);
+    p.updateRooms([_room("zalo", id: "!a:x", account: id, login: "zalo")]);
     check(p.savedAccounts).deepEquals(["account:zalo:$id"]);
     check(p.label("!a:x", "Zalo")).equals("Family");
   });

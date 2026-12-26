@@ -4,10 +4,13 @@ import "dart:convert";
 import "package:flutter/foundation.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "../../../shared/storage.dart";
 import "../../conversation/data/event_cache.dart";
 import "../../media/data/media_drafts.dart";
 import "../../openbubbles/application/contacts.dart";
 import "../../session/domain/session.dart";
+import "../data/sign_outs.dart"
+    if (dart.library.js_interop) "../data/sign_outs_web.dart";
 
 /// This login's draft keys in device settings.
 bool isAccountDraft(String key, String user) =>
@@ -40,19 +43,42 @@ class RoomDrafts {
 
   static final _ended = Expando<bool>();
 
+  /// What this browser calls a login that began here, and the last sign-out
+  /// it had of that one, in any tab.
+  static final _began = Expando<({String? name, String? signOut})>();
+
+  /// Notes that [login] begins, for a sign-out in another tab to end it.
+  static void begin(LoomSession login) {
+    if (_began[login] != null) return;
+    final String? name = signOuts.login();
+    _began[login] = (name: name, signOut: signOuts.last(name));
+  }
+
   /// Signing out erases this [login]'s drafts from here on. A chat that closes
-  /// or a send that fails after it writes none of them back. A sign-in starts
-  /// another login, whose drafts are kept.
+  /// or a send that fails after it writes none of them back, in this tab or
+  /// another. A sign-in starts another login, whose drafts are kept.
   static void end(LoomSession login) {
     _ended[login] = true;
     // Whoever's they are: the files are erased with the login.
     _local.clear();
+    forgetPrefs((key) => isAccountDraft(key, login.userId()));
+    begin(login);
+    signOuts.note(_began[login]!.name);
   }
 
-  bool get ended => switch (login) {
-    final LoomSession login => _ended[login] ?? false,
-    null => false,
-  };
+  /// Looked up each time: a tab in the background hears of nothing before it
+  /// saves on its way out.
+  bool get ended {
+    final LoomSession? login = this.login;
+    if (login == null) return false;
+    if (_ended[login] ?? false) return true;
+    begin(login);
+    final (:String? name, :String? signOut) = _began[login]!;
+    if (signOut == signOuts.last(name)) return false;
+    forgetPrefs((key) => isAccountDraft(key, login.userId()));
+    return _ended[login] = true;
+  }
+
   String _key(String room) => "draft.${jsonEncode([user, room])}";
 
   /// The drafts of the chats that are on this device alone, as they would be
@@ -87,8 +113,8 @@ class RoomDrafts {
   }
 
   /// Writes the drafts of [_local] with the [saved] store in hand.
-  Future<void> saveLocal(DraftAccess saved) => _save(saved);
-  static Future<void> _save(DraftAccess saved) async {
+  Future<void> saveLocal(DraftAccess saved) => _saveAll(saved);
+  static Future<void> _saveAll(DraftAccess saved) async {
     await _load(saved);
     await saved.save(_owner, _place, [
       if (_local.isNotEmpty)
@@ -107,7 +133,7 @@ class RoomDrafts {
   /// Once for all that is typed until it is this one's turn.
   static void _changed() => _saving ??= MediaDrafts.together((saved) {
     _saving = null;
-    return _save(saved);
+    return _saveAll(saved);
   }).catchError((Object _) {});
 
   @visibleForTesting
@@ -162,16 +188,24 @@ class RoomDrafts {
       _local[_key(room)] = raw;
       return _changed();
     }
-    unawaited(prefs?.setString(_key(room), raw));
+    _save(_key(room), raw);
+  }
+
+  void _save(String key, String? data) {
+    if (prefs case final prefs?) {
+      unawaited(savePref(prefs, key, data));
+    }
   }
 
   void _remove(String room) {
+    // By now they may be those of the same person's next login.
+    if (ended) return;
     final String key = _key(room);
     if (isLocalRoom(room)) {
       if (_local.remove(key) != null) _changed();
       return;
     }
-    if (prefs?.containsKey(key) ?? false) unawaited(prefs?.remove(key));
+    if (prefs?.containsKey(key) ?? false) _save(key, null);
   }
 
   static bool _empty(_Entry e) => e.text.isEmpty && e.reply == null;
@@ -336,6 +370,6 @@ class RoomDrafts {
     _local.clear();
     _loaded = true;
     // Signing out has erased the file already.
-    if (!MediaDrafts.appleErased) await MediaDrafts.together(_save);
+    if (!MediaDrafts.appleErased) await MediaDrafts.together(_saveAll);
   }
 }

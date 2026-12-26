@@ -6,6 +6,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/composer/data/sign_outs.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
@@ -38,6 +39,19 @@ class _Account extends MockLoom {
     writes++;
     return super.writeDraft(roomId: roomId, data: data);
   }
+}
+
+/// The storage all tabs of a browser have in common.
+class _Browser implements SignOuts {
+  /// The login whose session is saved.
+  String? saved = "first";
+  final _ended = <String?, int>{};
+  @override
+  String? login() => saved;
+  @override
+  String? last(String? login) => _ended[login]?.toString();
+  @override
+  void note(String? login) => _ended[login] = (_ended[login] ?? 0) + 1;
 }
 
 const room = "!garden:example.org";
@@ -279,6 +293,61 @@ void main() {
     await wipeDevice();
     check((await drafts.pull(account, room)).text)
         .equals("From before the update");
+  });
+
+  test("a tab writes no draft back once another has signed out", () async {
+    final browser = _Browser();
+    final SignOuts own = signOuts;
+    signOuts = browser;
+    addTearDown(() => signOuts = own);
+    // Two tabs on one login, each with a session of its own.
+    final here = MockLoom();
+    final there = MockLoom();
+    RoomDrafts.begin(here);
+    RoomDrafts.begin(there);
+    final mine = RoomDrafts(store, here.userId(), here)
+      ..write(room, "Still here", null);
+    check(mine.read(room).text).equals("Still here");
+    RoomDrafts.end(there);
+    await store.clear();
+    // This one is closed, and saves what is in its bar.
+    mine.write(room, "Written back", null);
+    check(mine.ended).isTrue();
+    check(store.getKeys()).isEmpty();
+    // Whoever signs in next here keeps theirs.
+    browser.saved = "second";
+    final next = MockLoom();
+    RoomDrafts.begin(next);
+    final theirs = RoomDrafts(store, next.userId(), next)
+      ..write(room, "Mine", null);
+    check(theirs.read(room).text).equals("Mine");
+    check(mine.ended).isTrue();
+    // The first tab still has its bar, and empties it. It is the same person.
+    mine.write(room, "", null);
+    check(theirs.read(room).text).equals("Mine");
+  });
+
+  test("a tab left on an earlier login that signs out ends no other", () async {
+    final browser = _Browser();
+    final SignOuts own = signOuts;
+    signOuts = browser;
+    addTearDown(() => signOuts = own);
+    final stale = MockLoom();
+    RoomDrafts.begin(stale);
+    // Another tab signs in without that one having signed out.
+    browser.saved = "second";
+    final next = MockLoom();
+    final beside = MockLoom();
+    RoomDrafts.begin(next);
+    RoomDrafts.begin(beside);
+    RoomDrafts.end(stale);
+    final theirs = RoomDrafts(store, next.userId(), next)
+      ..write(room, "Mine", null);
+    check(theirs.ended).isFalse();
+    check(theirs.read(room).text).equals("Mine");
+    // Its own sign-out still reaches each of its tabs.
+    RoomDrafts.end(next);
+    check(RoomDrafts(store, beside.userId(), beside).ended).isTrue();
   });
 
   test("another login's drafts are left alone", () async {

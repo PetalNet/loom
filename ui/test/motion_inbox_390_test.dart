@@ -177,6 +177,30 @@ void main() {
       await t.pumpAndSettle();
     });
 
+    testWidgets("one that goes while it glides takes the tap where it shows", (
+      t,
+    ) async {
+      await t.pumpWidget(list(["a", "b", "c", "d"]));
+      // It glides down over those that stay, and is archived on its way.
+      await t.pumpWidget(list(["b", "c", "d", "a"]));
+      for (var i = 0; i < 4; i++) {
+        await t.pump(frame);
+      }
+      await t.pumpWidget(list(["b", "c", "d"]));
+      await t.pump(frame);
+      final Rect gone = t.getRect(row("a"));
+      final Rect under = t.getRect(row("c"));
+      final Rect both = gone.intersect(under);
+      check(both.height).isGreaterThan(4);
+      _taps.clear();
+      await t.tapAt(both.center);
+      check(_taps).isEmpty();
+      // Beside it the live ones are as ever.
+      await t.pumpAndSettle();
+      await t.tap(row("c"));
+      check(_taps).deepEquals(["c"]);
+    });
+
     // Where rows cross, and where one that glides goes over one that stays.
     for (final (String name, List<String> next, List<String> pair) in [
       ("two that glide", ["6", "4", "1", "2", "3", "5"], ["4", "6"]),

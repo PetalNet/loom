@@ -13,6 +13,7 @@ import "package:loom_contacts/loom_contacts.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../shared/storage.dart";
+import "../../conversation/application/room_move.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../session/application/account.dart";
@@ -40,7 +41,12 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
           final IList<RoomSummary>? rows = next.value;
           if (rows == null) return;
           prefs.updateRooms(rows);
+          final List<Contact> before = book.cards;
           book.update(rows.toList());
+          if (prefs.local(chatsLeftKey, null) == null &&
+              book.leftChats(before)) {
+            unawaited(prefs.set(chatsLeftKey, "due"));
+          }
         }, fireImmediately: true)
         ..listen(syncStatusProvider(session), (prev, next) {
           if (next.value == "synced") {
@@ -56,9 +62,29 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
             }
           }
         }, fireImmediately: true);
+      // A chat the user put somewhere by hand keeps its place through an
+      // upgrade of its room (#246). Only those are asked where they went.
+      final asked = <String>{};
+      void follow() {
+        for (final String room in book.placedRooms) {
+          if (!asked.add(room)) continue;
+          ref.listen(roomMoveProvider((session, room)), (_, next) {
+            if (next.value case RoomMove(linked: true, :final successor)) {
+              book.upgraded(room, to: successor);
+            }
+          }, fireImmediately: true);
+        }
+      }
+
+      book.addListener(follow);
+      follow();
       book.start();
       return book;
     });
+
+/// Where this device keeps whether chats have left Chats by themselves (#42):
+/// nothing until they do, then "due", and "said" once Chats has said so.
+const chatsLeftKey = "channels.left";
 
 /// Who each account is, for every screen that shows one ([Profiles]).
 final ProviderFamily<Profiles, LoomSession> profilesProvider = Provider
@@ -152,7 +178,8 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
 
-  /// Chats sent to Channels by hand, or back to Chats, by contact (#426).
+  /// The user's own choice of Channels (true) or Chats, by contact (#426).
+  /// It wins over where a chat's rooms would put it.
   /// Stored as `channel/<id>` in [store], so every verified device agrees.
   IMap<String, bool> channelMoves = const IMapConst({});
 
@@ -584,6 +611,63 @@ class AddressBook extends ChangeNotifier {
     store.importPins(entries.map((r) => sources[r.id]).nonNulls);
   }
 
+  /// Matrix rooms of the chats the user put in Chats or Channels by hand.
+  Iterable<String> get placedRooms => [
+    if (channelMoves.isNotEmpty)
+      for (final card in cards)
+        if (channelMoves.containsKey(card.id))
+          for (final route in card.routes)
+            if (route.roomId.startsWith("!") && !isLocalRoom(route.roomId))
+              route.roomId,
+  ];
+
+  /// New rooms by the room each replaced, once both sides confirm it.
+  final _upgrades = <String, String>{};
+
+  /// [room] was replaced by [to], which both rooms say. The user's choice of
+  /// Chats or Channels goes along to the new room when it is in the list,
+  /// unless there is a choice for that one already.
+  void upgraded(String room, {required String to}) {
+    if (_closed || _upgrades[room] == to) return;
+    _upgrades[room] = to;
+    update(rooms);
+  }
+
+  void _carryChoices() {
+    for (final MapEntry(key: old, value: next) in _upgrades.entries) {
+      final String? from = sources[old];
+      final String? to = sources[next];
+      if (from == null || to == null) continue;
+      if (store.get("channel/${store.root(from)}") case final bool on) {
+        store.initial("channel/${store.root(to)}", on);
+      }
+    }
+  }
+
+  /// Whether a chat of [before] has since gone from Chats to Channels by
+  /// itself: neither the user's choice, nor a chat that has just come.
+  bool leftChats(List<Contact> before) {
+    final Set<String> chats = {
+      for (final p in before)
+        if (p.kind == Kind.chats && p.routes.isNotEmpty) p.id,
+    };
+    if (chats.isEmpty) return false;
+    final Map<String, RoomSummary> byId = {for (final r in rooms) r.id: r};
+    return cards.any((p) {
+      if (p.kind != Kind.channels ||
+          !chats.contains(p.id) ||
+          channelMoves.containsKey(p.id)) {
+        return false;
+      }
+      final Iterable<RoomSummary> group = p.routes
+          .map((r) => byId[r.roomId])
+          .nonNulls;
+      // An archived or low priority chat was not in the list it left.
+      return group.every(placedByLoom) &&
+          group.any((r) => !r.archived && !r.lowPriority);
+    });
+  }
+
   void update(List<RoomSummary> next, {bool notify = true}) {
     final int before = store.revision;
     rooms = next;
@@ -691,6 +775,7 @@ class AddressBook extends ChangeNotifier {
         (byHandle[key] ??= {}).add(store.root(id));
       }
     }
+    _carryChoices();
     for (final RoomSummary r in rooms) {
       final String? source = sources[r.id];
       if (source == null) continue;
@@ -750,11 +835,12 @@ class AddressBook extends ChangeNotifier {
           id: id,
           name: name,
           // A chat moved by hand stays where it was put (#426); every other
-          // one follows its rooms. Only the preview has agents.
+          // one follows its rooms. One room that is no channel keeps them all
+          // in Chats (#42). Only the preview has agents.
           kind: store.get("agent/$id") == true
               ? Kind.agents
               : (store.get("channel/$id") as bool? ??
-                    group.any((r) => r.isChannel))
+                    group.isNotEmpty && group.every((r) => r.isChannel))
               ? Kind.channels
               : Kind.chats,
           routes: [
@@ -885,15 +971,16 @@ class AddressBook extends ChangeNotifier {
     await commit();
   }
 
-  /// Lists [id] under Channels ([on]) or back under Chats. Only ever by
-  /// hand: nothing moves a chat on its own.
+  /// Lists [id] under Channels ([on]) or back under Chats, by the user's own
+  /// choice. It is stored, so where its rooms would put it, a space say, no
+  /// longer matters.
   Future<void> setChannel(String id, {required bool on}) async {
     store.put("channel/$id", on);
     await commit();
   }
 
-  /// Lists every one of [ids] under Channels: a whole space or community
-  /// sent over at once, still only ever by hand.
+  /// Lists every one of [ids] under Channels: all of a space's or community's
+  /// chats that are still in Chats, sent over at once by hand.
   Future<void> setChannels(Iterable<String> ids) async {
     for (final id in ids) {
       store.put("channel/$id", true);

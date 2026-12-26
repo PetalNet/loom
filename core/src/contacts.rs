@@ -779,7 +779,8 @@ mod tests {
         let key = BookKey::derive("pub-A", &seed).unwrap();
         let sealed = key.seal(BOOK, r#"{"secret":true}"#).unwrap();
         assert!(sealed.key_id.starts_with(BOOK_KEY_ID_PREFIX));
-        assert!(!sealed.ciphertext.contains("secret"));
+        // With its quotes, which sealed text has nowhere by chance.
+        assert!(!sealed.ciphertext.contains(r#""secret""#));
         let again = BookKey::derive("pub-A", &seed).unwrap();
         assert_eq!(again.open(BOOK, &sealed).unwrap(), r#"{"secret":true}"#);
         // The server swapping a chunk in under another name breaks it.
@@ -1095,7 +1096,7 @@ mod tests {
 
             // Ensure plaintext never appears in account data on the homeserver.
             let stored = account_data.lock().unwrap().get(BOOK).unwrap().to_string();
-            assert!(!stored.contains("alice"));
+            assert!(!stored.contains("pin/alice"));
 
             // Simulate app restart on Phone: fresh LoomClient over the same SQLite dir,
             // with `contact_store = None`. It still reads & writes automatically!

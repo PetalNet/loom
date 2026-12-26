@@ -129,7 +129,7 @@ class Control extends ChangeNotifier {
   StreamSubscription<void>? _events;
   Future<void> _refresh() async {
     try {
-      await store!.reload();
+      await reloadPrefs(store!);
       if (_disposed) return;
       _values.clear();
       _invalid = false;
@@ -182,7 +182,7 @@ class Control extends ChangeNotifier {
 
   static Future<Control> load(String userId) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.reload();
+    await reloadPrefs(prefs);
     return Control(userId, prefs);
   }
 
@@ -250,7 +250,11 @@ class Control extends ChangeNotifier {
     // Any member can claim a login on one network and then on another, so
     // only a room the core vouches for says that an account was renamed. What
     // was saved while its bridge was unknown moves then too, whenever that is.
-    if (id != null && hostLabel(room.bridgeHost) != null) {
+    // The login's own bridge saying so is enough, whoever runs it.
+    if (id != null &&
+        (hostLabel(room.bridgeHost) != null ||
+            room.loginNetwork != null &&
+                networkOf(room.loginNetwork!).name == n)) {
       for (final from in {?before, "account:${Network.bridge.name}:$id"}) {
         if (from != scope &&
             from.startsWith("account:") &&

@@ -11,6 +11,49 @@ part "storage.g.dart";
 @Riverpod(keepAlive: true)
 SharedPreferences? deviceSettings(Ref ref) => null;
 
+/// For each reload under way, the last texts [savePref] saved that it may not
+/// have seen, or null for one that was removed.
+final _reloads = <Map<String, String?>>[];
+
+/// Saves [value] under [key], or removes it when null, for a text that may
+/// change during a [reloadPrefs].
+Future<void> savePref(
+  SharedPreferences prefs,
+  String key,
+  String? value,
+) async {
+  for (final Map<String, String?> since in _reloads) {
+    since[key] = value;
+  }
+  value == null ? await prefs.remove(key) : await prefs.setString(key, value);
+}
+
+/// Drops the texts of those keys [erased] is true for, which no reload is to
+/// put back.
+void forgetPrefs(bool Function(String key) erased) {
+  for (final Map<String, String?> since in _reloads) {
+    since.removeWhere((key, _) => erased(key));
+  }
+}
+
+/// Reads device settings again without losing what is typed meanwhile (#447).
+///
+/// A reload replaces this window's whole copy with what was saved when it was
+/// asked for. A text saved after that is on the device, but the copy would
+/// hold the one before it until the next reload.
+Future<void> reloadPrefs(SharedPreferences prefs) async {
+  final since = <String, String?>{};
+  _reloads.add(since);
+  try {
+    await prefs.reload();
+  } finally {
+    _reloads.removeWhere((other) => identical(other, since));
+  }
+  for (final MapEntry(:key, :value) in since.entries) {
+    if (prefs.getString(key) != value) unawaited(savePref(prefs, key, value));
+  }
+}
+
 /// The web's offline caches, encrypted: anything on the page's origin can
 /// read localStorage, so cached message text is stored only sealed (#13).
 final class CacheSeal {

@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:convert";
 import "dart:ui" show Tristate;
 
@@ -73,7 +74,15 @@ RoomSummary _room({
 /// The preview with [row] as its chat with Ines, counting ended polls.
 class _Polling extends MockLoom {
   new([this.row = _room]);
-  final RoomSummary Function({String id}) row;
+  RoomSummary Function({String id}) row;
+  final _changed = StreamController<void>.broadcast();
+
+  /// The chat is told to be as [next] says from now on.
+  void become(RoomSummary Function({String id}) next) {
+    row = next;
+    _changed.add(null);
+  }
+
   final ended = <String>[];
   final started = <PollDraft>[];
   bool refuses = false;
@@ -82,12 +91,32 @@ class _Polling extends MockLoom {
       book.contacts.firstWhere((p) => p.id == "ines").routes.first.roomId;
 
   @override
-  Stream<List<RoomSummary>> rooms() => super.rooms().map(
-    (rows) => [
-      for (final r in rows)
+  Stream<List<RoomSummary>> rooms() {
+    final out = StreamController<List<RoomSummary>>();
+    var last = const <RoomSummary>[];
+    void tell() => out.add([
+      for (final r in last)
         if (r.id == _ines) row(id: r.id) else r,
-    ],
-  );
+    ]);
+    final from = <StreamSubscription<void>>[];
+    out
+      ..onListen = () {
+        from
+          ..add(
+            super.rooms().listen((rows) {
+              last = rows;
+              tell();
+            }),
+          )
+          ..add(_changed.stream.listen((_) => tell()));
+      }
+      ..onCancel = () {
+        for (final sub in from) {
+          unawaited(sub.cancel());
+        }
+      };
+    return out.stream;
+  }
 
   @override
   Future<void> sendPoll({
@@ -213,8 +242,7 @@ Widget _form({
       body: TextButton(
         onPressed: () => showPollForm(
           c,
-          canHide: canHide,
-          limits: pollLimits(room),
+          takes: ValueNotifier((canHide: canHide, limits: pollLimits(room))),
           onSend: onSend,
         ),
         child: const Text("Open"),
@@ -576,6 +604,140 @@ void main() {
     await _openForm(t);
     check(find.text("Add answer")).findsNothing();
     check(find.text("Polls on WhatsApp have up to 2 answers.")).findsOne();
+  });
+
+  testWidgets("the form follows the chat's limits while it is open", (t) async {
+    final session = _Polling();
+    await _open(t, session);
+    await _openForm(t);
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Noodles");
+    await t.enterText(_field("Answer 2"), "Noodles");
+    await t.tap(find.text("Add answer"));
+    await _beat(t);
+    await t.enterText(_field("Answer 3"), "Soup");
+    check(_enabled(t, "Send")).isTrue();
+
+    // A bridge joins, or says what it takes only now.
+    session.become(
+      ({id = ""}) => _room(
+        id: id,
+        network: "whatsapp",
+        answers: 2,
+        repeats: false,
+        hides: false,
+      ),
+    );
+    await _beat(t);
+    await _beat(t);
+    check(find.text("Polls on WhatsApp have up to 2 answers.")).findsOne();
+    check(find.text("Each answer must be different on WhatsApp.")).findsOne();
+    check(_enabled(t, "Send")).isFalse();
+    await t.enterText(_field("Answer 2"), "Tacos");
+    await _beat(t);
+    // Still one too many.
+    check(_enabled(t, "Send")).isFalse();
+    await t.tap(find.byTooltip("Remove answer 1"));
+    await _beat(t);
+    check(_enabled(t, "Send")).isTrue();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    final PollDraft poll = session.started.single;
+    check(poll.answers).deepEquals(["Tacos", "Soup"]);
+    check(poll.disclosed).isTrue();
+  });
+
+  testWidgets("results that can't be hidden any more are sent open only once "
+      "the person knows", (t) async {
+    final session = _Polling();
+    final Finder choice = find.text("Hide results until it ends");
+    final Finder news = find.textContaining(
+      "The results can't be hidden on WhatsApp.",
+    );
+    final Finder again = find.textContaining("Press Send again");
+    void hides(bool on) => session.become(
+      ({id = ""}) => _room(id: id, network: "whatsapp", hides: on),
+    );
+    await _open(t, session);
+    await _openForm(t);
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Noodles");
+    await t.enterText(_field("Answer 2"), "Soup");
+    // Someone who never hid them is told nothing.
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsNothing();
+    check(news).findsNothing();
+    hides(true);
+    await _beat(t);
+    await _beat(t);
+    await t.ensureVisible(choice);
+    await _beat(t);
+    await t.tap(choice);
+    await _beat(t);
+    check(news).findsNothing();
+
+    // Said at once, beside the button, and the first press only asks.
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsNothing();
+    check(news.hitTestable()).findsOne();
+    check(again).findsNothing();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    check(again.hitTestable()).findsOne();
+
+    // They can be hidden after all, as was asked. That it changes once more
+    // is news again.
+    hides(true);
+    await _beat(t);
+    await _beat(t);
+    check(choice).findsOne();
+    check(news).findsNothing();
+    hides(false);
+    await _beat(t);
+    await _beat(t);
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started.single.disclosed).isTrue();
+  });
+
+  testWidgets("a poll that failed hidden doesn't go out open unsaid", (
+    t,
+  ) async {
+    final session = _Polling()..refuses = true;
+    await _open(t, session);
+    await _openForm(t);
+    await t.enterText(_field("Question"), "Lunch?");
+    await t.enterText(_field("Answer 1"), "Soup");
+    await t.ensureVisible(find.text("Hide results until it ends"));
+    await _beat(t);
+    await t.tap(find.text("Hide results until it ends"));
+    await _beat(t);
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(find.text("Poll not sent. Try again.")).findsOne();
+    session
+      ..refuses = false
+      ..become(({id = ""}) => _room(id: id, hides: false));
+    await _beat(t);
+    await _beat(t);
+    const news = "The results can't be hidden here.";
+    check(find.text("Poll not sent. $news")).findsOne();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started).isEmpty();
+    check(find.text("$news Press Send again to let everyone see them."))
+        .findsOne();
+    await t.tap(_button("Send"));
+    await _beat(t);
+    check(session.started.single.disclosed).isTrue();
   });
 
   testWidgets("a sent poll shows at once in its chat", (t) async {

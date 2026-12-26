@@ -39,6 +39,7 @@ RoomSummary _room(
   String network = "imessage",
   List<String> handles = const [],
   bool isDirect = true,
+  bool isChannel = false,
   List<Typer> faces = const [],
   int? lastTs,
   String? lastMessage,
@@ -59,7 +60,7 @@ RoomSummary _room(
   markedUnread: false,
   invite: false,
   isSpace: false,
-  isChannel: false,
+  isChannel: isChannel,
   isBridgeBot: false,
   favourite: false,
   lowPriority: false,
@@ -180,6 +181,23 @@ void main() {
             Typer(userId: "@alex:example.org", name: "Alex"),
           ],
         ),
+        // A Matrix space's room is still a group of people (#42); a server's
+        // channel is not.
+        for (final (id, name, network) in [
+          ("!beds", "Raised Beds", "matrix"),
+          ("!lounge", "Server Lounge", "discordgo"),
+        ])
+          _room(
+            id,
+            name,
+            network: network,
+            isDirect: false,
+            isChannel: true,
+            faces: const [
+              Typer(userId: "@maya:example.org", name: "Maya Linden"),
+              Typer(userId: "@alex:example.org", name: "Alex"),
+            ],
+          ),
       ]);
 
       late AddressBook book;
@@ -234,6 +252,8 @@ void main() {
       // Real group in common is shown.
       check(find.text("Groups in common")).findsOne();
       check(find.text("Weekend Plans")).findsOne();
+      check(find.text("Raised Beds")).findsOne();
+      check(find.text("Server Lounge")).findsNothing();
 
       // No shared media, so no media card.
       check(find.text("Media")).findsNothing();

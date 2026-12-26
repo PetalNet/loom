@@ -14,8 +14,10 @@
 //!   that claims to replace one.
 //! - Nothing here takes a room out of the room list. The old room keeps its
 //!   row, so its history can still be opened and anything still sent there
-//!   is seen; it says where it went in a banner. Its mute, Ghost Mode and
-//!   placement stay its own: the new room is another chat with its own.
+//!   is seen; it says where it went in a banner. Its mute and Ghost Mode
+//!   stay its own: the new room is another chat with its own. Only a choice
+//!   of Chats or Channels made by hand goes along, once the two are linked
+//!   and unless the new room has one: the app's address book carries it.
 //! - Nothing here joins a room by itself. [`LoomClient::join_successor`]
 //!   runs when the user asks, and joins the one room the user agreed to,
 //!   if that is still the one the tombstone names.

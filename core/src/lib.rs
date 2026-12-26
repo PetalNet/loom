@@ -230,6 +230,10 @@ pub struct RoomSummary {
     /// login, the bridge's name alone (`["sh-gmessages"]`), when
     /// `bridge_host` is set.
     pub bridge_account: Option<String>,
+    /// The network of the login in `bridge_account`, as its own bridge gives
+    /// it. `network` can be another member's claim in a room that does not
+    /// say who runs its bridge.
+    pub login_network: Option<String>,
     /// Who runs the bridge, when the room says: "beeper" (Beeper's cloud),
     /// "self" (a self-hosted bridge on a Beeper account) or "local" (an
     /// on-device bridge). Two bridges to one network differ only here (#43).
@@ -264,13 +268,15 @@ pub struct RoomSummary {
     /// A space (`m.room.create` type `m.space`), such as Beeper's
     /// per-account bridge spaces; not a chat.
     pub is_space: bool,
-    /// A bridged community channel (a Discord guild or Slack workspace
-    /// channel): Channels, not Chats.
+    /// Listed in Channels, not Chats, unless the user has chosen otherwise
+    /// for it: a Discord guild's or Slack workspace's channel, a Matrix room
+    /// in a named space, or a Telegram broadcast channel (#42). Anything not
+    /// certainly one of these is a chat.
     pub is_channel: bool,
     /// The Discord server or Slack workspace a channel belongs to, or the
-    /// Matrix space a Matrix room sits in. A space's room is not a channel on
-    /// its own account: it stays in Chats until it is sent to Channels by
-    /// hand, and is then listed under this name (#436, #248).
+    /// Matrix space a Matrix room sits in (#436, #248). On any other network,
+    /// the community a group sits in: that alone makes it no channel, and
+    /// says where it is listed once it is sent to Channels by hand.
     pub server: Option<String>,
     /// A bridge bot's management chat (Beeper's "Instagram bridge bot").
     pub is_bridge_bot: bool,
@@ -786,6 +792,9 @@ pub(crate) struct SyncPresence {
 struct Told {
     /// It may have this account down as online.
     online: bool,
+    /// It has answered what it was last told. Without an answer it may or may
+    /// not have taken it.
+    heard: bool,
     /// A /sync is on its way.
     asking: bool,
 }
@@ -851,7 +860,10 @@ impl SyncPresence {
             told.asking = true;
             // Not cleared by a /sync that says offline: servers take that as
             // saying nothing, and have the account online a while longer.
-            told.online |= online;
+            if online {
+                told.online = true;
+                told.heard = true;
+            }
         });
         Asked(self, online)
     }
@@ -883,7 +895,7 @@ impl SyncPresence {
             let told = *server.borrow_and_update();
             // The next /sync says online well enough, if none is on its way.
             let news = if now {
-                told.asking && !told.online
+                told.asking && !(told.online && told.heard)
             } else {
                 told.online
             };
@@ -893,9 +905,20 @@ impl SyncPresence {
                     _ = online.changed() => {},
                     _ = server.changed() => {},
                 }
-            } else if tell_presence(client, now).await {
-                self.server.send_modify(|told| told.online = now);
             } else {
+                // Before it is sent: the request can arrive and its answer be
+                // lost, and leaving has to be told after that too.
+                self.server.send_modify(|told| {
+                    told.online |= now;
+                    told.heard = false;
+                });
+                if tell_presence(client, now).await {
+                    self.server.send_modify(|told| {
+                        told.online = now;
+                        told.heard = true;
+                    });
+                    continue;
+                }
                 tokio::select! {
                     _ = online.changed() => {},
                     () = sleep(pause) => {},
@@ -907,7 +930,9 @@ impl SyncPresence {
 }
 
 /// Tells the server this account's presence at once. False if it is worth
-/// another try, which a server that keeps no presence is not.
+/// another try, which a server that keeps no presence is not. One that just
+/// told what this account's is keeps it: a 501 to leaving is then something
+/// in between, and the account would stay online for good.
 async fn tell_presence(client: &Client, online: bool) -> bool {
     use matrix_sdk::ruma::api::client::presence::{get_presence, set_presence};
     use std::time::Duration;
@@ -924,12 +949,15 @@ async fn tell_presence(client: &Client, online: bool) -> bool {
         .with_request_config(once(3))
         .await;
     let mut request = set_presence::v3::Request::new(me.to_owned(), presence_state(online));
+    let kept = before.is_ok();
     request.status_msg = before.ok().and_then(|now| now.status_msg);
     match client.send(request).with_request_config(once(10)).await {
         Ok(_) => true,
-        Err(e) => e
-            .as_client_api_error()
-            .is_some_and(|e| e.status_code.is_client_error() && e.status_code.as_u16() != 429),
+        Err(e) => e.as_client_api_error().is_some_and(|e| {
+            let code = e.status_code;
+            code.is_client_error() && code.as_u16() != 429
+                || code.as_u16() == 501 && (online || !kept)
+        }),
     }
 }
 
@@ -2670,13 +2698,21 @@ impl LoomClient {
                         .cloned()
                         .collect();
                     if !changed.is_empty() {
+                        // What the rows were made from: the space's name,
+                        // and whether others are in it (#42).
+                        let before: Vec<_> = rows
+                            .iter()
+                            .filter(|(_, (row, _))| names_its_space(row))
+                            .map(|(id, _)| (id.clone(), spaces.of(id), spaces.shares(id)))
+                            .collect();
                         spaces.refresh(&client, &changed).await;
                         touched.extend(
-                            rows.iter()
-                                .filter(|(id, (row, _))| {
-                                    names_its_space(row) && row.server != spaces.of(id)
+                            before
+                                .into_iter()
+                                .filter(|(id, name, shared)| {
+                                    *name != spaces.of(id) || *shared != spaces.shares(id)
                                 })
-                                .map(|(id, _)| id.clone()),
+                                .map(|(id, ..)| id),
                         );
                     }
                 }
@@ -3606,6 +3642,8 @@ impl LoomClient {
             Some(theirs) if own.as_deref() == Some(&*theirs) => {
                 // The server has this device's keys: an earlier upload
                 // landed, or it was verified and given them.
+                name_keys_unsent(&self.client, &theirs).await?;
+                send_own_signature(&self.client).await?;
                 set_keys_unsent(&self.client, None).await?;
             }
             Some(_) => {
@@ -4239,7 +4277,15 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
         match server_master_key(client).await? {
             // Sent after all, by a setup that ended before it could say so;
             // or another device's, which undo only this check's own mark.
-            Some(theirs) if mine || theirs == ours => set_keys_unsent(client, None).await?,
+            Some(theirs) if mine || theirs == ours => {
+                // That setup may have ended before the last thing it sends.
+                // The mark stays until that is there too.
+                if marked && theirs == ours {
+                    name_keys_unsent(client, &ours).await?;
+                    send_own_signature(client).await?;
+                }
+                set_keys_unsent(client, None).await?;
+            }
             // A setup's mark, which names these keys and ends with them.
             Some(_) if !open => {}
             // None, or another device's beside a mark that names no key:
@@ -4272,6 +4318,27 @@ async fn check_keys_sent(client: &Client) -> Result<()> {
         .set_custom_value_no_read(KEYS_CHECKED, CHECKED.to_vec())
         .await
         .sdk()?;
+    Ok(())
+}
+
+/// Sends the signature that makes this device one of the account's, if the
+/// server is not known to have it. New signing keys go first, so a setup can
+/// end with them taken and this refused or lost. Only for keys that are both
+/// this device's and the server's.
+async fn send_own_signature(client: &Client) -> Result<()> {
+    let enc = client.encryption();
+    let device = enc.get_own_device().await?;
+    let device = device.context("this device is not known")?;
+    let status = enc.cross_signing_status().await;
+    // Without the private key that signs devices there is nothing to send.
+    if device.is_cross_signed_by_owner() || !status.is_some_and(|s| s.has_self_signing) {
+        return Ok(());
+    }
+    device.verify().await.sdk()?;
+    // The store learns of it from the server, now or with the next sync.
+    if let Some(me) = client.user_id() {
+        let _ = enc.request_user_identity(me).await;
+    }
     Ok(())
 }
 
@@ -4347,6 +4414,19 @@ async fn set_keys_unsent(client: &Client, key: Option<&[u8]>) -> Result<()> {
             .sdk()?;
     } else {
         store.remove_custom_value(KEYS_UNSENT).await.sdk()?;
+    }
+    Ok(())
+}
+
+/// Makes a mark that names no key one about `key`, this device's own. What
+/// comes next can fail and leave it standing for a while, and it has to end
+/// with that key. Makes no mark where there is none.
+async fn name_keys_unsent(client: &Client, key: &str) -> Result<()> {
+    let store = client.state_store();
+    if store.get_custom_value(KEYS_UNSENT).await.sdk()?.as_deref() == Some(ANY_KEY) {
+        // First, as a mark that names a key is not looked into once checked.
+        store.remove_custom_value(KEYS_CHECKED).await.sdk()?;
+        set_keys_unsent(client, Some(key.as_bytes())).await?;
     }
     Ok(())
 }
@@ -5485,6 +5565,8 @@ pub(crate) async fn bridge_bots(room: &matrix_sdk::Room) -> std::collections::Ha
 /// whether the bridge calls the room a DM, and the DM ghost's handles.
 struct Bridge {
     account: Option<String>,
+    /// What the event that says `account` is a login's says it is on.
+    login_network: Option<String>,
     host: Option<&'static str>,
     network: String,
     /// `protocol.displayname` and `protocol.avatar_url`.
@@ -5496,16 +5578,25 @@ struct Bridge {
     excluded: std::collections::HashSet<String>,
     /// A guild or workspace channel, not a DM or group DM: Discord and Slack
     /// set the guild or workspace as `network` and mark DMs and group DMs as
-    /// room_type dm (bridgev2 Slack also gives its DMs the workspace).
+    /// room_type dm (bridgev2 Slack also gives its DMs the workspace). Or a
+    /// Telegram broadcast channel: see [`is_broadcast`].
     channel: bool,
     /// The guild or workspace of a channel. On any other network, the
     /// community a group sits in (a WhatsApp community, an IRC network):
-    /// that group stays a chat, and the name only says where it is listed
-    /// once it is sent to Channels by hand (#42).
+    /// the name does not make that group a channel, and only says where it
+    /// is listed once it is in Channels (#42).
     server: Option<String>,
     /// Every other member is a bridge bot: a bridge's management chat.
     bot: bool,
     identifiers: Vec<String>,
+}
+
+/// The network a bridge event's content names. Beeper's per-account rooms
+/// carry a bridge UUID, not a protocol.
+fn protocol_id(content: &serde_json::Value) -> Option<&str> {
+    content["protocol"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && !(id.len() == 36 && id.matches('-').count() == 4))
 }
 
 async fn bridge_info(
@@ -5518,6 +5609,7 @@ async fn bridge_info(
     let mut icon = None;
     let mut dm = false;
     let mut channel = false;
+    let mut telegram = None;
     let mut server = None;
     let mut community = None;
     let mut direct = None;
@@ -5540,6 +5632,7 @@ async fn bridge_info(
     let mut host_label = None;
     let mut host_icon = None;
     let mut owners = std::collections::BTreeSet::new();
+    let mut login_network = None;
     for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
         let Ok(events) = sourced_state(room, kind).await else {
             // Not known to be plain Matrix, so it is not read as that.
@@ -5580,6 +5673,7 @@ async fn bridge_info(
                         community = community.or_else(name);
                     }
                 }
+                telegram = telegram.or_else(|| telegram_channel(c));
             }
             if let Some(t) = c["com.beeper.room_type.v2"].as_str() {
                 direct = Some(t == "dm");
@@ -5610,6 +5704,13 @@ async fn bridge_info(
                 };
                 if let Some(id) = id {
                     owners.insert(serde_json::json!([name, id]).to_string());
+                    let bot = bridge_bot(&e);
+                    login_network = login_network.or_else(|| {
+                        protocol_id(c)
+                            .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
+                            .map(str::to_owned)
+                            .or_else(|| bot_protocol(bot?))
+                    });
                 }
             }
             // Only this device can have made such a room.
@@ -5620,10 +5721,7 @@ async fn bridge_info(
             {
                 owners.insert(serde_json::json!([name, own]).to_string());
             }
-            // Beeper's per-account rooms carry a bridge UUID, not a protocol.
-            let id = c["protocol"]["id"]
-                .as_str()
-                .filter(|id| !id.is_empty() && !(id.len() == 36 && id.matches('-').count() == 4));
+            let id = protocol_id(c);
             if network.is_none() {
                 network = id
                     .or_else(|| account?["bridgeState"]["bridgeType"].as_str())
@@ -5711,6 +5809,11 @@ async fn bridge_info(
                 );
             }
         }
+    }
+    if let Some((bot, id)) = &telegram
+        && !dm
+    {
+        channel |= is_broadcast(room, bot, id).await;
     }
     let mut identifiers = Vec::new();
     let mut peers = Vec::new();
@@ -5859,6 +5962,7 @@ async fn bridge_info(
         None
     };
     Bridge {
+        login_network: login_network.filter(|_| owners.len() == 1),
         account: if owners.len() == 1 {
             owners.pop_first()
         } else {
@@ -5893,10 +5997,65 @@ async fn bridge_info(
         peer,
         excluded,
         channel: channel && !dm,
-        server: if channel { server } else { community }.filter(|_| !dm),
+        server: server.or(community).filter(|_| !dm),
         bot,
         identifiers,
     }
+}
+
+/// The bridge bot and the Telegram channel ID of a portal to a channel or
+/// supergroup, which Telegram's IDs do not tell apart. A forum's topic has
+/// the topic's ID after the channel's, and is neither.
+fn telegram_channel(content: &serde_json::Value) -> Option<(String, String)> {
+    let known = |key: &str, plain: &[&str]| {
+        content
+            .get(key)
+            .is_none_or(|v| v.as_str().is_some_and(|t| plain.contains(&t)))
+    };
+    let telegram = matches!(
+        content["protocol"]["id"].as_str(),
+        Some("telegram" | "telegramgo")
+    );
+    if !telegram
+        || !known("com.beeper.room_type", &["", "default"])
+        || !known("com.beeper.room_type.v2", &["", "default"])
+    {
+        return None;
+    }
+    let bot = content["bridgebot"].as_str()?;
+    let id = content["channel"]["id"]
+        .as_str()?
+        .strip_prefix("channel:")?;
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| (bot.to_owned(), id.to_owned()))
+}
+
+/// Whether a Telegram portal is a broadcast channel, where only its owners
+/// post. The bridge has no word for one, so this goes by the power levels it
+/// gives one and nothing else: 42 to send, and 75 for the channel's own
+/// ghost, `@telegram_channel-<id>`, which posts there (mautrix-telegram
+/// `pkg/connector/chatinfo.go`, the same from v26.04 to v26.12). Both are
+/// needed: up to v26.10 a group where only admins may send asked for 42 too,
+/// but gave its own ghost no such level. Levels that are missing or anything
+/// else make it a chat (#42).
+async fn is_broadcast(room: &matrix_sdk::Room, bot: &str, id: &str) -> bool {
+    let own_ghost = format!("_channel-{id}");
+    raw_state(room, "m.room.power_levels")
+        .await
+        .iter()
+        .any(|e| {
+            let levels = &e["content"];
+            levels["events_default"].as_i64() == Some(42)
+                && levels["users"].as_object().is_some_and(|users| {
+                    users.iter().any(|(user, level)| {
+                        level.as_i64() == Some(75)
+                            && of_bridge(user, bot)
+                            && user
+                                .split_once(':')
+                                .is_some_and(|(local, _)| local.ends_with(&own_ghost))
+                    })
+                })
+        })
 }
 
 /// The bridges in this account's `com.beeper.bridge_state` whose bot is
@@ -5906,16 +6065,16 @@ async fn bridge_info(
 /// network share a bot's name. An on-device bridge matched by that shared name also
 /// has to be the one named by `claimed`, what its own event calls it: a
 /// portal the cloud bridge made stays the cloud bridge's after the account
-/// has moved the network to a device (#414).
+/// has moved the network to a device (#414). One keyed with its account,
+/// `local-<network>_ba_<account>`, is only that of the server named for both.
 fn own_bridges<'a>(
     accounts: &'a serde_json::Value,
     bot: &'a str,
     claimed: Option<&'a str>,
 ) -> impl Iterator<Item = (&'a str, &'a serde_json::Value)> {
-    let name = bot
-        .strip_prefix('@')
-        .and_then(|id| id.split_once(':'))
-        .and_then(|(local, _)| local.strip_suffix("bot"));
+    let id = bot.strip_prefix('@').and_then(|id| id.split_once(':'));
+    let name = id.and_then(|(local, _)| local.strip_suffix("bot"));
+    let device = id.and_then(|(_, server)| local_server(server));
     accounts["bridges"]
         .as_object()
         .into_iter()
@@ -5924,6 +6083,11 @@ fn own_bridges<'a>(
             name.is_some_and(|name| {
                 *key == name
                     || (key.strip_prefix("local-") == Some(name) && claimed == Some(key.as_str()))
+                    || device.is_some_and(|(account, network)| {
+                        network == name
+                            && claimed == Some(key.as_str())
+                            && **key == format!("local-{network}_ba_{account}")
+                    })
             })
         })
         .map(|(key, account)| (key.as_str(), account))
@@ -6619,12 +6783,22 @@ async fn identity(
     }
 }
 
+/// A joined Matrix space.
+struct Space {
+    name: Option<String>,
+    children: std::collections::HashSet<OwnedRoomId>,
+    /// Someone else has joined it too. One that only this account is in is
+    /// often a folder of its own, not a community (#42). False while the
+    /// member count is not known.
+    shared: bool,
+}
+
 /// Every joined Matrix space with its name and the rooms it lists, read
 /// once and kept between room-list passes. Asking each space about each
 /// room cost a store read per space per room, and on the web every read is
 /// an IndexedDB round trip on the page's only thread (#100, #248).
 #[derive(Default)]
-struct Spaces(HashMap<OwnedRoomId, (Option<String>, std::collections::HashSet<OwnedRoomId>)>);
+struct Spaces(HashMap<OwnedRoomId, Space>);
 
 impl Spaces {
     async fn read(client: &Client) -> Self {
@@ -6678,23 +6852,45 @@ impl Spaces {
                     children.insert(child);
                 }
             }
+            // Only a name someone gave the space. The SDK calls a space
+            // without one after its members, or "Empty Room", which is no
+            // place to list a room under (#42).
+            use matrix_sdk::RoomDisplayName as N;
             let name = match space.cached_display_name() {
-                Some(n) => Some(n.to_string()),
-                None => space.display_name().await.ok().map(|n| n.to_string()),
+                Some(n) => Some(n),
+                None => space.display_name().await.ok(),
             };
-            self.0
-                .insert(id.clone(), (name.as_deref().and_then(clean_name), children));
+            let name = match name {
+                Some(N::Named(n) | N::Aliased(n)) => clean_name(&n),
+                _ => None,
+            };
+            let shared = space.joined_members_count() > 1;
+            self.0.insert(
+                id.clone(),
+                Space {
+                    name,
+                    children,
+                    shared,
+                },
+            );
         }
     }
 
+    /// The named spaces that list `room`. One without a name says nothing
+    /// about where a room belongs.
     fn listing<'a>(
         &'a self,
         room: &'a matrix_sdk::ruma::RoomId,
     ) -> impl Iterator<Item = &'a OwnedRoomId> {
         self.0
             .iter()
-            .filter(move |(_, (_, children))| children.contains(room))
+            .filter(move |(_, s)| s.name.is_some() && s.children.contains(room))
             .map(|(id, _)| id)
+    }
+
+    /// Whether a named space that other people are in lists `room`.
+    fn shares(&self, room: &matrix_sdk::ruma::RoomId) -> bool {
+        self.listing(room).any(|space| self.0[space].shared)
     }
 
     /// The Matrix space `room` sits in, by name; the first by name when it
@@ -6722,14 +6918,43 @@ impl Spaces {
         }
         outermost
             .into_iter()
-            .filter_map(|space| self.0[space].0.clone())
+            .filter_map(|space| self.0[space].name.clone())
             .min()
     }
+}
+
+/// Whether a room that a space lists is plainly the space's and not a private
+/// chat of two that nobody marked direct (#42): more than two people are in
+/// it or invited, or its join rule lets in people nobody invited. A count
+/// that is not known yet, which the SDK gives as 0, settles nothing.
+///
+/// The service members the room declares, such as a helper bot, are no
+/// people. All of them are taken off, not `active_service_members_count`:
+/// that leaves out one whose membership has not been loaded, and the room
+/// would move for a bot. One that has left makes the count too low, which
+/// only keeps the room in Chats.
+fn belongs_to_its_space(room: &matrix_sdk::Room) -> bool {
+    use matrix_sdk::ruma::events::room::join_rules::JoinRule as J;
+    let active = room.active_members_count();
+    let bots = room.service_members().map_or(0, |declared| {
+        declared
+            .iter()
+            .filter(|id| **id != room.own_user_id())
+            .count() as u64
+    });
+    active.saturating_sub(bots) > 2
+        || active > 0
+            && matches!(
+                room.join_rule(),
+                Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
+            )
 }
 
 /// A row that takes its `server` from a Matrix space: a room that is Matrix's
 /// own. A bridge's rooms sit in Beeper's per-account spaces, which are not
 /// communities, and a local bridge's row carries that bridge as its network.
+/// Its `is_channel` follows from the same space, so a row whose space has
+/// changed is summarized again for both.
 fn names_its_space(row: &RoomSummary) -> bool {
     row.network == "matrix" && !row.is_direct && !row.is_space
 }
@@ -6886,17 +7111,24 @@ async fn summarize_in(
         solo,
         bridge,
     } = identity(room, accounts, &roster).await;
-    let is_channel = bridge.channel;
     let local_network = local_bridge(room.room_id());
     let local_bridge = local_network.is_some();
     // A bridge's rooms sit in Beeper's per-account spaces, which are not
     // communities, so only a room that is Matrix's own asks for its space.
-    let server = match bridge.server.clone() {
-        None if bridge.network == "matrix" && !local_bridge && !is_direct && !room.is_space() => {
-            spaces.of(room.room_id())
-        }
-        server => server,
-    };
+    let space = (bridge.network == "matrix" && !local_bridge && !is_direct && !room.is_space())
+        .then(|| spaces.of(room.room_id()))
+        .flatten();
+    // A named space's room goes to Channels by itself (#42). One that this
+    // account's `m.direct` lists is a direct chat to someone, however many
+    // are in it, and a bridge's bot is no community: both stay in Chats. So
+    // does whatever only this account's own folders list.
+    let is_channel = bridge.channel
+        || space.is_some()
+            && !bridge.bot
+            && room.direct_targets().is_empty()
+            && spaces.shares(room.room_id())
+            && belongs_to_its_space(room);
+    let server = bridge.server.clone().or(space);
     // The room ID names an on-device bridge, and before room version 12
     // whoever makes a room picks the text after the colon. So the ID alone
     // earns nothing the lock rests on (#414). The network and who runs the
@@ -6968,6 +7200,7 @@ async fn summarize_in(
             .filter(|_| !own_local)
             .and_then(|u| avatar_source(&u)),
         bridge_account: bridge.account,
+        login_network: bridge.login_network,
         bridge_host: if own_local {
             Some("local")
         } else {
@@ -7009,7 +7242,9 @@ async fn summarize_in(
                         .saturating_sub(t)
                         > ALONE_ARCHIVE
                 }),
-        faces: if avatar.is_none() && !is_direct && !is_channel {
+        // A space's room can be moved back to Chats, where its people stand
+        // in for a photo; a bridged channel's are strangers.
+        faces: if avatar.is_none() && !is_direct && !bridge.channel {
             group_faces(room, &bridge.excluded, &roster).await
         } else {
             Vec::new()
@@ -7089,6 +7324,7 @@ fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSumma
     row.bridge_name = None;
     row.bridge_icon = None;
     row.bridge_account = None;
+    row.login_network = None;
     row.bridge_host = None;
     row.local_bridge = false;
     row.dm_user = None;
@@ -8406,6 +8642,102 @@ mod tests {
         loom.stop().await;
     }
 
+    /// What the server was told while it answers each PUT of a presence with
+    /// `answer`, during a /sync that said offline.
+    #[cfg(not(target_family = "wasm"))]
+    async fn presence_puts(
+        answer: wiremock::ResponseTemplate,
+        go: impl AsyncFnOnce(&super::SyncPresence, &dyn Fn() -> Vec<String>),
+    ) {
+        use std::sync::{Arc, Mutex};
+        use wiremock::{Mock, ResponseTemplate, matchers::path_regex};
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(server.server())
+            .await;
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let log = puts.clone();
+        Mock::given(path_regex("/presence/.*/status$"))
+            .and(wiremock::matchers::method("PUT"))
+            .respond_with(move |r: &wiremock::Request| {
+                let body = r.body_json::<serde_json::Value>().unwrap();
+                let said = body["presence"].as_str().unwrap().to_owned();
+                log.lock().unwrap().push(said);
+                answer.clone()
+            })
+            .mount(server.server())
+            .await;
+        let presence = super::SyncPresence::default();
+        let _asked = presence.ask();
+        let told = || puts.lock().unwrap().clone();
+        tokio::select! {
+            () = presence.keep_told(&client) => {},
+            () = go(&presence, &told) => {},
+        }
+    }
+
+    /// The request can arrive and its answer be lost, and then the server has
+    /// the account online for good unless it hears that it left.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn leaving_is_told_after_an_online_nobody_answered() {
+        let lost = wiremock::ResponseTemplate::new(502);
+        presence_puts(lost, async |presence, puts| {
+            presence.set(true);
+            eventually(async || puts() == ["online"]).await;
+            presence.set(false);
+            eventually(async || puts() == ["online", "offline"]).await;
+            // And coming back, after an offline that may have arrived.
+            presence.set(true);
+            eventually(async || puts() == ["online", "offline", "online"]).await;
+        })
+        .await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_server_without_presence_is_not_asked_again() {
+        for (code, again) in [(501, false), (502, true)] {
+            let server = own_server().await;
+            let client = server.client_builder().build().await;
+            wiremock::Mock::given(wiremock::matchers::path_regex("/presence/"))
+                .respond_with(wiremock::ResponseTemplate::new(code))
+                .mount(server.server())
+                .await;
+            for online in [true, false] {
+                let done = super::tell_presence(&client, online).await;
+                assert_eq!(done, !again, "{code} {online}");
+            }
+        }
+    }
+
+    /// Coming back is said by the next /sync too. Leaving is said only once.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_stray_501_to_leaving_is_worth_another_try() {
+        use wiremock::{Mock, ResponseTemplate, matchers};
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let mock = |verb: &str| {
+            Mock::given(matchers::method(verb)).and(matchers::path_regex("/presence/"))
+        };
+        mock("PUT")
+            .respond_with(ResponseTemplate::new(501))
+            .mount(server.server())
+            .await;
+        mock("GET")
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"presence": "online"})),
+            )
+            .mount(server.server())
+            .await;
+        assert!(!super::tell_presence(&client, false).await);
+        assert!(super::tell_presence(&client, true).await);
+    }
+
     /// Every answer is taken, whenever the presence changes: here again and
     /// again while answers come.
     #[cfg(not(target_family = "wasm"))]
@@ -9030,13 +9362,13 @@ mod tests {
         }
     }
 
-    /// A Matrix room names its space as its server but stays a chat: only a
-    /// press and hold sends it to Channels (#436, #248). A bridge's portal in
-    /// a per-account bridge space, a room the space has dropped and a room
-    /// that only claims a parent get no server.
+    /// A Matrix room in a named space is a channel of that space (#42, #248).
+    /// A direct chat, an invite, a bridge's portal in a per-account bridge
+    /// space, a room the space has dropped, one that only claims a parent and
+    /// one in a space nobody named all stay chats.
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
-    async fn a_matrix_room_names_its_space_but_stays_a_chat() {
+    async fn a_named_spaces_room_is_its_channel_and_nothing_else_is() {
         use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
         use serde_json::json;
         let server = MatrixMockServer::new().await;
@@ -9058,16 +9390,45 @@ mod tests {
                     "origin_server_ts": 1, "content": {"name": name}}),
             ];
             events.extend(children);
-            json!({"state": {"events": events}})
+            json!({"state": {"events": events}, "summary": {"m.joined_member_count": 5}})
         };
-        let plain = json!({"state": {"events": [own]}});
+        let plain = json!({"state": {"events": [own]}, "summary": {"m.joined_member_count": 3}});
+        let member = |name: &str, state: &str| {
+            json!({"type": "m.room.member", "state_key": format!("@{name}:loom.test"),
+                "sender": format!("@{name}:loom.test"), "event_id": format!("$member-{name}"),
+                "origin_server_ts": 1, "content": {"membership": state, "displayname": name}})
+        };
+        let with = |people: &[&str]| {
+            let mut events = vec![own.clone()];
+            events.extend(people.iter().map(|p| member(p, "join")));
+            json!({"state": {"events": events},
+                "summary": {"m.joined_member_count": people.len() + 1, "m.invited_member_count": 0}})
+        };
+        let mut nameless = space("", vec![child("drawer", listed.clone())]);
+        nameless["state"]["events"]
+            .as_array_mut()
+            .unwrap()
+            .remove(2);
         server
             .mock_sync()
             .respond_with_code_and_json(
                 200,
-                json!({"next_batch": "s1", "rooms": {"join": {
+                json!({"next_batch": "s1", "account_data": {"events": [{"type": "m.direct", "content": {
+                    "@robin:loom.test": ["!direct:loom.test", "!several:loom.test"]}}]},
+                    "rooms": {"invite": {"!asked:loom.test": {"invite_state": {"events": [
+                        {"type": "m.room.member", "sender": "@robin:loom.test", "state_key": me,
+                            "content": {"membership": "invite"}}]}}}, "join": {
+                    "!direct:loom.test": with(&["robin"]),
+                    "!several:loom.test": with(&["robin", "wren"]),
+                    "!faces:loom.test": with(&["robin", "wren"]),
+                    "!drawer:loom.test": plain,
+                    "!nameless:loom.test": nameless,
                     "!garden:loom.test": space("Garden Club", vec![
                         child("seeds", listed.clone()),
+                        child("direct", listed.clone()),
+                        child("several", listed.clone()),
+                        child("faces", listed.clone()),
+                        child("asked", listed.clone()),
                         child("both", listed.clone()),
                         child("dropped", json!({})),
                         child("beds", listed.clone()),
@@ -9105,10 +9466,14 @@ mod tests {
             ("sprouts", Some("Garden Club")),
             // Spaces that only list each other still name their room.
             ("looped", Some("Ring A")),
+            ("faces", Some("Garden Club")),
+            ("direct", None),
+            ("asked", None),
             ("dropped", None),
             ("claims", None),
             ("portal", None),
             ("garden", None),
+            ("drawer", None),
         ] {
             let room = client
                 .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
@@ -9116,7 +9481,251 @@ mod tests {
             let row = super::summarize(&room, &serde_json::Value::Null).await;
             assert_eq!(
                 (row.is_channel, row.server.as_deref()),
-                (false, space),
+                (space.is_some(), space),
+                "{id}"
+            );
+            // Back in Chats, its people stand in for a photo it lacks.
+            assert_eq!(row.faces.len(), if id == "faces" { 2 } else { 0 }, "{id}");
+        }
+        // `m.direct` lists it, but it has three people: which it is, is not
+        // for Loom to say. It keeps the space's name for a move by hand.
+        let several = client
+            .get_room(&RoomId::parse("!several:loom.test").unwrap())
+            .unwrap();
+        let row = super::summarize(&several, &serde_json::Value::Null).await;
+        assert_eq!(
+            (row.is_direct, row.is_channel, row.server.as_deref()),
+            (false, false, Some("Garden Club"))
+        );
+    }
+
+    /// The Telegram bridge has no word for a broadcast channel, only the
+    /// power levels it gives one (#42). Everything else on Telegram, and
+    /// anything with other levels, stays a chat.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_telegram_broadcast_channel_is_known_by_its_power_levels() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let bot = "@telegrambot:loom.test";
+        let ghost = "@telegram_channel-1234:loom.test";
+        let levels = |send: i64, users: serde_json::Value| {
+            Some(
+                json!({"events_default": send, "users_default": 0, "state_default": 75,
+                "users": users}),
+            )
+        };
+        let broadcast = || levels(42, json!({bot: 100, ghost: 75, me.as_str(): 0}));
+        let portal = |id: &str| {
+            json!({"protocol": {"id": "telegram"}, "bridgebot": bot,
+            "channel": {"id": id}, "com.beeper.room_type.v2": ""})
+        };
+        let edited = |key: &str, value: serde_json::Value| {
+            let mut c = portal("channel:1234");
+            c[key] = value;
+            c
+        };
+        let channel = || portal("channel:1234");
+        let parent = json!({"id": "channel:99", "displayname": "Tide Tables"});
+        // (room, bridge event, power levels, is a channel, server)
+        let cases = [
+            ("broadcast", channel(), broadcast(), true, None),
+            (
+                "in-a-community",
+                edited("network", parent.clone()),
+                broadcast(),
+                true,
+                Some("Tide Tables"),
+            ),
+            (
+                "own-channel",
+                channel(),
+                levels(42, json!({bot: 100, ghost: 75, me.as_str(): 95})),
+                true,
+                None,
+            ),
+            // A supergroup, and one where only admins may send: as the
+            // bridge has it now, and as it had it up to v26.10.
+            (
+                "supergroup",
+                channel(),
+                levels(0, json!({bot: 100, me.as_str(): 0})),
+                false,
+                None,
+            ),
+            (
+                "supergroup-in-a-community",
+                edited("network", parent),
+                levels(0, json!({bot: 100})),
+                false,
+                Some("Tide Tables"),
+            ),
+            (
+                "admins-only",
+                channel(),
+                levels(40, json!({bot: 100, ghost: 41})),
+                false,
+                None,
+            ),
+            (
+                "admins-only-before",
+                channel(),
+                levels(42, json!({bot: 100, me.as_str(): 95})),
+                false,
+                None,
+            ),
+            // A supergroup's linked channel posts there as a ghost too.
+            (
+                "linked",
+                channel(),
+                levels(40, json!({bot: 100, "@telegram_channel-77:loom.test": 42})),
+                false,
+                None,
+            ),
+            (
+                "basic-group",
+                portal("chat:1234"),
+                levels(0, json!({bot: 100})),
+                false,
+                None,
+            ),
+            (
+                "basic-group-admins-only",
+                portal("chat:1234"),
+                levels(40, json!({bot: 100})),
+                false,
+                None,
+            ),
+            (
+                "topic",
+                portal("channel:1234:5"),
+                levels(0, json!({bot: 100})),
+                false,
+                None,
+            ),
+            (
+                "closed-topic",
+                portal("channel:1234:5"),
+                levels(54, json!({bot: 100, ghost: 54})),
+                false,
+                None,
+            ),
+            // Even with a broadcast channel's levels.
+            (
+                "topic-same-levels",
+                portal("channel:1234:5"),
+                broadcast(),
+                false,
+                None,
+            ),
+            (
+                "dm",
+                json!({"protocol": {"id": "telegram"}, "bridgebot": bot,
+                    "channel": {"id": "user:1234"}, "com.beeper.room_type": "dm",
+                    "com.beeper.room_type.v2": "dm"}),
+                levels(0, json!({bot: 100})),
+                false,
+                None,
+            ),
+            (
+                "dm-same-levels",
+                edited("com.beeper.room_type", json!("dm")),
+                broadcast(),
+                false,
+                None,
+            ),
+            (
+                "unknown-type",
+                edited("com.beeper.room_type.v2", json!("something_new")),
+                broadcast(),
+                false,
+                None,
+            ),
+            ("no-levels", channel(), None, false, None),
+            ("empty-levels", channel(), Some(json!({})), false, None),
+            (
+                "other-levels",
+                channel(),
+                levels(50, json!({bot: 100, ghost: 75})),
+                false,
+                None,
+            ),
+            (
+                "ghost-level-differs",
+                channel(),
+                levels(42, json!({bot: 100, ghost: 42})),
+                false,
+                None,
+            ),
+            (
+                "another-channels-ghost",
+                channel(),
+                levels(
+                    42,
+                    json!({bot: 100, "@telegram_channel-91234:loom.test": 75}),
+                ),
+                false,
+                None,
+            ),
+            (
+                "not-the-bridges-ghost",
+                channel(),
+                levels(
+                    42,
+                    json!({bot: 100, "@telegram_channel-1234:else.test": 75}),
+                ),
+                false,
+                None,
+            ),
+            (
+                "not-telegram",
+                edited("protocol", json!({"id": "whatsapp"})),
+                broadcast(),
+                false,
+                None,
+            ),
+        ];
+        let state = |kind: &str, key: &str, content: &serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": bot, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
+            "origin_server_ts": 1, "content": {"membership": "join"}});
+        let mut rooms = serde_json::Map::new();
+        for (id, bridge, levels, _, _) in &cases {
+            let mut events = vec![own.clone(), state("m.bridge", "telegram", bridge)];
+            events.extend(levels.iter().map(|l| state("m.room.power_levels", "", l)));
+            rooms.insert(
+                format!("!{id}:loom.test"),
+                json!({"state": {"events": events}}),
+            );
+        }
+        // Plain Matrix with the same levels.
+        rooms.insert(
+            "!matrix:loom.test".into(),
+            json!({"state": {"events": [own, state("m.room.power_levels", "", &broadcast().unwrap())]}}),
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, channel, named) in cases
+            .iter()
+            .map(|(id, _, _, channel, named)| (*id, *channel, *named))
+            .chain([("matrix", false, None)])
+        {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            assert_eq!(
+                (row.is_channel, row.server.as_deref()),
+                (channel, named),
                 "{id}"
             );
         }
@@ -9124,7 +9733,8 @@ mod tests {
 
     /// Adding a room to a space changes the space, not the room, and the
     /// room list only redoes rooms a sync touched. The room still learns its
-    /// space at once, not at the next full pass minutes later (#248).
+    /// space, and moves to Channels or back, at once and not at the next full
+    /// pass minutes later (#248, #42).
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     async fn a_room_added_to_a_space_names_it_at_once() {
@@ -9147,8 +9757,9 @@ mod tests {
                             "origin_server_ts": 1, "content": {"type": "m.space", "room_version": "11"}},
                         {"type": "m.room.name", "state_key": "", "sender": me, "event_id": "$name",
                             "origin_server_ts": 1, "content": {"name": "Garden Club"}},
-                    ]}},
-                    "!seeds:loom.test": {"state": {"events": [own]}},
+                    ]}, "summary": {"m.joined_member_count": 5}},
+                    "!seeds:loom.test": {"state": {"events": [own]},
+                        "summary": {"m.joined_member_count": 3}},
                 }}}),
             )
             .mount_as_scoped()
@@ -9162,7 +9773,7 @@ mod tests {
                 rooms
                     .into_iter()
                     .find(|r| r.id == "!seeds:loom.test")
-                    .and_then(|r| r.server),
+                    .map(|r| (r.is_channel, r.server)),
             );
         })
         .await
@@ -9170,7 +9781,7 @@ mod tests {
         let wait = Duration::from_secs(5);
         assert_eq!(
             tokio::time::timeout(wait, rx.recv()).await.unwrap(),
-            Some(None)
+            Some(Some((false, None)))
         );
         let second = server
             .mock_sync()
@@ -9191,7 +9802,7 @@ mod tests {
             rooms: response.rooms.joined.keys().cloned().collect(),
         });
         while tokio::time::timeout(wait, rx.recv()).await.unwrap()
-            != Some(Some("Garden Club".into()))
+            != Some(Some((true, Some("Garden Club".into()))))
         {}
         // Dropped from the space again: only the space changed, and the room
         // loses the name without waiting for a full pass.
@@ -9211,7 +9822,356 @@ mod tests {
             all: false,
             rooms: response.rooms.joined.keys().cloned().collect(),
         });
-        while tokio::time::timeout(wait, rx.recv()).await.unwrap() != Some(None) {}
+        while tokio::time::timeout(wait, rx.recv()).await.unwrap() != Some(Some((false, None))) {}
+        loom.stop().await;
+    }
+
+    /// A space's room moves by itself only when it is plainly the space's: more
+    /// than two people are in it, or its join rule lets in people beyond those
+    /// invited. A private room of two stays in Chats though `m.direct` does
+    /// not list it, and so does one whose size is not known (#42).
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_spaces_private_room_of_two_stays_a_chat() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        // (room, joined, invited, join rule, is a channel)
+        let cases = [
+            ("private-two", Some(2), 0, Some("invite"), false),
+            ("knock-two", Some(2), 0, Some("knock"), false),
+            ("no-rule-two", Some(2), 0, None, false),
+            ("odd-rule-two", Some(2), 0, Some("test.loom.odd"), false),
+            ("asked-one", Some(1), 1, Some("invite"), false),
+            ("alone", Some(1), 0, Some("invite"), false),
+            ("public-two", Some(2), 0, Some("public"), true),
+            ("restricted-two", Some(2), 0, Some("restricted"), true),
+            (
+                "knock-restricted-two",
+                Some(2),
+                0,
+                Some("knock_restricted"),
+                true,
+            ),
+            ("private-three", Some(3), 0, Some("invite"), true),
+            ("asked-two", Some(2), 1, Some("invite"), true),
+            ("no-count", None, 0, Some("invite"), false),
+            ("no-count-public", None, 0, Some("public"), false),
+        ];
+        let mut rooms = serde_json::Map::new();
+        let mut garden = vec![
+            event("m.room.member", &me, json!({"membership": "join"})),
+            event(
+                "m.room.create",
+                "",
+                json!({"type": "m.space", "room_version": "11"}),
+            ),
+            event("m.room.name", "", json!({"name": "Garden Club"})),
+        ];
+        for (id, joined, invited, rule, _) in cases {
+            let id = format!("!{id}:loom.test");
+            garden.push(event("m.space.child", &id, json!({"via": ["loom.test"]})));
+            let mut events = vec![event("m.room.member", &me, json!({"membership": "join"}))];
+            if let Some(rule) = rule {
+                events.push(event("m.room.join_rules", "", json!({"join_rule": rule})));
+            }
+            let mut room = json!({"state": {"events": events}});
+            if let Some(joined) = joined {
+                room["summary"] =
+                    json!({"m.joined_member_count": joined, "m.invited_member_count": invited});
+            }
+            rooms.insert(id, room);
+        }
+        rooms.insert(
+            "!garden:loom.test".into(),
+            json!({"state": {"events": garden}, "summary": {"m.joined_member_count": 5}}),
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, .., channel) in cases {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            // It is listed under the space once it is moved by hand.
+            assert_eq!(
+                (row.is_channel, row.server.as_deref()),
+                (channel, Some("Garden Club")),
+                "{id}"
+            );
+        }
+    }
+
+    /// The people in a space's private room are counted without the service
+    /// members it declares, such as a helper bot (#42). One declared whose
+    /// membership is not known here may be in the room, so it is taken to be.
+    /// A bot nobody declared counts as anyone does.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_declared_bot_makes_a_private_room_of_two_no_channel() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        const ROBIN: &str = "@robin:loom.test";
+        const WREN: &str = "@wren:loom.test";
+        const HELPER: &str = "@helper:loom.test";
+        const RELAY: &str = "@relay:loom.test";
+        // (room, known members, joined, declared, join rule, is a channel)
+        type Case<'a> = (&'a str, &'a [&'a str], u64, &'a [&'a str], &'a str, bool);
+        let cases: [Case; 9] = [
+            (
+                "two-and-bot",
+                &[ROBIN, HELPER],
+                3,
+                &[HELPER],
+                "invite",
+                false,
+            ),
+            (
+                "two-and-bots",
+                &[ROBIN, HELPER, RELAY],
+                4,
+                &[HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            (
+                "three-and-bot",
+                &[ROBIN, WREN, HELPER],
+                4,
+                &[HELPER],
+                "invite",
+                true,
+            ),
+            ("undeclared-bot", &[ROBIN, HELPER], 3, &[], "invite", true),
+            // Members are loaded as they are needed.
+            ("bot-not-loaded", &[ROBIN], 3, &[HELPER], "invite", false),
+            (
+                "one-bot-not-loaded",
+                &[ROBIN, HELPER],
+                4,
+                &[HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            // More declared than are in the room.
+            (
+                "more-declared",
+                &[ROBIN],
+                2,
+                &[ROBIN, HELPER, RELAY],
+                "invite",
+                false,
+            ),
+            (
+                "public-and-bot",
+                &[ROBIN, HELPER],
+                3,
+                &[HELPER],
+                "public",
+                true,
+            ),
+            (
+                "restricted-more-declared",
+                &[HELPER],
+                2,
+                &[HELPER, RELAY, WREN],
+                "restricted",
+                true,
+            ),
+        ];
+        let mut rooms = serde_json::Map::new();
+        let mut garden = vec![
+            event("m.room.member", &me, json!({"membership": "join"})),
+            event(
+                "m.room.create",
+                "",
+                json!({"type": "m.space", "room_version": "11"}),
+            ),
+            event("m.room.name", "", json!({"name": "Garden Club"})),
+        ];
+        for (id, members, joined, declared, rule, _) in cases {
+            let id = format!("!{id}:loom.test");
+            garden.push(event("m.space.child", &id, json!({"via": ["loom.test"]})));
+            let mut events = vec![
+                event("m.room.member", &me, json!({"membership": "join"})),
+                event("m.room.join_rules", "", json!({"join_rule": rule})),
+            ];
+            events.extend(
+                members
+                    .iter()
+                    .map(|m| event("m.room.member", m, json!({"membership": "join"}))),
+            );
+            if !declared.is_empty() {
+                events.push(event(
+                    "io.element.functional_members",
+                    "",
+                    json!({"service_members": declared}),
+                ));
+            }
+            rooms.insert(
+                id,
+                json!({"state": {"events": events}, "summary": {"m.joined_member_count": joined}}),
+            );
+        }
+        rooms.insert(
+            "!garden:loom.test".into(),
+            json!({"state": {"events": garden}, "summary": {"m.joined_member_count": 5}}),
+        );
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, .., channel) in cases {
+            let room = client
+                .get_room(&RoomId::parse(format!("!{id}:loom.test")).unwrap())
+                .unwrap();
+            let row = super::summarize(&room, &serde_json::Value::Null).await;
+            assert_eq!(
+                row.is_channel,
+                channel,
+                "{id}: {:?}",
+                room.active_service_members_count()
+            );
+        }
+    }
+
+    /// A space that only this account is in is a folder of its own (#42): it
+    /// names its rooms and moves none. Someone joining it changes the space
+    /// alone, and its rooms still move at once, and back when they leave.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_space_of_your_own_names_its_rooms_and_moves_none() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let space = |name: &str, people: Option<u64>, children: &[&str]| {
+            let mut events = vec![
+                event("m.room.member", &me, json!({"membership": "join"})),
+                event(
+                    "m.room.create",
+                    "",
+                    json!({"type": "m.space", "room_version": "11"}),
+                ),
+                event("m.room.name", "", json!({"name": name})),
+            ];
+            events.extend(children.iter().map(|c| {
+                event(
+                    "m.space.child",
+                    &format!("!{c}:loom.test"),
+                    json!({"via": ["loom.test"]}),
+                )
+            }));
+            let mut room = json!({"state": {"events": events}});
+            if let Some(people) = people {
+                room["summary"] = json!({"m.joined_member_count": people});
+            }
+            room
+        };
+        let group = json!({"state": {"events": [
+            event("m.room.member", &me, json!({"membership": "join"}))]},
+            "summary": {"m.joined_member_count": 4}});
+        let first = server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": {
+                    "!mine:loom.test": space("My Folder", Some(1), &["climbers", "both", "club"]),
+                    "!unsure:loom.test": space("Unsure", None, &["potters"]),
+                    "!shared:loom.test": space("Shared", Some(5), &["both"]),
+                    "!club:loom.test": space("Club", Some(5), &["rowers"]),
+                    "!climbers:loom.test": group,
+                    "!potters:loom.test": group,
+                    "!both:loom.test": group,
+                    "!rowers:loom.test": group,
+                }}}),
+            )
+            .mount_as_scoped()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        drop(first);
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(
+                rooms
+                    .into_iter()
+                    .filter(|r| !r.is_space)
+                    .map(|r| (r.id, (r.is_channel, r.server)))
+                    .collect::<std::collections::BTreeMap<_, _>>(),
+            );
+        })
+        .await
+        .unwrap();
+        let wait = Duration::from_secs(5);
+        let rows = tokio::time::timeout(wait, rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let row = |id: &str| {
+            let (channel, server) = &rows[&format!("!{id}:loom.test")];
+            (*channel, server.as_deref())
+        };
+        assert_eq!(row("climbers"), (false, Some("My Folder")));
+        // Who is in the space is not known yet.
+        assert_eq!(row("potters"), (false, Some("Unsure")));
+        // A space other people are in lists these two as well. The folder
+        // around it changes only the name, as before.
+        assert_eq!(row("both"), (true, Some("My Folder")));
+        assert_eq!(row("rowers"), (true, Some("My Folder")));
+
+        for (batch, people, moved) in [("s2", 2, true), ("s3", 1, false)] {
+            let next = server
+                .mock_sync()
+                .respond_with_code_and_json(
+                    200,
+                    json!({"next_batch": batch, "rooms": {"join": {"!mine:loom.test": {
+                        "summary": {"m.joined_member_count": people},
+                        "timeline": {"events": [{"type": "m.room.member",
+                            "state_key": "@robin:loom.test", "sender": "@robin:loom.test",
+                            "event_id": format!("$robin-{batch}"), "origin_server_ts": 2,
+                            "content": {"membership": if moved { "join" } else { "leave" }}}]}}}}}),
+                )
+                .mount_as_scoped()
+                .await;
+            let response = client.sync_once(Default::default()).await.unwrap();
+            drop(next);
+            let _ = loom.changes.send(super::Stale {
+                all: false,
+                rooms: response.rooms.joined.keys().cloned().collect(),
+            });
+            while tokio::time::timeout(wait, rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("never moved: {moved}"))
+                .unwrap()["!climbers:loom.test"]
+                != (moved, Some("My Folder".into()))
+            {}
+        }
         loom.stop().await;
     }
 
@@ -9770,6 +10730,7 @@ mod tests {
             // Its entry does not say who runs it. It is still this account's.
             "sh-signal": {"bridgeState": {"bridgeType": "signal"}, "remoteState": {"2": {"remote_id": "2"}}},
             "local-gvoice": {"remoteState": {"3": {"remote_id": "3"}}},
+            "local-signal_ba_ab12": {"remoteState": {"4": {"remote_id": "4"}}},
         }});
         let login = |name: &str, id: &str| Some(json!([name, id]).to_string());
         let event = |sender: &str, name: &str, bot: Option<&str>| {
@@ -9840,6 +10801,35 @@ mod tests {
                 )],
                 login("local-gvoice", "3"),
             ),
+            // One the account lists with its bridge account, from its own
+            // server and no other.
+            (
+                "!keyed:x.test",
+                vec![event(
+                    "@signalbot:ba_ab12.local-signal.localhost",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:ba_ab12.local-signal.localhost"),
+                )],
+                login("local-signal_ba_ab12", "4"),
+            ),
+            (
+                "!elsewhere:x.test",
+                vec![event(
+                    "@signalbot:ba_cd34.local-signal.localhost",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:ba_cd34.local-signal.localhost"),
+                )],
+                None,
+            ),
+            (
+                "!cloud:x.test",
+                vec![event(
+                    "@signalbot:beeper.local",
+                    "local-signal_ba_ab12",
+                    Some("@signalbot:beeper.local"),
+                )],
+                None,
+            ),
             // Nor does a member's claim undo what the bridge says.
             (
                 "!both:x.test",
@@ -9877,6 +10867,75 @@ mod tests {
                 account,
                 "{id}"
             );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    /// What a login was given moves when its network is known better. That is
+    /// for the login's own bridge to say, also when nothing says who runs it.
+    async fn a_logins_network_is_what_its_own_bridge_says() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let accounts = json!({"bridges": {
+            "sh-zalo": {"bridgeState": {"bridgeType": "zalo"}, "remoteState": {"1": {"remote_id": "1"}}},
+        }});
+        let event = |kind: &str, sender: &str, id: &str| {
+            json!({"type": kind, "state_key": sender, "sender": sender, "origin_server_ts": 1,
+                "event_id": format!("${kind}{sender}"), "content": {"protocol": {"id": id},
+                "com.beeper.bridge_name": "sh-zalo", "bridgebot": "@sh-zalobot:beeper.local"}})
+        };
+        let bot = "@sh-zalobot:beeper.local";
+        let mallory = "@mallory:evil.test";
+        let cases = [
+            (
+                "!own:x.test",
+                vec![event("m.bridge", bot, "zalo")],
+                Some("zalo"),
+            ),
+            // Its entry says it when the event has only an ID of its own.
+            (
+                "!uuid:x.test",
+                vec![event(
+                    "m.bridge",
+                    bot,
+                    "12345678-1234-1234-1234-123456789abc",
+                )],
+                Some("zalo"),
+            ),
+            (
+                "!both:x.test",
+                vec![
+                    event("m.bridge", mallory, "whatsapp"),
+                    event("uk.half-shot.bridge", bot, "zalo"),
+                ],
+                Some("zalo"),
+            ),
+            (
+                "!claim:x.test",
+                vec![event("m.bridge", mallory, "zalo")],
+                None,
+            ),
+        ];
+        let mut rooms = json!({});
+        for (room, events, _) in &cases {
+            rooms[*room] =
+                json!({"summary": {"m.joined_member_count": 3}, "state": {"events": events}});
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (id, _, network) in cases {
+            let room = client.get_room(&RoomId::parse(id).unwrap()).unwrap();
+            let row = super::summarize(&room, &accounts).await;
+            assert_eq!(row.login_network.as_deref(), network, "{id}");
+            assert_eq!(row.bridge_account.is_some(), network.is_some(), "{id}");
+            assert_eq!(row.bridge_host, None, "{id}");
         }
     }
 

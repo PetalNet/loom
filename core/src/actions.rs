@@ -2965,7 +2965,10 @@ fn thumbnail_refused(status: reqwest::StatusCode) -> bool {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod read_tests {
     use super::ReadMark;
-    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk::{
+        ruma::owned_user_id,
+        test_utils::{client::MockClientBuilder, mocks::MatrixMockServer},
+    };
     use serde_json::json;
     use wiremock::{
         Mock, ResponseTemplate,
@@ -2978,8 +2981,24 @@ mod read_tests {
     /// tests share, whose open connection to a reused server ends with the
     /// test that opened it.
     async fn media_client() -> (MatrixMockServer, crate::LoomClient) {
+        media_client_as(|builder| builder).await
+    }
+
+    /// What a log is searched for. The SDK's own is "1234", which the time
+    /// at the start of a line can have in it.
+    const TOKEN: &str = "made_up_token_that_no_log_has";
+
+    /// [`media_client`], signed in with [`TOKEN`].
+    async fn logged_media_client() -> (MatrixMockServer, crate::LoomClient) {
+        let (me, device) = (owned_user_id!("@example:localhost"), "DEVICEID".into());
+        media_client_as(|builder| builder.logged_in_with_token(TOKEN.into(), me, device)).await
+    }
+
+    async fn media_client_as(
+        login: impl FnOnce(MockClientBuilder) -> MockClientBuilder,
+    ) -> (MatrixMockServer, crate::LoomClient) {
         let server = crate::tests::own_server().await;
-        let client = server.client_builder().build().await;
+        let client = login(server.client_builder()).build().await;
         let loom = crate::LoomClient::new(client, std::env::temp_dir());
         (server, loom)
     }
@@ -3139,14 +3158,16 @@ mod read_tests {
             (slow(), slow(), "timed out (thumbnail: timed out)"),
         ];
         for (thumbnail, file, reason) in cases {
-            let (server, loom) = media_client().await;
+            let (server, loom) = logged_media_client().await;
             server
                 .mock_authed_media_thumbnail(Method::Crop, 96, 96, false)
+                .expect_access_token(TOKEN)
                 .respond_with(thumbnail)
                 .mount()
                 .await;
             server
                 .mock_authed_media_download()
+                .expect_access_token(TOKEN)
                 .respond_with(file)
                 .mount()
                 .await;
@@ -3180,6 +3201,7 @@ mod read_tests {
         );
         assert!(lines[0].contains("WARN loom_core"), "{log}");
         let token = loom.client().access_token().unwrap();
+        assert_eq!(token, TOKEN, "a token the log cannot have by chance");
         for private in ["mxc", "face", "loom.test", &loom.user_id(), &token] {
             assert!(!log.contains(private), "{private} is in {log}");
         }
@@ -3189,7 +3211,7 @@ mod read_tests {
     /// that is cut out of its line too.
     #[tokio::test]
     async fn a_picture_the_network_dropped_is_logged_without_its_address() {
-        let (server, loom) = media_client().await;
+        let (server, loom) = logged_media_client().await;
         Mock::given(path_regex("/media/"))
             .respond_with_err(|_: &wiremock::Request| {
                 std::io::Error::from(std::io::ErrorKind::ConnectionReset)
@@ -4560,6 +4582,121 @@ mod recovery_tests {
         let after = loom.e2ee_status().await.unwrap();
         assert!(after.has_identity && after.cross_signing_complete && after.device_verified);
         assert!(crate::signs_people(&loom.client).await);
+    }
+
+    /// The server took the new keys and not the signature that makes this
+    /// device one of theirs (#257). Setup sends it when tried again, and so
+    /// does the next run by itself.
+    #[tokio::test]
+    async fn a_device_signature_that_was_not_taken_is_sent_again() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        const SIGN: &str = "/keys/signatures/upload";
+        for by in ["setup", "check"] {
+            let (server, loom) = fresh_account(false).await;
+            let refuse = Arc::new(AtomicBool::new(true));
+            let refused = refuse.clone();
+            Mock::given(method("POST"))
+                .and(path_regex(SIGN))
+                .and(move |_: &wiremock::Request| refused.load(Ordering::SeqCst))
+                .respond_with(
+                    ResponseTemplate::new(403).set_body_json(json!({"errcode": "M_FORBIDDEN"})),
+                )
+                .with_priority(1)
+                .mount(server.server())
+                .await;
+            assert!(loom.setup_recovery(None).await.is_err());
+            let ours = master_key(&loom.client).await;
+            assert_eq!(uploads(&server).await.len(), 1);
+            // Still refused: nothing says it is set up.
+            assert!(loom.setup_recovery(None).await.is_err(), "{by}");
+            assert!(crate::check_keys_sent(&loom.client).await.is_err(), "{by}");
+            assert!(!checked(&loom).await);
+            assert_reads_not_set_up(&loom).await;
+            refuse.store(false, Ordering::SeqCst);
+
+            if by == "setup" {
+                let done = loom.setup_recovery(None).await.unwrap();
+                assert!(matches!(done, crate::RecoverySetup::Done(_)));
+            } else {
+                crate::check_keys_sent(&loom.client).await.unwrap();
+            }
+            assert!(!crate::keys_unsent(&loom.client).await);
+            assert_reads_set_up(&loom).await;
+            // With the keys the server has, which were not sent twice.
+            assert_eq!(master_key(&loom.client).await, ours);
+            assert_eq!(uploads(&server).await.len(), 1);
+        }
+    }
+
+    /// Loom ended during a setup, so its mark names no key, and then the
+    /// signature is refused. The account can be set up anew elsewhere before
+    /// the next try: this device, verified there, has nothing unsent.
+    #[tokio::test]
+    async fn a_refused_signature_leaves_a_mark_that_ends_with_its_keys() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        for by in ["check", "setup"] {
+            for elsewhere in [true, false] {
+                let (server, loom) = fresh_account(false).await;
+                remembers_account_data(&server).await;
+                let refuse = Arc::new(AtomicBool::new(true));
+                let refused = refuse.clone();
+                Mock::given(method("POST"))
+                    .and(path_regex("/keys/signatures/upload"))
+                    .and(move |_: &wiremock::Request| refused.load(Ordering::SeqCst))
+                    .respond_with(
+                        ResponseTemplate::new(403).set_body_json(json!({"errcode": "M_FORBIDDEN"})),
+                    )
+                    .with_priority(1)
+                    .mount(server.server())
+                    .await;
+                assert!(loom.setup_recovery(None).await.is_err());
+                // As it is when Loom ends before it can say more, on a device
+                // that was checked before.
+                let store = loom.client.state_store();
+                store
+                    .set_custom_value(crate::KEYS_CHECKED, crate::CHECKED.to_vec())
+                    .await
+                    .unwrap();
+                crate::set_keys_unsent(&loom.client, Some(crate::ANY_KEY))
+                    .await
+                    .unwrap();
+                if by == "check" {
+                    assert!(crate::check_keys_sent(&loom.client).await.is_err());
+                } else {
+                    assert!(loom.setup_recovery(None).await.is_err());
+                }
+                assert_reads_not_set_up(&loom).await;
+                refuse.store(false, Ordering::SeqCst);
+
+                if !elsewhere {
+                    // The next try still sends it.
+                    crate::check_keys_sent(&loom.client).await.unwrap();
+                    assert!(checked(&loom).await, "{by}");
+                    assert_reads_set_up(&loom).await;
+                    continue;
+                }
+                let (other, theirs) = set_up_elsewhere(&server).await;
+                let enc = loom.client.encryption();
+                let me = loom.client.user_id().unwrap();
+                enc.request_user_identity(me).await.unwrap();
+                assert_eq!(master_key(&loom.client).await, Some(theirs));
+                // Verified there, it is given the account's keys, and reads
+                // so at once, whenever the next try is.
+                let store = other.encryption().secret_storage();
+                let store = store.create_secret_store().await.unwrap();
+                let key = store.secret_storage_key();
+                let store = enc.secret_storage().open_secret_store(&key).await.unwrap();
+                store.import_secrets().await.unwrap();
+                assert!(!crate::keys_unsent(&loom.client).await, "{by}");
+                assert_reads_set_up(&loom).await;
+            }
+        }
     }
 
     #[tokio::test]

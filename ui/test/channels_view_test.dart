@@ -11,6 +11,8 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart"
+    show Network;
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -137,15 +139,38 @@ void main() {
     check(key("card gear")).findsOne();
   });
 
-  testWidgets("a Matrix space's room joins its space only once sent", (
+  testWidgets("a Matrix space's room is under its space with no move", (
     t,
   ) async {
     await channels(
       t,
+      MockLoom(
+        spaces: const {"!remy-chat:example.org": "Garden Club"},
+        placed: const {"!remy-chat:example.org": Network.matrix},
+      ),
+    );
+    check(
+      find.descendant(
+        of: key("server Garden Club"),
+        matching: key("card remy"),
+      ),
+    ).findsOne();
+    await t.tap(find.byTooltip("Garden Club"));
+    await t.pumpAndSettle();
+    check(find.textContaining("1 channel · ")).findsOne();
+    check(find.text("Still in Chats")).findsNothing();
+    await t.tap(find.byTooltip("Chats"));
+    await t.pumpAndSettle();
+    check(find.text("Remy Diaz")).findsNothing();
+  });
+
+  testWidgets("a bridged community's group joins it only once sent", (t) async {
+    await channels(
+      t,
       MockLoom(spaces: const {"!remy-chat:example.org": "Garden Club"}),
     );
-    // Being in a space moves nothing: the room is still a chat, so All
-    // does not list it. Its space has a tile to browse it from (#248).
+    // Being in a community moves nothing: the group is still a chat, so All
+    // does not list it. The community has a tile to browse it from (#248).
     check(key("server Garden Club")).findsNothing();
     check(key("card remy")).findsNothing();
     await t.tap(find.byTooltip("Garden Club"));
@@ -155,7 +180,7 @@ void main() {
     check(key("waiting remy")).findsOne();
     check(key("card remy")).findsNothing();
 
-    // Sent by hand, it sits under its space, not in Communities.
+    // Sent by hand, it sits under its community, not in Communities.
     await send(t, "Remy Diaz");
     check(key("server Garden Club")).findsOne();
     await t.tap(find.byTooltip("Garden Club"));
@@ -168,7 +193,7 @@ void main() {
     check(key("card remy")).findsNothing();
   });
 
-  testWidgets("a whole space goes to Channels in one press", (t) async {
+  testWidgets("a whole community goes to Channels in one press", (t) async {
     await channels(
       t,
       MockLoom(

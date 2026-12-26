@@ -47,22 +47,31 @@ Future<bool> moveAppleDrafts({
     final words = <String>[];
     final files = <DraftItem>[];
     final copies = <String>[];
-    // The worker has these, whatever else still holds them.
-    final handed = <String>{};
-    if (list.firstOrNull case final list?) {
-      for (final item in jsonDecode(utf8.decode(list.bytes)) as List<Object?>) {
-        final m = item! as Map<String, Object?>;
-        if (m["file"] != null) copies.add("$old:${m["id"]}");
-        if (m["handed"] == true) {
-          if (m["fileId"] case final String id) handed.add(id);
-          continue;
-        }
-        if (staged.any((f) => f.id != null && f.id == m["fileId"])) continue;
-        words.add(m["text"]! as String);
-        if (m["file"] != null) {
-          files.addAll(await saved.readable(_unsent, copies.last));
-        }
+    final items = <Map<String, Object?>>[
+      if (list.firstOrNull case final list?)
+        for (final item in jsonDecode(utf8.decode(list.bytes)) as List<Object?>)
+          item! as Map<String, Object?>,
+    ];
+    // The worker has these files, whatever else still holds them, and what was
+    // said with them.
+    final said = <(Object?, Object?)>{
+      for (final m in items)
+        if (m["handed"] == true && m["fileId"] != null)
+          (m["fileId"], m["text"]),
+    };
+    final Set<Object?> handed = {for (final (id, _) in said) id};
+    for (final m in items) {
+      if (m["file"] != null) copies.add("$old:${m["id"]}");
+      if (m["handed"] == true) continue;
+      final Object? id = m["fileId"];
+      // Words written anew for another try are nowhere else.
+      if (!said.contains((id, m["text"]))) words.add(m["text"]! as String);
+      if (m["file"] == null ||
+          handed.contains(id) ||
+          staged.any((f) => f.id != null && f.id == id)) {
+        continue;
       }
+      files.addAll(await saved.readable(_unsent, copies.last));
     }
     // The caption of what is staged is on the first file, and moves to what
     // is first now.
@@ -71,7 +80,8 @@ Future<bool> moveAppleDrafts({
         if (!handed.contains(item.id))
           if (i == 0) _said(item, "") else item,
     ]);
-    if (staged case [final first, ...] when !handed.contains(first.id)) {
+    if (staged case [final first, ...]
+        when !said.contains((first.id, first.caption))) {
       words.add(first.caption);
     }
     words.addAll(text.map((item) => item.caption));

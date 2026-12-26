@@ -635,7 +635,8 @@ pub(crate) struct Choices {
     /// By the poll's event ID.
     open: watch::Sender<HashMap<String, Choice>>,
     tap: Mutex<()>,
-    turn: Mutex<()>,
+    /// By the poll's event ID: one vote at a time in each.
+    turns: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 #[derive(Default)]
@@ -647,6 +648,11 @@ pub(crate) struct Choice {
 }
 
 impl Choices {
+    /// How long a vote may take. The next one in its poll waits for it, and
+    /// the card shows it meanwhile. The SDK gives a request 30 s, so this
+    /// leaves time for another try after one that got no answer.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(60);
+
     pub fn changes(&self) -> watch::Receiver<HashMap<String, Choice>> {
         self.open.subscribe()
     }
@@ -663,20 +669,26 @@ impl Choices {
         });
     }
 
-    /// Sends the choice noted for `poll` with `send`, after any vote on its
-    /// way. One that a newer tap replaced meanwhile is left to that one, whose
+    /// Sends the choice noted for `poll` with `send`, after any vote of that
+    /// poll on its way. One that a newer tap replaced meanwhile is left to that one, whose
     /// vote has all of it. When the last one fails, the choice is what the
     /// server has again.
     pub async fn send<F>(&self, poll: &str, send: impl FnOnce(Vec<String>) -> F) -> Result<()>
     where
         F: Future<Output = Result<OwnedEventId>>,
     {
-        let _turn = self.turn.lock().await;
+        let turn = {
+            let mut turns = self.turns.lock().unwrap();
+            turns.entry(poll.to_owned()).or_default().clone()
+        };
+        let _turn = turn.lock().await;
         let wanted = self.open.borrow().get(poll).and_then(|c| c.wanted.clone());
         let Some(answers) = wanted else {
             return Ok(());
         };
-        let sent = send(answers.to_vec()).await;
+        let sent = send(answers.to_vec());
+        let sent = matrix_sdk_common::timeout::timeout(sent, Self::PATIENCE).await;
+        let sent = sent.unwrap_or_else(|_| Err(anyhow::anyhow!("the server did not answer")));
         let mut replaced = false;
         self.open.send_modify(|open| {
             let choice = open.entry(poll.to_owned()).or_default();
@@ -831,6 +843,55 @@ mod tests {
         assert!(new("Lunch?", &["Soup", "Tacos"], 3).is_err());
         // The one left out is not there to choose.
         assert!(new("Lunch?", &["Soup", " "], 2).is_err());
+    }
+
+    /// A vote the server never answers holds up no other poll, and gives up.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_vote_without_an_answer_ends_and_holds_up_no_other_poll() {
+        use std::time::Duration;
+        use tokio::time::timeout;
+        let choices = Choices::default();
+        let id = || matrix_sdk::ruma::owned_event_id!("$vote");
+        choices.note("$stuck", vec!["n".into()]);
+        choices.note("$other", vec!["t".into()]);
+        let mut stuck = std::pin::pin!(choices.send("$stuck", |_| std::future::pending()));
+        assert!(timeout(Duration::from_secs(1), &mut stuck).await.is_err());
+        let other = choices.send("$other", |_| async { Ok(id()) });
+        let other = timeout(Duration::from_secs(1), other).await;
+        other.expect("it waits for the other poll").unwrap();
+        // The next one in the same poll goes after it.
+        choices.note("$stuck", vec!["s".into()]);
+        let mut next = std::pin::pin!(choices.send("$stuck", |answers| async move {
+            assert_eq!(answers, ["s"]);
+            Ok(id())
+        }));
+        assert!(timeout(Duration::from_secs(1), &mut next).await.is_err());
+        // Replaced by that one, so its end is no failure.
+        let ended = timeout(Duration::from_secs(120), stuck).await;
+        ended.expect("it never ends").unwrap();
+        next.await.unwrap();
+
+        // One nothing replaced fails, and is no longer shown.
+        choices.note("$stuck", vec!["n".into()]);
+        let sent = choices.send("$stuck", |_| std::future::pending());
+        let sent = timeout(Duration::from_secs(120), sent).await;
+        assert!(sent.expect("it never ends").is_err());
+        assert!(choices.open.borrow()["$stuck"].wanted.is_none());
+    }
+
+    /// The SDK's first try can take 30 s to end without an answer.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test(start_paused = true)]
+    async fn a_vote_that_gets_through_on_a_second_try_counts() {
+        let choices = Choices::default();
+        choices.note("$slow", vec!["n".into()]);
+        let sent = choices.send("$slow", |_| async {
+            tokio::time::sleep(std::time::Duration::from_secs(40)).await;
+            Ok(matrix_sdk::ruma::owned_event_id!("$vote"))
+        });
+        sent.await.unwrap();
+        assert!(choices.open.borrow()["$slow"].taken.is_some());
     }
 
     fn ev(kind: &str, sender: &str, ts: u64, content: Value) -> TimelineEvent {
@@ -1591,7 +1652,7 @@ mod sending {
     use std::{
         sync::{
             Arc, Mutex,
-            atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+            atomic::{AtomicBool, AtomicU32, Ordering},
         },
         time::Duration,
     };
@@ -1661,8 +1722,11 @@ mod sending {
         sent: Arc<Mutex<Vec<(String, Value)>>>,
         /// The server turns down whatever is sent.
         refuse: Arc<AtomicBool>,
-        /// How long the server takes over an event, in milliseconds.
-        slow: Arc<AtomicU64>,
+        /// Told of each event as the server gets it.
+        came: Arc<tokio::sync::Notify>,
+        /// Given one, the server answers the next event only once the sender
+        /// is dropped.
+        hold: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
         batch: AtomicU32,
     }
 
@@ -1672,8 +1736,10 @@ mod sending {
             server.mock_room_state_encryption().plain().mount().await;
             let sent = Arc::new(Mutex::new(Vec::<(String, Value)>::new()));
             let refuse = Arc::new(AtomicBool::new(false));
-            let slow = Arc::new(AtomicU64::new(0));
-            let (log, no, wait) = (sent.clone(), refuse.clone(), slow.clone());
+            let hold = Arc::new(Mutex::new(None::<std::sync::mpsc::Receiver<()>>));
+            let came = Arc::new(tokio::sync::Notify::new());
+            let (log, no, held) = (sent.clone(), refuse.clone(), hold.clone());
+            let tell = came.clone();
             Mock::given(method("PUT"))
                 .and(path_regex(r"/rooms/.*/send/"))
                 .respond_with(move |request: &Request| {
@@ -1682,11 +1748,17 @@ mod sending {
                             .set_body_json(json!({"errcode": "M_FORBIDDEN", "error": "no"}));
                     }
                     let kind = request.url.path().rsplit('/').nth(1).unwrap().to_owned();
-                    let mut log = log.lock().unwrap();
-                    log.push((kind, request.body_json().unwrap()));
+                    let count = {
+                        let mut log = log.lock().unwrap();
+                        log.push((kind, request.body_json().unwrap()));
+                        log.len()
+                    };
+                    tell.notify_one();
+                    // The server has a thread of its own to wait on.
+                    let held = held.lock().unwrap().take();
+                    held.map(|answer| answer.recv());
                     ResponseTemplate::new(200)
-                        .set_body_json(json!({"event_id": format!("$sent{}", log.len())}))
-                        .set_delay(Duration::from_millis(wait.load(Ordering::SeqCst)))
+                        .set_body_json(json!({"event_id": format!("$sent{count}")}))
                 })
                 .mount(server.server())
                 .await;
@@ -1698,7 +1770,8 @@ mod sending {
                 loom,
                 sent,
                 refuse,
-                slow,
+                came,
+                hold,
                 batch: AtomicU32::new(0),
             };
             let levels = json!({"users": {HOST: 100, ME: level}, "redact": 50});
@@ -2225,19 +2298,29 @@ mod sending {
             |answers: &[&str]| ItemAction::Vote(answers.iter().map(ToString::to_string).collect());
 
         // The second tap comes while the server still has the first.
-        group.slow.store(400, Ordering::SeqCst);
+        let (answer, held) = std::sync::mpsc::channel();
+        *group.hold.lock().unwrap() = Some(held);
         let (first, second) = tokio::join!(group.act(&card, choose(&["noodles"])), async {
             let card = chat
                 .poll("first tap shows", |e| mine(e) == ["noodles"])
                 .await;
-            assert_eq!(group.sent.lock().unwrap().len(), 1);
-            group.act(&card, choose(&["noodles", "soup"])).await
+            // The card shows a tap before the server has heard of it.
+            let came = tokio::time::timeout(Duration::from_secs(5), group.came.notified());
+            came.await.expect("the first vote never came");
+            let act = group.act(&card, choose(&["noodles", "soup"]));
+            let (second, ()) = tokio::join!(act, async {
+                chat.poll("second tap shows", |e| mine(e) == ["noodles", "soup"])
+                    .await;
+                assert_eq!(group.sent.lock().unwrap().len(), 1);
+                // Only now is the first one answered.
+                drop(answer);
+            });
+            second
         });
         assert!(first.unwrap() && second.unwrap());
         let sent = group.sent(2).await;
         assert_eq!(sent[0].1["m.selections"], json!(["noodles"]));
         assert_eq!(sent[1].1["m.selections"], json!(["noodles", "soup"]));
-        group.slow.store(0, Ordering::SeqCst);
 
         // One that fails leaves what the server took, synced or not.
         let both = |e: &TimelineEntry| mine(e) == ["noodles", "soup"];

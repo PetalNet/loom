@@ -170,6 +170,65 @@ class _ListHeader extends ConsumerWidget {
   }
 }
 
+/// Says once, at the head of Chats, that chats left it by themselves (#42),
+/// and how to have one back.
+class _MovedNotice extends HookConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final ChannelsNoticeProvider notice = channelsNoticeProvider(
+      ref.watch(currentSessionProvider),
+    );
+    final bool open = ref.watch(notice);
+    useEffect(() {
+      if (!open) return null;
+      // Once it has been on the screen, a restart does not bring it back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (c.mounted) ref.read(notice.notifier).shown();
+      });
+      return null;
+    }, [open, notice]);
+    final ColorScheme s = Theme.of(c).colorScheme;
+    return Unfold(
+      open: open,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        child: Material(
+          color: s.secondaryContainer,
+          // A stadium while the text fits one line.
+          borderRadius: BorderRadius.circular(28),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+            child: Row(
+              spacing: 10,
+              children: [
+                Icon(
+                  Symbols.tag_rounded,
+                  size: 20,
+                  color: s.onSecondaryContainer,
+                ),
+                Expanded(
+                  child: Text(
+                    "Some chats are in Channels now. ${c.hold} one to move it back.",
+                    style: type(14, FontWeight.w500, s.onSecondaryContainer),
+                  ),
+                ),
+                IconButton(
+                  tooltip: "Dismiss",
+                  color: s.onSecondaryContainer,
+                  onPressed: () => ref.read(notice.notifier).dismiss(),
+                  icon: const Icon(Symbols.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The toolbar's two windows, at the head of the panel beside the rail.
 class _PanelTabs extends StatelessWidget {
   const new({required this.tab, required this.onSelect});
@@ -186,7 +245,20 @@ class _PanelTabs extends StatelessWidget {
         children: [
           for (final t in _Toolbar.tabs.skip(1))
             ChoiceChip(
-              label: Text(t),
+              label: t == "Channels"
+                  ? Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Text(t),
+                        // In the chip's own padding, past the word.
+                        const PositionedDirectional(
+                          top: -2,
+                          end: -10,
+                          child: _ChannelsDot(),
+                        ),
+                      ],
+                    )
+                  : Text(t),
               selected: tab == t,
               showCheckmark: false,
               side: BorderSide.none,
@@ -391,6 +463,8 @@ class _InboxList extends HookConsumerWidget {
               ] else ...[
                 SliverToBoxAdapter(child: _ListHeader(onView: onView)),
                 const SliverToBoxAdapter(child: NewVersionBar()),
+                if (filter.chats)
+                  const SliverToBoxAdapter(child: _MovedNotice()),
               ],
               if (!channels)
                 SliverFadeTransition(
@@ -565,7 +639,7 @@ class _EmptyInbox extends ConsumerWidget {
         ? EmptyState(
             Symbols.tag_rounded,
             "No channels yet",
-            "Server channels show up here. ${c.hold} a chat and pick Move to Channels to add one by hand.",
+            "Channels of servers and spaces show up here. ${c.hold} a chat and pick Move to Channels to add one by hand.",
           )
         : const EmptyState(
             Symbols.chat_rounded,
@@ -627,11 +701,14 @@ Future<void> _openMenu(
     canCombine: r.contact.routes.every(
       (e) => rooms[e.roomId]?.isDirect ?? false,
     ),
-    // Only by hand, and only undone by hand: a server's own channels
-    // stay in Channels (#426).
+    // What the user sent to Channels, or Loom put there itself, can come
+    // back (#42). A Discord or Slack server's own channels stay (#426).
     toChannels: switch (person.kind) {
       Kind.chats => true,
-      Kind.channels when moves[person.id] ?? false => false,
+      Kind.channels
+          when (moves[person.id] ?? false) ||
+              person.routes.every((e) => placedByLoom(rooms[e.roomId])) =>
+        false,
       _ => null,
     },
   );

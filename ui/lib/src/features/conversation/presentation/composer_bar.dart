@@ -17,6 +17,7 @@ import "package:flutter_hooks/flutter_hooks.dart";
 import "package:geolocator/geolocator.dart" show Geolocator;
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderListenable;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
@@ -649,15 +650,23 @@ class ComposerBar extends HookConsumerWidget {
       case "Poll":
         // The chat it is for: the route can change while it is written.
         final String room = ref.read(chatRouteProvider).roomId;
-        final RoomSummary? chat = ref
-            .read(roomMapProvider(session))
-            .value?[room];
+        PollRules takes(RoomSummary? chat) =>
+            (canHide: chat?.hiddenPolls ?? false, limits: pollLimits(chat));
+        final ProviderListenable<RoomSummary?> row = roomMapProvider(session)
+            .select((rooms) => rooms.value?[room]);
+        final now = ValueNotifier<PollRules>(takes(ref.read(row)));
+        final ProviderSubscription<RoomSummary?> follow = ref.listenManual(
+          row,
+          (_, chat) {
+            if (chat != null) now.value = takes(chat);
+          },
+        );
         await showPollForm(
           c,
-          canHide: chat?.hiddenPolls ?? false,
-          limits: pollLimits(chat),
+          takes: now,
           onSend: (poll) => composer.sendPoll(room, poll),
         );
+        follow.close();
       case "Contact":
         final Iterable<Contact> people =
             ref

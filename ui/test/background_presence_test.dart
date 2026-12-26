@@ -403,6 +403,60 @@ void main() {
     check(GhostState.decode(store.saved!).globalUntil).isNull();
   }, variant: android);
 
+  testWidgets("a window looks again when storage took too long", (t) async {
+    await t.pumpWidget(const SizedBox());
+    final core = _Core();
+    final store = _Stuck()..stuck = true;
+    final session = LiveSession(core, _me);
+    final ghost = GhostController(_me, store, session: session);
+    final StreamSubscription<String> sync = session.startSync().listen((_) {});
+    addTearDown(() async {
+      ghost.dispose();
+      unawaited(sync.cancel());
+    });
+    // The sync goes on, or its watchdog would begin it again and look.
+    Future<void> pass(int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        for (final StreamController<String> sync in core.syncs) {
+          sync.add("synced");
+        }
+        await t.pump(const Duration(seconds: 1));
+      }
+    }
+
+    await go(t, const [AppLifecycleState.resumed]);
+    await pass(20);
+    check(core.said)
+      ..isNotEmpty()
+      ..every((it) => it.equals("offline"));
+    // Nothing changes but that storage works again.
+    store.stuck = false;
+    await pass(20);
+    check(core.said.last).equals("online");
+    core.said.clear();
+    await pass(120);
+    check(core.said).isEmpty();
+
+    // Behind another app it has nothing to look for.
+    store.stuck = true;
+    await go(t, away);
+    await go(t, back);
+    await pass(5);
+    await go(t, away);
+    await pass(5);
+    core.said.clear();
+    await pass(120);
+    check(core.said).isEmpty();
+
+    // And what it finds in the end is what holds.
+    store
+      ..stuck = false
+      ..saved = const GhostState(globalUntil: ghostForever).encode();
+    await go(t, back);
+    check(core.said.last).equals("offline");
+    check(ghost.isGlobalActive).isTrue();
+  }, variant: android);
+
   testWidgets("a browser tab in the background is still open", (t) async {
     final core = _Core();
     await open(t, core);

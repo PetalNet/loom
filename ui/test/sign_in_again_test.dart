@@ -135,8 +135,11 @@ void main() {
       if (contacts.evaluate().isNotEmpty) await t.tap(contacts);
     }
     check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
-    check(find.text("Key backup Unknown · Recovery Disabled").evaluate()).length
-        .equals(1);
+    check(
+      find
+          .text("Key backup isn’t on for this device · Recovery isn’t set up")
+          .evaluate(),
+    ).length.equals(1);
   });
 
   testWidgets("a session the server ended asks too, and says what is lost", (

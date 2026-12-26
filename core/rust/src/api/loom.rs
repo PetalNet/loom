@@ -61,6 +61,9 @@ pub struct RoomSummary {
     pub bridge_name: Option<String>,
     pub bridge_icon: Option<String>,
     pub bridge_account: Option<String>,
+    /// The network of the login in `bridge_account`, as its own bridge gives
+    /// it: `network` can be another member's claim.
+    pub login_network: Option<String>,
     /// Who runs the bridge: "beeper", "self" (self-hosted) or "local"
     /// (on-device); None when the room doesn't say.
     pub bridge_host: Option<String>,
@@ -85,12 +88,13 @@ pub struct RoomSummary {
     pub inviter: Option<String>,
     /// A space, not a chat; the inbox hides these.
     pub is_space: bool,
-    /// A bridged community channel (Discord guild or Slack workspace
-    /// channel): Channels tab.
+    /// In the Channels tab unless the user has chosen otherwise: a Discord
+    /// guild's or Slack workspace's channel, a Matrix space's room or a
+    /// Telegram broadcast channel.
     pub is_channel: bool,
-    /// The Discord server or Slack workspace of a channel. Also the Matrix
-    /// space of a Matrix room or the community of another network's group,
-    /// which both stay chats until sent to Channels by hand.
+    /// The Discord server or Slack workspace of a channel, or the Matrix
+    /// space of a Matrix room. Also the community of another network's
+    /// group, which stays a chat until sent to Channels by hand.
     pub server: Option<String>,
     /// A bridge bot's management chat; kept out of Chats.
     pub is_bridge_bot: bool,
@@ -1076,6 +1080,7 @@ impl LoomSession {
                             bridge_name: r.bridge_name,
                             bridge_icon: r.bridge_icon,
                             bridge_account: r.bridge_account,
+                            login_network: r.login_network,
                             bridge_host: r.bridge_host,
                             dm_identifiers: r.dm_identifiers,
                             dm_user: r.dm_user,

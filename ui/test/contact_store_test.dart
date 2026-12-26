@@ -154,6 +154,33 @@ void main() {
       ..importPins(["a", "m"]);
     check(store.pins).deepEquals(["m", "n", "a"]);
   });
+  test("a contact is in Channels only when all its rooms are channels", () {
+    final book = AddressBook(MockLoom(), null, noLinks);
+    addTearDown(book.dispose);
+    final RoomSummary walks = _room(
+      "!walks:example.org",
+      "Walks",
+      "!walks:example.org",
+      channel: true,
+    );
+    final RoomSummary ana = _room(
+      "!ana:example.org",
+      "Ana",
+      "mailto:ana@example.org",
+    );
+    book.update([walks, ana]);
+    Kind kind(RoomSummary r) => book.cards
+        .firstWhere((c) => c.routes.any((e) => e.roomId == r.id))
+        .kind;
+    check(kind(walks)).equals(Kind.channels);
+    check(kind(ana)).equals(Kind.chats);
+
+    // One card with a person's chat in it is not moved for them (#42).
+    book.store.link(book.sources[ana.id]!, book.sources[walks.id]!);
+    book.update([walks, ana]);
+    check(book.cards).length.equals(1);
+    check(kind(walks)).equals(Kind.chats);
+  });
   test(
     "Beeper's pins import after the first sync while contacts are locked",
     () {

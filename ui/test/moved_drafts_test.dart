@@ -230,9 +230,30 @@ void main() {
       _file("note", voiceMs: 4000, bars: Uint8List.fromList([0, 255])),
     ]);
     await move();
-    final StagedMedia saved = await StagedDrafts.load(_user, room);
+    final DraftItem saved = (await MediaDrafts.load(_user, room)).single;
     check(saved.voiceMs).equals(4000);
-    check(saved.voiceBars).isNotNull().deepEquals([0, 1]);
+    check(saved.voiceBars).isNotNull().deepEquals([0, 255]);
+  });
+
+  test("words written for a second try are kept, and its file is not", () async {
+    await unsent(robin, [
+      for (final (id, text, handed) in [
+        ("1", "The lease", true),
+        ("2", "The lease", false),
+        ("3", "The new lease", false),
+      ])
+        {
+          "id": id,
+          "text": text,
+          "time": 1,
+          "file": "a",
+          "fileId": "a",
+          if (handed) "handed": true,
+        },
+    ]);
+    await move();
+    check(await files()).isEmpty();
+    check(drafts.read(room).text).equals("The new lease");
   });
 
   test("a chat only its list knows of is found", () async {
