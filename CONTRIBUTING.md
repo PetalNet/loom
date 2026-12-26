@@ -42,7 +42,7 @@ lands on one platform only names the issue that tracks the other.
 | [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
-| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), and the original [architecture spike report](docs/spike-report.md). |
+| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), how [drafts](docs/drafts.md) sync and the [format proposed for them](docs/draft-sync-msc.md), and the original [architecture spike report](docs/spike-report.md). |
 
 ## Building from source
 
