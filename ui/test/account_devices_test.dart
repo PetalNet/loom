@@ -648,9 +648,11 @@ void main() {
             check(says).not((it) => it.contains("is on"));
             check(says.contains("is set up")).equals(recovery == "Enabled");
             check(keys.signOutRisk(upload) != null).equals(
-              backup == "Enabled" &&
-                  state != KeyUploadState.done &&
-                  state != KeyUploadState.off,
+              state == KeyUploadState.gone ||
+                  state == KeyUploadState.replaced ||
+                  (backup == "Enabled" &&
+                      state != KeyUploadState.done &&
+                      state != KeyUploadState.off),
             );
           }
         }
@@ -689,6 +691,16 @@ void main() {
     await says("2 message keys aren’t backed up yet", risk: true);
     uploads.add(const KeyUpload(state: KeyUploadState.done, left: 0));
     await says("Key backup is up to date", risk: false);
+    // The server no longer has the backup they are in, or didn't say.
+    uploads.add(const KeyUpload(state: KeyUploadState.gone));
+    await says("The key backup is gone from the server", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.replaced));
+    await says(
+      "Your account has a new key backup, which this device doesn’t use",
+      risk: true,
+    );
+    uploads.add(const KeyUpload(state: KeyUploadState.unchecked));
+    await says("Key backup couldn’t be checked", risk: true);
     uploads.addError(StateError("closed"));
     await says("Some message keys may not be backed up yet", risk: true);
     await t.tap(find.text("Cancel"));

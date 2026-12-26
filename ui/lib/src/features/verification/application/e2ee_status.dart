@@ -40,19 +40,27 @@ extension LatestKeyUpload on AsyncValue<KeyUpload> {
   };
 }
 
-/// This device's key backup and recovery, in words. The SDK only knows of a
-/// backup this device uses: whether the account has another it can't say, so
-/// neither does this.
+/// This device's key backup and recovery, in words. The SDK's status only
+/// knows of a backup this device uses. Whether the server still has that one,
+/// or the account another, is known from the [KeyUpload], so without one that
+/// says so neither does this.
 extension E2eeWords on E2eeStatus {
   String words(KeyUpload upload) => "${backupWords(upload)} · $recoveryWords";
 
   /// That a backup is on doesn't mean that every key is in it: only [upload]
   /// says so.
   String backupWords(KeyUpload upload) => switch (backup) {
+    // Asked of the server, and [backup] may be older or already off by now.
+    _ when upload.state == KeyUploadState.gone =>
+      "The key backup is gone from the server",
+    _ when upload.state == KeyUploadState.replaced =>
+      "Your account has a new key backup, which this device doesn’t use",
     "Enabled" => switch (upload) {
       KeyUpload(state: KeyUploadState.done) => "Key backup is up to date",
       KeyUpload(state: KeyUploadState.off) =>
         "Key backup isn’t on for this device",
+      KeyUpload(state: KeyUploadState.unchecked) =>
+        "Key backup couldn’t be checked",
       KeyUpload(state: KeyUploadState.uploading, :final int left?) =>
         "Backing up message keys: $left to go",
       KeyUpload(state: KeyUploadState.uploading) =>
@@ -76,12 +84,18 @@ extension E2eeWords on E2eeStatus {
     _ => "Recovery couldn’t be checked",
   };
 
-  /// What signing out while keys are missing from the backup can do, or null.
-  String? signOutRisk(KeyUpload upload) =>
-      backup != "Enabled" ||
-          upload.state == KeyUploadState.done ||
-          upload.state == KeyUploadState.off
-      ? null
-      : "If you sign out before that’s done, some messages may never be "
-            "readable again.";
+  /// What signing out can do while keys are missing from the backup, or the
+  /// backup may be, or null.
+  String? signOutRisk(KeyUpload upload) => switch (upload.state) {
+    KeyUploadState.gone || KeyUploadState.replaced => _riskNow,
+    _ when backup != "Enabled" => null,
+    KeyUploadState.done || KeyUploadState.off => null,
+    KeyUploadState.unchecked => _riskNow,
+    KeyUploadState.uploading || KeyUploadState.unfinished =>
+      "If you sign out before that’s done, some messages may never be "
+          "readable again.",
+  };
+
+  static const _riskNow =
+      "If you sign out now, some messages may never be readable again.";
 }

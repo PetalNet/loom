@@ -8494,9 +8494,12 @@ impl SseDecode for crate::api::loom::KeyUploadState {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::api::loom::KeyUploadState::Off,
-            1 => crate::api::loom::KeyUploadState::Uploading,
-            2 => crate::api::loom::KeyUploadState::Done,
-            3 => crate::api::loom::KeyUploadState::Unfinished,
+            1 => crate::api::loom::KeyUploadState::Gone,
+            2 => crate::api::loom::KeyUploadState::Replaced,
+            3 => crate::api::loom::KeyUploadState::Uploading,
+            4 => crate::api::loom::KeyUploadState::Done,
+            5 => crate::api::loom::KeyUploadState::Unchecked,
+            6 => crate::api::loom::KeyUploadState::Unfinished,
             _ => unreachable!("Invalid variant for KeyUploadState: {}", inner),
         };
     }
@@ -10804,9 +10807,12 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::KeyUploadState {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             Self::Off => 0.into_dart(),
-            Self::Uploading => 1.into_dart(),
-            Self::Done => 2.into_dart(),
-            Self::Unfinished => 3.into_dart(),
+            Self::Gone => 1.into_dart(),
+            Self::Replaced => 2.into_dart(),
+            Self::Uploading => 3.into_dart(),
+            Self::Done => 4.into_dart(),
+            Self::Unchecked => 5.into_dart(),
+            Self::Unfinished => 6.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -12229,9 +12235,12 @@ impl SseEncode for crate::api::loom::KeyUploadState {
         <i32>::sse_encode(
             match self {
                 crate::api::loom::KeyUploadState::Off => 0,
-                crate::api::loom::KeyUploadState::Uploading => 1,
-                crate::api::loom::KeyUploadState::Done => 2,
-                crate::api::loom::KeyUploadState::Unfinished => 3,
+                crate::api::loom::KeyUploadState::Gone => 1,
+                crate::api::loom::KeyUploadState::Replaced => 2,
+                crate::api::loom::KeyUploadState::Uploading => 3,
+                crate::api::loom::KeyUploadState::Done => 4,
+                crate::api::loom::KeyUploadState::Unchecked => 5,
+                crate::api::loom::KeyUploadState::Unfinished => 6,
                 _ => {
                     unimplemented!("");
                 }

@@ -970,11 +970,23 @@ enum KeyUploadState {
   /// This device uploads to no key backup.
   off,
 
+  /// The server no longer has the backup this device uploaded to, and no
+  /// other.
+  gone,
+
+  /// The account has another backup than the one this device uploads to.
+  replaced,
+
   /// Being worked on: some keys are not backed up, or it is not known yet.
   uploading,
 
-  /// Every key this device has now is backed up.
+  /// Every key this device has now is in the backup, which the server had
+  /// when it was asked.
   done,
+
+  /// Every key was uploaded, but the server could not be asked whether it
+  /// still has the backup.
+  unchecked,
 
   /// Some keys are still not backed up, or it could not be found out.
   unfinished,

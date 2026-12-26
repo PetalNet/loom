@@ -534,10 +534,19 @@ pub struct E2eeStatus {
 pub enum KeyUploadState {
     /// This device uploads to no key backup.
     Off,
+    /// The server no longer has the backup this device uploaded to, and no
+    /// other.
+    Gone,
+    /// The account has another backup than the one this device uploads to.
+    Replaced,
     /// Being worked on: some keys are not backed up, or it is not known yet.
     Uploading,
-    /// Every key this device has now is backed up.
+    /// Every key this device has now is in the backup, which the server had
+    /// when it was asked.
     Done,
+    /// Every key was uploaded, but the server could not be asked whether it
+    /// still has the backup.
+    Unchecked,
     /// Some keys are still not backed up, or it could not be found out.
     Unfinished,
 }
@@ -2387,6 +2396,9 @@ impl LoomSession {
             c.subscribe_key_upload_until(stop, move |now| {
                 let state = match now.state {
                     Core::Off => KeyUploadState::Off,
+                    Core::Gone => KeyUploadState::Gone,
+                    Core::Replaced => KeyUploadState::Replaced,
+                    Core::Unchecked => KeyUploadState::Unchecked,
                     Core::Uploading => KeyUploadState::Uploading,
                     Core::Done => KeyUploadState::Done,
                     Core::Unfinished => KeyUploadState::Unfinished,
