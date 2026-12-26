@@ -16,6 +16,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -23,7 +24,10 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/context_menu.dart";
 import "../../../components/identity.dart";
 import "../../../components/rounded_menu_item.dart";
+import "../../../components/say.dart";
+import "../../../components/swap_text.dart";
 import "../../../components/touch_hold.dart";
+import "../../../components/unfold.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/shown_id.dart";
 import "../../conversation/application/members.dart";
@@ -39,7 +43,6 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
-import "../../settings/presentation/route_settings_page.dart";
 import "../../verification/presentation/verify_person.dart";
 import "../application/address_book.dart";
 import "../application/ignored.dart";
@@ -48,12 +51,9 @@ import "../application/room_admin.dart";
 import "../domain/people_book.dart";
 import "call_menu.dart";
 import "contact_backdrop.dart";
-import "contact_edit_page.dart";
-import "contact_link_page.dart";
-import "contact_media_viewer.dart";
 import "contact_search_page.dart";
+import "remove_from_loom.dart";
 import "room_details.dart";
-import "room_settings_page.dart";
 import "start_chat_card.dart";
 
 Future<void> openContactProfile(BuildContext context, Contact contact) async {
@@ -116,7 +116,6 @@ enum _TopAction {
   editDetails,
   editBanner,
   manageChannels,
-  shareContact,
   toggleSaved,
 
   /// Ignore this person's Matrix account, or stop (#252).
@@ -138,6 +137,19 @@ enum _TopAction {
 }
 
 enum _ChannelKind { phone, handle, email }
+
+/// What a result can be about, as it is now. Whether they are ignored is null
+/// while their Matrix account or the ignore list is not known.
+typedef _Now = ({bool saved, bool? ignored});
+
+/// What came of an action: its words, a way to do it again when it went
+/// wrong, whether it still holds, and whether it was already read out.
+typedef _Result = ({
+  String Function() text,
+  VoidCallback? retry,
+  bool Function(_Now now)? holds,
+  bool said,
+});
 
 typedef _ChannelRoute = ({Endpoint route, String label, DateTime? lastTime});
 
@@ -179,27 +191,47 @@ class _ProfileState extends ConsumerState<_Profile> {
   final _scroll = ScrollController();
   String? _copiedKey;
   Timer? _copyTimer;
-  String? _pillMessage;
-  Timer? _pillTimer;
+
+  /// What came of an action from the page's menu, under the name and photo
+  /// until it is dismissed, something else is done or it no longer holds.
+  _Result? _notice;
 
   @override
   void dispose() {
     _scroll.dispose();
     _copyTimer?.cancel();
-    _pillTimer?.cancel();
     super.dispose();
+  }
+
+  /// What the person is called now: an edit can rename them while a result
+  /// that names them is on show.
+  String get _name {
+    final AddressBook book = ref.read(
+      addressBookProvider(ref.read(currentSessionProvider)),
+    );
+    final String id = book.store.root(widget.initial.id);
+    return (book.cards.where((c) => c.id == id).firstOrNull ?? widget.initial)
+        .name;
   }
 
   /// Puts the person's Matrix account on the ignore list after asking, or
   /// takes it off. The menu row changes once the account's list has.
-  Future<void> _setIgnored(String user, String name, {required bool on}) async {
+  Future<void> _setIgnored(String user, {required bool on}) async {
     final LoomSession session = ref.read(currentSessionProvider);
-    if (on && !await context.confirmIgnore(name)) return;
+    if (on && !await context.confirmIgnore(_name)) return;
+    _clearNotice();
+    final double? from = _place;
     try {
       await session.setIgnored(userId: user, on: on);
     } on Object {
       if (mounted) {
-        _flashPill(on ? "Could not ignore $name" : "$name is still ignored");
+        _tell(
+          () => on ? "Could not ignore $_name" : "$_name is still ignored",
+          from: from,
+          // It can still be done elsewhere, or on another device.
+          holds: (now) => now.ignored == null || now.ignored != on,
+          retry: () => unawaited(_setIgnored(user, on: on)),
+        );
       }
     }
   }
@@ -210,10 +242,10 @@ class _ProfileState extends ConsumerState<_Profile> {
     RoomControl control,
     Contact person,
     String roomId,
-    String name,
+    String Function() name,
   ) async {
     final bool sure = await context.confirm(
-      title: "Leave $name?",
+      title: "Leave ${name()}?",
       action: "Leave",
       icon: Symbols.logout_rounded,
       network: Network.matrix,
@@ -222,21 +254,84 @@ class _ProfileState extends ConsumerState<_Profile> {
           "your devices. The people in it see that you left.",
     );
     if (!sure) return;
+    _clearNotice();
+    final double? from = _place;
     try {
       await control.leaveRoom(roomId: roomId);
     } on Object {
-      if (mounted) _flashPill("Could not leave $name");
+      if (mounted) {
+        _tell(
+          () => "Could not leave ${name()}",
+          from: from,
+          retry: () => unawaited(_leaveRoom(control, person, roomId, name)),
+        );
+      }
       return;
     }
     if (mounted) closeLeft(context, person, roomId);
   }
 
-  void _flashPill(String message) {
-    _pillTimer?.cancel();
-    setState(() => _pillMessage = message);
-    _pillTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted) setState(() => _pillMessage = null);
-    });
+  Future<void> _changePhoto(RoomControl control, String roomId) async {
+    _clearNotice();
+    final double? from = _place;
+    final String? wrong = await changeRoomPhoto(
+      context,
+      control: control,
+      roomId: roomId,
+    );
+    if (wrong == null || !mounted) return;
+    _tell(
+      () => wrong,
+      from: from,
+      retry: () => unawaited(_changePhoto(control, roomId)),
+    );
+  }
+
+  /// How far down the page is, to know later whether it was moved.
+  double? get _place => _scroll.hasClients ? _scroll.offset : null;
+
+  /// Says [text] in the page for as long as it [holds]. With [retry] it is
+  /// something that went wrong, and offers to do it again.
+  ///
+  /// It is brought into view only for somebody who still is where they were
+  /// at the action, [from]. Anyone who has moved on hears it where they are,
+  /// and finds it under the name and photo when they come back.
+  void _tell(
+    String Function() text, {
+    required double? from,
+    VoidCallback? retry,
+    bool Function(_Now now)? holds,
+  }) {
+    final double? at = _place;
+    final bool here = ModalRoute.of(context)?.isCurrent ?? true;
+    final bool stayed =
+        here &&
+        at == from &&
+        !(at != null && _scroll.position.isScrollingNotifier.value);
+    final bool seen = here && (at == null || at <= 0);
+    setState(
+      () => _notice = (
+        text: text,
+        retry: retry,
+        holds: holds,
+        said: !stayed && !seen,
+      ),
+    );
+    if (seen) return;
+    if (!stayed) {
+      say(context, text());
+      return;
+    }
+    final Duration motion = context.motion;
+    if (motion == Duration.zero) {
+      _scroll.jumpTo(0);
+    } else {
+      _scroll.animateTo(0, duration: motion, curve: Easing.standard);
+    }
+  }
+
+  void _clearNotice() {
+    if (mounted && _notice != null) setState(() => _notice = null);
   }
 
   Future<void> _copyValue(String key, String text) async {
@@ -485,79 +580,33 @@ class _ProfileState extends ConsumerState<_Profile> {
     final String? source = book.sources[item.route.roomId];
     if (source == null) return;
     final String displayHandle = shownHandle(_stripScheme(item.route.handle));
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (c) {
-        final ColorScheme cs = Theme.of(c).colorScheme;
-        return AlertDialog(
-          title: Text("Unlink ${item.label}?"),
-          content: Text(
-            "${item.label} ($displayHandle) will appear as its own separate chat in your inbox. No messages are deleted.",
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text("Cancel"),
-            ),
-            FilledButton.tonal(
-              style: FilledButton.styleFrom(
-                backgroundColor: cs.errorContainer,
-                foregroundColor: cs.onErrorContainer,
-              ),
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text("Unlink"),
-            ),
-          ],
-        );
-      },
+    final bool sure = await context.confirm(
+      title: "Unlink ${item.label}?",
+      action: "Unlink",
+      icon: Symbols.link_off_rounded,
+      note:
+          "${item.label} ($displayHandle) will appear as its own separate chat in your inbox. No messages are deleted.",
     );
-    if (ok != true || !mounted) return;
-    book.detach(contactId, source);
-    _flashPill("Unlinked ${item.label}");
+    // The channel leaving the page is what says it is done.
+    if (sure && mounted) book.detach(contactId, source);
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (c) {
-        final ColorScheme cs = Theme.of(c).colorScheme;
-        return AlertDialog(
-          title: const Text("Remove from Loom?"),
-          content: Text(
-            "Removes ${p.name} from your Loom Contacts without deleting your phone contacts or chats.",
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: const Text("Cancel"),
-            ),
-            FilledButton.tonal(
-              style: FilledButton.styleFrom(
-                backgroundColor: cs.errorContainer,
-                foregroundColor: cs.onErrorContainer,
-              ),
-              onPressed: () => Navigator.pop(c, true),
-              child: const Text("Remove"),
-            ),
-          ],
-        );
-      },
-    );
-    if (ok != true || !mounted) return;
-    book.store
-      ..pin(id, false)
-      ..put("saved/$id", false);
-    await book.commit();
-    if (mounted) _flashPill("Removed from Loom");
+    final double? from = _place;
+    if (await removeFromLoom(context, book, p, id) && mounted) {
+      _tellRemoved(from);
+    }
   }
 
-  Future<void> _shareContact(Contact p, List<_ChannelCard> channels) async {
+  void _tellRemoved(double? from) =>
+      _tell(() => "Removed from Loom", from: from, holds: (now) => !now.saved);
+
+  Future<void> _shareContact(Contact p, List<_ChannelCard> channels) {
     final lines = <String>[
       p.name,
       for (final ch in channels) "${ch.subtitle}: ${ch.displayValue}",
     ];
-    await Clipboard.setData(ClipboardData(text: lines.join("\n")));
-    if (mounted) _flashPill("Copied contact card");
+    return Clipboard.setData(ClipboardData(text: lines.join("\n")));
   }
 
   /// A network chip's menu: at a right-click's [pointer] as a context menu, or
@@ -626,7 +675,6 @@ class _ProfileState extends ConsumerState<_Profile> {
         onOpenChat(item.route);
       case "copy":
         await _copyValue("chip:${item.route.roomId}", displayHandle);
-        if (mounted) _flashPill("Copied $displayHandle");
       case "unlink":
         await _confirmUnlink(book, contactId, item);
     }
@@ -736,26 +784,34 @@ class _ProfileState extends ConsumerState<_Profile> {
       openChat(context, created, room: room);
     }
 
-    void openEdit() {
-      unawaited(context.openPage<void>(ContactEditPage(contact: p)));
+    Future<void> openEdit() async {
+      final double? from = _place;
+      final bool? kept = await context.openPage<bool>(contactEditPage(p));
+      // The editor can take the person out of Loom too.
+      if (kept == false && mounted) _tellRemoved(from);
     }
 
     void openLink() {
-      unawaited(context.openPage<void>(ContactLinkPage(contact: p)));
+      unawaited(context.openPage<void>(contactLinkPage(p)));
     }
 
     void openAvatarViewer() {
-      unawaited(context.openPage<void>(ContactMediaViewer.avatar(contact: p)));
+      unawaited(context.openPage<void>(contactPhotoPage(p)));
     }
 
     void openBannerViewer() {
-      unawaited(context.openPage<void>(ContactMediaViewer.banner(contact: p)));
+      unawaited(context.openPage<void>(contactBannerPage(p)));
     }
 
-    final bool isIgnored =
-        matrixUser != null &&
-        (ref.watch(ignoredUsersProvider(session)).value?.contains(matrixUser) ??
-            false);
+    final bool? ignored = matrixUser == null
+        ? null
+        : ref.watch(ignoredUsersProvider(session)).value?.contains(matrixUser);
+    final bool isIgnored = ignored ?? false;
+    // What has since changed is not said any longer, nor again later.
+    if (_notice?.holds case final holds?
+        when !holds((saved: saved, ignored: ignored))) {
+      _notice = null;
+    }
 
     final List<RoomSummary> commonGroups = person
         ? _commonGroups(p: p, book: book, handles: handles)
@@ -963,6 +1019,17 @@ class _ProfileState extends ConsumerState<_Profile> {
                     ],
                   ),
                   const SizedBox(height: 14),
+                  UnfoldSlot(
+                    child: switch (_notice) {
+                      null => null,
+                      final _Result notice => _Notice(
+                        notice.text(),
+                        announce: !notice.said,
+                        onRetry: notice.retry,
+                        onDismiss: _clearNotice,
+                      ),
+                    },
+                  ),
 
                   // Action dock (Call, Chat, Pin). Call is left out when
                   // the person has no number to call, or the device has
@@ -1119,6 +1186,10 @@ class _ProfileState extends ConsumerState<_Profile> {
                               isFirst: i == 0,
                               isLast: i == channels.length - 1,
                               copied: _copiedKey == channels[i].key,
+                              copiedRoom:
+                                  (_copiedKey?.startsWith("chip:") ?? false)
+                                  ? _copiedKey!.substring(5)
+                                  : null,
                               canUnlink: canUnlink,
                               onCopy: () => unawaited(
                                 _copyValue(
@@ -1127,7 +1198,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 ),
                               ),
                               onOpenRoute: openRoute,
-                              onEdit: openEdit,
+                              onEdit: () => unawaited(openEdit()),
                               onUnlinkRoute: (item) =>
                                   unawaited(_confirmUnlink(book, id, item)),
                               onChipContextMenu: (chipCtx, pos, item) =>
@@ -1317,7 +1388,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                       icon: const Icon(Symbols.settings_rounded),
                       onPressed: () => unawaited(
                         context.openPage<void>(
-                          RouteSettingsPage(
+                          routeSettingsPage(
                             person: p,
                             selected: newestRoute.route.roomId,
                           ),
@@ -1334,26 +1405,26 @@ class _ProfileState extends ConsumerState<_Profile> {
                     onSelected: (action) {
                       switch (action) {
                         case _TopAction.editDetails:
-                          openEdit();
+                          unawaited(openEdit());
                         case _TopAction.editBanner:
                           openBannerViewer();
                         case _TopAction.manageChannels:
                           openLink();
-                        case _TopAction.shareContact:
-                          unawaited(_shareContact(p, channels));
                         case _TopAction.toggleSaved:
                           if (saved) {
                             unawaited(_confirmRemove(book, p, id));
                           } else {
                             book.store.save(id);
                             unawaited(book.commit());
-                            _flashPill("Saved to Loom");
+                            _tell(
+                              () => "Saved to Loom",
+                              from: _place,
+                              holds: (now) => now.saved,
+                            );
                           }
                         case _TopAction.toggleIgnored:
                           if (matrixUser != null) {
-                            unawaited(
-                              _setIgnored(matrixUser, p.name, on: !isIgnored),
-                            );
+                            unawaited(_setIgnored(matrixUser, on: !isIgnored));
                           }
                         case _TopAction.people:
                           if (newestRoute != null) {
@@ -1369,7 +1440,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                           if (newestRoute != null) {
                             unawaited(
                               context.openPage<void>(
-                                RoomSettingsPage(
+                                roomSettingsPage(
                                   room: newestRoute.route.roomId,
                                   name: p.name,
                                 ),
@@ -1391,17 +1462,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                           }
                         case _TopAction.changeRoomPhoto:
                           if (control != null && groupRoute != null) {
-                            unawaited(
-                              changeRoomPhoto(
-                                context,
-                                control: control,
-                                roomId: groupRoute.roomId,
-                              ).then((wrong) {
-                                if (wrong != null && mounted) {
-                                  _flashPill(wrong);
-                                }
-                              }),
-                            );
+                            unawaited(_changePhoto(control, groupRoute.roomId));
                           }
                         case _TopAction.inviteToRoom:
                           if (control != null && groupRoute != null) {
@@ -1421,7 +1482,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 control,
                                 p,
                                 directRoute!.roomId,
-                                "the Matrix chat with ${p.name}",
+                                () => "the Matrix chat with $_name",
                               ),
                             );
                           } else if (control != null && groupRoute != null) {
@@ -1430,7 +1491,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 control,
                                 p,
                                 groupRoute.roomId,
-                                groupRow?.name ?? p.name,
+                                () =>
+                                    book.rooms
+                                        .where((r) => r.id == groupRoute.roomId)
+                                        .firstOrNull
+                                        ?.name ??
+                                    _name,
                               ),
                             );
                           }
@@ -1507,10 +1573,10 @@ class _ProfileState extends ConsumerState<_Profile> {
                       // An account on no card can only be shared (#401).
                       if (bare) {
                         return [
-                          RoundedMenuItem.icon(
+                          CopyMenuItem(
                             Symbols.share_rounded,
                             "Share contact",
-                            value: _TopAction.shareContact,
+                            copy: () => _shareContact(p, channels),
                             first: true,
                             last: true,
                           ),
@@ -1533,10 +1599,10 @@ class _ProfileState extends ConsumerState<_Profile> {
                           "Manage networks",
                           value: _TopAction.manageChannels,
                         ),
-                        RoundedMenuItem.icon(
+                        CopyMenuItem(
                           Symbols.share_rounded,
                           "Share contact",
-                          value: _TopAction.shareContact,
+                          copy: () => _shareContact(p, channels),
                         ),
                         roundedMenuDivider,
                         if (matrixUser != null)
@@ -1571,38 +1637,87 @@ class _ProfileState extends ConsumerState<_Profile> {
               ],
             ),
           ),
-
-          // Subtle top status pill (never used for Ghost Mode!).
-          if (_pillMessage case final msg?)
-            Positioned(
-              top: topInset + 58,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: Center(
-                  child: Material(
-                    color: cs.surfaceContainerHighest,
-                    elevation: 4,
-                    shadowColor: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(99),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 7,
-                      ),
-                      child: Text(
-                        msg,
-                        style: type(12.5, FontWeight.w500, cs.onSurface),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
     return ContactBackdrop(contact: p, child: page);
+  }
+}
+
+/// What came of an action on the whole contact or chat, in the page under its
+/// name and photo.
+class _Notice extends StatelessWidget {
+  const new(
+    this.text, {
+    required this.announce,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  final String text;
+
+  /// Whether a screen reader still has to say it.
+  final bool announce;
+
+  /// Set when it is something that went wrong.
+  final VoidCallback? onRetry;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final failed = onRetry != null;
+    final Color ink = failed ? cs.error : cs.onSurface;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Material(
+        color: cs.surfaceContainer,
+        borderRadius: BorderRadius.circular(22),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 4, 4),
+          child: Row(
+            spacing: 10,
+            children: [
+              Icon(
+                failed ? Symbols.error_rounded : Symbols.check_rounded,
+                size: 20,
+                color: failed ? cs.error : cs.primary,
+              ),
+              // One notice taking another's place fades and grows into it.
+              Expanded(
+                child: SwapText(
+                  sized: true,
+                  text,
+                  style: type(14, FontWeight.w500, ink),
+                  announce: announce,
+                ),
+              ),
+              if (onRetry case final retry?)
+                TextButton(onPressed: retry, child: const Text("Try again")),
+              IconButton(
+                tooltip: "Dismiss",
+                icon: Icon(
+                  Symbols.close_rounded,
+                  size: 20,
+                  color: cs.onSurfaceVariant,
+                ),
+                onPressed: onDismiss,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("text", text))
+      ..add(FlagProperty("announce", value: announce, ifTrue: "announced"))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onRetry", onRetry))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onDismiss", onDismiss));
   }
 }
 
@@ -1657,6 +1772,7 @@ class _ChannelCardWidget extends StatelessWidget {
     required this.isFirst,
     required this.isLast,
     required this.copied,
+    required this.copiedRoom,
     required this.canUnlink,
     required this.onCopy,
     required this.onOpenRoute,
@@ -1669,6 +1785,9 @@ class _ChannelCardWidget extends StatelessWidget {
   final bool isFirst;
   final bool isLast;
   final bool copied;
+
+  /// The room of the network chip whose handle was just copied.
+  final String? copiedRoom;
   final bool canUnlink;
   final VoidCallback onCopy;
   final ValueChanged<Endpoint> onOpenRoute;
@@ -1719,8 +1838,9 @@ class _ChannelCardWidget extends StatelessWidget {
                               cs.onSurface,
                             ).merge(figures),
                           ),
-                          Text(
+                          SwapText(
                             copied ? "Copied" : card.subtitle,
+                            announce: copied,
                             style: type(
                               12,
                               copied ? FontWeight.w600 : FontWeight.w400,
@@ -1837,6 +1957,7 @@ class _ChannelCardWidget extends StatelessWidget {
                     for (final item in card.routes)
                       _NetworkRouteChip(
                         item: item,
+                        copied: copiedRoom == item.route.roomId,
                         onTap: () => onOpenRoute(item.route),
                         onContextMenu: (ctx, pos) =>
                             onChipContextMenu(ctx, pos, item),
@@ -1858,6 +1979,7 @@ class _ChannelCardWidget extends StatelessWidget {
       ..add(FlagProperty("isFirst", value: isFirst, ifTrue: "first"))
       ..add(FlagProperty("isLast", value: isLast, ifTrue: "last"))
       ..add(FlagProperty("copied", value: copied, ifTrue: "copied"))
+      ..add(StringProperty("copiedRoom", copiedRoom))
       ..add(FlagProperty("canUnlink", value: canUnlink, ifTrue: "unlinkable"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onCopy", onCopy))
       ..add(
@@ -1884,11 +2006,15 @@ class _ChannelCardWidget extends StatelessWidget {
 class _NetworkRouteChip extends StatelessWidget {
   const new({
     required this.item,
+    required this.copied,
     required this.onTap,
     required this.onContextMenu,
   });
 
   final _ChannelRoute item;
+
+  /// Whether its handle was just copied, which it says in place of its name.
+  final bool copied;
   final VoidCallback onTap;
   final void Function(BuildContext, Offset? pointer) onContextMenu;
 
@@ -1916,9 +2042,15 @@ class _NetworkRouteChip extends StatelessWidget {
                     spacing: 7,
                     children: [
                       routeMark(chipCtx, item.route, 18),
-                      Text(
-                        item.label,
-                        style: type(12.5, FontWeight.w500, cs.onSurface),
+                      SwapText(
+                        sized: true,
+                        copied ? "Copied" : item.label,
+                        announce: copied,
+                        style: type(
+                          12.5,
+                          copied ? FontWeight.w600 : FontWeight.w500,
+                          copied ? cs.primary : cs.onSurface,
+                        ),
                       ),
                       if (item.lastTime case final time?)
                         Ago(
@@ -1945,6 +2077,7 @@ class _NetworkRouteChip extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("label", item.label))
+      ..add(FlagProperty("copied", value: copied, ifTrue: "copied"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
       ..add(
         ObjectFlagProperty<void Function(BuildContext, Offset)>.has(
@@ -1969,7 +2102,7 @@ class _ContactBentoGrid extends ConsumerWidget {
         ?.entries
         .toList();
     final AsyncValue<IList<Event>>? timeline = previewPhotos == null
-        ? ref.watch(mergedConversationProvider(session, person.id))
+        ? ref.watch(sharedTimelineProvider(session, person.id))
         : null;
     // The same photos and videos the shared media page opens on.
     final List<MediaInfo> liveMedia = [

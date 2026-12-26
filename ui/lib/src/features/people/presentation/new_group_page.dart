@@ -18,9 +18,6 @@ import "../../session/domain/session.dart";
 import "../application/new_chat.dart";
 import "matrix_person_tile.dart";
 
-/// A new group's room and, once sync has delivered it, its inbox entry.
-typedef NewGroup = ({String room, Contact? contact});
-
 /// Chooses a photo for the group, as [PickPhoto.pickPhoto] gives it.
 typedef ChoosePhoto = Future<({Uint8List? bytes, String? wrong})> Function(
   BuildContext context,

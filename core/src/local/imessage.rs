@@ -164,7 +164,11 @@ fn message(row: &Value, me: &str) -> Option<Message> {
         time: row["time"].as_u64()?,
         body,
         reply_to: text("replyTo"),
-        edits: row["editCount"].as_u64().unwrap_or_default(),
+        // What Loom saved before it kept these chats has only that it was edited.
+        edits: row["editCount"]
+            .as_u64()
+            .unwrap_or_default()
+            .max(u64::from(row["edited"] == true)),
         unsent: row["unsent"] == true,
         reactions: row["reactions"]
             .as_object()

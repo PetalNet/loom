@@ -22,6 +22,9 @@ String _prefix(String user) =>
     "loom.controls.${base64Url.encode(utf8.encode(user))}.";
 const localApple = "local:imessage";
 
+/// Holds the bridge bots the person added, by room ([Control.addedBots]).
+const _botScope = "bridge-bots";
+
 /// Prefixes icon data that is a media source rather than a chosen icon.
 const mediaMark = "media:";
 
@@ -73,8 +76,18 @@ Future<void> purgeSettings(String userId) async {
 }
 
 /// Where a chat account or chat gets a setting: its own value, the value of
-/// the chat's account, or the app-wide setting.
-enum SettingSource { here, account, app }
+/// the chat's account, one saved for its whole network before accounts had
+/// their own, or the app-wide setting.
+enum SettingSource { here, account, network, app }
+
+const _alerts = "notifications";
+
+/// Beside the values of an account or chat: what its network's old alerts
+/// setting means for it is settled, so that one no longer applies. It is
+/// [_carried] while the value is the one that came from there, and true once
+/// somebody chose for the account.
+const _alertsSettled = "notifications.settled";
+const _carried = "network";
 
 /// What a room's bridge reaches: a [Network] by name and, for one Loom
 /// doesn't know, what its bridge calls it. Two such bridges with different
@@ -310,11 +323,27 @@ class Control extends ChangeNotifier {
   /// Loom learned which network a bridge is (a "Bridge" became Zalo, say),
   /// which renames its account's scope. The name, icon and settings chosen
   /// for the account move with it; anything already saved under the new
-  /// name wins.
+  /// name wins. Only a choice does: alerts carried over from a whole network
+  /// give way to what somebody chose, under either name.
   void _renameAccount(String from, String to) {
     final Map<String, Object>? old = _values.remove(from);
     if (old == null) return;
-    _values[to] = {...old, ...?_values[to]};
+    final Map<String, Object> now = _values[to] ?? const {};
+    bool chosen(Map<String, Object> v) =>
+        v[_alertsSettled] != _carried &&
+        (v.containsKey(_alerts) || v.containsKey(_alertsSettled));
+    final Map<String, Object> alerts =
+        chosen(now) || !chosen(old) && now.containsKey(_alertsSettled)
+        ? now
+        : old;
+    // The mark says whose the value is, so the two stay together.
+    _values[to] = {...old, ...now}
+      ..remove(_alerts)
+      ..remove(_alertsSettled)
+      ..addAll({
+        _alerts: ?alerts[_alerts],
+        _alertsSettled: ?alerts[_alertsSettled],
+      });
     _moved = true;
     _save(to);
     _save(from);
@@ -379,7 +408,9 @@ class Control extends ChangeNotifier {
     if (present.any(isLocalRoom)) {
       final List<String> muted = [
         for (final room in rooms)
-          if (room.muted) ?localRoomHash(room.id),
+          // One muted before it was a Matrix room is until that has moved.
+          if (room.muted || local("muted", roomScope(room.id)) == true)
+            ?localRoomHash(room.id),
       ]..sort();
       if (!listEquals(muted, _mutedApple)) {
         _mutedApple = muted;
@@ -412,12 +443,65 @@ class Control extends ChangeNotifier {
       _named = named;
       redraw = true;
     }
+    if (_settleAlerts()) redraw = true;
     if (_moved) inboxRevision++;
     if (redraw || _moved) {
       _moved = false;
       appearanceRevision++;
       notifyListeners();
     }
+  }
+
+  /// Before accounts had their own settings, alerts were turned off for a
+  /// whole network. Every account of that network takes that as its own
+  /// value, which its page can show and change. Returns whether any did.
+  ///
+  /// It only writes down what already applies: an app-wide choice outranks
+  /// the old one, and so does an account's own. Nothing is touched when some
+  /// of what is saved can't be read, since that may be such a choice.
+  ///
+  /// With [chats], so does every chat with no account, whose alerts an
+  /// app-wide choice about to be made would otherwise turn on.
+  bool _settleAlerts({bool chats = false}) {
+    if (store == null || _invalid || local(_alerts, null) != null) return false;
+    final Set<String> scopes = {
+      localApple,
+      ...savedAccounts,
+      // Every chat known, as a list can come in parts.
+      for (final id in _rooms.keys)
+        ?account(id) ??
+            (chats && local(_alerts, roomScope(id)) == null
+                ? roomScope(id)
+                : null),
+    };
+    var changed = false;
+    for (final scope in scopes) {
+      if (_old(_alerts, scope) == null) continue;
+      final Map<String, Object> items = _values.putIfAbsent(scope, () => {});
+      final bool own = items.containsKey(_alerts);
+      items.putIfAbsent(_alerts, () => false);
+      items[_alertsSettled] = own ? true : _carried;
+      _save(scope);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// The value saved for the whole network of an account or chat [scope],
+  /// before each account had its own. Alerts that were on are what the app
+  /// does anyway, and follow it.
+  bool? _old(String key, String? scope) {
+    if (scope == null || !_networkKeys.contains(key)) return null;
+    if (key == _alerts) {
+      final String? owner = scope.startsWith("room:")
+          ? account(scope.substring(5))
+          : scope;
+      if (owner != null && local(_alertsSettled, owner) != null) return null;
+    }
+    final Network? service = scopeNetwork(scope);
+    if (service == null) return null;
+    final Object? old = store?.get("network.$user.${service.name}.$key");
+    return old is! bool || key == _alerts && old ? null : old;
   }
 
   /// What a room's bridge reaches, or null when neither Loom nor the bridge
@@ -547,47 +631,106 @@ class Control extends ChangeNotifier {
         (key.substring(5), value),
   ];
 
+  /// The bridge bots the person added to Settings > Bridges (#437): the
+  /// bot's Matrix ID by the room of its chat. Kept on this device and for
+  /// this account only, so no server can add one.
+  Map<String, String> get addedBots => {
+    for (final MapEntry(:key, :value)
+        in _values[_botScope]?.entries ?? const <MapEntry<String, Object>>[])
+      if (value is String) key: value,
+  };
+
+  /// The bot added for the chat [room].
+  String? addedBot(String room) => switch (local(room, _botScope)) {
+    final String bot => bot,
+    _ => null,
+  };
+
+  /// Adds the bot [bot] with its chat [room], or with null removes it. Only
+  /// ever for the person's own choice, made with the bot's ID in view.
+  Future<void> setAddedBot(String room, String? bot) =>
+      set(room, bot, scope: _botScope);
+
   Iterable<String> get savedAccounts => _values.keys.where(
-    (k) => k.startsWith("account:") && _values[k]!.isNotEmpty,
+    (k) =>
+        k.startsWith("account:") &&
+        _values[k]!.keys.any(
+          (key) =>
+              key != _alertsSettled &&
+              (key != _alerts || local(_alertsSettled, k) != _carried),
+        ),
   );
+
+  /// Whether somebody turned alerts off for [account] itself. A value carried
+  /// over from its whole network says nothing of a chat that might be its.
+  bool turnedOff(String account) =>
+      local(_alerts, account) == false &&
+      local(_alertsSettled, account) != _carried;
+
   Object? local(String key, String? scope) => _values[scope ?? "global"]?[key];
+
+  /// Whether [key] of a chat was carried over from its whole network, when
+  /// nothing said whose chat it is. Nobody chose it for the chat, so an
+  /// account that has its say outranks it.
+  bool _carriedChat(String key, String? scope) =>
+      key == _alerts &&
+      scope != null &&
+      scope.startsWith("room:") &&
+      local(_alertsSettled, scope) == _carried;
+
+  /// Whether somebody chose that [scope]'s account has alerts as the app does.
+  bool _followsApp(String scope) =>
+      local(_alertsSettled, account(scope.substring(5))) == true;
 
   /// Where [value] finds [key] for an account or chat [scope].
   SettingSource source(String key, String scope) {
-    if (local(key, scope) != null) return SettingSource.here;
+    if (!_carriedChat(key, scope)) {
+      return local(key, scope) != null
+          ? SettingSource.here
+          : sourceAbove(key, scope);
+    }
+    final SettingSource above = sourceAbove(key, scope);
+    return above == SettingSource.account || _followsApp(scope)
+        ? above
+        : SettingSource.network;
+  }
+
+  /// Where [value] would find [key] once [scope] gave up its own value.
+  SettingSource sourceAbove(String key, String scope) {
     if (scope.startsWith("room:")) {
       final String? owner = account(scope.substring(5));
       if (owner != null && local(key, owner) != null) {
         return SettingSource.account;
       }
+    } else if (key == _alerts && local(key, scope) != null) {
+      // An account that gives up its own follows the app; see [set].
+      return SettingSource.app;
     }
-    return SettingSource.app;
+    return local(key, null) == null && _old(key, scope) != null
+        ? SettingSource.network
+        : SettingSource.app;
   }
 
   T value<T extends Object>(String key, T fallback, {String? scope}) {
     // Carry forward an older service-wide preference only as the default.
     // Each account or chat can then override it independently.
     final Object? v = local(key, scope);
-    if (v is T) return v;
+    final bool carried = _carriedChat(key, scope);
+    if (v is T && !carried) return v;
     if (scope != null && scope.startsWith("room:")) {
       final String? owner = account(scope.substring(5));
       if (owner != null) {
         final Object? item = local(key, owner);
         if (item is T) return item;
       }
+      if (v is T && carried && !_followsApp(scope)) return v;
     }
     final Object? global = local(key, null);
     if (global is T) return global;
     // Before per-account settings, these booleans were stored by service.
     // Read them only when no global, account or room override exists.
-    if (_networkKeys.contains(key)) {
-      final Network? service = scopeNetwork(scope);
-      if (service != null) {
-        final Object? old = store?.get("network.$user.${service.name}.$key");
-        if (old is T) return old;
-      }
-    }
-    return fallback;
+    final Object? old = _old(key, scope);
+    return old is T ? old : fallback;
   }
 
   /// What a room's network chip says: the name chosen for its account, else
@@ -646,14 +789,29 @@ class Control extends ChangeNotifier {
 
   Future<void> set(String key, Object? value, {String? scope}) async {
     final String s = scope ?? "global";
+    // An app-wide choice does not turn on what was off for one network.
+    if (key == _alerts && scope == null) _settleAlerts(chats: true);
+    final bool settles =
+        key == _alerts &&
+        scope != null &&
+        !scope.startsWith("room:") &&
+        (local(_alertsSettled, scope) != null || _old(key, scope) != null);
     final Map<String, Object> items = _values.putIfAbsent(s, () => {});
+    // Chosen for this account from here on, so that giving it up again
+    // follows the app and not the network's old value.
+    if (settles) {
+      items[_alertsSettled] = true;
+    } else if (_carriedChat(key, scope)) {
+      items.remove(_alertsSettled);
+    }
     if (value == null) {
       items.remove(key);
     } else {
       items[key] = value;
     }
     if (items.isEmpty) _values.remove(s);
-    if (const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
+    if (s == _botScope ||
+        const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
       appearanceRevision++;
     }
     if (key == "assignment" || key == "inAll") inboxRevision++;

@@ -206,7 +206,7 @@ class BackupHistory extends HookConsumerWidget {
                                               for (final hit in hits)
                                                 (
                                                   room,
-                                                  archiveEventId(
+                                                  localEventId(
                                                     room,
                                                     chat.messages[hit].id,
                                                   ),

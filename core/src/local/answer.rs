@@ -530,8 +530,8 @@ impl Network {
         let remote = remote_id(&event);
         // The words of what has not gone out yet are changed before it does.
         let unsaid = match &action {
-            Action::Edit { target, .. } => self.waiting(&store, room, target)?.into_iter().next(),
-            _ => None,
+            Action::Edit { target, .. } => self.waiting(&store, room, target)?,
+            _ => Vec::new(),
         };
         store.whole(|| {
             if let Some(was) = undo {
@@ -588,11 +588,17 @@ impl Network {
                     )?;
                 }
             }
-            if let (Some(mut out), Action::Edit { body: new, .. }) = (unsaid, &action)
+            let mut unsaid = unsaid.into_iter();
+            if let (Some(mut out), Action::Edit { body: new, .. }) = (unsaid.next(), &action)
                 && let Action::Text { body, .. } = &mut out.job.action
             {
                 body.clone_from(new);
                 store.set_out(out.n, room, &out.job)?;
+                // An earlier edit must not come after this one.
+                for out in unsaid.filter(|o| matches!(o.job.action, Action::Edit { .. })) {
+                    store.remove_out(out.n)?;
+                    self.report(&store, room, &out.job.event, "SUCCESS", None)?;
+                }
                 return self.report(&store, room, &event, "SUCCESS", None);
             }
             store.add_out(

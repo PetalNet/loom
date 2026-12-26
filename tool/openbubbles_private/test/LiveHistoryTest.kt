@@ -57,11 +57,12 @@ fun main() {
     check(reply(connected = false, rows = listOf(row)).getJSONArray("messages").length() == 0)
     check(restored().getString("text") == "hello")
 
-    row.put("text", "edited").put("edited", true).put("status", "submitted")
+    row.put("text", "edited").put("edited", true).put("editCount", 2).put("status", "submitted")
         .put("reactions", JSONObject().put(peer, "heart"))
     reply(rows = listOf(row))
     history.disconnect()
-    check(restored().getJSONObject("reactions").getString(peer) == "heart")
+    val edited = restored()
+    check(edited.getJSONObject("reactions").getString(peer) == "heart" && edited.getInt("editCount") == 2)
     check(JSONArray(disk.saved.getValue(a)).length() == 1)
     row.put("receipt", "read").put("faceTimeInvitation", true)
     disk.fail = true

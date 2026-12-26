@@ -38,7 +38,8 @@ class SendLabel extends HookWidget {
   /// No switching right now (an edit, an upload): the swipe does nothing.
   final bool locked;
 
-  /// The whole strip swipes, not only the label, while the box is empty.
+  /// The whole strip swipes, from edge to edge and not only on the label,
+  /// while the box is empty.
   final bool wide;
   final Map<String, String> names;
   final List<Endpoint> routes;
@@ -133,6 +134,7 @@ class SendLabel extends HookWidget {
     return NetworkSwipeArea(
       swipe: swipe,
       enabled: wide,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
       child: SizedBox(
         width: double.infinity,
         child: Align(

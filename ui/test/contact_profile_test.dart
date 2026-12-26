@@ -324,14 +324,22 @@ void main() {
       await t.pumpAndSettle();
       check(open).findsNothing();
 
-      // Long-pressing a network chip opens anchored menu -> Unlink confirmation AlertDialog.
+      // Long-pressing a network chip opens anchored menu -> Unlink confirmation.
       await t.longPress(find.text("Google Messages"));
       await t.pumpAndSettle();
       check(find.text("Unlink Google Messages")).findsOne();
       await t.tap(find.text("Unlink Google Messages"));
       await t.pumpAndSettle();
-      check(find.byType(AlertDialog)).findsOne();
       check(find.text("Unlink Google Messages?")).findsOne();
+      check(find.textContaining("No messages are deleted.")).findsOne();
+      // No leaves the channel where it is.
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(find.text("Google Messages")).findsOne();
+      await t.longPress(find.text("Google Messages"));
+      await t.pumpAndSettle();
+      await t.tap(find.text("Unlink Google Messages"));
+      await t.pumpAndSettle();
       await t.tap(find.text("Unlink"));
       await t.pumpAndSettle();
       check(find.text("Google Messages")).findsNothing();

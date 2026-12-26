@@ -391,24 +391,27 @@ class _RenderMeasure extends RenderProxyBox {
 /// [enabled] and the box is empty and idle. It sits over [child] without
 /// taking its taps: only a sideways drag by a finger is claimed, and claimed
 /// before the text field can take it, so the swipe behaves the same wherever
-/// on the bar it starts.
+/// on the bar it starts. The [padding] around the child is part of it. A drag
+/// that starts where the system takes its own gestures is left to it.
 class NetworkSwipeArea extends StatelessWidget {
   const new({
     required this.swipe,
     required this.enabled,
     required this.child,
+    this.padding = EdgeInsets.zero,
     super.key,
   });
 
   final NetworkSwipe? swipe;
   final bool enabled;
+  final EdgeInsets padding;
   final Widget child;
 
   @override
   Widget build(BuildContext c) => Stack(
     fit: StackFit.passthrough,
     children: [
-      child,
+      Padding(padding: padding, child: child),
       Positioned.fill(
         child: switch (swipe) {
           final NetworkSwipe swipe? when enabled => ValueListenableBuilder(
@@ -427,6 +430,7 @@ class NetworkSwipeArea extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<NetworkSwipe?>("swipe", swipe))
+      ..add(DiagnosticsProperty<EdgeInsets>("padding", padding))
       ..add(DiagnosticsProperty<bool>("enabled", enabled));
   }
 }
@@ -460,26 +464,49 @@ class _CatcherState extends State<_Catcher> {
   }
 
   @override
-  Widget build(BuildContext c) => GestureDetector(
-    behavior: HitTestBehavior.translucent,
-    excludeFromSemantics: true,
-    supportedDevices: const {
-      PointerDeviceKind.touch,
-      PointerDeviceKind.stylus,
-      PointerDeviceKind.invertedStylus,
-    },
-    onHorizontalDragStart: (_) {
-      _dragging = true;
-      widget.swipe.start();
-    },
-    onHorizontalDragUpdate: (d) => widget.swipe.update(d.delta.dx),
-    onHorizontalDragEnd: (d) {
-      _dragging = false;
-      widget.swipe.end(d.primaryVelocity ?? 0);
-    },
-    onHorizontalDragCancel: () {
-      _dragging = false;
-      widget.swipe.cancel();
-    },
-  );
+  Widget build(BuildContext c) {
+    final Rect ours = MediaQuery.systemGestureInsetsOf(c)
+        .deflateRect(Offset.zero & MediaQuery.sizeOf(c));
+    return RawGestureDetector(
+      behavior: HitTestBehavior.translucent,
+      excludeFromSemantics: true,
+      gestures: {
+        _SwipeDrag: GestureRecognizerFactoryWithHandlers<_SwipeDrag>(
+          _SwipeDrag.new,
+          (drag) => drag
+            .._ours = ours
+            ..gestureSettings = MediaQuery.gestureSettingsOf(c)
+            ..supportedDevices = const {
+              PointerDeviceKind.touch,
+              PointerDeviceKind.stylus,
+              PointerDeviceKind.invertedStylus,
+            }
+            ..onStart = (_) {
+              _dragging = true;
+              widget.swipe.start();
+            }
+            ..onUpdate = (d) {
+              widget.swipe.update(d.delta.dx);
+            }
+            ..onEnd = (d) {
+              _dragging = false;
+              widget.swipe.end(d.primaryVelocity ?? 0);
+            }
+            ..onCancel = () {
+              _dragging = false;
+              widget.swipe.cancel();
+            },
+        ),
+      },
+    );
+  }
+}
+
+class _SwipeDrag extends HorizontalDragGestureRecognizer {
+  /// Where the system takes no gestures of its own.
+  late Rect _ours;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      _ours.contains(event.position) && super.isPointerAllowed(event);
 }

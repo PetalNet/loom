@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
 import "../../../app/cursors.dart";
+import "../../people/domain/room_address.dart";
 import "../../session/domain/session.dart";
 import "body_blocks.dart";
 import "html_body.dart";
@@ -228,6 +229,9 @@ String _label(Match m) {
 
 /// Interactive version for a mounted message. Recognizers live as long as
 /// their text, including across theme changes, and never belong to previews.
+///
+/// A link to a Matrix room is opened by [onRoom] (#260), any other outside
+/// Loom. [fill] is the bubble's colour, for text the sender coloured.
 List<BodyBlock> useLinkedBody(
   String text,
   TextStyle style, {
@@ -235,6 +239,8 @@ List<BodyBlock> useLinkedBody(
   String? html,
   String? me,
   Typer? Function(String userId)? mentioned,
+  Color? fill,
+  ValueChanged<RoomLink>? onRoom,
 }) {
   // New text drops the old links' recognizers (disposed by the effect below).
   final Map<Uri, TapGestureRecognizer> taps = useMemoized(
@@ -256,12 +262,14 @@ List<BodyBlock> useLinkedBody(
   final TapGestureRecognizer spoilerTap = useMemoized(TapGestureRecognizer.new);
   useEffect(() => spoilerTap.dispose, const []);
   spoilerTap.onTap = () => revealed.value = true;
-  TapGestureRecognizer recognizerFor(Uri uri) => taps.putIfAbsent(
-    uri,
-    () =>
-        TapGestureRecognizer()
-          ..onTap = () => launchUrl(uri, mode: LaunchMode.externalApplication),
-  );
+  TapGestureRecognizer recognizerFor(Uri uri) {
+    final RoomLink? room = onRoom == null ? null : roomLink(uri);
+    return taps.putIfAbsent(uri, TapGestureRecognizer.new)
+      ..onTap = room != null
+          ? () => onRoom!(room)
+          : () => launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
   return (html == null
           ? null
           : htmlBlocks(
@@ -273,6 +281,7 @@ List<BodyBlock> useLinkedBody(
               onSpoiler: spoilerTap,
               me: me,
               mentioned: mentioned,
+              fill: fill,
             )) ??
       [
         BodyBlock(

@@ -76,8 +76,7 @@ class SwipeSettings extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Control prefs = ref.watch(controlProvider(session));
-    final ThemeData theme = Theme.of(c);
-    final ColorScheme colors = theme.colorScheme;
+    final ColorScheme colors = Theme.of(c).colorScheme;
     final bool mouse = c.canHover;
     Widget direction(String side, IconData arrow) {
       final key = "swipe.$side";
@@ -89,27 +88,17 @@ class SwipeSettings extends ConsumerWidget {
           : side == "right"
           ? "First button"
           : "Second button";
-      return ListTile(
+      return SettingsRow(
+        name,
+        detail: choice.label,
         leading: CircleAvatar(
           radius: 19,
           backgroundColor: colors.secondaryContainer,
           foregroundColor: colors.onSecondaryContainer,
           child: Icon(arrow, size: 21),
         ),
-        title: Text(name, style: theme.textTheme.titleSmall),
-        subtitle: Text(
-          choice.label,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: choice == SwipeChoice.none
-                ? colors.onSurfaceVariant
-                : colors.primary,
-          ),
-        ),
         trailing: saved.isEmpty
-            ? Icon(
-                Symbols.chevron_right_rounded,
-                color: colors.onSurfaceVariant,
-              )
+            ? null
             : IconButton.filledTonal(
                 tooltip: "Reset ${name.toLowerCase()}",
                 icon: const Icon(Symbols.restore_rounded),
@@ -186,26 +175,12 @@ class SwipeSettings extends ConsumerWidget {
 }
 
 const _favorite = "reaction.favorite";
-const _quick = "reaction.quick";
+const String _quick = quickKey;
 
-List<String> decodeShortcuts(String value, {Network? service}) {
-  final Map<String, String>? supported = reactionCatalog(service);
-  final List<String> defaults = supported?.values.toList() ?? quickReactions;
-  try {
-    final Set<String> result = (jsonDecode(value) as List<Object?>)
-        .whereType<String>()
-        .toSet();
-    if (result.length == 6 &&
-        result.every(
-          (s) => s.isNotEmpty && (supported == null || defaults.contains(s)),
-        )) {
-      return result.toList();
-    }
-  } on Object {
-    // Ignore damaged or older settings.
-  }
-  return defaults;
-}
+List<String> decodeShortcuts(String value, {Network? service}) =>
+    savedShortcuts(value, service: service) ??
+    reactionCatalog(service)?.values.toList() ??
+    quickReactions;
 
 ({String favorite, List<String> quick}) reactionsFor(
   Control prefs,
@@ -251,23 +226,19 @@ class ReactionSettings extends ConsumerWidget {
         onTap: () => prefs.set(key, null, scope: scope),
       ),
     );
-    String source(String key) {
+    // For an account or chat, where the value comes from; the app's own page
+    // only says whether it was changed.
+    ({String? detail, String? source, bool own}) told(String key) {
       final String? target = scope;
       if (target == null) {
-        return prefs.local(key, null) == null ? "Default" : "App default";
+        return (
+          detail: prefs.local(key, null) == null ? "Default" : "App default",
+          source: null,
+          own: false,
+        );
       }
       final Inherited from = inherited(prefs, key, target);
-      // A network with its own fixed set can't follow a list it can't send.
-      if (!from.own &&
-          prefs.source(key, target) == SettingSource.app &&
-          choices != null &&
-          key == _quick) {
-        final Object? app = prefs.local(key, null);
-        if (app is! String || !choices.values.every(app.contains)) {
-          return "${service!.label} defaults";
-        }
-      }
-      return from.label!;
+      return (detail: null, source: from.label, own: from.own);
     }
 
     // A limited set is a short centered list, and so is the full picker on a
@@ -341,8 +312,11 @@ class ReactionSettings extends ConsumerWidget {
       }
     }
 
-    final ThemeData theme = Theme.of(c);
-    final ColorScheme colors = theme.colorScheme;
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final ({String? detail, bool own, String? source}) favoriteFrom = told(
+      _favorite,
+    );
+    final ({String? detail, bool own, String? source}) quickFrom = told(_quick);
     final bool unsupported =
         choices != null &&
         favorite.isNotEmpty &&
@@ -358,53 +332,31 @@ class ReactionSettings extends ConsumerWidget {
             onChanged: (value) =>
                 prefs.set(_favorite, value ? "❤️" : "", scope: scope),
           ),
-          ListTile(
+          SettingsRow(
+            favorite.isEmpty ? "Disabled" : "Favorite  $favorite",
             leading: Icon(Symbols.favorite_rounded, color: colors.primary),
-            title: Text(
-              favorite.isEmpty ? "Disabled" : "Favorite  $favorite",
-              style: theme.textTheme.titleSmall,
-            ),
-            subtitle: Text(
-              unsupported
-                  ? "Unsupported by ${service!.label}. A double-${c.tap.toLowerCase()} opens the picker."
-                  : source(_favorite),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: unsupported ? colors.error : colors.onSurfaceVariant,
-              ),
-            ),
-            trailing: Icon(
-              Symbols.chevron_right_rounded,
-              color: colors.onSurfaceVariant,
-            ),
+            detail: unsupported
+                ? "Unsupported by ${service!.label}. A double-${c.tap.toLowerCase()} opens the picker."
+                : favoriteFrom.detail,
+            failed: unsupported,
+            source: favoriteFrom.source,
+            own: favoriteFrom.own,
             onTap: () => choose(null),
           ),
           reset(_favorite, "favorite"),
         ]),
         SettingsGroup("Quick reactions", [
-          ListTile(
-            title: Text(source(_quick), style: theme.textTheme.titleSmall),
-            subtitle: Text(
-              "${c.tap} to replace. Use the arrows to reorder.",
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
+          SettingsRow(
+            "${c.tap} to replace. Use the arrows to reorder.",
+            detail: quickFrom.detail,
+            source: quickFrom.source,
+            own: quickFrom.own,
           ),
           reset(_quick, "quick reactions"),
           for (final (index, emoji) in quick.indexed)
-            ListTile(
-              contentPadding: const EdgeInsetsDirectional.only(
-                start: 16,
-                end: 8,
-              ),
+            SettingsRow(
+              "${index + 1}",
               leading: Text(
-                "${index + 1}",
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-              minLeadingWidth: 16,
-              title: Text(
                 emoji,
                 style: const TextStyle(fontSize: 24, fontFamily: emojiFamily),
               ),

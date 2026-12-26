@@ -67,8 +67,7 @@ class _TimeRevealState extends State<TimeReveal>
   )..addListener(_tick);
   var _from = 0.0;
 
-  void _tick() => _pull.value =
-      _from * (1 - Easing.emphasizedDecelerate.transform(_back.value));
+  void _tick() => _pull.value = _from * (1 - easeEnter.transform(_back.value));
 
   void _release() {
     widget.onHeld?.call(false);

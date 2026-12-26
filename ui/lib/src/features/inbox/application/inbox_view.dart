@@ -158,7 +158,8 @@ abstract class InboxView with _$InboxView {
     /// sent over in one go (#248).
     required IList<String> waiting,
 
-    /// Invites nobody has answered yet, whichever view shows.
+    /// Invites nobody has answered yet, whichever view shows. This account's
+    /// own requests to join wait for somebody else, so they don't count.
     required int invites,
 
     /// Pins lead Chats and Channels, by the person's ID and in their order.
@@ -201,6 +202,16 @@ InboxView inboxView(Ref ref) {
             (rooms) => ISet({
               for (final r in rooms.value?.values ?? const <RoomSummary>[])
                 if (r.isDirect && !r.invite) r.id,
+            }),
+          ),
+        )
+      : const ISet<String>.empty();
+  final ISet<String> asked = filter.chats
+      ? ref.watch(
+          roomMapProvider(session).select(
+            (rooms) => ISet({
+              for (final r in rooms.value?.values ?? const <RoomSummary>[])
+                if (r.asked) r.id,
             }),
           ),
         )
@@ -298,7 +309,13 @@ InboxView inboxView(Ref ref) {
     ].lock,
     waiting: waiting.lock,
     invites: filter.chats
-        ? data.where((r) => r.folder == Folder.invites).length
+        ? data
+              .where(
+                (r) =>
+                    r.folder == Folder.invites &&
+                    !asked.contains(r.latest.roomId),
+              )
+              .length
         : 0,
     pinIds: pinIds.toIList(),
     pins: IMap({

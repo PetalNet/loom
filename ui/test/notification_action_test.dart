@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:io";
 
 import "package:checks/checks.dart";
@@ -13,6 +14,18 @@ class _Session extends MockLoom {
   Future<void> sendText({required String roomId, required String body}) async {
     calls.add("$roomId:$body");
   }
+
+  /// Answers which thread a message is in; asked of the preview without it.
+  Future<String?> Function(String event)? thread;
+
+  @override
+  Future<String?> threadOf({
+    required String roomId,
+    required String eventId,
+  }) async => await thread?.call(eventId);
+
+  @override
+  MockThread inThread(String root) => _Thread(this, root);
 
   @override
   Future<void> markRead({
@@ -30,7 +43,53 @@ class _Session extends MockLoom {
   }
 }
 
+class _Thread extends MockThread {
+  const new(_Session super.loom, super.root);
+
+  @override
+  Future<void> sendText({required String roomId, required String body}) async =>
+      (loom as _Session).calls.add("$root $roomId:$body");
+
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async => (loom as _Session).calls.add("read $root $roomId");
+}
+
 void main() {
+  testWidgets("a reply goes to the thread of the message, or to the chat when "
+      "that can't be told", (t) async {
+    final session = _Session();
+    Future<List<String>> reply({String? event = r"$reply"}) async {
+      session.calls.clear();
+      performNotificationAction(
+        roomId: "room",
+        event: event,
+        action: "reply",
+        input: "Noodles",
+        restore: () async => session,
+        dismiss: () async => session.calls.add("dismiss"),
+      ).ignore();
+      // Longer than anybody is asked.
+      await t.pump(const Duration(seconds: 30));
+      return [...session.calls];
+    }
+
+    const chat = ["room:Noodles", "read room", "dismiss"];
+    session.thread = (event) async => event == r"$reply" ? r"$root" : null;
+    check(await reply())
+        .deepEquals([r"$root room:Noodles", r"read $root room", "dismiss"]);
+    // In no thread, from an older build, failed, and never answered.
+    check(await reply(event: r"$plain")).deepEquals(chat);
+    check(await reply(event: null)).deepEquals(chat);
+    session.thread = (_) => Future.error(StateError("offline"));
+    check(await reply()).deepEquals(chat);
+    session.thread = (_) => Completer<String?>().future;
+    check(await reply()).deepEquals(chat);
+  });
+
   test(
     "Android routes actions privately and leaves dismissal to Dart",
     () async {

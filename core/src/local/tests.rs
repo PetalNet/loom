@@ -1060,3 +1060,211 @@ async fn what_is_deleted_while_it_goes_out_does_not_go_later() {
         .timeline(|i| i.iter().all(|i| i.body != "a mistake"))
         .await;
 }
+
+/// All of a phone's chats from before they were rooms, in one go and in the
+/// form Loom saved them in then.
+#[tokio::test(flavor = "multi_thread")]
+async fn everything_a_phone_had_moves_here_once() {
+    const CHATS: u32 = 40;
+    const EACH: u32 = 60;
+    let phone = Phone::new().await;
+    let own = [ME, "tel:+15550199"];
+    let peer = |chat: u32| format!("tel:+1555020{chat:04}");
+    let of = |chat: u32| (own[(chat % 2) as usize], peer(chat));
+    let mut rows = Vec::new();
+    for n in 0..CHATS * EACH {
+        let (chat, k) = (n % CHATS, n / CHATS);
+        let (me, peer) = of(chat);
+        let mine = k % 3 == 0;
+        let mut row = json!({
+            "id": id(n), "mine": mine, "actionable": false,
+            "sender": if mine { me } else { &peer },
+            "recipient": if mine { &peer } else { me },
+            "time": 1_700_000_000_000_u64 + u64::from(n) * 1000,
+            "text": format!("text {n}"),
+            "status": if mine { "submitted" } else { "received" },
+        });
+        let more = match k % 12 {
+            1 => json!({"edited": true}),
+            2 => json!({"unsent": true, "text": "Message unsent"}),
+            3 => json!({"status": "uncertain"}),
+            4 => json!({"replyTo": id(n - CHATS), "reactions": {me: "heart"}}),
+            5 => json!({"text": "[Attachment]"}),
+            6 => json!({"receipt": "read"}),
+            7 => json!({"media": {"source": format!("loom-imessage:{n:032}"),
+                "filename": "a.jpg", "mimetype": "image/jpeg", "size": 9, "voice": false}}),
+            8 => json!({"status": "historical", "restored": true}),
+            _ => json!({}),
+        };
+        row.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        rows.push(row);
+    }
+    let rooms: Vec<String> = (0..CHATS)
+        .map(|chat| {
+            let (me, peer) = of(chat);
+            room_id(&IMessage, &IMessage.direct(SCOPE, me, &peer))
+        })
+        .collect();
+    // All but the newest message of every chat was read.
+    let read = 1_700_000_000_000_u64 + u64::from(CHATS * (EACH - 1)) * 1000 - 1;
+    let mut all = news(rows.into());
+    all["readThrough"] = rooms
+        .iter()
+        .map(|room| (room[1..65].to_owned(), json!(read)))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    all["archives"] = json!([{"id": "old", "title": "The hike", "messages":
+        (0..500).map(|n| json!({"id": id(900_000 + n), "sender": "Robin", "mine": n % 2 == 0,
+            "text": format!("step {n}"), "time": 1_600_000_000_000_u64 + u64::from(n)}))
+        .collect::<Vec<_>>()}]);
+
+    // Again after the app was closed, however far it had got.
+    phone.loom.hear_local("imessage", &all).unwrap();
+    phone.open(KEY).await.unwrap();
+    phone.loom.hear_local("imessage", &all).unwrap();
+    let list = phone
+        .rows(|r| r.len() as u32 == CHATS + 1 && r.iter().all(|r| r.last_message.is_some()))
+        .await;
+    for (chat, room) in rooms.iter().enumerate() {
+        let row = list.iter().find(|r| r.id == *room).unwrap();
+        assert_eq!(row.dm_identifiers, [peer(chat as u32)]);
+        assert_eq!(row.unread, 1, "only what was unread is");
+        let newest = CHATS * (EACH - 1) + chat as u32;
+        assert_eq!(row.last_message, Some(format!("text {newest}")));
+        let events = every(&phone, room).await;
+        let mut said: Vec<&Value> = events
+            .iter()
+            .filter(|e| {
+                e["type"] == "m.room.message"
+                    && e["content"]["m.relates_to"]["rel_type"] != "m.replace"
+            })
+            .collect();
+        said.reverse();
+        assert_eq!(said.len() as u32, EACH, "every message, and once");
+        for (k, event) in said.iter().enumerate() {
+            let n = k as u32 * CHATS + chat as u32;
+            assert_eq!(
+                event["origin_server_ts"],
+                1_700_000_000_000_u64 + u64::from(n) * 1000
+            );
+            let body = event["content"]["body"].as_str().unwrap_or_default();
+            match k % 12 {
+                2 => assert_eq!(body, ""),
+                5 => assert_eq!(body, "Attachment unavailable"),
+                7 => assert_eq!(event["content"]["msgtype"], "m.image"),
+                _ => assert_eq!(body, format!("text {n}")),
+            }
+            let answers = &event["content"]["m.relates_to"]["m.in_reply_to"]["event_id"];
+            assert_eq!(answers.is_string(), k % 12 == 4);
+            if k % 12 == 4 {
+                assert_eq!(*answers, said[k - 1]["event_id"]);
+            }
+        }
+        let marks = |kind: &str| events.iter().filter(|e| e["type"] == kind).count() as u32;
+        assert_eq!(marks("m.reaction"), EACH / 12);
+        let edits = events
+            .iter()
+            .filter(|e| e["content"]["m.relates_to"]["rel_type"] == "m.replace");
+        assert_eq!(edits.count() as u32, EACH / 12);
+    }
+    let hike = list.iter().find(|r| r.name == "The hike").unwrap();
+    assert!(hike.read_only && hike.unread == 0);
+    assert_eq!(every(&phone, &hike.id).await.len(), 500);
+    assert!(phone.engine.asked("send").is_empty());
+    phone.kept_to_itself().await;
+}
+
+/// All events of a room, the newest first.
+async fn every(phone: &Phone, room: &str) -> Vec<Value> {
+    use matrix_sdk::room::MessagesOptions;
+    let room = RoomId::parse(room).unwrap();
+    let room = phone.loom.client().get_room(&room).unwrap();
+    let (mut all, mut from) = (Vec::new(), None);
+    loop {
+        let mut options = MessagesOptions::backward().from(from.as_deref());
+        options.limit = 100_u32.into();
+        let page = room.messages(options).await.unwrap();
+        all.extend(
+            page.chunk
+                .iter()
+                .map(|e| serde_json::from_str::<Value>(e.raw().json().get()).unwrap()),
+        );
+        from = page.end;
+        if from.is_none() {
+            return all;
+        }
+    }
+}
+
+/// An edit made while Loom was closed can come back from what it saved, with
+/// nothing but that there was one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_without_its_count_is_taken() {
+    let phone = Phone::new().await;
+    phone.hear(json!([row(1, false, "at fuor", json!({}))]));
+    phone.message("at fuor", |i| !i.edited).await;
+    phone.hear(json!([row(1, false, "at four", json!({"edited": true}))]));
+    phone.message("at four", |i| i.edited).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_edit_is_what_goes_out() {
+    let phone = Phone::new().await;
+    phone.hear(json!([row(1, false, "tea?", json!({}))]));
+    phone.rows(|r| r.len() == 1).await;
+    let held = phone.engine.gate.clone().lock_owned().await;
+    phone.engine.answer("offline");
+    phone.loom.send_text(room().as_str(), "a").await.unwrap();
+    phone.engine.wait("send", 1).await;
+    // While it is out, and again when it turns out not to have left.
+    let edit = async |from: &str, to: &str| {
+        let item = phone.message(from, |i| i.event_id.is_some()).await;
+        let edit = ItemAction::Edit(to.into());
+        phone
+            .loom
+            .item_action(room().as_str(), &item.id, edit)
+            .await
+            .unwrap();
+        phone.message(to, |_| true).await;
+    };
+    edit("a", "b").await;
+    drop(held);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    edit("b", "c").await;
+    phone.hear(json!([]));
+    let sent = phone.engine.wait("send", 2).await;
+    assert_eq!(sent[1]["text"], "c");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(phone.engine.asked("edit").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_can_be_set_up_as_soon_as_it_was_heard_of() {
+    let phone = Phone::new().await;
+    let one = |n: u32| {
+        let peer = format!("tel:+1415555{n:04}");
+        row(n, false, "tea?", json!({"sender": peer}))
+    };
+    phone.hear((0..40).map(one).collect());
+    phone.loom.local_shown("imessage").await;
+    let ids: Vec<String> = phone
+        .loom
+        .client
+        .rooms()
+        .iter()
+        .map(|r| r.room_id().to_string())
+        .collect();
+    assert_eq!(ids.len(), 40);
+    for id in &ids {
+        phone.loom.set_muted(id, true).await.unwrap();
+        phone.loom.set_low_priority(id, true).await.unwrap();
+        phone.loom.set_archived(id, true).await.unwrap();
+        phone.loom.mark_unread(id).await.unwrap();
+    }
+    phone
+        .rows(|r| r.len() == 40 && r.iter().all(|r| r.muted && r.archived && r.marked_unread))
+        .await;
+    phone.kept_to_itself().await;
+}

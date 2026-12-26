@@ -576,16 +576,11 @@ class _ChatTile extends StatelessWidget {
     };
     const padding = EdgeInsets.symmetric(horizontal: 16);
     return Padding(
-      padding: EdgeInsets.only(top: first ? 0 : 2),
-      child: Material(
-        color: selected ? colors.secondaryContainer : colors.surfaceContainer,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(first || selected ? 22 : 5),
-            bottom: Radius.circular(last || selected ? 22 : 5),
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
+      padding: EdgeInsets.only(top: first ? 0 : SettingsSurface.gap),
+      child: SettingsSurface(
+        above: first || selected ? 0 : 1,
+        below: last || selected ? 0 : 1,
+        selected: selected,
         child: onChanged == null
             ? ListTile(
                 contentPadding: padding,

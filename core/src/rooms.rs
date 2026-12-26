@@ -13,7 +13,10 @@ use matrix_sdk::{
     Room, RoomState,
     ruma::{
         OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UserId,
-        api::client::room::create_room::v3::{Request, RoomPreset},
+        api::{
+            client::room::create_room::v3::{Request, RoomPreset},
+            error::ErrorKind,
+        },
         events::{
             InitialStateEvent,
             direct::{DirectEventContent, DirectUserIdentifier},
@@ -58,7 +61,7 @@ pub struct DirectoryUser {
 /// A server name as the spec writes one: a hostname or an IPv4 address
 /// (letters, digits, `-` and `.`), or an IPv6 address in brackets, and an
 /// optional port.
-fn server_name(text: &str) -> bool {
+pub(crate) fn server_name(text: &str) -> bool {
     let (host, port) = match text.strip_prefix('[') {
         Some(rest) => match rest.split_once(']') {
             Some((address, after)) => {
@@ -131,7 +134,11 @@ fn shown_avatar(url: Option<&str>) -> Option<String> {
 /// can list themselves. Fails when the members can't be asked for: opening the
 /// room could send to people who aren't `user`, and making another could
 /// leave two chats with them.
-async fn only_with(room: &Room, user: &UserId, accounts: &serde_json::Value) -> Result<bool> {
+pub(crate) async fn only_with(
+    room: &Room,
+    user: &UserId,
+    accounts: &serde_json::Value,
+) -> Result<bool> {
     // Asked of the server: the SDK's own list leaves out, without a word,
     // whoever's member event it can't read.
     let Ok(here) = crate::members::on_server(room).await else {
@@ -168,17 +175,65 @@ impl LoomClient {
     /// started here is encrypted, so one that is not is passed over for a
     /// new one. The exception is someone on a bridge's own server, which
     /// has no other chat to offer. Fails when it can't be told, for the
-    /// same reasons as [`only_with`].
-    async fn reopens(&self, room: &Room, user: &UserId) -> Result<bool> {
+    /// same reasons as [`only_with`]. That exception is not made for a
+    /// `guarded` chat that people outside it could come to read.
+    async fn reopens(&self, room: &Room, user: &UserId, guarded: bool) -> Result<bool> {
         let server = user.server_name().as_str();
         if server == "beeper.local" || server.ends_with(".localhost") {
-            return Ok(true);
+            return Ok(!guarded
+                || room.latest_encryption_state().await.sdk()?.is_encrypted()
+                || !self.open_to_others(room).await?);
         }
         match room.latest_encryption_state().await {
             Ok(state) if state.is_encrypted() => Ok(true),
             Ok(state) if !state.is_unknown() => Ok(false),
             _ => bail!("couldn't check that your chat with {user} is encrypted; try again"),
         }
+    }
+
+    /// Invites `user` to a chat this account had with them and is now alone
+    /// in, an encrypted one before any other, and returns it. None when there
+    /// is no such chat, or none this account may invite them to. An
+    /// unencrypted one that people outside it could come to read is none.
+    async fn invited_back(
+        &self,
+        user: &UserId,
+        started: &[OwnedRoomId],
+    ) -> Result<Option<OwnedRoomId>> {
+        let listed = self.client.get_dm_rooms(user);
+        let rooms = listed.chain(started.iter().filter_map(|id| self.client.get_room(id)));
+        let mut left = Vec::new();
+        for room in rooms {
+            if room.state() != RoomState::Joined || room.is_tombstoned() {
+                continue;
+            }
+            let Ok(here) = crate::members::on_server(&room).await else {
+                bail!("couldn't check who is in your chat with {user}; try again");
+            };
+            let me = room.own_user_id();
+            if !here.unreadable.is_empty() || here.people.iter().any(|(id, _)| id != me) {
+                continue;
+            }
+            let encryption = room.latest_encryption_state().await.sdk()?;
+            ensure!(
+                !encryption.is_unknown(),
+                "couldn't check that your chat with {user} is encrypted; try again"
+            );
+            let plain = !encryption.is_encrypted();
+            if !(plain && self.open_to_others(&room).await?) {
+                left.push((plain, room));
+            }
+        }
+        left.sort_by_key(|(plain, _)| *plain);
+        for (_, room) in left {
+            match room.invite_user_by_id(user).await {
+                Ok(()) => return Ok(Some(room.room_id().to_owned())),
+                // They are banned from it, or this account may not invite.
+                Err(e) if matches!(e.client_api_error_kind(), Some(ErrorKind::Forbidden)) => {}
+                Err(e) => return Err(e).sdk(),
+            }
+        }
+        Ok(None)
     }
 
     /// Has the account's `m.direct` list `room` as a chat with `user`,
@@ -340,6 +395,13 @@ impl LoomClient {
     /// Fails when the new chat can't be added to `m.direct`. It exists all
     /// the same, and trying again takes it up instead of making another.
     pub async fn start_direct_chat(&self, user_id: &str) -> Result<String> {
+        self.direct_chat(user_id, false).await
+    }
+
+    /// [`Self::start_direct_chat`]; `guarded` passes over an unencrypted chat
+    /// that people outside it could come to read, and invites `user` back to
+    /// one they left or turned down before it makes another.
+    pub(crate) async fn direct_chat(&self, user_id: &str, guarded: bool) -> Result<String> {
         let user = strict_user_id(user_id)?;
         ensure!(
             self.client.user_id() != Some(&*user),
@@ -362,7 +424,9 @@ impl LoomClient {
         for room in self.client.get_dm_rooms(&user) {
             // Sync lists it now, so it is a chat like any other.
             started.retain(|id| id != room.room_id());
-            if only_with(&room, &user, &accounts).await? && self.reopens(&room, &user).await? {
+            if only_with(&room, &user, &accounts).await?
+                && self.reopens(&room, &user, guarded).await?
+            {
                 return Ok(room.room_id().to_string());
             }
         }
@@ -370,11 +434,14 @@ impl LoomClient {
             if let Some(room) = self.client.get_room(id)
                 && room.state() == RoomState::Joined
                 && only_with(&room, &user, &accounts).await?
-                && self.reopens(&room, &user).await?
+                && self.reopens(&room, &user, guarded).await?
             {
                 self.listed_direct(id, &user, DIRECT_PATIENCE).await?;
                 return Ok(id.to_string());
             }
+        }
+        if guarded && let Some(id) = self.invited_back(&user, &started).await? {
+            return Ok(id.to_string());
         }
         let (room, left) = self.created_direct(&user, &accounts, &mut started).await?;
         let id = room.room_id().to_owned();

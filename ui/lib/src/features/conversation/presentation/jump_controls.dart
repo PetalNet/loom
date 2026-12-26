@@ -1,6 +1,7 @@
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
         FlagProperty,
         IntProperty,
         ObjectFlagProperty,
@@ -15,15 +16,25 @@ import "../../session/domain/session.dart";
 import "../application/timeline_view.dart";
 
 class JumpControls extends ConsumerWidget {
-  const new({required this.personId, required this.onTap, super.key});
+  const new({
+    required this.personId,
+    required this.onTap,
+    this.thread,
+    super.key,
+  });
   final String personId;
+  final ThreadRef? thread;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ({int count, bool up}) jump = ref.watch(
-      timelineViewProvider(session, personId).select((v) => v.jump),
+      timelineViewProvider(
+        session,
+        personId,
+        thread: thread,
+      ).select((v) => v.jump),
     );
     return IgnorePointer(
       ignoring: !jump.up,
@@ -46,6 +57,7 @@ class JumpControls extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("personId", personId))
+      ..add(DiagnosticsProperty<ThreadRef?>("thread", thread))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }
@@ -122,11 +134,21 @@ class JumpDown extends StatelessWidget {
   }
 }
 
-/// The pill that jumps to the first unread message (jumpdown2, P2).
+/// The pill that jumps to the first unread message (jumpdown2, P2), or opens
+/// a thread with a new reply (#236).
 class JumpPill extends StatelessWidget {
-  const new(this.label, {super.key, required this.onTap, this.down = false});
+  const new(
+    this.label, {
+    super.key,
+    required this.onTap,
+    this.down = false,
+    this.icon,
+  });
   final String label;
   final VoidCallback onTap;
+
+  /// In place of the arrow, for what is not up or down from here.
+  final IconData? icon;
 
   /// The unread is below the view, not up in history.
   final bool down;
@@ -149,13 +171,21 @@ class JumpPill extends StatelessWidget {
             spacing: 6,
             children: [
               Icon(
-                down
-                    ? Symbols.arrow_downward_rounded
-                    : Symbols.arrow_upward_rounded,
+                icon ??
+                    (down
+                        ? Symbols.arrow_downward_rounded
+                        : Symbols.arrow_upward_rounded),
                 size: 18,
                 color: s.onSurface,
               ),
-              Text(label, style: type(13, FontWeight.w500, s.onSurface)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(13, FontWeight.w500, s.onSurface),
+                ),
+              ),
             ],
           ),
         ),
@@ -169,6 +199,7 @@ class JumpPill extends StatelessWidget {
     properties
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
+      ..add(DiagnosticsProperty<IconData?>("icon", icon))
       ..add(FlagProperty("down", value: down, ifTrue: "down"));
   }
 }

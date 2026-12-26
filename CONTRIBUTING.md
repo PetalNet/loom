@@ -42,7 +42,7 @@ lands on one platform only names the issue that tracks the other.
 | [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
-| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), and the original [architecture spike report](docs/spike-report.md). |
+| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), how [drafts](docs/drafts.md) sync and the [format proposed for them](docs/draft-sync-msc.md), and the original [architecture spike report](docs/spike-report.md). |
 
 ## Building from source
 
@@ -140,12 +140,16 @@ After editing `core/rust/src/api/`, regenerate the Dart bindings:
 cd core && flutter_rust_bridge_codegen generate
 ```
 
-After changing Riverpod provider signatures in `ui/`, regenerate and commit
-the generated code:
+After changing Riverpod providers or Freezed classes in `ui/`, regenerate and
+commit the generated code:
 
 ```bash
 cd ui && dart run build_runner build
 ```
+
+Generated Dart includes Freezed's copies of doc comments, so changing even a
+comment can make it out of date. CI's `analyze` job fails when it is, and a
+stale file on `main` holds a release back until it is regenerated.
 
 ### Debugging the web build
 
@@ -182,7 +186,47 @@ Every main build reports how fast it loads: the CI run's summary has a "Load
 report" with the cold and warm time to the first screen, the requests each
 load makes and the bytes transferred, and the numbers are kept in the run's
 `load-report` artifact. The budgets are a cold load under 5 s and a warm
-reload of about 0.2 s, never over 0.5 s.
+reload of about 0.2 s, never over 0.5 s. They are only reported.
+
+Each time is a mean with its standard error, such as `0.61 s ± 4 ms`: the mean
+of very many loads would be within one standard error of this one about two
+times in three, and within two about 19 times in 20. A single load can't say
+how far off it is, so its error is `unknown`. The first load of each kind after
+Chrome starts is slower, cold often by more than half, and is left out. Loads
+in one launch of Chrome are alike in ways the next launch's are not, so the
+runner starts Chrome several times and takes the error from how much the
+launches differ. The two builds are always timed on the same runner, because runners
+differ from each other by far more than any error shown.
+
+The `load-report` job also loads the last main build that passed, in turn with
+the new one, and gives the change in percent with its error. It fails when the
+new build is over 10% slower even at the low end of that error (one-sided
+95%), cold or warm. So a slowdown of a little over 10% can pass, and so can
+several small ones in a row: read the change, not only the result. A build that
+is plainly fast enough is done after 6 launches; one in doubt gets 12.
+
+How much it catches depends on the runner's noise. In simulations with warm
+loads that vary by 12%, as they did in CI, and some much slower ones, a warm
+reload that is 20% slower fails the job 80% of the time if a launch favours one
+build by 6%, and 58% if by 12%. How much launches do so in CI has not been
+measured. Cold loads vary less, so a slowdown there is caught more often. A
+build that is no slower failed at most about 1 time in 5,000.
+
+- **Somebody has to look at the job.** A failure turns it red and leaves the
+  run green, so nobody is told. It doesn't hold back the Android release or
+  Pages, though a release waits for the run, this job included, to finish.
+- Later builds are still compared with the last one that passed, so the job
+  stays red until the load is fast again. A slowdown that is meant to stay is
+  accepted once that build expires, after 14 days.
+- The first build with this check has nothing to be compared with, and passes.
+  After that, a build whose predecessor can't be found or fetched, or is still
+  being checked, passes with a warning, but later ones are not compared with
+  it. If no build passes the check for 14 days, it starts over with the next
+  one. When the very first run with the check has no accepted build, its
+  successors have nothing to be compared with until then, unless that whole run
+  goes green with its build accepted: run its `load-report` job again if that
+  one failed, and any other job that did. If another job can't pass on that
+  commit, only the 14 days help.
 
 The runner has no account, so its loads end on the sign-in screen. To time a
 signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
@@ -191,6 +235,7 @@ newer, and Chrome):
 ```bash
 node tool/load_report.mjs --site ui/build/web                     # a local build
 node tool/load_report.mjs --url https://loom.example/ --profile ~/loom-perf
+node tool/load_report.mjs --site ui/build/web --baseline ../before --launches 10   # two builds
 ```
 
 `--profile` keeps Chrome's profile in that folder. Sign in once by opening

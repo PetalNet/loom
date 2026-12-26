@@ -4,14 +4,13 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
-
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `room_move`, `session`, `shared`, `typer`, `view`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `shared`, `typer`, `view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -151,12 +150,24 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// two people and in larger ones, and the keywords.
   Future<AlertRules> alertRules();
 
+  /// Asks to be let into a room; None once asked. Only for the person's
+  /// own tap. Everyone in the room can read the reason.
+  Future<JoinRefusal?> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  });
+
   /// Removes someone and keeps them out until the ban is lifted.
   Future<void> ban({
     required String roomId,
     required String userId,
     String? reason,
   });
+
+  /// The room of the chat with a bridge's bot alone: the existing one,
+  /// encrypted or not, or a new encrypted one.
+  Future<String> botChat({required String userId});
 
   /// Whether "@room" can be offered in a room: a Matrix group where this
   /// account's power level lets it notify everyone (#239).
@@ -185,6 +196,12 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? reason,
   });
 
+  /// Emits a room when a sync brought a new draft for it, and null when any
+  /// room's may be new or readable only now.
+  Stream<String?> draftChanges({
+    required SubscriptionCancellation cancellation,
+  });
+
   /// Takes a chat away again that `imessage_chat` made, if nothing was
   /// done in it.
   Future<void> dropUnusedImessageChat({required String roomId});
@@ -198,6 +215,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Takes the iMessage chats off this device, with all Loom keeps of them.
   Future<void> eraseImessage();
 
+  /// The same, asked of the server.
+  Future<String?> fetchDraft({required String roomId});
+
   /// Fills the preview of every room without one, eight at a time, each
   /// given up after 15 s.
   Future<void> fillPreviews();
@@ -207,9 +227,19 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// `name` is the user ID for someone with no display name.
   Future<List<Typer>> findPeople({required String term});
 
+  /// The room an address (`#name:server` or `!id:server`) leads to, for
+  /// the person to be asked about (#260). `via` is what a link to it said
+  /// of servers that know the room. Joins nothing.
+  Future<RoomLookup> findRoom({
+    required String address,
+    required List<String> via,
+  });
+
   /// The room's `m.fully_read` marker as the server holds it: where the
   /// account last read up to, on any device (#250).
   Future<ReadMarker?> fullyRead({required String roomId});
+
+  Future<bool> hiddenInvite({required String roomId});
 
   /// "Delete for me": hides a message on this account's devices only.
   Future<void> hideForMe({
@@ -227,6 +257,11 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Chats done and total while recovery decrypts history; empty when idle.
   Future<Uint32List> historyProgress();
+
+  /// Whether the account still has this device's identity, asked of the
+  /// server. After a reset on another device it has a new one, whose devices
+  /// can't read the drafts this one can.
+  Future<bool> identityIsPublished();
 
   /// The Matrix user IDs this account ignores (`m.ignored_user_list`),
   /// sorted: now and on every change, from this device or another.
@@ -252,6 +287,13 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Invites a Matrix account to the room.
   Future<void> inviteToRoom({required String roomId, required String userId});
 
+  /// Joins the room found and agreed to; None once this account is in it.
+  /// Only for the person's own tap.
+  Future<JoinRefusal?> joinRoom({
+    required String roomId,
+    required List<String> via,
+  });
+
   /// Joins the room that replaced this one. Only for the user's own
   /// request: an upgraded room is never joined unasked. `confirmed` is the
   /// ID of the room the user agreed to; no other room is joined.
@@ -259,6 +301,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String roomId,
     required String confirmed,
   });
+
+  /// Has the message keys uploaded that are not in the key backup yet, for
+  /// a limited time. Emits how that stands, now and whenever it changes.
+  Stream<KeyUpload> keyUpload({required SubscriptionCancellation cancellation});
 
   /// Removes someone from a room; they may come back if it lets them.
   Future<void> kick({
@@ -319,6 +365,10 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// app is open (web notifications, #95). Subscribe once per session.
   Stream<InAppNotice> notifications();
 
+  /// Whether the server has nobody but this account and `user_id` in the
+  /// room, invited people included.
+  Future<bool> onlyBotIn({required String roomId, required String userId});
+
   /// Has this device's own iMessage chats stand among the others, kept
   /// encrypted with `key`, which is for them alone. `engine` is asked
   /// whatever is to be done on iMessage; no answer means nobody knows
@@ -334,6 +384,9 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// This account's avatar, a source for `media_bytes`.
   Future<String?> ownAvatar();
+
+  /// The bots of this account's own bridges, by its own bridge state.
+  Future<List<OwnBridgeBot>> ownBridgeBots();
 
   Future<bool> paginateBack({
     required String roomId,
@@ -362,6 +415,13 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Taken before Ghost Mode is looked up, for `say_presence`.
   Future<int> presenceTicket();
+
+  /// Who wrote the message a draft replies to and what it says; `None` where
+  /// it can't be shown. Fails when it can't be found.
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  });
 
   Future<String?> readContacts();
 
@@ -447,6 +507,15 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<String> roomIds,
     required String term,
     String? nextBatch,
+  });
+
+  /// Sends one command to a bridge's bot, if the server says the chat
+  /// holds nobody else now. `encrypted` is what the person was shown.
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
   });
 
   /// Sends an m.location message with a `geo:` URI (RFC 5870).
@@ -617,6 +686,11 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Stream<String> startSync();
 
+  /// The event ID of the root of the thread a message is in, or None for a
+  /// message that is in the chat: what opens a message found by search, a
+  /// pin or a notification in the view that has it.
+  Future<String?> threadOf({required String roomId, required String eventId});
+
   /// The room's chat or, with a message's event ID as `thread`, the thread
   /// under it (#236). A thread loads its newest replies by itself; its root
   /// comes with the oldest of them. In the calls below too, `thread` says
@@ -668,6 +742,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   });
 
   Future<VerificationSnapshot> verificationState({required String flowId});
+
+  /// Takes back a request to join, and forgets that room.
+  Future<void> withdrawRequest({required String roomId});
 
   Future<void> writeContacts({required String data});
 
@@ -722,6 +799,25 @@ class AlertRules {
           direct == other.direct &&
           groups == other.groups &&
           keywords == other.keywords;
+}
+
+/// What became of a command for a bridge's bot.
+enum BotCommand {
+  sent,
+
+  /// Someone else is in the chat: nothing was sent.
+  notAlone,
+
+  /// The chat was shown as encrypted and is not: nothing was sent.
+  notEncrypted,
+
+  /// The chat is not encrypted, and people outside it can come in or read
+  /// it, or the server does not say that they can't: nothing was sent.
+  open,
+
+  /// The server did not say in time who can read the chat: nothing was
+  /// sent, and nothing will be.
+  notChecked,
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.
@@ -838,6 +934,49 @@ class EngineAnswer {
           file == other.file;
 }
 
+/// The room an address leads to (#260). Its name and topic are what it says
+/// of itself.
+class FoundRoom {
+  final String roomId;
+
+  /// The servers to ask for it, for `join_room` and `ask_to_join`.
+  final List<String> via;
+  final String? name;
+  final String? topic;
+  final bool isSpace;
+  final RoomEntry entry;
+
+  const FoundRoom({
+    required this.roomId,
+    required this.via,
+    this.name,
+    this.topic,
+    required this.isSpace,
+    required this.entry,
+  });
+
+  @override
+  int get hashCode =>
+      roomId.hashCode ^
+      via.hashCode ^
+      name.hashCode ^
+      topic.hashCode ^
+      isSpace.hashCode ^
+      entry.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FoundRoom &&
+          runtimeType == other.runtimeType &&
+          roomId == other.roomId &&
+          via == other.via &&
+          name == other.name &&
+          topic == other.topic &&
+          isSpace == other.isSpace &&
+          entry == other.entry;
+}
+
 /// A message to notify about in the open app, from `notifications`.
 class InAppNotice {
   final String roomId;
@@ -863,6 +1002,68 @@ class InAppNotice {
           roomId == other.roomId &&
           eventId == other.eventId &&
           preview == other.preview;
+}
+
+/// Why the server let nobody in.
+enum JoinRefusal {
+  /// No room has the address, or no server asked knows the room.
+  notFound,
+
+  /// The room does not let this account in.
+  forbidden,
+
+  /// Too many tries.
+  tooMany,
+
+  /// This account's server can't take part in this kind of room.
+  unsupported,
+}
+
+/// Whether all this device's message keys are in the key backup.
+class KeyUpload {
+  final KeyUploadState state;
+
+  /// How many are not, when that is known.
+  final int? left;
+
+  const KeyUpload({required this.state, this.left});
+
+  @override
+  int get hashCode => state.hashCode ^ left.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is KeyUpload &&
+          runtimeType == other.runtimeType &&
+          state == other.state &&
+          left == other.left;
+}
+
+enum KeyUploadState {
+  /// This device uploads to no key backup.
+  off,
+
+  /// The server no longer has the backup this device uploaded to, and no
+  /// other.
+  gone,
+
+  /// The account has another backup than the one this device uploads to.
+  replaced,
+
+  /// Being worked on: some keys are not backed up, or it is not known yet.
+  uploading,
+
+  /// Every key this device has now is in the backup, which the server had
+  /// when it was asked.
+  done,
+
+  /// Every key was uploaded, but the server could not be asked whether it
+  /// still has the backup.
+  unchecked,
+
+  /// Some keys are still not backed up, or it could not be found out.
+  unfinished,
 }
 
 /// Where a sign-in goes. See `loom_core::discover_login`.
@@ -1064,6 +1265,35 @@ class MessageSearchPage {
           hits == other.hits &&
           nextBatch == other.nextBatch &&
           rooms == other.rooms;
+}
+
+/// The bot of one of this account's own bridges (#437).
+class OwnBridgeBot {
+  final String userId;
+
+  /// The bridge's protocol ID, as in `RoomSummary::network`.
+  final String network;
+
+  /// Who runs it, as in `RoomSummary::bridge_host`.
+  final String host;
+
+  const OwnBridgeBot({
+    required this.userId,
+    required this.network,
+    required this.host,
+  });
+
+  @override
+  int get hashCode => userId.hashCode ^ network.hashCode ^ host.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OwnBridgeBot &&
+          runtimeType == other.runtimeType &&
+          userId == other.userId &&
+          network == other.network &&
+          host == other.host;
 }
 
 /// What another person's server says of them (#251): online now, or when
@@ -1442,6 +1672,10 @@ class RoomDetails {
   /// in a room that may be bridged.
   final bool canEncrypt;
 
+  /// Whose ID alone keeps `can_encrypt` from being true, since it looks
+  /// like a bridge's bot. Safe to draw.
+  final String? bridgeBot;
+
   const RoomDetails({
     this.topic,
     this.topicText,
@@ -1450,6 +1684,7 @@ class RoomDetails {
     required this.canInvite,
     required this.canSetTopic,
     required this.canEncrypt,
+    this.bridgeBot,
   });
 
   @override
@@ -1460,7 +1695,8 @@ class RoomDetails {
       canSetAvatar.hashCode ^
       canInvite.hashCode ^
       canSetTopic.hashCode ^
-      canEncrypt.hashCode;
+      canEncrypt.hashCode ^
+      bridgeBot.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1473,7 +1709,28 @@ class RoomDetails {
           canSetAvatar == other.canSetAvatar &&
           canInvite == other.canInvite &&
           canSetTopic == other.canSetTopic &&
-          canEncrypt == other.canEncrypt;
+          canEncrypt == other.canEncrypt &&
+          bridgeBot == other.bridgeBot;
+}
+
+/// How a room lets this account in.
+enum RoomEntry {
+  /// Joining may work.
+  join,
+
+  /// Only by asking someone in it.
+  ask,
+
+  /// Only by an invite.
+  inviteOnly,
+}
+
+@freezed
+sealed class RoomLookup with _$RoomLookup {
+  const RoomLookup._();
+
+  const factory RoomLookup.found(FoundRoom field0) = RoomLookup_Found;
+  const factory RoomLookup.refused(JoinRefusal field0) = RoomLookup_Refused;
 }
 
 /// Where a chat went when its room was upgraded (#246): the room that
@@ -1771,6 +2028,10 @@ class RoomSummary {
   /// says who someone is (the app badge, #434) reads this, not `dm_user`.
   final String? directMember;
 
+  /// The one other member, joined or invited, of a joined chat that is no
+  /// bridge's portal (#437): whose bot chat it would be.
+  final String? loneMember;
+
   /// How many people have joined, bridge bots and this account included.
   final int? memberCount;
   final bool isDirect;
@@ -1779,6 +2040,10 @@ class RoomSummary {
   /// An invite not answered yet: its name is the inviter's word, and it
   /// carries no avatar, bridge or people.
   final bool invite;
+
+  /// With `invite`: no invite yet, but a request to join that this account
+  /// made and nobody has answered (#242).
+  final bool asked;
 
   /// Who sent the invite, as a full Matrix ID. None when it does not say:
   /// such an invite can only be declined.
@@ -1874,10 +2139,12 @@ class RoomSummary {
     required this.dmIdentifiers,
     this.dmUser,
     this.directMember,
+    this.loneMember,
     this.memberCount,
     required this.isDirect,
     required this.markedUnread,
     required this.invite,
+    this.asked = false,
     this.inviter,
     required this.isSpace,
     required this.isChannel,
@@ -1927,10 +2194,12 @@ class RoomSummary {
       dmIdentifiers.hashCode ^
       dmUser.hashCode ^
       directMember.hashCode ^
+      loneMember.hashCode ^
       memberCount.hashCode ^
       isDirect.hashCode ^
       markedUnread.hashCode ^
       invite.hashCode ^
+      asked.hashCode ^
       inviter.hashCode ^
       isSpace.hashCode ^
       isChannel.hashCode ^
@@ -1982,10 +2251,12 @@ class RoomSummary {
           dmIdentifiers == other.dmIdentifiers &&
           dmUser == other.dmUser &&
           directMember == other.directMember &&
+          loneMember == other.loneMember &&
           memberCount == other.memberCount &&
           isDirect == other.isDirect &&
           markedUnread == other.markedUnread &&
           invite == other.invite &&
+          asked == other.asked &&
           inviter == other.inviter &&
           isSpace == other.isSpace &&
           isChannel == other.isChannel &&

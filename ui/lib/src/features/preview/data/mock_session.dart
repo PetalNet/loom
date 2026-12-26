@@ -90,6 +90,34 @@ const previewInvites = <MockInvite>[
   ),
 ];
 
+/// A room of the offline preview that can be looked up by its address, and
+/// joined or asked to let this account in.
+typedef MockRoom = ({String address, FoundRoom room});
+
+const previewRooms = <MockRoom>[
+  (
+    address: "#seed-swap:example.org",
+    room: FoundRoom(
+      roomId: "!seedswap:example.org",
+      via: ["example.org"],
+      name: "Seed swap",
+      topic: "Spare seeds, cuttings and pots",
+      isSpace: false,
+      entry: RoomEntry.join,
+    ),
+  ),
+  (
+    address: "#darkroom:example.org",
+    room: FoundRoom(
+      roomId: "!darkroom:example.org",
+      via: ["example.org"],
+      name: "Darkroom bookings",
+      isSpace: false,
+      entry: RoomEntry.ask,
+    ),
+  ),
+];
+
 /// A sign-in code in the offline preview (#443): the number it came from,
 /// which nobody has named, its text, and how long ago it arrived.
 typedef MockCode = ({String number, String body, Duration ago});
@@ -117,8 +145,11 @@ class MockLoom
         RoomControl,
         PresenceSource,
         RoomInvites,
+        RoomJoiner,
         AccountAlerts,
-        ReadMarkers {
+        BridgeBots,
+        ReadMarkers,
+        Threads {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -773,6 +804,8 @@ echo "$sheets sheets written to $out"''';
       String? html,
       MediaInfo? media,
       (int, String)? reply,
+      // The message whose thread this is in.
+      int? thread,
       // Whose message [reply] answers: the other side's, unless said.
       bool? toMine,
     }) => Event(
@@ -791,7 +824,10 @@ echo "$sheets sheets written to $out"''';
         null => null,
       },
       html: html,
+      threadRoot: thread == null ? null : "long-$thread",
     );
+    // The first message after both threads.
+    final int after = 8 + _threadReplies.length;
     events
       ..clear()
       ..addAll([
@@ -818,15 +854,28 @@ echo "$sheets sheets written to $out"''';
             caption: caption,
           ),
         ),
-        // A long run of replies to one message. The chat window does not
-        // fold a run like this away yet, so every reply shows.
+        // A long run of replies in one message's thread, which the chat window
+        // shows as a summary under that message.
         at(5, _threadAsk),
         for (final (n, line) in _threadReplies.indexed)
-          at(6 + n, line, own: n.isOdd, reply: (5, _threadAsk), toMine: false),
-        at(6 + _threadReplies.length, "Short version: yes.", reply: (3, code)),
+          at(6 + n, line, own: n.isOdd, thread: 5),
+        // A thread whose latest reply runs long: its summary stays short.
+        at(after - 2, "Did Pell say anything about the interview?"),
+        at(after - 1, _longReply, thread: after - 2),
+        at(after, "Short version: yes.", reply: (3, code)),
       ]);
   }
 
+  static const _longReply =
+      "She did, at length. She wants the first page as it is, the second "
+      "page cut by half, and the whole of the ferry strike back in.\n\n"
+      "She also thinks the photos of the print shop should go beside the "
+      "text and not after it, that the captions repeat what the text has "
+      "already said, and that the last answer is the best line in the piece "
+      "and belongs at the top.\n\n"
+      "I said we would try all of it on paper before anybody decides. If it "
+      "reads better, we keep it, and if it does not, we go back to the "
+      "version from last week and only put the ferry strike back.";
   static const _threadAsk =
       "If the run comes in over budget, what do we cut first?";
   static const _threadReplies = [
@@ -1008,6 +1057,9 @@ echo "$sheets sheets written to $out"''';
   /// Empty unless a demo or a test sets it: the preview opens all read.
   final readUpTo = <String, ReadMarker>{};
 
+  /// The messages that show as not sent.
+  final unsent = <String>{};
+
   @override
   Future<ReadMarker?> fullyRead({required String roomId}) async =>
       readUpTo[roomId];
@@ -1115,6 +1167,36 @@ echo "$sheets sheets written to $out"''';
     required String roomId,
     required String data,
   }) async => accountDrafts[roomId] = data;
+  @override
+  Future<String?> fetchDraft({required String roomId}) async =>
+      accountDrafts[roomId];
+  @override
+  Future<bool> identityIsPublished() async => true;
+
+  @override
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  }) async {
+    final Event? e = _events.values
+        .expand((events) => events)
+        .where((e) => e.roomId == roomId && (e.eventId ?? e.id) == eventId)
+        .firstOrNull;
+    return e == null
+        ? null
+        : ReplyQuote(
+            eventId: eventId,
+            sender: e.sender,
+            senderName: e.senderName,
+            body: e.body,
+            media: e.media,
+          );
+  }
+
+  /// What a sync says of [accountDrafts].
+  final draftNews = StreamController<String?>.broadcast();
+  @override
+  Stream<String?> draftChanges() => draftNews.stream;
 
   @override
   Future<void> setArchived({required String roomId, required bool on}) async {
@@ -1274,7 +1356,76 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
-  RoomSummary _invited(MockInvite i, {required bool pending}) => RoomSummary(
+  /// The rooms an address leads to, and the requests nobody has answered.
+  final List<MockRoom> joinable = [...previewRooms];
+  final _asked = <FoundRoom>[];
+
+  @override
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  }) async =>
+      joinable
+          .where((r) => r.address == address || r.room.roomId == address)
+          .firstOrNull
+          ?.room ??
+      (throw const RoomRefused(JoinRefusal.notFound));
+
+  MockInvite _found(FoundRoom r) =>
+      (roomId: r.roomId, name: r.name ?? "", inviter: null, space: r.isSpace);
+
+  @override
+  Future<void> joinRoom({
+    required String roomId,
+    required List<String> via,
+  }) async {
+    final FoundRoom room = await findRoom(address: roomId, via: via);
+    if (!_accepted.any((r) => r.roomId == roomId)) _accepted.add(_found(room));
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  }) async {
+    final FoundRoom room = await findRoom(address: roomId, via: via);
+    if (!_asked.contains(room)) _asked.add(room);
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> withdrawRequest({required String roomId}) async {
+    _asked.removeWhere((r) => r.roomId == roomId);
+    _updates.add(null);
+  }
+
+  @override
+  Future<bool> hiddenInvite({required String roomId}) async =>
+      _invites.any((i) => i.roomId == roomId && _ignored.contains(i.inviter));
+
+  /// Someone in the room answers this account's request: with an invite
+  /// from [inviter], or by turning it down.
+  void answerRequest(String roomId, {String? inviter}) {
+    final FoundRoom room = _asked.firstWhere((r) => r.roomId == roomId);
+    _asked.remove(room);
+    if (inviter != null) {
+      _invites.add((
+        roomId: roomId,
+        name: room.name ?? "",
+        inviter: inviter,
+        space: room.isSpace,
+      ));
+    }
+    _updates.add(null);
+  }
+
+  RoomSummary _invited(
+    MockInvite i, {
+    required bool pending,
+    bool asked = false,
+  }) => RoomSummary(
     id: i.roomId,
     name: i.name,
     encrypted: true,
@@ -1290,6 +1441,7 @@ echo "$sheets sheets written to $out"''';
     isDirect: false,
     markedUnread: false,
     invite: pending,
+    asked: asked,
     inviter: pending ? i.inviter : null,
     isSpace: i.space,
     isChannel: false,
@@ -1305,8 +1457,10 @@ echo "$sheets sheets written to $out"''';
   @override
   Stream<List<RoomSummary>> rooms() => _watch(() {
     final rows = <RoomSummary>[
-      for (final i in _invites) _invited(i, pending: true),
+      for (final i in _invites)
+        if (!_ignored.contains(i.inviter)) _invited(i, pending: true),
       for (final i in _accepted) _invited(i, pending: false),
+      for (final r in _asked) _invited(_found(r), pending: true, asked: true),
     ];
     for (final Contact p in _people) {
       for (final Endpoint r in p.routes) {
@@ -1365,80 +1519,154 @@ echo "$sheets sheets written to $out"''';
     );
   });
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) => _watch(
-    () => _events.values
-        .expand((v) => v)
-        .where((e) => e.roomId == roomId)
-        .map(
-          (e) => TimelineEntry(
-            edited: false,
-            readBy: e.readAt == null ? [] : ["@reader:example.org"],
-            reactions: {
-              ...?_tapbackDemo[e.id]?.$1,
-              ?_reactions[(roomId, e.id)]: [userId()],
-            },
-            myReactions: [
-              ...?_tapbackDemo[e.id]?.$2.keys,
-              ?_reactions[(roomId, e.id)],
-            ],
-            reactionStates: {
-              for (final MapEntry(:key, :value)
-                  in _tapbackDemo[e.id]?.$2.entries ??
-                      <MapEntry<String, Tapback>>[])
-                key: value.step,
-              ?_reactions[(roomId, e.id)]: "sent",
-            },
-            reactionBridge: const {},
-            tapbacks: _tapbackDemo[e.id]?.$2 ?? const {},
-            delivery: e.delivery == Delivery.received ? null : "sent",
-            readReceipts: [
-              if (e.readAt case final t?)
-                ReadReceipt(
-                  userId: "@reader:example.org",
-                  ts: BigInt.from(t.millisecondsSinceEpoch),
-                ),
-            ],
-            id: e.id,
-            sender: e.delivery != Delivery.received
-                ? userId()
-                : e.sender ?? '@${e.id.split('-').first}:example.org',
-            senderName: e.senderName,
-            senderAvatar: e.senderAvatar,
-            body: e.body,
-            ts: BigInt.from(e.time.millisecondsSinceEpoch),
-            written: switch (e.written?.millisecondsSinceEpoch) {
-              final int ts? => BigInt.from(ts),
-              null => null,
-            },
-            isOwn: e.delivery != Delivery.received,
-            poll: switch (e.poll) {
-              final Poll poll? => _voted(
-                _closed(poll, ended: _ended.contains((roomId, e.id))),
-                _votes[(roomId, e.id)],
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      _timeline(roomId);
+
+  /// The messages of [thread], or without one those of the chat.
+  Stream<List<TimelineEntry>> _timeline(String roomId, [String? thread]) =>
+      _watch(
+        () => _events.values
+            .expand((v) => v)
+            .where((e) => e.roomId == roomId)
+            .where(
+              (e) => thread == null
+                  ? e.threadRoot == null
+                  : e.threadRoot == thread || (e.eventId ?? e.id) == thread,
+            )
+            .map(
+              (e) => TimelineEntry(
+                edited: false,
+                readBy: e.readAt == null ? [] : ["@reader:example.org"],
+                reactions: {
+                  ...?_tapbackDemo[e.id]?.$1,
+                  ?_reactions[(roomId, e.id)]: [userId()],
+                },
+                myReactions: [
+                  ...?_tapbackDemo[e.id]?.$2.keys,
+                  ?_reactions[(roomId, e.id)],
+                ],
+                reactionStates: {
+                  for (final MapEntry(:key, :value)
+                      in _tapbackDemo[e.id]?.$2.entries ??
+                          <MapEntry<String, Tapback>>[])
+                    key: value.step,
+                  ?_reactions[(roomId, e.id)]: "sent",
+                },
+                reactionBridge: const {},
+                tapbacks: _tapbackDemo[e.id]?.$2 ?? const {},
+                delivery:
+                    e.delivery == Delivery.received || unsent.contains(e.id)
+                    ? null
+                    : "sent",
+                readReceipts: [
+                  if (e.readAt case final t?)
+                    ReadReceipt(
+                      userId: "@reader:example.org",
+                      ts: BigInt.from(t.millisecondsSinceEpoch),
+                    ),
+                ],
+                id: e.id,
+                sender: e.delivery != Delivery.received
+                    ? userId()
+                    : e.sender ?? '@${e.id.split('-').first}:example.org',
+                senderName: e.senderName,
+                senderAvatar: e.senderAvatar,
+                body: e.body,
+                ts: BigInt.from(e.time.millisecondsSinceEpoch),
+                written: switch (e.written?.millisecondsSinceEpoch) {
+                  final int ts? => BigInt.from(ts),
+                  null => null,
+                },
+                isOwn: e.delivery != Delivery.received,
+                poll: switch (e.poll) {
+                  final Poll poll? => _voted(
+                    _closed(poll, ended: _ended.contains((roomId, e.id))),
+                    _votes[(roomId, e.id)],
+                  ),
+                  null => null,
+                },
+                kind: e.poll != null
+                    ? "poll"
+                    : e.geo != null
+                    ? "location"
+                    : e.media != null
+                    ? ((e.media!.mimetype ?? "").startsWith("video/")
+                          ? "video"
+                          : "image")
+                    : "text",
+                media: e.media,
+                eventId: e.eventId ?? e.id,
+                replyTo: e.reply?.eventId,
+                reply: e.reply,
+                geoUri: e.geo,
+                html: e.html,
+                sendState: unsent.contains(e.id)
+                    ? "failed"
+                    : e.delivery != Delivery.received
+                    ? "sent"
+                    : null,
+                threadRoot: e.threadRoot,
+                thread: thread == null ? _summary(e) : null,
               ),
-              null => null,
-            },
-            kind: e.poll != null
-                ? "poll"
-                : e.geo != null
-                ? "location"
-                : e.media != null
-                ? ((e.media!.mimetype ?? "").startsWith("video/")
-                      ? "video"
-                      : "image")
-                : "text",
-            media: e.media,
-            eventId: e.eventId ?? e.id,
-            replyTo: e.reply?.eventId,
-            reply: e.reply,
-            geoUri: e.geo,
-            html: e.html,
-            sendState: e.delivery != Delivery.received ? "sent" : null,
+            )
+            .where((t) => t.isOwn || !_ignored.contains(t.sender))
+            .toList(),
+      );
+
+  /// The thread under [root], when it has replies.
+  ThreadSummary? _summary(Event root) {
+    final List<Event> replies = [
+      for (final e in _events.values.expand((v) => v))
+        if (e.roomId == root.roomId &&
+            e.threadRoot == (root.eventId ?? root.id))
+          e,
+    ];
+    if (replies.isEmpty) return null;
+    final String other = _people
+        .firstWhere((p) => p.routes.any((r) => r.roomId == root.roomId))
+        .name;
+    String sender(Event e) => _own(e)
+        ? userId()
+        : e.sender ?? "@${e.id.split("-").first}:example.org";
+    String name(Event e) => _own(e) ? "Avery" : e.senderName ?? other;
+    final Event last = replies.last;
+    return ThreadSummary(
+      count: replies.length,
+      people: {
+        for (final e in replies)
+          sender(e): Typer(
+            userId: sender(e),
+            name: name(e),
+            avatar: e.senderAvatar,
           ),
-        )
-        .where((t) => t.isOwn || !_ignored.contains(t.sender))
-        .toList(),
-  );
+      }.values.take(3).toList(),
+      latest: ThreadReply(
+        eventId: last.eventId ?? last.id,
+        sender: sender(last),
+        senderName: name(last),
+        body: last.media == null ? last.body : last.media!.caption ?? "Photo",
+        ts: BigInt.from(last.time.millisecondsSinceEpoch),
+      ),
+    );
+  }
+
+  @override
+  MockThread inThread(String root) => MockThread(this, root);
+
+  @override
+  Future<String?> threadOf({
+    required String roomId,
+    required String eventId,
+  }) async => _events.values
+      .expand((v) => v)
+      .where((e) => e.roomId == roomId && (e.eventId ?? e.id) == eventId)
+      .firstOrNull
+      ?.threadRoot;
+
+  /// Every read receipt sent for a thread: its room and root, and whether the
+  /// receipt was private.
+  final threadReads = <(String, String, bool)>[];
+
   @override
   Future<bool> paginateBack({
     required String roomId,
@@ -1468,6 +1696,9 @@ echo "$sheets sheets written to $out"''';
     hasIdentity: true,
   );
   @override
+  Stream<KeyUpload> keyUpload() =>
+      Stream.value(const KeyUpload(state: KeyUploadState.done, left: 0));
+  @override
   Future<RecoverySetup> setupRecovery({
     String? password,
     bool approved = false,
@@ -1478,6 +1709,29 @@ echo "$sheets sheets written to $out"''';
   DeviceVerification? get verification => null;
   @override
   RoomStarter? get roomStarter => null;
+  @override
+  BridgeBots get bridgeBots => this;
+  @override
+  Future<List<OwnBridgeBot>> ownBridgeBots() async => const [];
+  @override
+  Future<bool> onlyBotIn({
+    required String roomId,
+    required String userId,
+  }) async => true;
+  @override
+  Future<String> botChat({required String userId}) async =>
+      throw UnsupportedError("The preview has no homeserver.");
+  @override
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  }) async {
+    await sendText(roomId: roomId, body: command);
+    return BotCommand.sent;
+  }
+
   @override
   RoomModerator? get moderator => null;
   @override
@@ -1824,39 +2078,38 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<void> sendText({required String roomId, required String body}) async =>
-      _append(roomId, body);
+      post(roomId, body);
 
   @override
   Future<void> sendLocation({
     required String roomId,
     required String body,
     required String geoUri,
-  }) async => _append(roomId, body, geo: geoUri);
+  }) async => post(roomId, body, geo: geoUri);
 
   @override
   Future<void> sendPoll({
     required String roomId,
     required PollDraft poll,
-  }) async => _append(
-    roomId,
-    poll.question,
-    poll: Poll(
-      question: poll.question,
-      answers: [
-        for (final (i, text) in poll.answers.indexed)
-          PollAnswer(id: "${i + 1}", text: text, voters: const [], mine: false),
-      ],
-      maxSelections: poll.maxSelections,
-      revealed: poll.disclosed,
-      ended: false,
-    ),
-  );
+  }) async => post(roomId, poll.question, poll: _pollOf(poll));
 
-  void _append(String roomId, String body, {String? geo, Poll? poll}) {
+  /// Adds a message to the room, or to the [thread] in it: this account's, or
+  /// the other person's when not [own]. Returns its ID.
+  String post(
+    String roomId,
+    String body, {
+    String? geo,
+    Poll? poll,
+    MediaInfo? media,
+    String? thread,
+    ReplyQuote? quote,
+    DateTime? time,
+    bool own = true,
+  }) {
     final Contact p = _people.singleWhere(
       (p) => p.routes.any((e) => e.roomId == roomId),
     );
-    if (body.trim().isEmpty) return;
+    if (body.trim().isEmpty && media == null) return "";
     // Activity brings an archived chat back, as in Beeper.
     if (_folders[p.id] == Folder.archive) _folders.remove(p.id);
     final transactionId = "preview-${_sequence++}";
@@ -1868,13 +2121,147 @@ echo "$sheets sheets written to $out"''';
       Event(
         id: transactionId,
         roomId: roomId,
-        time: last.add(const Duration(minutes: 1)),
+        time: time ?? last.add(const Duration(minutes: 1)),
         body: body.trim(),
-        delivery: Delivery.sent,
+        delivery: own ? Delivery.sent : Delivery.received,
+        sender: own ? null : "@${p.id}:example.org",
         geo: geo,
         poll: poll,
+        media: media,
+        reply: quote,
+        threadRoot: thread,
       ),
     );
     _updates.add(null);
+    return transactionId;
   }
+}
+
+Poll _pollOf(PollDraft poll) => Poll(
+  question: poll.question,
+  answers: [
+    for (final (i, text) in poll.answers.indexed)
+      PollAnswer(id: "${i + 1}", text: text, voters: const [], mine: false),
+  ],
+  maxSelections: poll.maxSelections,
+  revealed: poll.disclosed,
+  ended: false,
+);
+
+/// One thread of a [MockLoom] (#236). Its messages are the session's own, so
+/// what acts on one of them goes there.
+class MockThread implements RoomMessages {
+  const new(this.loom, this.root);
+  final MockLoom loom;
+  final String root;
+
+  @override
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      loom._timeline(roomId, root);
+
+  @override
+  Future<bool> paginateBack({
+    required String roomId,
+    required int count,
+  }) async => true;
+
+  @override
+  Future<void> sendText({required String roomId, required String body}) async =>
+      loom.post(roomId, body, thread: root);
+
+  @override
+  Future<void> sendLocation({
+    required String roomId,
+    required String body,
+    required String geoUri,
+  }) async => loom.post(roomId, body, geo: geoUri, thread: root);
+
+  @override
+  Future<void> sendPoll({
+    required String roomId,
+    required PollDraft poll,
+  }) async =>
+      loom.post(roomId, poll.question, poll: _pollOf(poll), thread: root);
+
+  @override
+  Future<void> reply({
+    required String roomId,
+    required String itemId,
+    required String body,
+  }) => sendText(roomId: roomId, body: body);
+
+  @override
+  Future<void> sendMedia({
+    required String roomId,
+    required List<int> bytes,
+    required String filename,
+    required String mimetype,
+    String? caption,
+    int? width,
+    int? height,
+    int? durationMs,
+    List<double>? waveform,
+    MediaThumbnail? thumbnail,
+    String? replyTo,
+  }) => loom.sendMedia(
+    roomId: roomId,
+    bytes: bytes,
+    filename: filename,
+    mimetype: mimetype,
+  );
+
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async => loom.threadReads.add((roomId, root, private));
+
+  @override
+  Future<void> react({
+    required String roomId,
+    required String itemId,
+    required String key,
+  }) => loom.react(roomId: roomId, itemId: itemId, key: key);
+
+  @override
+  Future<void> edit({
+    required String roomId,
+    required String itemId,
+    required String body,
+  }) => loom.edit(roomId: roomId, itemId: itemId, body: body);
+
+  @override
+  Future<void> vote({
+    required String roomId,
+    required String itemId,
+    required List<String> answers,
+  }) => loom.vote(roomId: roomId, itemId: itemId, answers: answers);
+
+  @override
+  Future<void> endPoll({required String roomId, required String itemId}) =>
+      loom.endPoll(roomId: roomId, itemId: itemId);
+
+  @override
+  Future<void> hideForMe({required String roomId, required String itemId}) =>
+      loom.hideForMe(roomId: roomId, itemId: itemId);
+
+  @override
+  Future<void> redact({required String roomId, required String itemId}) =>
+      loom.redact(roomId: roomId, itemId: itemId);
+
+  @override
+  Future<void> retry({required String roomId, required String itemId}) =>
+      loom.retry(roomId: roomId, itemId: itemId);
+
+  @override
+  Future<void> retryReaction({
+    required String roomId,
+    required String itemId,
+    required String key,
+  }) => loom.retryReaction(roomId: roomId, itemId: itemId, key: key);
+
+  @override
+  Future<void> cancel({required String roomId, required String itemId}) =>
+      loom.cancel(roomId: roomId, itemId: itemId);
 }

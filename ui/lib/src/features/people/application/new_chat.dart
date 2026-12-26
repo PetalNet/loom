@@ -12,6 +12,9 @@ import "address_book.dart";
 import "ignored.dart";
 import "people.dart";
 
+/// A new group's room and, once sync has delivered it, its inbox entry.
+typedef NewGroup = ({String room, Contact? contact});
+
 /// A Matrix ID written in full, as New chat takes one: `@name:server`.
 /// Strictly, as the core takes one: a name of visible ASCII (no spaces, no
 /// invisible or look-alike characters) and a hostname, an IPv4 address or a

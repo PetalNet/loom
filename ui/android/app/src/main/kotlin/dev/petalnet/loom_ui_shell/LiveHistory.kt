@@ -380,7 +380,10 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             return result
         }
         if (unsent) return result.put("unsent", true)
-        if (row.optBoolean("edited")) result.put("edited", true)
+        if (row.optBoolean("edited")) {
+            result.put("edited", true)
+            row.optInt("editCount").takeIf { it > 0 }?.let { result.put("editCount", it) }
+        }
         (row.opt("faceTimeInvitation") as? Boolean)?.let { result.put("faceTimeInvitation", it) }
         val receipt = row.optString("receipt")
         if (receipt == "delivered" || receipt == "read") result.put("receipt", receipt)

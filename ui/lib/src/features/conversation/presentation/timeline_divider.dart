@@ -30,6 +30,9 @@ typedef TimelineGap = ({
 /// decides where the timeline gets a divider: each row draws at most one, on
 /// top of its own message, so two can never touch.
 ///
+/// [replies] is for the first reply of a thread (#236): how many there are,
+/// which the divider leads with where another has the start.
+///
 /// [prev] is the row right above. [start] is known once history has loaded
 /// back as far as it goes, and belongs to the oldest row.
 TimelineGap? gapAbove(
@@ -37,10 +40,11 @@ TimelineGap? gapAbove(
   Event e, {
   required bool merged,
   HistoryStart? start,
+  HistoryStart? replies,
   bool fresh = false,
 }) {
   final ({bool day, bool fresh, bool network, HistoryStart? start}) gap = (
-    start: prev == null ? start : null,
+    start: prev == null ? start : replies,
     network: merged && prev?.roomId != e.roomId,
     day: prev == null || !DateUtils.isSameDay(prev.time, e.time),
     // Nothing is new at the top of all history: there, it is the start.

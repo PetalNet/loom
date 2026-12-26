@@ -6,10 +6,15 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart"
+    show localIMessageProvider;
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -296,6 +301,54 @@ void main() {
       check(notice).findsNothing();
     });
 
+    // A server that never said how many are in a room, and a Loom that now
+    // counts them itself: many chats go at once, before anything is synced.
+    test("comes when an update moves chats the saved list had", () async {
+      // An app that starts with what the last one saved on the device.
+      Future<Object?> run(Map<String, Network> placed) async {
+        final session = MockLoom(placed: placed);
+        final container = ProviderContainer.test(
+          overrides: [
+            accountProvider.overrideWithBuild((_, _) => session),
+            deviceSettingsProvider.overrideWithValue(prefs),
+            cacheStorageProvider.overrideWithValue(PrefsStorage(prefs)),
+            localIMessageProvider.overrideWithValue(false),
+          ],
+        )..listen(addressBookProvider(session), (_, _) {});
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        final AddressBook book = container.read(addressBookProvider(session));
+        check(book.cards).isNotEmpty();
+        final Object? said = container
+            .read(controlProvider(session))
+            .local(chatsLeftKey, null);
+        container.dispose();
+        return said;
+      }
+
+      check(await run({})).isNull();
+      check(await run({remy: Network.matrix, nora: Network.matrix}))
+          .equals("due");
+    });
+
+    testWidgets("an update leaves a chat where it was put by hand", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+      ).read(addressBookProvider(session));
+      final String remys = book.store.root(book.sources[remy]!);
+      final String theos = book.store.root(book.sources[theo]!);
+      await book.setChannel(remys, on: false);
+      await book.setChannel(theos, on: true);
+      await t.pumpAndSettle();
+      await moves(t, session);
+      Kind kind(String id) => book.cards.firstWhere((c) => c.id == id).kind;
+      check(kind(remys)).equals(Kind.chats);
+      check(kind(theos)).equals(Kind.channels);
+      check(find.text("Remy Diaz")).findsOne();
+      check(notice, because: "nothing moved by itself").findsNothing();
+    });
+
     testWidgets("waits for Chats when the chat left on another tab", (t) async {
       final session = MockLoom(placed: {});
       await start(t, session, prefs: prefs);
@@ -310,6 +363,96 @@ void main() {
         prefs: prefs,
       );
       check(notice).findsOne();
+    });
+
+    Future<void> restart(WidgetTester t, {Size size = phone}) => start(
+      t,
+      MockLoom(placed: const {remy: Network.matrix}),
+      prefs: prefs,
+      size: size,
+    );
+
+    testWidgets("is not said under an open chat", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      await t.tap(find.text("Nora James").first);
+      await t.pumpAndSettle();
+      await moves(t, session);
+      check(notice.hitTestable()).findsNothing();
+      // Nor when the app opens at a chat, with the list built under it.
+      t.platformDispatcher.defaultRouteNameTestValue = "/room/$nora";
+      addTearDown(t.platformDispatcher.clearDefaultRouteNameTestValue);
+      await restart(t);
+      check(find.byType(Conversation)).findsOne();
+      check(notice.hitTestable()).findsNothing();
+      t.platformDispatcher.defaultRouteNameTestValue = "/";
+      await restart(t);
+      check(notice.hitTestable()).findsOne();
+      // Now it was.
+      await restart(t);
+      check(notice).findsNothing();
+    });
+
+    testWidgets("is said once the chat over it closes", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      await t.tap(find.text("Nora James").first);
+      await t.pumpAndSettle();
+      await moves(t, session);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      check(notice.hitTestable()).findsOne();
+      await restart(t);
+      check(notice).findsNothing();
+    });
+
+    testWidgets("is not said while the list is scrolled past it, but once it "
+        "is scrolled back to", (t) async {
+      const short = Size(420, 500);
+      for (final back in [false, true]) {
+        SharedPreferences.setMockInitialValues({});
+        prefs = await SharedPreferences.getInstance();
+        final session = MockLoom(placed: {});
+        await start(t, session, prefs: prefs, size: short);
+        // Past it, and near enough for it to be built.
+        final ScrollPosition list = Scrollable.of(
+          t.element(find.byType(SliverToBoxAdapter).first),
+        ).position..jumpTo(260);
+        await t.pumpAndSettle();
+        await moves(t, session);
+        check(list.pixels).equals(260);
+        check(notice.hitTestable()).findsNothing();
+        if (back) {
+          list.jumpTo(0);
+          await t.pumpAndSettle();
+          check(notice.hitTestable()).findsOne();
+        }
+        await restart(t, size: short);
+        check(notice).findsExactly(back ? 0 : 1);
+      }
+    });
+
+    testWidgets("is not said while the app is in the background", (t) async {
+      final session = MockLoom(placed: {});
+      await start(t, session, prefs: prefs);
+      final List<AppLifecycleState> away = [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]..forEach(t.binding.handleAppLifecycleStateChanged);
+      await moves(t, session);
+      for (final AppLifecycleState state in [
+        ...away.reversed.skip(1),
+        AppLifecycleState.resumed,
+      ]) {
+        check(prefs.getKeys().any((k) => "${prefs.get(k)}".contains("said")))
+            .isFalse();
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pumpAndSettle();
+      check(notice.hitTestable()).findsOne();
+      await restart(t);
+      check(notice).findsNothing();
     });
 
     testWidgets("says nothing when nothing moved by itself", (t) async {

@@ -56,6 +56,34 @@ class Unfold extends HookWidget {
   }
 }
 
+/// An [Unfold] for something that comes and goes: open while there is a
+/// [child], and closing with the last one still in it, which then takes no
+/// input. What is there from the start shows at once.
+class UnfoldSlot extends HookWidget {
+  const new({required this.child, super.key});
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext c) {
+    final ObjectRef<Widget?> last = useRef(child);
+    last.value = child ?? last.value;
+    final gone = child == null;
+    return Unfold(
+      open: !gone,
+      child: IgnorePointer(
+        ignoring: gone,
+        child: ExcludeFocus(
+          excluding: gone,
+          child: ExcludeSemantics(
+            excluding: gone,
+            child: last.value ?? const SizedBox.shrink(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// An [Unfold] that [open] drives, from 0 to 1, for one that has to keep step
 /// with other things.
 class UnfoldTransition extends StatelessWidget {

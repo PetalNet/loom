@@ -805,6 +805,23 @@ impl LoomClient {
         crate::actions::read_mark(sent)
     }
 
+    /// The root of the thread a message is in, for an app about to open one the
+    /// chat leaves out. None for a message in no thread, and on a network
+    /// without threads, whose replies are all in the chat. A message this
+    /// device lacks is asked for from the server.
+    pub async fn thread_of(&self, room_id: &str, event_id: &str) -> Result<Option<String>> {
+        let room = self.room(room_id)?;
+        let id = EventId::parse(event_id)?;
+        if !crate::features(&room).await.threads {
+            return Ok(None);
+        }
+        let root = match root_of(&room, &id).await {
+            Some(root) => Some(root),
+            None => root_in(&room.load_or_fetch_event(&id, None).await.sdk()?),
+        };
+        Ok(root.filter(|root| *root != id).map(|root| root.to_string()))
+    }
+
     /// The view's events that this device holds, oldest first.
     pub(crate) async fn held_events(&self, view: ChatView<'_>) -> Result<Vec<TimelineEvent>> {
         let root = self.thread_root(view).await?;
@@ -2115,6 +2132,19 @@ mod tests {
         home.sent(0).await;
     }
 
+    #[tokio::test]
+    async fn a_message_says_which_thread_it_is_in() {
+        let home = Home::with_thread().await;
+        let of = |id| home.loom.thread_of(ROOM, id);
+        assert_eq!(of("$one").await.unwrap().as_deref(), Some("$root"));
+        assert_eq!(of("$root").await.unwrap(), None);
+        assert_eq!(of("$hello").await.unwrap(), None);
+        // One this device never had is the server's to say.
+        assert!(of("$older").await.is_err());
+        event(&home, message("$older", CARA, 1, "older", in_thread())).await;
+        assert_eq!(of("$older").await.unwrap().as_deref(), Some("$root"));
+    }
+
     /// A server refuses a thread's receipt on what it does not count as in
     /// the thread, such as a deletion.
     #[tokio::test]
@@ -2316,6 +2346,32 @@ mod tests {
         }
         assert_eq!(sent[4]["msgtype"], "m.file");
         assert_eq!(of(4), relation("$root", "$two", false));
+    }
+
+    #[tokio::test]
+    async fn an_action_in_a_thread_stays_in_it() {
+        let home = Home::with_thread().await;
+        let view = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        let all = home.view(view.thread).await;
+        let all = { all }.until(|all| bodies(all).contains(&"yes")).await;
+        home.loom.send_text(view, "/me waves").await.unwrap();
+        home.sent(1).await;
+        let nods = ItemAction::Reply("/me nods".into());
+        let id = &by(&all, "yes").id;
+        home.loom.item_action(view, id, nods).await.unwrap();
+        let sent = home.sent(2).await;
+        for (content, body) in sent.iter().zip(["waves", "nods"]) {
+            assert_eq!(content["msgtype"], "m.emote");
+            assert_eq!(content["body"], body);
+            let relation = &content["m.relates_to"];
+            assert_eq!(relation["rel_type"], "m.thread", "{body}");
+            assert_eq!(relation["event_id"], "$root", "{body}");
+            assert_eq!(relation["is_falling_back"] == true, body == "waves");
+        }
+        assert_eq!(sent[1]["m.relates_to"]["m.in_reply_to"]["event_id"], "$one");
     }
 
     #[tokio::test]

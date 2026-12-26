@@ -4,6 +4,7 @@ import "package:flutter/foundation.dart";
 
 import "../../composer/application/room_drafts.dart";
 import "../../media/data/media_drafts.dart";
+import "../../session/domain/session.dart";
 import "contacts.dart";
 
 /// Where drafts of iMessage chats were before those were Matrix rooms: files,
@@ -14,15 +15,19 @@ const _unsent = "local:imessage:unsent";
 const _listed = "local:imessage:rooms";
 
 /// Moves what was not sent in the chats of [scope] to where the drafts of any
-/// room are. [routes] are the chats known otherwise. Nothing is sent: what
-/// the worker was given is in the chat, and the rest is a draft again. False if
-/// some of it did not fit, which stays where it was for the next time.
+/// room are. [routes] are the chats known otherwise, and [known] the IDs of all
+/// messages in them. Nothing is sent: what the worker was given is in the chat,
+/// or goes to [lost] when it is not, as nobody knows whether it went. The rest
+/// is a draft again. False if some of it did not fit, which stays where it was
+/// for the next time.
 Future<bool> moveAppleDrafts({
   required String scope,
   required Iterable<Direct> routes,
   required String user,
   required RoomDrafts drafts,
+  required Set<Object?> known,
   required Future<String> Function(Direct route) open,
+  required Future<void> Function(List<Map<String, Object?>> rows) lost,
 }) => MediaDrafts.together((saved) async {
   final List<DraftItem> chats = await saved.readable(_unsent, _listed);
   final Map<String, Object?> index = chats.isEmpty
@@ -84,23 +89,62 @@ Future<bool> moveAppleDrafts({
         when !said.contains((first.id, first.caption))) {
       words.add(first.caption);
     }
-    words.addAll(text.map((item) => item.caption));
+    // The app can have been closed before the bar let go of what was sent.
+    final Set<Object?> bars = {
+      for (final m in items)
+        if (m["handed"] == true) ?m["bar"],
+    };
+    final Iterable<DraftItem> typed = text.where(
+      (item) => !bars.contains(item.id),
+    );
+    words.addAll(typed.map((item) => item.caption));
+    final replies = <Object?>{
+      for (final item in typed)
+        if (item.name.isNotEmpty) item.name,
+      for (final m in items)
+        if (m["handed"] != true) ?m["reply"],
+    };
+
+    final gone = <Map<String, Object?>>[
+      for (final m in items)
+        if (m["handed"] == true && !known.contains(m["id"]))
+          {
+            "id": m["id"],
+            "sender": route.sender,
+            "recipient": route.peer,
+            "time": m["time"],
+            "text": switch (m["text"]! as String) {
+              "" => m["file"] ?? "",
+              final text => text,
+            },
+            "replyTo": ?m["reply"],
+            "mine": true,
+            "status": "uncertain",
+          },
+    ];
+    if (gone.isNotEmpty) await lost(gone);
 
     final left = <DraftItem>[];
     if (words.any((w) => w.trim().isNotEmpty) || files.isNotEmpty) {
       final String room = await open(route);
       // Something may have been written there since.
       final List<DraftItem> there = await saved.readable(user, room);
-      var draft = "";
-      for (final String said in [
+      // Some may be there already: this was cut short the last time, or the
+      // app was, while it cleared the bar or put a message back in it.
+      final ({Event? reply, String text}) now = drafts.read(room);
+      final String draft = _joined([
         ?there.firstOrNull?.caption,
-        drafts.read(room).text,
+        now.text,
         ...words,
-      ]) {
-        // Some may be there already, if this was cut short the last time.
-        if (said.trim().isEmpty || "\n$draft\n".contains("\n$said\n")) continue;
-        draft = draft.isEmpty ? said : "$draft\n$said";
-      }
+      ]);
+      // Of several messages in one, none is what the others answer.
+      final Event? reply = switch (replies.toList()) {
+        _ when now.reply != null => now.reply,
+        [final String id]
+            when words.where((w) => w.trim().isNotEmpty).length == 1 =>
+          replyById(room, localEventId(room, id)),
+        _ => null,
+      };
       files.removeWhere((file) => there.any((f) => _same(f, file)));
       final List<DraftItem> fits = there.toList();
       int size = fits.fold(utf8.encode(draft).length, _add);
@@ -117,7 +161,7 @@ Future<bool> moveAppleDrafts({
         await saved.save(user, room, [_said(first, draft), ...rest]);
         drafts.write(room, "", null);
       } else {
-        drafts.write(room, draft, null);
+        drafts.write(room, draft, reply);
       }
       // The old copy goes only once this one is safe. The queue is held here,
       // so it is written from here.
@@ -150,6 +194,21 @@ Future<bool> moveAppleDrafts({
   ]);
   return whole;
 });
+
+/// All of [texts] once, each on lines of its own, but for what another of them
+/// has in it.
+String _joined(Iterable<String> texts) {
+  final said = <String>[];
+  bool has(String all, String text) =>
+      "\n${all.trim()}\n".contains("\n${text.trim()}\n");
+  for (final text in texts) {
+    if (text.trim().isEmpty || said.any((other) => has(other, text))) continue;
+    said
+      ..removeWhere((other) => has(text, other))
+      ..add(text);
+  }
+  return said.join("\n");
+}
 
 /// Room for what packing a draft adds to it.
 const int _spare = 64 * 1024;

@@ -39,9 +39,9 @@ Not confirmed:
 ## What Loom does
 
 - **A reply in a thread shows only in the thread**, as in Beeper. The core has
-  this as an option, off until the app has a thread view, because without one
-  those messages could not be reached (`set_thread_replies_hidden`). Even when
-  it is on, a reply stays in the chat until its original is there too, as
+  this as an option, off by default, because without a thread view those
+  messages could not be reached (`set_thread_replies_hidden`). The app turns
+  it on. Even so, a reply stays in the chat until its original is there too, as
   nothing else would lead to it. So a new reply to an old message shows in the
   chat, and moves under the original once you scroll back that far. It stays
   for good on a network without threads, when you deleted the original for
@@ -54,7 +54,32 @@ Not confirmed:
   It runs beside the bubbles, has no words and cannot be tapped. A thread's
   summary sits under the root's bubble, within the bubble's width, as a filled
   pill with faces and words, and opens the thread. It never uses the gutter,
-  and `ThreadLine` is never drawn for a thread.
+  and `ThreadLine` is never drawn for a thread. Unlike Beeper's, it has the
+  latest reply on the same line, cut to fit: at most 360 dp wide.
+- **The thread is the chat window, over the chat.** It opens and closes as any
+  page does, and Back leaves the chat where it was. The bar over it says
+  "Thread", whose chat it is in and when the original was sent. A notification
+  or a link closes it first, whichever chat that leads to and also when another
+  chat was opened from it, so that an answer never goes to somebody else. What
+  was being written there is kept. It stays on the original's own room,
+  so a person on several networks has none to pick there. Where the network
+  carries no threads it can still be read, without a message box.
+- **Reply in thread** is in a sent message's menu and beside it under the
+  mouse, where the network has threads. A swipe still replies in the chat.
+- **What leads to a message leads to its thread.** A quote, a pin, a search
+  hit or a tapped notification that names a reply in a thread opens the
+  thread; a pin, a quote or a search hit also scrolls to it. A reply sent from
+  a notification goes to the thread its message is in, or to the chat if that
+  can't be told within a few seconds. The app asks the
+  core which thread that is (`thread_of`). The core knows it for a message on
+  this device and asks the server for any other, so without a connection such
+  a reply may not be found.
+- **Its photos and videos are in the chat's** once the thread has been opened,
+  for as long as that chat is open.
+- **Its draft is its own** and stays on the device, as Beeper's does: the
+  account's synced draft is the chat's.
+- **Nobody is shown typing in a thread**, since Matrix does not say where in a
+  room somebody types.
 - **Threads follow the network.** A plain Matrix room has them. A bridged room
   has them when its bridge declares `thread` as partial (1) or full (2) in
   `com.beeper.room_features`; [mautrix's levels][levels] run from -2
@@ -62,8 +87,28 @@ Not confirmed:
   chats never do.
 - **Reading is simpler than Beeper's.** Loom has no list of unread threads, so
   a thread reply counts as unread in its chat, or it would show nowhere.
-  Marking the chat read covers its threads too. Opening a thread sends a
-  receipt for that thread alone, private when read receipts are private.
+  Marking the chat read covers its threads too. So there is one rule:
+  - **A thread is read** once it is in front at its newest reply. That sends a
+    receipt for the thread alone, private when read receipts are private.
+  - **A chat is read** once everything in it was seen: its newest message, in
+    the chat in front, and the latest reply of each of its threads, in the
+    thread, in its summary on screen, or by the chat saying "New reply in a
+    thread" over its messages. While anything is unseen the chat stays unread,
+    also when a thread of it is read. Your own replies need no seeing.
+  - "Unseen" goes by the reply itself, not only its time, as one can arrive
+    late with an earlier time than what was seen. A thread that changed to an
+    older reply without growing only lost a deleted one, and has nothing new.
+    Time alone decides for what came in while the chat was closed, and for a
+    thread whose original was not loaded when the chat was last read. The app
+    keeps all of it in `SeenUpTo`.
+  - **What was seen under Ghost Mode stays unread** after it is turned off,
+    in the chat and in its threads, whatever else is read in a thread. It is
+    not told of again. Opening the chat or that thread again reads it, and so
+    does something new coming in there.
+- **A new reply out of sight is told of.** While the summary is not on screen,
+  "New reply in a thread" stands under the chat's header until the summary or
+  the thread is seen, and opens that thread. The pill for unread messages
+  counts and leads to the chat's own messages only.
 - **Answering in a thread reads nothing in the chat.** Someone who replies
   there may not have seen the chat, so they stay where they had read to.
 
@@ -82,8 +127,7 @@ Four limits:
   loaded back to it: the SDK leaves it out of a thread's own history.
 
 Left out for now: following threads, the Unread Threads list and Also send to
-chat. `send_poll` starts a poll in a thread when it is given one, which no
-screen does yet.
+chat.
 
 ## For the thread view
 
@@ -109,11 +153,13 @@ What the core gives the app, all in `core/src/threads.rs`:
   the sync left out more than a page, the oldest of it comes this way.
 - **The thread view must call `mark_thread_read` when it opens**, and again
   for a reply that arrives while it is open. `timeline` does not do it, so
-  that Ghost Mode stays in charge; this is left to threads-ui. It loads the
+  that Ghost Mode stays in charge; the app's `Receipts` does. It loads the
   replies when there are none yet. `Nothing` means nobody answered the
   message; `Unreachable` is to be tried again.
 - The chat's own unread count includes thread replies: call `mark_read` as
-  well when a reply arrives in an open thread and the chat was read before it.
+  well when a thread is read and nothing else in the chat is unseen.
+- `thread_of` says which thread a message is in, to open one that the chat
+  leaves out.
 
 [help]: https://help.beeper.com/en_US/quick-references/what-are-threads-in-beeper-and-how-do-i-use-them
 [blog]: https://blog.beeper.com/2026/12/11/new-reply-in-threads/

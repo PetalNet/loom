@@ -40,6 +40,10 @@ const monoFamily = "IBM Plex Mono";
 /// are never shown: while [mentioned] has no answer the pill has the Matrix
 /// ID, in the space those words would take, which is nearly always the
 /// space the name then needs.
+///
+/// Colours the sender gave text (#260) are drawn on [fill], the bubble's own
+/// colour, and are changed as far as it takes to read them there. Without a
+/// [fill] they are left out.
 List<BodyBlock>? htmlBlocks(
   String html,
   TextStyle style, {
@@ -49,6 +53,7 @@ List<BodyBlock>? htmlBlocks(
   GestureRecognizer? onSpoiler,
   String? me,
   Typer? Function(String userId)? mentioned,
+  Color? fill,
 }) {
   final dom.DocumentFragment fragment = parseFragment(html);
   _resolveMarkdown(fragment);
@@ -60,8 +65,41 @@ List<BodyBlock>? htmlBlocks(
     onSpoiler,
     me,
     mentioned,
+    fill,
   )..children(fragment, const TextStyle());
   return w.blocks.isEmpty ? null : w.blocks;
+}
+
+final _rgb = RegExp(r"^#[0-9a-fA-F]{6}$");
+
+/// The colour of [value] when it is written `#rrggbb`, as the spec has it.
+Color? _colour(String? value) => value != null && _rgb.hasMatch(value)
+    ? Color(0xff000000 | int.parse(value.substring(1), radix: 16))
+    : null;
+
+/// How far two solid colours are apart, by WCAG: 1 for none, 21 at most.
+double contrastOf(Color a, Color b) {
+  final double x = a.computeLuminance() + .05;
+  final double y = b.computeLuminance() + .05;
+  return x > y ? x / y : y / x;
+}
+
+/// [ink], or as little changed towards black or white as lets text in it be
+/// read on [ground].
+Color _readable(Color ink, Color ground) {
+  final Color seen = Color.alphaBlend(ink, ground);
+  // WCAG's least for text of this size.
+  if (contrastOf(seen, ground) >= 4.5) return ink;
+  const white = Color(0xffffffff);
+  const black = Color(0xff000000);
+  final end = contrastOf(white, ground) > contrastOf(black, ground)
+      ? white
+      : black;
+  for (var part = .1; part < 1; part += .1) {
+    final Color mixed = Color.lerp(seen, end, part)!;
+    if (contrastOf(mixed, ground) >= 4.5) return mixed;
+  }
+  return end;
 }
 
 /// The Markdown marks [_resolveMarkdown] reads. A longer row of asterisks is
@@ -214,7 +252,12 @@ class _Writer {
     this.onSpoiler,
     this.me,
     this.mentioned,
+    this.fill,
   );
+  final Color? fill;
+
+  /// Inside text the sender gave a colour or a background.
+  bool _coloured = false;
   final String? me;
   final Typer? Function(String userId)? mentioned;
   final TextStyle base;
@@ -222,6 +265,9 @@ class _Writer {
   final TapGestureRecognizer Function(Uri)? recognizerFor;
   final bool revealSpoilers;
   final GestureRecognizer? onSpoiler;
+
+  /// The elements whose colours are in their text's style already.
+  final _dyed = <dom.Element>{};
 
   /// Inside a spoiler that is still blocked out.
   bool _hidden = false;
@@ -289,8 +335,20 @@ class _Writer {
 
   void _raw(String s, TextStyle st) {
     _open();
-    _out.add(TextSpan(text: s, style: st));
+    _out.add(TextSpan(text: s, style: _read(st)));
   }
+
+  /// What is behind text in [st].
+  Color _ground(TextStyle st) => switch (st.backgroundColor) {
+    null => fill!,
+    final Color over => Color.alphaBlend(over, fill!),
+  };
+
+  /// [st], in ink that can be read where the sender chose colours. A blocked
+  /// spoiler is meant not to be.
+  TextStyle _read(TextStyle st) => !_coloured || _hidden
+      ? st
+      : st.copyWith(color: _readable(st.color ?? _ink, _ground(st)));
 
   void _text(String text, TextStyle st) {
     if (_pre) {
@@ -308,6 +366,9 @@ class _Writer {
     if (s.isEmpty) return;
     _open();
     final Uri? href = _href;
+    final Color links = _coloured && !_hidden
+        ? _readable(link, _ground(st))
+        : link;
     if (_hidden) {
       // A solid block in the text's own colour; the words stay in the span
       // for layout but can't be read until the message is tapped.
@@ -325,7 +386,9 @@ class _Writer {
         ),
       );
     } else if (href == null) {
-      _out.add(bodySpan(s, st, link: link, recognizerFor: recognizerFor));
+      _out.add(
+        bodySpan(s, _read(st), link: links, recognizerFor: recognizerFor),
+      );
     } else {
       final TapGestureRecognizer? tap = href.host.isNotEmpty
           ? recognizerFor?.call(href)
@@ -335,9 +398,9 @@ class _Writer {
           text: s,
           style: st.merge(
             TextStyle(
-              color: link,
+              color: links,
               decoration: tap != null ? TextDecoration.underline : null,
-              decorationColor: link,
+              decorationColor: links,
             ),
           ),
           recognizer: tap,
@@ -352,6 +415,22 @@ class _Writer {
     if (n is dom.Text) return _text(n.text, st);
     if (n is! dom.Element) return;
     final String? tag = n.localName;
+    if (fill != null &&
+        !_dyed.contains(n) &&
+        (tag == "span" || tag == "font")) {
+      final Color? ink =
+          _colour(n.attributes["data-mx-color"]) ??
+          (tag == "font" ? _colour(n.attributes["color"]) : null);
+      final Color? ground = _colour(n.attributes["data-mx-bg-color"]);
+      if (ink != null || ground != null) {
+        final bool outer = _coloured;
+        _coloured = true;
+        _dyed.add(n);
+        node(n, st.merge(TextStyle(color: ink, backgroundColor: ground)));
+        _coloured = outer;
+        return;
+      }
+    }
     switch (tag) {
       case "mx-reply" || "script" || "style":
         return;
@@ -464,7 +543,7 @@ class _Writer {
         _frames.add(
           ListItemFrame(
             number == null ? "•" : "$number.",
-            base.merge(st),
+            base.merge(_read(st)),
             chars: chars,
           ),
         );

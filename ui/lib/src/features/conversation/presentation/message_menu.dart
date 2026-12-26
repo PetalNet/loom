@@ -39,6 +39,9 @@ final class ReactWith extends MessageChoice {
 
 enum MessageAction implements MessageChoice {
   reply,
+
+  /// Open the message's thread, to read or answer in (#236).
+  thread,
   edit,
 
   /// Close a poll for everyone (#237).
@@ -106,6 +109,11 @@ class PlainBubble extends ConsumerWidget {
     final TextStyle style = bubbleText(
       own ? s.onPrimaryContainer : s.onSurface,
     );
+    final Color fill = own
+        ? s.primaryContainer
+        : mention
+        ? mentionFill(s)
+        : s.surfaceContainerHigh;
     Widget body(MentionNames? names) {
       final List<BodyBlock>? rich = html == null
           ? null
@@ -115,6 +123,7 @@ class PlainBubble extends ConsumerWidget {
               link: own ? s.onPrimaryContainer : s.primary,
               me: session.userId(),
               mentioned: names,
+              fill: fill,
             );
       return rich == null ? Text(text, style: style) : BodyBlocks(rich);
     }
@@ -123,11 +132,7 @@ class PlainBubble extends ConsumerWidget {
       constraints: const BoxConstraints(maxWidth: 480),
       padding: bubblePadding,
       decoration: BoxDecoration(
-        color: own
-            ? s.primaryContainer
-            : mention
-            ? mentionFill(s)
-            : s.surfaceContainerHigh,
+        color: fill,
         borderRadius: BorderRadius.circular(20),
         boxShadow: shadow
             ? const [
@@ -184,6 +189,9 @@ Future<MessageChoice?> showMessageMenu(
   /// change that; null leaves Pin out.
   bool? pinned,
   bool reply = true,
+
+  /// A thread can be started or answered under the message (#236).
+  bool thread = false,
   bool edit = true,
   bool delete = true,
 
@@ -200,6 +208,12 @@ Future<MessageChoice?> showMessageMenu(
   final entries = <MenuEntry<MessageAction>>[
     if (reply)
       const MenuEntry(Symbols.reply_rounded, "Reply", MessageAction.reply),
+    if (thread)
+      const MenuEntry(
+        Symbols.forum_rounded,
+        "Reply in thread",
+        MessageAction.thread,
+      ),
     if (own && edit)
       const MenuEntry(Symbols.edit_rounded, "Edit", MessageAction.edit),
     if (endPoll)
@@ -653,9 +667,8 @@ class _HeldActionsState extends State<HeldActions> {
         toggle,
         trailing: paged
             ? Symbols.chevron_right_rounded
-            : more
-            ? Symbols.expand_less_rounded
             : Symbols.expand_more_rounded,
+        turned: !paged && more,
         last: paged || !more,
       ),
     ];
@@ -968,6 +981,7 @@ class MenuRow extends StatelessWidget {
     this.label,
     this.onTap, {
     this.trailing,
+    this.turned = false,
     this.danger = false,
     this.done = false,
     this.onHold,
@@ -982,6 +996,9 @@ class MenuRow extends StatelessWidget {
   final String label;
   final VoidCallback? onTap;
   final IconData? trailing;
+
+  /// Turns [trailing] over, in step with the [Unfold] it opened.
+  final bool turned;
   final bool danger;
   final bool done;
   final VoidCallback? onHold;
@@ -1044,7 +1061,16 @@ class MenuRow extends StatelessWidget {
                       ),
                     ),
                     if (trailing != null)
-                      Icon(trailing, size: 20, color: s.onSurfaceVariant),
+                      AnimatedRotation(
+                        turns: turned ? .5 : 0,
+                        duration: c.motion,
+                        curve: Unfold.curve,
+                        child: Icon(
+                          trailing,
+                          size: 20,
+                          color: s.onSurfaceVariant,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1063,6 +1089,7 @@ class MenuRow extends StatelessWidget {
       ..add(DiagnosticsProperty<String>("label", label))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onTap", onTap))
       ..add(DiagnosticsProperty<IconData?>("trailing", trailing))
+      ..add(FlagProperty("turned", value: turned, ifTrue: "turned"))
       ..add(DiagnosticsProperty<bool>("danger", danger))
       ..add(DiagnosticsProperty<bool>("done", done))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onHold", onHold))

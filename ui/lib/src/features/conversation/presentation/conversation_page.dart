@@ -2,6 +2,7 @@
 // ConversationTextField adapted from OpenBubbles / BlueBubbles (Apache-2.0).
 // Loom supplies projected Matrix events and composer routes; see third_party/openbubbles/NOTICE.
 import "dart:async";
+import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
@@ -9,9 +10,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         IntProperty,
-        StringProperty,
-        defaultTargetPlatform,
-        kIsWeb;
+        StringProperty;
 import "package:flutter/services.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
@@ -21,6 +20,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/leave_swipe.dart";
+import "../../../app/pane_switch.dart";
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../composer/data/attachment_input.dart"
@@ -39,13 +39,17 @@ import "chat_controls.dart";
 import "chat_header.dart";
 import "chat_history.dart";
 import "chat_messages.dart";
+import "chat_visuals.dart";
 import "code_view.dart";
 import "composer_bar.dart";
 import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
+import "open_chat.dart" show followLeaving;
+import "panel_slot.dart";
 import "pinned_banner.dart";
 import "select_text.dart";
+import "thread_header.dart";
 
 /// A chat's screen. While the chat is an invite nobody has answered, that is
 /// the invite (#242): the chat below is not built, so nothing of the room is
@@ -56,12 +60,17 @@ class Conversation extends HookConsumerWidget {
     super.key,
     this.initialRoom,
     this.matches = const [],
+    this.thread,
   });
   final Contact person;
   final String? initialRoom;
 
   /// Search hits, newest first, identified within their original room.
   final List<(String, String)> matches;
+
+  /// Set for one thread of the chat (#236), in the chat's own window.
+  /// [person] then has only the route it is on.
+  final ThreadRef? thread;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -100,9 +109,11 @@ class Conversation extends HookConsumerWidget {
           Stack(fit: StackFit.expand, children: [...previous, ?current]),
       child: invite != null || gone
           ? InviteView(
-              key: const ValueKey("invite"),
+              // An accepted request is an invite, with answers of its own.
+              key: ValueKey(first.asked ? "asked" : "invite"),
               tag: person.id,
               room: first,
+              open: invite != null,
               onGone: () => _close(context, ref),
             )
           : KeyedSubtree(
@@ -117,6 +128,7 @@ class Conversation extends HookConsumerWidget {
       currentChatProvider.overrideWithValue((
         person: person,
         room: initialRoom,
+        thread: thread,
       )),
       searchMatchesProvider.overrideWithValue(matches.toIList()),
     ],
@@ -137,7 +149,8 @@ class Conversation extends HookConsumerWidget {
     properties
       ..add(DiagnosticsProperty<Contact>("person", person))
       ..add(StringProperty("initialRoom", initialRoom))
-      ..add(IntProperty("matchCount", matches.length));
+      ..add(IntProperty("matchCount", matches.length))
+      ..add(DiagnosticsProperty<ThreadRef?>("thread", thread));
   }
 }
 
@@ -182,7 +195,9 @@ class ChatPage extends HookConsumerWidget {
       };
     }, const []);
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final ChatControls controls = ref.watch(chatControlsProvider);
     final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
@@ -192,7 +207,9 @@ class ChatPage extends HookConsumerWidget {
         accepts: (point) {
           final ComposerState state = ref.read(composerProvider);
           final ChatRooms rooms = ref.read(chatRoomsProvider);
-          if (rooms.readOnly ||
+          // One that is on its way out leaves them to the chat coming in.
+          if (!FrontPane.isFront(c) ||
+              rooms.readOnly ||
               rooms.local != null ||
               state.busy ||
               state.voice != null ||
@@ -210,11 +227,14 @@ class ChatPage extends HookConsumerWidget {
       [controls],
     );
     // A chat opened at a keyboard is ready to type in, unless something is
-    // already open over it.
+    // already open over it. So is one that comes back while it was leaving.
+    final bool front = FrontPane.of(c);
     useEffect(() {
-      if (!c.canHover || ref.read(chatRoomsProvider).readOnly) return null;
+      if (!front || !c.canHover || ref.read(chatRoomsProvider).readOnly) {
+        return null;
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!c.mounted) return;
+        if (!c.mounted || !FrontPane.isFront(c)) return;
         final BuildContext around = Navigator.of(c).context;
         if ((ModalRoute.of(c)?.isCurrent ?? true) &&
             (ModalRoute.of(around)?.isCurrent ?? true)) {
@@ -222,7 +242,7 @@ class ChatPage extends HookConsumerWidget {
         }
       });
       return null;
-    }, [controls]);
+    }, [controls, front]);
     // Coming back to this route sends the receipts held while covered.
     final bool current = ModalRoute.isCurrentOf(c) ?? true;
     useEffect(() {
@@ -232,7 +252,7 @@ class ChatPage extends HookConsumerWidget {
     // A channel slides away under a finger (#466); a chat never does.
     useLeaveSwipe(
       c,
-      enabled: person.kind == Kind.channels && !c.hasPane,
+      enabled: person.kind == Kind.channels && !c.hasPane && thread == null,
       when: () {
         final ComposerState state = ref.read(composerProvider);
         final TextSelection selection = controls.text.draft.selection;
@@ -243,22 +263,26 @@ class ChatPage extends HookConsumerWidget {
                 !selection.isCollapsed);
       },
     );
+    useEffect(() => followLeaving(c, thread: thread != null), const []);
     final ValueNotifier<double> behind = useValueNotifier(0);
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
     final String? shown = ref.watch(shownRoomProvider);
-    final bool inlineTray =
-        !kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        !c.isWide &&
-        ref.watch(composerProvider.select((s) => s.attaching));
+    final EdgeInsets around = MediaQuery.viewPaddingOf(c);
+    final double below = math.max(
+      around.bottom,
+      MediaQuery.paddingOf(c).bottom,
+    );
+    final double keyboard = math.max(
+      0,
+      MediaQuery.viewInsetsOf(c).bottom - below,
+    );
     return Scaffold(
       key: controls.page,
-      // The inline tray already occupies the keyboard's space. Android can
-      // still report the old inset for several frames after unfocus().
-      resizeToAvoidBottomInset: !inlineTray,
-      appBar: ChatHeader(behind: behind, compact: c.hasRail),
+      appBar: thread == null
+          ? ChatHeader(behind: behind, compact: c.hasRail)
+          : ThreadHeader(thread, behind: behind, compact: c.hasRail),
       body: SafeArea(
         top: false,
         child: Column(
@@ -268,29 +292,53 @@ class ChatPage extends HookConsumerWidget {
             ValueListenableBuilder(
               valueListenable: behind,
               builder: (c, behind, above) => Material(
-                color: ChatHeader.surface(c, behind),
+                color: headerSurface(c, behind),
                 child: SizedBox(width: double.infinity, child: above),
               ),
-              child: Column(
-                children: [
-                  const _MatchBar(),
-                  const _RoomBanners(),
-                  for (final r in person.routes)
-                    if (shown == null || shown == r.roomId)
-                      ?registry.forRoom(r.roomId).chat.visibility(r.roomId),
-                  if (person.routes.length > 1 && !ChatNetworks.inHeader(c))
-                    const ChatNetworks()
-                  else
-                    const SizedBox(height: 4),
-                  SaveSenderSuggestion(person: person),
-                ],
-              ),
+              // What is about the whole chat stays with it.
+              child: thread != null
+                  ? const SizedBox(height: 4)
+                  : Column(
+                      children: [
+                        const _MatchBar(),
+                        const _RoomBanners(),
+                        for (final r in person.routes)
+                          if (shown == null || shown == r.roomId)
+                            ?registry
+                                .forRoom(r.roomId)
+                                .chat
+                                .visibility(r.roomId),
+                        if (person.routes.length > 1 &&
+                            !ChatNetworks.inHeader(c))
+                          const ChatNetworks()
+                        else
+                          const SizedBox(height: 4),
+                        SaveSenderSuggestion(person: person),
+                      ],
+                    ),
             ),
-            Expanded(child: ChatMessages(behind: behind)),
-            ComposerBar(
-              padding: MediaQuery.paddingOf(c).bottom,
-              keyboard: MediaQuery.viewInsetsOf(c).bottom,
-              onReact: (e, emoji) => unawaited(actions.react(e, emoji)),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (_, room) => Column(
+                  children: [
+                    Expanded(
+                      child: ChatMessages(behind: behind, keyboard: keyboard),
+                    ),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: room.maxHeight),
+                      child: LaidOutHeight(
+                        onHeight: (height) => controls.under = height,
+                        child: ComposerBar(
+                          padding: below,
+                          keyboard: keyboard,
+                          onReact: (e, emoji) =>
+                              unawaited(actions.react(e, emoji)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -307,7 +355,9 @@ class _RoomBanners extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.watch(
+      currentChatProvider,
+    );
     final String? shown = ref.watch(shownRoomProvider);
     final List<String> rooms = [
       for (final r in person.routes)

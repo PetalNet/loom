@@ -309,14 +309,11 @@ class SettingsPage extends HookConsumerWidget {
         _ => (colors.secondaryContainer, colors.onSecondaryContainer),
       };
       return Padding(
-        padding: EdgeInsets.only(top: start ? 14 : 2),
-        child: Material(
-          color: selected ? colors.secondaryContainer : colors.surfaceContainer,
-          clipBehavior: Clip.antiAlias,
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(start ? 22 : 5),
-            bottom: Radius.circular(end ? 22 : 5),
-          ),
+        padding: EdgeInsets.only(top: start ? 14 : SettingsSurface.gap),
+        child: SettingsSurface(
+          above: start ? 0 : 1,
+          below: end ? 0 : 1,
+          selected: selected,
           child: ListTile(
             contentPadding: const EdgeInsetsDirectional.only(
               start: 16,

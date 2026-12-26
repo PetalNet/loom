@@ -537,6 +537,14 @@ void main() {
   String bar(WidgetTester t) =>
       t.widget<EditableText>(find.byType(EditableText)).controller.text;
 
+  testWidgets("an iMessage chat offers no thread", (t) async {
+    final chat = _Chat();
+    await chat.open(t);
+    await menu(t, "Theirs");
+    check(find.text("Reply")).findsOne();
+    check(find.text("Reply in thread")).findsNothing();
+  });
+
   testWidgets("sends that fail one after another all return to the bar", (
     t,
   ) async {
@@ -910,6 +918,18 @@ void main() {
       await t.pumpAndSettle();
       await t.pump(const Duration(seconds: 1));
     }
+
+    testWidgets("that can't be saved is sent, and nothing says otherwise", (
+      t,
+    ) async {
+      final _Chat chat = await run(t);
+      full = true;
+      await write(t, "On my way");
+      await t.pump(const Duration(seconds: 1));
+      check(chat.calls.map((c) => c["text"])).deepEquals(["On my way"]);
+      check(bar(t)).equals("");
+      check(find.text("Could not save this draft.")).findsNothing();
+    });
 
     testWidgets("joins what was typed before it could be read", (t) async {
       await closedOn(t);

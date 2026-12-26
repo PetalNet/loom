@@ -12,6 +12,7 @@ import "../../../components/knot_loader.dart";
 import "../../../components/settings_rows.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../application/e2ee_status.dart";
 import "recovery_setup.dart";
 import "verify_sheet.dart";
 
@@ -164,8 +165,14 @@ class _VerificationState extends ConsumerState<VerificationPage> {
                 ),
                 SettingsGroup("Encryption", [
                   SettingsRow("Device", detail: data.deviceId),
-                  SettingsRow("Key backup", detail: data.backup),
-                  SettingsRow("Recovery", detail: data.recovery),
+                  Consumer(
+                    builder: (_, ref, _) => SettingsRow(
+                      data.backupWords(
+                        ref.watch(keyUploadProvider(session)).latest,
+                      ),
+                    ),
+                  ),
+                  SettingsRow(data.recoveryWords),
                   SettingsRow(
                     "Cross-signing",
                     detail: data.crossSigningComplete ? "Ready" : "Not set up",

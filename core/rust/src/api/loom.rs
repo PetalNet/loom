@@ -76,6 +76,9 @@ pub struct RoomSummary {
     /// member, joined or invited, by the membership event's state key. What
     /// says who someone is (the app badge, #434) reads this, not `dm_user`.
     pub direct_member: Option<String>,
+    /// The one other member, joined or invited, of a joined chat that is no
+    /// bridge's portal (#437): whose bot chat it would be.
+    pub lone_member: Option<String>,
     /// How many people have joined, bridge bots and this account included.
     pub member_count: Option<u32>,
     pub is_direct: bool,
@@ -83,6 +86,10 @@ pub struct RoomSummary {
     /// An invite not answered yet: its name is the inviter's word, and it
     /// carries no avatar, bridge or people.
     pub invite: bool,
+    /// With `invite`: no invite yet, but a request to join that this account
+    /// made and nobody has answered (#242).
+    #[frb(default = false)]
+    pub asked: bool,
     /// Who sent the invite, as a full Matrix ID. None when it does not say:
     /// such an invite can only be declined.
     pub inviter: Option<String>,
@@ -178,6 +185,9 @@ pub struct RoomDetails {
     /// The room is not encrypted and this account may change that. Never
     /// in a room that may be bridged.
     pub can_encrypt: bool,
+    /// Whose ID alone keeps `can_encrypt` from being true, since it looks
+    /// like a bridge's bot. Safe to draw.
+    pub bridge_bot: Option<String>,
 }
 
 /// One of a room's pinned messages (#247), as the conversation's banner
@@ -527,6 +537,33 @@ pub struct E2eeStatus {
     pub device_verified: bool,
     /// False only on an account no client has set up encryption for.
     pub has_identity: bool,
+}
+
+pub enum KeyUploadState {
+    /// This device uploads to no key backup.
+    Off,
+    /// The server no longer has the backup this device uploaded to, and no
+    /// other.
+    Gone,
+    /// The account has another backup than the one this device uploads to.
+    Replaced,
+    /// Being worked on: some keys are not backed up, or it is not known yet.
+    Uploading,
+    /// Every key this device has now is in the backup, which the server had
+    /// when it was asked.
+    Done,
+    /// Every key was uploaded, but the server could not be asked whether it
+    /// still has the backup.
+    Unchecked,
+    /// Some keys are still not backed up, or it could not be found out.
+    Unfinished,
+}
+
+/// Whether all this device's message keys are in the key backup.
+pub struct KeyUpload {
+    pub state: KeyUploadState,
+    /// How many are not, when that is known.
+    pub left: Option<u32>,
 }
 
 /// Runs `fut` on the core runtime (matrix-sdk needs tokio).
@@ -971,12 +1008,18 @@ impl LoomSession {
         }
     }
 
-    /// What iMessage's engine says, in its own words.
+    /// What iMessage's engine says, in its own words. The rooms it is about
+    /// are there afterwards.
     pub async fn imessage_news(&self, news: String) -> Result<()> {
         #[cfg(not(target_family = "wasm"))]
         {
             let c = self.inner.clone();
-            on_rt(async move { c.hear_local("imessage", &serde_json::from_str(&news)?) }).await
+            on_rt(async move {
+                c.hear_local("imessage", &serde_json::from_str(&news)?)?;
+                c.local_shown("imessage").await;
+                Ok(())
+            })
+            .await
         }
         #[cfg(target_family = "wasm")]
         {
@@ -1085,10 +1128,12 @@ impl LoomSession {
                             dm_identifiers: r.dm_identifiers,
                             dm_user: r.dm_user,
                             direct_member: r.direct_member,
+                            lone_member: r.lone_member,
                             member_count: r.member_count,
                             is_direct: r.is_direct,
                             marked_unread: r.marked_unread,
                             invite: r.invite,
+                            asked: r.asked,
                             inviter: r.inviter,
                             is_space: r.is_space,
                             is_channel: r.is_channel,
@@ -1286,6 +1331,14 @@ impl LoomSession {
         .map(read_mark)
     }
 
+    /// The event ID of the root of the thread a message is in, or None for a
+    /// message that is in the chat: what opens a message found by search, a
+    /// pin or a notification in the view that has it.
+    pub async fn thread_of(&self, room_id: String, event_id: String) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.thread_of(&room_id, &event_id).await }).await
+    }
+
     /// Asks the homeserver for messages containing `term` in `room_ids`,
     /// newest first (#256). Only joined rooms known not to be encrypted are
     /// asked about, and the page names them: a server cannot read the
@@ -1389,6 +1442,61 @@ impl LoomSession {
     pub async fn start_direct_chat(&self, user_id: String) -> Result<String> {
         let c = self.inner.clone();
         on_rt(async move { c.start_direct_chat(&user_id).await }).await
+    }
+
+    /// The bots of this account's own bridges, by its own bridge state.
+    pub async fn own_bridge_bots(&self) -> Result<Vec<OwnBridgeBot>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.own_bridge_bots()
+                .await
+                .into_iter()
+                .map(|b| OwnBridgeBot {
+                    user_id: b.user_id,
+                    network: b.network,
+                    host: b.host,
+                })
+                .collect())
+        })
+        .await
+    }
+
+    /// Whether the server has nobody but this account and `user_id` in the
+    /// room, invited people included.
+    pub async fn only_bot_in(&self, room_id: String, user_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.only_bot_in(&room_id, &user_id).await }).await
+    }
+
+    /// The room of the chat with a bridge's bot alone: the existing one,
+    /// encrypted or not, or a new encrypted one.
+    pub async fn bot_chat(&self, user_id: String) -> Result<String> {
+        let c = self.inner.clone();
+        on_rt(async move { c.bot_chat(&user_id).await }).await
+    }
+
+    /// Sends one command to a bridge's bot, if the server says the chat
+    /// holds nobody else now. `encrypted` is what the person was shown.
+    pub async fn send_bot_command(
+        &self,
+        room_id: String,
+        user_id: String,
+        command: String,
+        encrypted: bool,
+    ) -> Result<BotCommand> {
+        use loom_core::bridge_bots::BotCommand as Core;
+        let c = self.inner.clone();
+        on_rt(async move {
+            let sent = c.send_bot_command(&room_id, &user_id, &command, encrypted);
+            Ok(match sent.await? {
+                Core::Sent => BotCommand::Sent,
+                Core::NotAlone => BotCommand::NotAlone,
+                Core::NotEncrypted => BotCommand::NotEncrypted,
+                Core::Open => BotCommand::Open,
+                Core::NotChecked => BotCommand::NotChecked,
+            })
+        })
+        .await
     }
 
     /// Creates an encrypted private group and returns its room ID. `avatar`
@@ -1690,6 +1798,70 @@ impl LoomSession {
         on_rt(async move { c.decline_invite(&room_id).await }).await
     }
 
+    /// The room an address (`#name:server` or `!id:server`) leads to, for
+    /// the person to be asked about (#260). `via` is what a link to it said
+    /// of servers that know the room. Joins nothing.
+    pub async fn find_room(&self, address: String, via: Vec<String>) -> Result<RoomLookup> {
+        use loom_core::joining::Entry;
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(match c.find_room(&address, &via).await? {
+                Ok(r) => RoomLookup::Found(FoundRoom {
+                    room_id: r.room_id,
+                    via: r.via,
+                    name: r.name,
+                    topic: r.topic,
+                    is_space: r.is_space,
+                    entry: match r.entry {
+                        Entry::Join => RoomEntry::Join,
+                        Entry::Ask => RoomEntry::Ask,
+                        Entry::InviteOnly => RoomEntry::InviteOnly,
+                    },
+                }),
+                Err(why) => RoomLookup::Refused(refusal(why)),
+            })
+        })
+        .await
+    }
+
+    /// Joins the room found and agreed to; None once this account is in it.
+    /// Only for the person's own tap.
+    pub async fn join_room(
+        &self,
+        room_id: String,
+        via: Vec<String>,
+    ) -> Result<Option<JoinRefusal>> {
+        let c = self.inner.clone();
+        on_rt(async move { Ok(c.join_room(&room_id, &via).await?.err().map(refusal)) }).await
+    }
+
+    /// Asks to be let into a room; None once asked. Only for the person's
+    /// own tap. Everyone in the room can read the reason.
+    pub async fn ask_to_join(
+        &self,
+        room_id: String,
+        via: Vec<String>,
+        reason: Option<String>,
+    ) -> Result<Option<JoinRefusal>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let asked = c.ask_to_join(&room_id, &via, reason.as_deref()).await?;
+            Ok(asked.err().map(refusal))
+        })
+        .await
+    }
+
+    /// Takes back a request to join, and forgets that room.
+    pub async fn withdraw_request(&self, room_id: String) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.withdraw_request(&room_id).await }).await
+    }
+
+    pub async fn hidden_invite(&self, room_id: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.hidden_invite(&room_id).await }).await
+    }
+
     pub async fn set_low_priority(&self, room_id: String, on: bool) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_low_priority(&room_id, on).await }).await
@@ -1889,6 +2061,57 @@ impl LoomSession {
         on_rt(async move { c.read_draft(&room_id).await }).await
     }
 
+    /// The same, asked of the server.
+    pub async fn fetch_draft(&self, room_id: String) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.fetch_draft(&room_id).await }).await
+    }
+
+    /// Whether the account still has this device's identity, asked of the
+    /// server. After a reset on another device it has a new one, whose devices
+    /// can't read the drafts this one can.
+    pub async fn identity_is_published(&self) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.identity_is_published().await }).await
+    }
+
+    /// Who wrote the message a draft replies to and what it says; `None` where
+    /// it can't be shown. Fails when it can't be found.
+    pub async fn quoted_message(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Option<ReplyQuote>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            let quoted = c.quoted_message(&room_id, &event_id).await?;
+            Ok(quoted.map(|r| ReplyQuote {
+                event_id: r.event_id,
+                sender: r.sender,
+                sender_name: r.sender_name,
+                body: r.body,
+                media: r.media.map(media),
+            }))
+        })
+        .await
+    }
+
+    /// Emits a room when a sync brought a new draft for it, and null when any
+    /// room's may be new or readable only now.
+    pub async fn draft_changes(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Option<String>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_drafts_until(stop, move |room| sink.add(room).is_ok())
+                .await
+        })
+        .await
+    }
+
     pub async fn write_draft(&self, room_id: String, data: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.write_draft(&room_id, &data).await }).await
@@ -1966,6 +2189,7 @@ impl LoomSession {
                 can_invite: d.can_invite,
                 can_set_topic: d.can_set_topic,
                 can_encrypt: d.can_encrypt,
+                bridge_bot: d.bridge_bot,
             })
         })
         .await
@@ -2345,6 +2569,35 @@ impl LoomSession {
         on_rt(async move { c.request_user_verification(&user_id).await }).await
     }
 
+    /// Has the message keys uploaded that are not in the key backup yet, for
+    /// a limited time. Emits how that stands, now and whenever it changes.
+    pub async fn key_upload(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<KeyUpload>,
+    ) -> Result<()> {
+        use loom_core::key_upload::KeyUploadState as Core;
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_key_upload_until(stop, move |now| {
+                let state = match now.state {
+                    Core::Off => KeyUploadState::Off,
+                    Core::Gone => KeyUploadState::Gone,
+                    Core::Replaced => KeyUploadState::Replaced,
+                    Core::Unchecked => KeyUploadState::Unchecked,
+                    Core::Uploading => KeyUploadState::Uploading,
+                    Core::Done => KeyUploadState::Done,
+                    Core::Unfinished => KeyUploadState::Unfinished,
+                };
+                let left = now.left;
+                sink.add(KeyUpload { state, left }).is_ok()
+            });
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn e2ee_status(&self) -> Result<E2eeStatus> {
         let c = self.inner.clone();
         on_rt(async move {
@@ -2362,6 +2615,32 @@ impl LoomSession {
     }
 }
 
+/// The bot of one of this account's own bridges (#437).
+#[derive(Clone, Debug)]
+pub struct OwnBridgeBot {
+    pub user_id: String,
+    /// The bridge's protocol ID, as in `RoomSummary::network`.
+    pub network: String,
+    /// Who runs it, as in `RoomSummary::bridge_host`.
+    pub host: String,
+}
+
+/// What became of a command for a bridge's bot.
+#[derive(Clone, Copy, Debug)]
+pub enum BotCommand {
+    Sent,
+    /// Someone else is in the chat: nothing was sent.
+    NotAlone,
+    /// The chat was shown as encrypted and is not: nothing was sent.
+    NotEncrypted,
+    /// The chat is not encrypted, and people outside it can come in or read
+    /// it, or the server does not say that they can't: nothing was sent.
+    Open,
+    /// The server did not say in time who can read the chat: nothing was
+    /// sent, and nothing will be.
+    NotChecked,
+}
+
 /// What became of `LoomSession.mark_read`.
 pub enum ReadMark {
     Sent,
@@ -2370,6 +2649,55 @@ pub enum ReadMark {
     /// The server could not be reached, or could not answer: worth sending
     /// again later.
     Unreachable,
+}
+
+/// How a room lets this account in.
+pub enum RoomEntry {
+    /// Joining may work.
+    Join,
+    /// Only by asking someone in it.
+    Ask,
+    /// Only by an invite.
+    InviteOnly,
+}
+
+/// The room an address leads to (#260). Its name and topic are what it says
+/// of itself.
+pub struct FoundRoom {
+    pub room_id: String,
+    /// The servers to ask for it, for `join_room` and `ask_to_join`.
+    pub via: Vec<String>,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub is_space: bool,
+    pub entry: RoomEntry,
+}
+
+/// Why the server let nobody in.
+pub enum JoinRefusal {
+    /// No room has the address, or no server asked knows the room.
+    NotFound,
+    /// The room does not let this account in.
+    Forbidden,
+    /// Too many tries.
+    TooMany,
+    /// This account's server can't take part in this kind of room.
+    Unsupported,
+}
+
+pub enum RoomLookup {
+    Found(FoundRoom),
+    Refused(JoinRefusal),
+}
+
+fn refusal(why: loom_core::joining::Refusal) -> JoinRefusal {
+    use loom_core::joining::Refusal as R;
+    match why {
+        R::NotFound => JoinRefusal::NotFound,
+        R::Forbidden => JoinRefusal::Forbidden,
+        R::TooMany => JoinRefusal::TooMany,
+        R::Unsupported => JoinRefusal::Unsupported,
+    }
 }
 
 /// How `LoomSession.join_successor` ended.

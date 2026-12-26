@@ -567,6 +567,15 @@ impl Network {
         Ok(())
     }
 
+    /// Waits until the SDK knows of what was heard, for a caller that goes on
+    /// to ask for one of the rooms. What fails is tried again with the next
+    /// news, as it would be anyway.
+    pub async fn shown(&self) {
+        if let Err(e) = self.tell().await {
+            warn!("chats: {e:#}");
+        }
+    }
+
     /// Opens a chat with somebody who has not written, and returns its ID.
     pub async fn begin(&self, chat: Chat) -> Result<String> {
         let id = room_id(&*self.connector, &chat);
@@ -750,9 +759,12 @@ impl Network {
             store.set_file(at, id, &held)?;
         }
 
-        if !is_new && !message.unsent && message.edits > known.edits {
+        // One that was edited before Loom knew it says so as well.
+        let edited = is_new && matches!(message.body, Body::Text(_));
+        if !message.unsent && (edited && message.edits > 0 || message.edits > known.edits) {
             let new = words(&message.body);
-            if new != known.words {
+            if edited || new != known.words {
+                let now = if is_new { message.time } else { now };
                 let edit = format!(
                     "${}",
                     short(&[&known.event, "edit", &message.edits.to_string()])
@@ -1126,6 +1138,7 @@ impl Network {
         let _ = self.changes.send(crate::Stale {
             all: false,
             rooms: [room.to_owned()].into(),
+            ..Default::default()
         });
     }
 
@@ -1295,11 +1308,22 @@ impl Network {
                 }
                 Err(_) => self.connector.verdict(&Value::Null),
             };
-            if matches!(
-                verdict,
-                Verdict::Offline | Verdict::Busy | Verdict::Refused(_)
-            ) && self.withdraw(&self.store(), &out)?
-            {
+            // In one go: an unsend in between would think it had left.
+            let withdrawn = {
+                let store = self.store();
+                let again = match verdict {
+                    Verdict::Offline => true,
+                    Verdict::Busy => busy < BUSY.1,
+                    _ => false,
+                };
+                let left = !again && !matches!(verdict, Verdict::Busy | Verdict::Refused(_));
+                let withdrawn = !left && self.withdraw(&store, &out)?;
+                if again && !withdrawn {
+                    store.set_handed(out.n, false)?;
+                }
+                withdrawn
+            };
+            if withdrawn {
                 busy = 0;
                 if matches!(verdict, Verdict::Offline) {
                     self.connected.send_replace(false);
@@ -1310,13 +1334,11 @@ impl Network {
             let verdict = match verdict {
                 Verdict::Busy if busy < BUSY.1 => {
                     busy += 1;
-                    self.store().set_handed(out.n, false)?;
                     tokio::time::sleep(BUSY.0).await;
                     continue;
                 }
                 Verdict::Busy => Verdict::Refused("An earlier change is still on its way.".into()),
                 Verdict::Offline => {
-                    self.store().set_handed(out.n, false)?;
                     self.connected.send_replace(false);
                     return Ok(());
                 }

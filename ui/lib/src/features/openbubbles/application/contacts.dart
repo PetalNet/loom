@@ -2,6 +2,7 @@ import "dart:convert";
 import "dart:typed_data";
 
 import "package:crypto/crypto.dart";
+import "package:flutter/foundation.dart" show listEquals;
 import "package:shared_preferences/shared_preferences.dart";
 
 import "../data/backup.dart";
@@ -35,8 +36,9 @@ String _archive(List<int> id) => "${sha256.convert(id)}";
 String archiveRoomId(BackupChat chat) => _archiveRoom(archiveId(chat));
 String _archiveRoom(String id) => _room(["archive", id]);
 
-/// The core's event for the message [id] of an imported chat's [room].
-String archiveEventId(String room, String id) {
+/// The core's event for the network's message [id] in [room], unless it was
+/// sent from there.
+String localEventId(String room, String id) {
   final bytes = BytesBuilder();
   for (final Uint8List part in [room, "message", id].map(utf8.encode)) {
     bytes
@@ -63,6 +65,12 @@ Future<void> moveRoomSettings(SharedPreferences prefs) async {
   for (final String key in prefs.getKeys().toList()) {
     final Object? value = prefs.get(key);
     final String to = movedRooms(key);
+    if (value is List<Object?>) {
+      final List<String> all = value.cast<String>().toList();
+      final List<String> now = all.map(movedRooms).toList();
+      if (!listEquals(now, all)) await prefs.setStringList(key, now);
+      continue;
+    }
     final String? text = value is String ? movedRooms(value) : null;
     if (to == key && text == value || text == null) continue;
     await prefs.setString(to, text);

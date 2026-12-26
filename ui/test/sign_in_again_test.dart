@@ -137,7 +137,10 @@ void main() {
     check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
     check(
       find
-          .text("Key backup isn’t on for this device · Recovery isn’t set up")
+          .text(
+            "Key backup isn’t on for this device · Recovery isn’t set up\n"
+            "If you sign out now, some messages may never be readable again.",
+          )
           .evaluate(),
     ).length.equals(1);
   });
@@ -164,4 +167,32 @@ void main() {
     check(find.textContaining("can't be read again").evaluate()).isNotEmpty();
     check(syncEnded("offline")).isFalse();
   });
+
+  // Drafts follow the account (#413): only what it doesn't have goes, which
+  // can be one that synced before the account's identity was reset.
+  for (final String status in const [staleKeys, signedOut]) {
+    testWidgets("says what signing out removes on $status", (t) async {
+      final session = _Account();
+      addTearDown(session.status.close);
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [...previewOverrides(session)],
+          child: const MaterialApp(
+            home: SignInAgainPrompt(child: Scaffold(body: Text("Chats"))),
+          ),
+        ),
+      );
+      session.status.add(status);
+      await t.pump();
+      await t.pumpAndSettle();
+      final String note = t
+          .widget<Text>(find.textContaining("Signing out removes"))
+          .data!;
+      check(note)
+        ..contains("encryption keys")
+        ..contains("unsent messages")
+        ..contains("drafts that only this device still has");
+      check("drafts".allMatches(note)).length.equals(1);
+    });
+  }
 }

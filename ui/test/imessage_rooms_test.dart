@@ -265,6 +265,29 @@ void main() {
       check(prefs.localRooms).isEmpty();
     });
 
+    test("of a chat that can't have them hold up no other", () async {
+      final String other = localRoomId(lena, login);
+      await prefs.set("muted", true, scope: roomScope(room));
+      await prefs.set("muted", true, scope: roomScope(other));
+      core.refusing.add(room);
+      await start();
+      phone.rows = [
+        appleRow("one", "Tea?"),
+        appleRow("two", "Hello", route: lena),
+      ];
+      await hear("restore");
+      check(core.asked).contains("muted $other true");
+      // It is as quiet as before until it has them.
+      prefs.updateRooms([appleRoom(robin), appleRoom(lena, muted: true)]);
+      check(prefs.mutedAppleRooms!)
+          .unorderedEquals([localRoomHash(room)!, localRoomHash(other)!]);
+      core.refusing.clear();
+      phone.rows = [appleRow("three", "Anyone?")];
+      await hear();
+      check(core.asked).contains("muted $room true");
+      check(prefs.localRooms).isEmpty();
+    });
+
     test("wait while their chat has said nothing", () async {
       await prefs.set("muted", true, scope: roomScope(room));
       await start();
@@ -272,6 +295,57 @@ void main() {
       await hear("restore");
       check(core.asked).not((it) => it.contains("muted $room true"));
       check(prefs.local("muted", roomScope(room))).equals(true);
+    });
+  });
+
+  group("the drafts kept before", () {
+    Future<void> typed(Direct route, String text) => MediaDrafts.save(
+      "local:imessage:text",
+      "local:imessage:${localRoomHash(localRoomId(route, login))}",
+      [
+        (
+          id: null,
+          name: "",
+          mime: "text/plain",
+          bytes: Uint8List(0),
+          caption: text,
+          voiceMs: null,
+          voiceBars: null,
+        ),
+      ],
+    );
+    String draft(Direct route) =>
+        RoomDrafts(store, core.userId()).read(localRoomId(route, login)).text;
+
+    test("wait until every chat is known", () async {
+      await typed(robin, "On my way");
+      await typed(lena, "See you");
+      phone.torn = true;
+      await start();
+      phone.rows = [appleRow("one", "Tea?")];
+      await hear("restore");
+      await hear();
+      check(draft(robin)).isEmpty();
+      phone
+        ..torn = false
+        ..rows = [
+          appleRow("one", "Tea?"),
+          appleRow("two", "Hello", route: lena),
+        ];
+      await hear("restore");
+      check(draft(robin)).equals("On my way");
+      check(draft(lena)).equals("See you");
+      check(prefs.local("imessageDrafts", null)).equals(login);
+    });
+
+    test("move also when a setting can't", () async {
+      await typed(robin, "On my way");
+      await prefs.set("muted", true, scope: roomScope(room));
+      core.refusing.add(room);
+      await start();
+      phone.rows = [appleRow("one", "Tea?")];
+      await hear("restore");
+      check(draft(robin)).equals("On my way");
     });
   });
 
@@ -516,6 +590,32 @@ void main() {
       await rooms.start();
       await pumpEventQueue();
       check(core.asked).isEmpty();
+    });
+
+    test("in their thousands are told of all the same", () async {
+      final BackupChat long = _chat("one", "The hike", [
+        for (var i = 0; i < 2500; i++) _saved("$i", "Message $i"),
+      ]);
+      await start(Backup(skipped: 0, chats: [long]));
+      for (var i = 0; i < 100 && core.news.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final archives = core.news.single["archives"]! as List<Object?>;
+      check((archives.single! as Wire)["messages"]! as List).length
+          .equals(2500);
+    });
+
+    test("whose settings can't be set are told of again", () async {
+      final String id = archiveRoomId(hike);
+      await prefs.set("muted", true, scope: roomScope(id));
+      core.refusing.add(id);
+      await start(Backup(skipped: 0, chats: [hike]));
+      rooms.dispose();
+      core.refusing.clear();
+      core.asked.clear();
+      await start(Backup(skipped: 0, chats: [hike]));
+      check(core.asked).contains("muted $id true");
+      check(prefs.localRooms).isEmpty();
     });
 
     test("get the settings they had", () async {

@@ -88,6 +88,21 @@ other person is told of a read message only by a public receipt (`m.read`).
   chats with the same person from two addresses are told apart.
 - `archives`: imported history. Its rooms are read-only by their power levels.
 
+## Chats from before
+
+Chats an earlier Loom had are moved the first time iMessage connects. Android
+still has every message of theirs, and says all of them at each start, so a move
+that was cut off is done over and nothing is there twice. The core knows a
+message by its ID alone.
+
+- Settings such as mute and archive are set once the chat's room is there. One
+  that can't be set stays saved and is tried again; until then Android goes on
+  treating a muted chat as one.
+- Drafts move only with news of all messages (`historyRestored`), as the latest
+  ones alone don't name every chat. Messages that never went out become drafts.
+  One the engine was given and never confirmed is shown as unconfirmed. Nothing
+  is ever sent by the move.
+
 ## What Matrix has nothing for
 
 A place this account shares goes out as the text `Location: …` with a `geo:`

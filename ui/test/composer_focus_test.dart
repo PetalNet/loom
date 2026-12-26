@@ -71,7 +71,8 @@ void main() {
     final Finder close = find.byTooltip("Keyboard");
     final Offset restingPosition = t.getCenter(open);
     await t.tap(open);
-    await t.pump();
+    // The tray opens over a moment (#390).
+    await t.pumpAndSettle();
     final Offset trayPosition = t.getCenter(close);
     // Android delivers its final IME inset after the focus change. Switch
     // back to attachments before the keyboard has finished hiding.
@@ -218,13 +219,14 @@ void main() {
       final Finder field = find.byType(TextField);
       const tracked = "https://news.example/a?utm_source=x&id=2&fbclid=y";
       await t.enterText(field, "look $tracked");
-      await t.pump();
+      // The line opens and closes over a moment (#390).
+      await t.pumpAndSettle();
       String text() => t.widget<TextField>(field).controller!.text;
       check(text()).equals("look https://news.example/a?id=2");
       check(find.text("2 trackers removed")).findsOne();
 
       await t.tap(find.text("Undo"));
-      await t.pump();
+      await t.pumpAndSettle();
       check(text()).equals("look $tracked");
       check(find.text("2 trackers removed")).findsNothing();
       // Typing on does not strip the restored link again.

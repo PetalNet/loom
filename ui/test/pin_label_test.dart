@@ -6,7 +6,7 @@ void main() {
   // Beeper's pins row (Parker, 12-06): people by first name, rooms whole.
   test("a DM's pin shows the person's first name", () {
     check(pinLabel("Theo Ellis", direct: true)).equals("Theo");
-    check(pinLabel("Elisha Petal", direct: true)).equals("Elisha");
+    check(pinLabel("Noor Holt", direct: true)).equals("Noor");
     // A computed DM name that lists a bridge user after its person.
     check(pinLabel("Theo Ellis, Relay", direct: true)).equals("Theo");
     check(pinLabel("Weather", direct: true)).equals("Weather");
@@ -15,6 +15,6 @@ void main() {
   test("a group or a named room keeps its whole name", () {
     check(pinLabel("Notes to self", direct: false)).equals("Notes to self");
     check(pinLabel("Homelab crew", direct: false)).equals("Homelab crew");
-    check(pinLabel("Eli, Parker", direct: false)).equals("Eli, Parker");
+    check(pinLabel("Emre, Petra", direct: false)).equals("Emre, Petra");
   });
 }

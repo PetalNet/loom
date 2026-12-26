@@ -2,17 +2,22 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/settings_rows.dart";
+import "../../networks/reaction_catalog.dart";
+import "../../session/domain/session.dart" show Network;
 import "../application/control.dart";
+
+/// The six quick reactions of the app, an account or a chat.
+const String quickKey = "reaction.quick";
 
 /// The Settings page that holds the app-wide value of each setting a chat
 /// account or chat can override.
-const _home = {
+const Map<String, String> _home = {
   "typing": "Privacy",
   "privateReceipts": "Privacy",
   "notifications": "Notifications",
   "notificationPreview": "Notifications",
   "reaction.favorite": "Reactions",
-  "reaction.quick": "Reactions",
+  quickKey: "Reactions",
 };
 
 /// How every settings page says where a value comes from: `label` names the
@@ -21,7 +26,8 @@ const _home = {
 /// nothing above sets the value, so there is nothing to follow.
 typedef Inherited = ({String? label, bool own, String reset});
 
-/// Where [key] comes from for a chat account or chat [scope].
+/// Where [key] comes from for a chat account or chat [scope], for every page
+/// that shows it.
 Inherited inherited(Control prefs, String key, String scope) {
   final bool chat = scope.startsWith("room:");
   final String? owner = chat ? prefs.account(scope.substring(5)) : null;
@@ -32,16 +38,36 @@ Inherited inherited(Control prefs, String key, String scope) {
           prefs.scopeNetwork(owner)?.label ?? "chat",
           scope: owner,
         );
-  final bool account = owner != null && prefs.local(key, owner) != null;
+  final Network? network = prefs.scopeNetwork(scope);
   final String? home = _home[key];
+  // A network with its own fixed set can't follow a list it can't send.
+  bool unsendable(SettingSource from) =>
+      key == quickKey &&
+      reactionCatalog(network) != null &&
+      savedShortcuts(
+            prefs.local(key, from == SettingSource.account ? owner : null),
+            service: network,
+          ) ==
+          null;
+  final SettingSource from = prefs.source(key, scope);
+  final SettingSource above = prefs.sourceAbove(key, scope);
   return (
-    label: switch (prefs.source(key, scope)) {
+    label: switch (from) {
       SettingSource.here => chat ? "Only this chat" : "Only this account",
+      _ when unsendable(from) => "${network!.label} defaults",
       SettingSource.account => "Follows the $name account",
-      SettingSource.app => home == null ? null : "Follows Settings › $home",
+      SettingSource.network when home != null =>
+        "Follows an older ${network!.label} setting",
+      SettingSource.app when home != null => "Follows Settings › $home",
+      _ => null,
     },
-    own: prefs.source(key, scope) == SettingSource.here,
-    reset: account ? "Use the $name account setting" : "Use the app setting",
+    own: from == SettingSource.here,
+    reset: switch (above) {
+      _ when unsendable(above) => "Use the ${network!.label} defaults",
+      SettingSource.account => "Use the $name account setting",
+      SettingSource.network => "Use the older ${network!.label} setting",
+      _ => "Use the app setting",
+    },
   );
 }
 

@@ -40,18 +40,23 @@ class LiveSession
         PresenceSource,
         RoomControl,
         RoomInvites,
+        RoomJoiner,
         AccountAlerts,
         DeviceChats,
         ReadMarkers,
         RoomTrustSource,
         RoomStarter,
-        RoomModerator {
+        BridgeBots,
+        RoomModerator,
+        Threads {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
       restoringDeviceId = null {
     _keepRecord(session);
+    _foldThreads(session);
   }
+
   new restoring(
     this._user,
     this.restoringDeviceId,
@@ -65,9 +70,44 @@ class LiveSession
         throw StateError("Saved account changed during restore");
       }
       _keepRecord(session);
+      _foldThreads(session);
       return resolved = session;
     });
   }
+
+  /// [of], for the messages of the thread under [_thread].
+  new _inThread(LiveSession of, this._thread)
+    : _account = of,
+      _user = of._user,
+      resolved = of.resolved,
+      ready = of.ready,
+      restoringDeviceId = null,
+      _sending = of._sending;
+
+  /// The root whose thread the message calls are for, or null for the chats.
+  String? _thread;
+
+  /// The signed-in session a thread's belongs to, which the privacy settings
+  /// are kept for.
+  LiveSession? _account;
+
+  @override
+  RoomMessages inThread(String root) => LiveSession._inThread(this, root);
+
+  @override
+  Future<String?> threadOf({
+    required String roomId,
+    required String eventId,
+  }) async => await (await ready).threadOf(roomId: roomId, eventId: eventId);
+
+  /// Replies in threads leave the chat for the thread's own view (#236).
+  static void _foldThreads(rust.LoomSession session) => unawaited(
+    Future.sync(() => session.setThreadRepliesHidden(hidden: true))
+        .catchError((Object _) {
+          // They then show in the chat, where nothing is lost.
+          consoleError("Threads: replies stay in the chat");
+        }),
+  );
 
   static void Function()? _stopKeeping;
 
@@ -572,7 +612,7 @@ class LiveSession
     try {
       var entries = const <TimelineEntry>[];
       yield* session
-          .timeline(roomId: roomId, cancellation: stop)
+          .timeline(roomId: roomId, thread: _thread, cancellation: stop)
           .map((e) => entries = _edited(entries, e.start, e.remove, e.insert));
     } finally {
       unawaited(stop.cancel());
@@ -581,12 +621,14 @@ class LiveSession
 
   @override
   Future<bool> paginateBack({required String roomId, required int count}) =>
-      ready.then((h) => h.paginateBack(roomId: roomId, count: count));
+      ready.then(
+        (h) => h.paginateBack(roomId: roomId, count: count, thread: _thread),
+      );
   @override
   Future<void> fillPreviews() => ready.then((h) => h.fillPreviews());
 
   /// The last message each room was asked to send.
-  final _sending = <String, Future<void>>{};
+  Map<String, Future<void>> _sending = {};
 
   /// Runs [send] once every message sent to the room before it is queued, or
   /// has failed. The core prepares each message before queueing it, so two
@@ -604,7 +646,10 @@ class LiveSession
 
   @override
   Future<void> sendText({required String roomId, required String body}) =>
-      _inTurn(roomId, (h) => h.sendText(roomId: roomId, body: body));
+      _inTurn(
+        roomId,
+        (h) => h.sendText(roomId: roomId, body: body, thread: _thread),
+      );
   @override
   Future<void> sendLocation({
     required String roomId,
@@ -612,7 +657,12 @@ class LiveSession
     required String geoUri,
   }) => _inTurn(
     roomId,
-    (h) => h.sendLocation(roomId: roomId, body: body, geoUri: geoUri),
+    (h) => h.sendLocation(
+      roomId: roomId,
+      body: body,
+      geoUri: geoUri,
+      thread: _thread,
+    ),
   );
   @override
   Future<void> react({
@@ -623,6 +673,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.reaction(key: key),
     );
   }
@@ -636,6 +687,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.vote(answers: answers),
     );
   }
@@ -650,6 +702,7 @@ class LiveSession
           answers: poll.answers,
           maxSelections: poll.maxSelections,
           disclosed: poll.disclosed,
+          thread: _thread,
         ),
       );
 
@@ -658,6 +711,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: const rust.TimelineAction.endPoll(),
     );
   }
@@ -671,6 +725,7 @@ class LiveSession
     await (await ready).timelineAction(
       roomId: roomId,
       itemId: itemId,
+      thread: _thread,
       action: rust.TimelineAction.edit(body: body),
     );
   }
@@ -687,6 +742,18 @@ class LiveSession
   );
   @override
   Future<E2eeStatus> e2EeStatus() => ready.then((h) => h.e2EeStatus());
+
+  @override
+  Stream<KeyUpload> keyUpload() async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.keyUpload(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
 
   @override
   DeviceVerification get verification => this;
@@ -710,6 +777,45 @@ class LiveSession
   }) => ready.then(
     (h) => h.createGroup(name: name, avatar: avatar, invite: invite),
   );
+
+  @override
+  BridgeBots get bridgeBots => this;
+
+  @override
+  Future<List<OwnBridgeBot>> ownBridgeBots() =>
+      ready.then((h) => h.ownBridgeBots());
+
+  @override
+  Future<bool> onlyBotIn({required String roomId, required String userId}) =>
+      ready.then((h) => h.onlyBotIn(roomId: roomId, userId: userId));
+
+  @override
+  Future<String> botChat({required String userId}) =>
+      ready.then((h) => h.botChat(userId: userId));
+
+  @override
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  }) async {
+    // Not in turn behind the chat's other sends, nor once an account that is
+    // slow to load is there: a sign-in code that goes out late goes to
+    // whoever is in the chat by then.
+    final rust.LoomSession handle;
+    try {
+      handle = await ready.timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      return BotCommand.notChecked;
+    }
+    return await handle.sendBotCommand(
+      roomId: roomId,
+      userId: userId,
+      command: command,
+      encrypted: encrypted,
+    );
+  }
 
   @override
   RoomModerator get moderator => this;
@@ -838,6 +944,7 @@ class LiveSession
   ) async => await (await ready).timelineAction(
     roomId: roomId,
     itemId: itemId,
+    thread: _thread,
     action: a,
   );
 
@@ -852,19 +959,31 @@ class LiveSession
     String? upTo,
   }) async {
     final rust.LoomSession session = await ready;
-    if ((await GhostController.forSession(this)).isRoomProtected(roomId)) {
+    final LiveSession account = _account ?? this;
+    if ((await GhostController.forSession(account)).isRoomProtected(roomId)) {
       throw StateError("Ghost Mode is active");
     }
-    final Control policy = await Control.forSession(this);
-    final rust.ReadMark mark = await session.markRead(
-      roomId: roomId,
-      private:
-          private ||
-          policy.value("privateReceipts", false, scope: roomScope(roomId)),
-      upTo: upTo,
-    );
+    final Control policy = await Control.forSession(account);
+    final bool hidden =
+        private ||
+        policy.value("privateReceipts", false, scope: roomScope(roomId));
+    final rust.ReadMark mark = switch (_thread) {
+      final String thread => await session.markThreadRead(
+        roomId: roomId,
+        thread: thread,
+        private: hidden,
+        upTo: upTo,
+      ),
+      null => await session.markRead(
+        roomId: roomId,
+        private: hidden,
+        upTo: upTo,
+      ),
+    };
     switch (mark) {
       case rust.ReadMark.sent:
+      // A message nobody has answered has no thread to read.
+      case rust.ReadMark.nothing when _thread != null:
         return;
       case rust.ReadMark.nothing:
         throw StateError("No event available for the read marker.");
@@ -918,6 +1037,51 @@ class LiveSession
   @override
   Future<void> declineInvite({required String roomId}) =>
       ready.then((h) => h.declineInvite(roomId: roomId));
+  @override
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  }) async =>
+      switch (await (await ready).findRoom(address: address, via: via)) {
+        rust.RoomLookup_Found(:final FoundRoom field0) => field0,
+        rust.RoomLookup_Refused(:final JoinRefusal field0) => throw RoomRefused(
+          field0,
+        ),
+      };
+  @override
+  Future<void> joinRoom({
+    required String roomId,
+    required List<String> via,
+  }) async {
+    final JoinRefusal? why = await (await ready).joinRoom(
+      roomId: roomId,
+      via: via,
+    );
+    if (why != null) throw RoomRefused(why);
+  }
+
+  @override
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  }) async {
+    final JoinRefusal? why = await (await ready).askToJoin(
+      roomId: roomId,
+      via: via,
+      reason: reason,
+    );
+    if (why != null) throw RoomRefused(why);
+  }
+
+  @override
+  Future<void> withdrawRequest({required String roomId}) =>
+      ready.then((h) => h.withdrawRequest(roomId: roomId));
+
+  @override
+  Future<bool> hiddenInvite({required String roomId}) =>
+      ready.then((h) => h.hiddenInvite(roomId: roomId));
+
   @override
   Stream<List<Typer>> typing({required String roomId}) async* {
     yield* (await ready).typing(roomId: roomId);
@@ -1024,6 +1188,29 @@ class LiveSession
   @override
   Future<void> writeDraft({required String roomId, required String data}) =>
       ready.then((h) => h.writeDraft(roomId: roomId, data: data));
+  @override
+  Future<String?> fetchDraft({required String roomId}) =>
+      ready.then((h) => h.fetchDraft(roomId: roomId));
+  @override
+  Future<bool> identityIsPublished() =>
+      ready.then((h) => h.identityIsPublished());
+  @override
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  }) => ready.then((h) => h.quotedMessage(roomId: roomId, eventId: eventId));
+  @override
+  Stream<String?> draftChanges() async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.draftChanges(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
   @override
   Future<MessageSearchPage> searchMessages({
     required List<String> rooms,
@@ -1159,7 +1346,9 @@ class LiveSession
 
   @override
   Future<void> hideForMe({required String roomId, required String itemId}) =>
-      ready.then((h) => h.hideForMe(roomId: roomId, itemId: itemId));
+      ready.then(
+        (h) => h.hideForMe(roomId: roomId, itemId: itemId, thread: _thread),
+      );
   @override
   Future<void> retry({required String roomId, required String itemId}) =>
       _act(roomId, itemId, const rust.TimelineAction.retry());
@@ -1201,6 +1390,7 @@ class LiveSession
           waveform: waveform == null ? null : Float32List.fromList(waveform),
           thumbnail: thumbnail,
           replyTo: replyTo,
+          thread: _thread,
         ),
       );
     } on Object catch (e, stack) {

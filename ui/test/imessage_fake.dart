@@ -118,6 +118,9 @@ class DeviceLoom extends MockLoom implements DeviceChats {
   /// Whether it can't make a room.
   bool full = false;
 
+  /// The rooms whose settings can't be changed.
+  final refusing = <String>{};
+
   List<RoomSummary> list = [];
   final _changes = StreamController<void>.broadcast();
   void show(List<RoomSummary> rooms) {
@@ -186,8 +189,11 @@ class DeviceLoom extends MockLoom implements DeviceChats {
   Future<void> eraseImessage() async => asked.add("erase");
 
   @override
-  Future<void> setMuted({required String roomId, required bool on}) async =>
-      asked.add("muted $roomId $on");
+  Future<void> setMuted({required String roomId, required bool on}) async {
+    if (refusing.contains(roomId)) throw StateError("Unknown room");
+    asked.add("muted $roomId $on");
+  }
+
   @override
   Future<void> setLowPriority({
     required String roomId,
@@ -230,6 +236,12 @@ class ApplePhone {
   List<Wire> rows = [];
   List<Wire> typing = [];
 
+  /// Whether the next answer has all messages there are, not the latest.
+  bool _all = false;
+
+  /// Whether some of them can't be read.
+  bool torn = false;
+
   /// What the worker is asked to do, and each other call by its name.
   final asked = <String>[];
 
@@ -255,6 +267,7 @@ class ApplePhone {
   Future<Object?> _bridge(MethodCall call) async {
     if (call.method != "request") {
       if (call.method case "repeat" || "signOut") asked.add(call.method);
+      if (call.method == "repeat") _all = true;
       return switch (call.method) {
         "hasData" => saved,
         "chatKey" => Uint8List.fromList(List.filled(32, 7)),
@@ -274,12 +287,16 @@ class ApplePhone {
     }
     if (type != "poll") await hold;
     if (gone && type != "poll") throw PlatformException(code: "worker_gone");
+    final bool all = connected && (_all || type == "restore");
+    if (connected) _all = false;
     return jsonEncode({
       "stage": connected ? "registered" : "stopped",
       "connected": connected,
       if (connected) "historyScope": scope,
       if (connected) "handles": handles,
       "messages": rows,
+      if (all) "historyRestored": true,
+      if (torn) "historyUnavailable": true,
       if (typing.isNotEmpty) "typing": typing,
       if (type != "poll" && type != "restore") "errorCode": ?code,
     });

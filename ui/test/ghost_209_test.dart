@@ -381,6 +381,8 @@ void main() {
         check(find.text(label)).findsOne();
       }
       check(find.text("Turn off")).findsNothing();
+      // The homeserver still sees a draft change (#465).
+      check(find.text("Drafts still sync while you type")).findsOne();
       check(find.text(a.name)).findsAtLeast(1);
       check(find.textContaining(a.routes.first.roomId)).findsNothing();
       await t.tap(find.byTooltip("Turn off Ghost Mode for ${a.name}"));

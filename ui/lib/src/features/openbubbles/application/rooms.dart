@@ -162,7 +162,14 @@ class ImessageRooms implements AppleChats {
       await _network.repeat().catchError(_failed);
     }
     // Nothing the core lacks: what can't move now is tried again later.
-    if (scope != null) await _move(scope, rows).catchError(_failed);
+    if (scope == null) return;
+    await _move(scope, rows).catchError(_failed);
+    // A poll has the latest messages alone. With those, the drafts of any
+    // other chat would be left behind for good.
+    if (state["historyRestored"] == true &&
+        state["historyUnavailable"] != true) {
+      await _moveDrafts(scope, rows).catchError(_failed);
+    }
   }
 
   /// The settings still waiting to move, by room.
@@ -172,8 +179,8 @@ class ImessageRooms implements AppleChats {
         room: items,
   };
 
-  /// Gives the rooms of [rows] what the app kept for them before.
-  Future<void> _move(String scope, List<Wire> rows) async {
+  /// The chats [rows] are in, each with the time of its last one.
+  Map<Direct, int> _newest(List<Wire> rows) {
     final newest = <Direct, int>{};
     for (final row in rows) {
       final mine = row["mine"] == true;
@@ -182,27 +189,47 @@ class ImessageRooms implements AppleChats {
         peer: row[mine ? "recipient" : "sender"]! as String,
       );
       final time = row["time"]! as int;
-      if (time > (newest[route] ?? 0)) newest[route] = time;
+      if (time >= (newest[route] ?? 0)) newest[route] = time;
     }
+    return newest;
+  }
+
+  /// Gives the rooms of [rows] what the app kept for them before.
+  Future<void> _move(String scope, List<Wire> rows) async {
     final Map<String, Map<String, Object>> old = _old;
-    if (old.isNotEmpty) {
-      for (final MapEntry(key: route, value: time) in newest.entries) {
-        final String room = localRoomId(route, scope);
-        if (old[room] case final items?) await _settings(room, items, time);
+    if (old.isEmpty) return;
+    for (final MapEntry(key: route, value: time) in _newest(rows).entries) {
+      final String room = localRoomId(route, scope);
+      if (old[room] case final items?) {
+        // One that can't move holds up no other.
+        await _settings(room, items, time).catchError(_failed);
       }
     }
-    if (_moved != scope && _prefs.local("imessageDrafts", null) != scope) {
-      // With the next start, if it fails.
-      _moved = scope;
-      final bool all = await moveAppleDrafts(
-        scope: scope,
-        routes: newest.keys,
-        user: _session.userId(),
-        drafts: _drafts,
-        open: (route) => _chat(route, scope),
-      );
-      if (all) await _prefs.set("imessageDrafts", scope);
+  }
+
+  /// Moves the drafts of every chat, once. [rows] are all messages there are.
+  Future<void> _moveDrafts(String scope, List<Wire> rows) async {
+    if (_moved == scope || _prefs.local("imessageDrafts", null) == scope) {
+      return;
     }
+    // With the next start, if it fails.
+    _moved = scope;
+    final bool all = await moveAppleDrafts(
+      scope: scope,
+      routes: _newest(rows).keys,
+      user: _session.userId(),
+      drafts: _drafts,
+      known: {for (final row in rows) row["id"]},
+      open: (route) => _chat(route, scope),
+      lost: (rows) => _chats.imessageNews(
+        jsonEncode({
+          "connected": _network.connected,
+          "historyScope": scope,
+          "messages": rows,
+        }),
+      ),
+    );
+    if (all) await _prefs.set("imessageDrafts", scope);
   }
 
   Future<void> _settings(
@@ -215,7 +242,6 @@ class ImessageRooms implements AppleChats {
       for (final key in items.keys)
         if (key.startsWith(hidden)) key.substring(hidden.length),
     ];
-    if (gone.isNotEmpty) await _chats.hideImessages(room, gone);
     if (items["muted"] == true) {
       await _session.setMuted(roomId: room, on: true);
     }
@@ -230,9 +256,15 @@ class ImessageRooms implements AppleChats {
       await _session.markUnread(roomId: room);
     }
     for (final String key in items.keys.toList()) {
-      if (_kept.contains(key) || key.startsWith(hidden)) {
+      if (_kept.contains(key)) {
         await _prefs.set(key, null, scope: roomScope(room));
       }
+    }
+    // Last, as only this needs the homeserver.
+    if (gone.isEmpty) return;
+    await _chats.hideImessages(room, gone);
+    for (final id in gone) {
+      await _prefs.set("$hidden$id", null, scope: roomScope(room));
     }
   }
 
@@ -259,41 +291,29 @@ class ImessageRooms implements AppleChats {
           ]);
     if (_closed || mark == (_prefs.local(_mark, null) ?? "")) return;
     await _ready();
-    await _chats.imessageNews(
-      jsonEncode({
-        "connected": _network.connected,
-        "historyScope": _network.historyScope,
-        "archives": [
-          for (final chat in chats)
-            if (chat.messages.isNotEmpty)
-              {
-                "id": archiveId(chat),
-                "title": chat.title,
-                "messages": [
-                  for (final m in chat.messages)
-                    {
-                      "id": m.id,
-                      "sender": m.sender,
-                      "text": m.text.isEmpty && m.hasAttachments
-                          ? "Attachment unavailable"
-                          : m.text,
-                      "mine": m.mine,
-                      "time": m.time.millisecondsSinceEpoch,
-                      "replyTo": ?m.replyTo,
-                    },
-                ],
-              },
-        ],
-      }),
+    final ({bool connected, String? scope, List<BackupChat> chats}) told = (
+      connected: _network.connected,
+      scope: _network.historyScope,
+      chats: chats,
     );
+    final int size = chats.fold(0, (n, chat) => n + chat.messages.length);
+    // Years of messages would hold up the screen.
+    await _chats.imessageNews(
+      size < 2000 ? _archiveNews(told) : await compute(_archiveNews, told),
+    );
+    var moved = true;
     final Map<String, Map<String, Object>> old = _old;
     for (final chat in chats) {
       final String room = archiveRoomId(chat);
       if (old[room] case final items? when chat.messages.isNotEmpty) {
-        await _settings(room, items, 0);
+        await _settings(room, items, 0).catchError((Object e) {
+          moved = false;
+          _failed(e);
+        });
       }
     }
-    await _prefs.set(_mark, mark.isEmpty ? null : mark);
+    // Told of again with the next start, which tries those again.
+    if (moved) await _prefs.set(_mark, mark.isEmpty ? null : mark);
   }
 
   Future<String> _chat(Direct route, String scope) =>
@@ -381,3 +401,32 @@ class ImessageRooms implements AppleChats {
     await _prefs.set("imessageDrafts", null);
   }
 }
+
+/// Imported chats as the core is told of them.
+String _archiveNews(
+  ({bool connected, String? scope, List<BackupChat> chats}) told,
+) => jsonEncode({
+  "connected": told.connected,
+  "historyScope": told.scope,
+  "archives": [
+    for (final chat in told.chats)
+      if (chat.messages.isNotEmpty)
+        {
+          "id": archiveId(chat),
+          "title": chat.title,
+          "messages": [
+            for (final m in chat.messages)
+              {
+                "id": m.id,
+                "sender": m.sender,
+                "text": m.text.isEmpty && m.hasAttachments
+                    ? "Attachment unavailable"
+                    : m.text,
+                "mine": m.mine,
+                "time": m.time.millisecondsSinceEpoch,
+                "replyTo": ?m.replyTo,
+              },
+          ],
+        },
+  ],
+});

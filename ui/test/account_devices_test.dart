@@ -8,10 +8,13 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:image_picker/image_picker.dart" show XFile;
 import "package:loom_spike/src/rust/api/loom.dart" show SavedAs;
 import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
+import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -29,7 +32,10 @@ import "package:loom_ui_shell/src/features/transcripts/application/transcripts.d
 import "package:loom_ui_shell/src/features/verification/application/e2ee_status.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
+import "package:riverpod_annotation/experimental/scope.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "chat_scope.dart";
 
 const _saved = SavedAs(
   user: "@quill:example.org",
@@ -150,6 +156,11 @@ class _Stored extends MockLoom {
 class _Backed extends _Stored {
   new(this.answer);
   final Future<E2eeStatus> Function() answer;
+
+  /// How the upload of its keys stands, where a test says so.
+  Stream<KeyUpload> Function()? upload;
+  @override
+  Stream<KeyUpload> keyUpload() => upload?.call() ?? super.keyUpload();
   @override
   Future<E2eeStatus> e2EeStatus() => answer();
 }
@@ -348,9 +359,10 @@ Future<_Account?> _open(
   return account;
 }
 
+@Dependencies([Composer])
 void main() {
   test("the sign-out confirmation is one full log out", () {
-    final String plain = signOutNote(apple: false, text: 0, media: 0);
+    final String plain = signOutNote(apple: false);
     check(plain).contains("signed out of everything in Loom on this device");
     for (final gone in [
       "Matrix",
@@ -361,22 +373,27 @@ void main() {
       check(plain).not((it) => it.contains(gone));
     }
     // iMessage is named only where it runs, and never as something left behind.
-    final String phone = signOutNote(apple: true, text: 0, media: 0);
+    final String phone = signOutNote(apple: true);
     check(phone).contains("including iMessage on this phone and its drafts");
     check(phone).not((it) => it.contains("stay"));
     // Drafts are counted only while some would be lost: text drafts sync
     // with the account, so only ones that couldn't are named.
-    check(signOutNote(apple: false, text: 2, media: 0))
-        .endsWith("Text drafts not synced yet: 2");
-    check(signOutNote(apple: false, text: 0, media: 3))
-        .endsWith("Media drafts: 3");
-    check(signOutNote(apple: false, text: 1))
-        .endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    check(signOutLoss(text: 0, media: 0)).isNull();
+    check(signOutLoss(text: 2, media: 0))
+        .equals("Text drafts not synced yet: 2");
+    check(signOutLoss(text: 0, media: 3)).equals("Media drafts: 3");
+    check(signOutLoss(text: 1, media: null))
+        .equals("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    // One that couldn't be asked for again may be lost.
+    check(signOutLoss(text: 1, unchecked: 2, media: 0)).equals(
+      "Text drafts not synced yet: 1\nText drafts that couldn’t be checked: 2",
+    );
+    check(signOutLoss(text: 0, unchecked: 1, media: 0))
+        .equals("Text drafts that couldn’t be checked: 1");
     // The server may never have heard of a sign-out from a session it ended.
     const listed = "This device may still be listed there.";
     check(plain).not((it) => it.contains(listed));
-    check(signOutNote(apple: false, text: 0, media: 0, ended: true))
-        .contains(listed);
+    check(signOutNote(apple: false, ended: true)).contains(listed);
   });
 
   test("cache cleanup selects only that login’s keys", () {
@@ -580,17 +597,25 @@ void main() {
         (
           "verified with a backup",
           () async => _keys(backup: "Enabled", recovery: "Enabled"),
-          "Key backup is on · Recovery is set up",
+          "Key backup is up to date · Recovery is set up",
         ),
         (
           "missing a backup",
           () async => _keys(backup: "Unknown", recovery: "Disabled"),
-          "Key backup isn’t on for this device · Recovery isn’t set up",
+          "Key backup isn’t on for this device · Recovery isn’t set up\n"
+              "If you sign out now, some messages may never be readable again.",
+        ),
+        (
+          "whose backup is being turned on",
+          () async => _keys(backup: "Enabling", recovery: "Enabled"),
+          "Key backup is being turned on · Recovery is set up\n"
+              "If you sign out now, some messages may never be readable again.",
         ),
         (
           "one that can't be checked",
           () async => throw StateError("offline"),
-          "Couldn’t check key backup and recovery",
+          "Couldn’t check key backup and recovery\n"
+              "If you sign out now, some messages may never be readable again.",
         ),
       ]) {
     testWidgets("the sign-out confirmation names the backup and recovery of "
@@ -615,21 +640,143 @@ void main() {
     ];
     for (final backup in backups) {
       for (final recovery in ["Unknown", "Enabled", "Disabled", "Incomplete"]) {
-        final String says = _keys(backup: backup, recovery: recovery).words;
-        for (final word in [
-          ...backups,
-          "Disabled",
-          "Incomplete",
-          "exist",
-          "No backup",
-          "no backup",
-        ]) {
-          check(says).not((it) => it.contains(word));
+        for (final KeyUploadState state in KeyUploadState.values) {
+          for (final int? left in [null, 0, 1, 12]) {
+            if (left == 0 && state != KeyUploadState.done) continue;
+            final upload = KeyUpload(state: state, left: left);
+            final E2eeStatus keys = _keys(backup: backup, recovery: recovery);
+            final String says = keys.words(upload);
+            for (final word in [
+              ...backups,
+              "Disabled",
+              "Incomplete",
+              "exist",
+              "No backup",
+              "no backup",
+            ]) {
+              check(says).not((it) => it.contains(word));
+            }
+            // Only every key being in it is a backup nothing is missing from.
+            final bool done =
+                backup == "Enabled" && state == KeyUploadState.done;
+            check(says.contains("up to date")).equals(done);
+            check(says).not((it) => it.contains("is on"));
+            check(says.contains("is set up")).equals(recovery == "Enabled");
+            // Nothing but that lets signing out go without a warning.
+            final String? risk = keys.signOutRisk(upload);
+            check(risk == null).equals(done);
+            // One that isn't on has nothing to wait for.
+            if (backup != "Enabled") check(risk!).contains("sign out now");
+          }
         }
-        check(says.contains("is on")).equals(backup == "Enabled");
-        check(says.contains("is set up")).equals(recovery == "Enabled");
       }
     }
+  });
+
+  testWidgets("the sign-out confirmation says that keys are not backed up, "
+      "and follows them", (t) async {
+    final uploads = StreamController<KeyUpload>();
+    addTearDown(uploads.close);
+    await _open(
+      t,
+      session: _Backed(
+        () async => _keys(backup: "Enabled", recovery: "Enabled"),
+      )..upload = () => uploads.stream,
+    );
+    check(uploads.hasListener, because: "only once asked").isFalse();
+    await askToSignOut(t);
+    Future<void> says(String keys, {required bool risk}) async {
+      await t.pumpAndSettle();
+      final String said = [
+        for (final Text text in t.widgetList<Text>(
+          find.descendant(of: find.byType(Dialog), matching: find.byType(Text)),
+        ))
+          text.data,
+      ].join("\n");
+      check(said).contains(keys);
+      check(said.contains("never be readable again")).equals(risk);
+    }
+
+    await says("Checking that every message key is backed up…", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.uploading, left: 12));
+    await says("Backing up message keys: 12 to go", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.unfinished, left: 2));
+    await says("2 message keys aren’t backed up yet", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.done, left: 0));
+    await says("Key backup is up to date", risk: false);
+    // The server no longer has the backup they are in, or didn't say.
+    uploads.add(const KeyUpload(state: KeyUploadState.gone));
+    await says("The key backup is gone from the server", risk: true);
+    uploads.add(const KeyUpload(state: KeyUploadState.replaced));
+    await says(
+      "Your account has another key backup, which this device doesn’t use",
+      risk: true,
+    );
+    uploads.add(const KeyUpload(state: KeyUploadState.unchecked));
+    await says("Key backup couldn’t be checked", risk: true);
+    // It was on when this opened, and is off by now.
+    uploads.add(const KeyUpload(state: KeyUploadState.off));
+    await says("Key backup isn’t on for this device", risk: true);
+    uploads.addError(StateError("closed"));
+    await says("Some message keys may not be backed up yet", risk: true);
+    await t.tap(find.text("Cancel"));
+    await t.pumpAndSettle();
+    check(uploads.hasListener).isFalse();
+  });
+
+  testWidgets("keys that are still being backed up don't hold back signing "
+      "out", (t) async {
+    final uploads = StreamController<KeyUpload>()
+      ..add(const KeyUpload(state: KeyUploadState.uploading, left: 12));
+    addTearDown(uploads.close);
+    final (
+      session: _,
+      :_Account account,
+      phone: _,
+      store: _,
+      :File record,
+    ) = await _phone(
+      t,
+      loom: _Backed(() async => _keys(backup: "Enabled", recovery: "Enabled"))
+        ..upload = () => uploads.stream,
+    );
+    await _signOut(t, "Sign out");
+    check(account.log).deepEquals(["server", "media", "imessage"]);
+    check(record.existsSync()).isFalse();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("what signing out would lose is in view on a short screen", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _open(
+      t,
+      session:
+          _Backed(() async => _keys(backup: "Enabled", recovery: "Enabled"))
+            ..upload = () => Stream.value(
+              const KeyUpload(state: KeyUploadState.unfinished, left: 2),
+            ),
+    );
+    await askToSignOut(t);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(640, 320);
+    addTearDown(t.view.reset);
+    await t.pumpAndSettle();
+    final Rect view = t.getRect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    // Nothing can be asked for the media drafts here, which is said too.
+    for (final lost in ["Media drafts: unknown", "2 message keys"]) {
+      final Rect at = t.getRect(find.textContaining(lost));
+      check(because: lost, at.top).isGreaterOrEqual(view.top);
+      check(because: lost, at.top + 20).isLessOrEqual(view.bottom);
+    }
+    check(t.getRect(find.textContaining("Media drafts")).bottom)
+        .isLessOrEqual(view.bottom);
   });
 
   testWidgets("the sign-out confirmation doesn't wait for a slow check, and "
@@ -641,7 +788,9 @@ void main() {
     slow.complete(_keys(backup: "Enabled", recovery: "Incomplete"));
     await t.pumpAndSettle();
     check(
-      find.text("Key backup is on · Recovery isn’t finished on this device"),
+      find.text(
+        "Key backup is up to date · Recovery isn’t finished on this device",
+      ),
     ).findsOne();
   });
 
@@ -654,8 +803,12 @@ void main() {
     );
     backup = "Unknown";
     await askToSignOut(t);
-    check(find.text("Key backup isn’t on for this device · Recovery is set up"))
-        .findsOne();
+    check(
+      find.text(
+        "Key backup isn’t on for this device · Recovery is set up\n"
+        "If you sign out now, some messages may never be readable again.",
+      ),
+    ).findsOne();
   });
 
   for (final (String name, Future<E2eeStatus> Function() answer) in [
@@ -692,6 +845,124 @@ void main() {
     check(store.getKeys())
         .deepEquals({"openbubbles.engine", "alerts.generation"});
     check(record.existsSync()).isFalse();
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("signing out leaves nothing of what a chat and its thread held", (
+    t,
+  ) async {
+    final loom = _Stored();
+    const room = "!theo-matrix:example.org";
+    final String root = loom.post(room, "Where do we eat?", own: false);
+    final String other = loom.post(room, "Who drives?", own: false);
+    final (
+      session: _,
+      :_Account account,
+      phone: _,
+      :SharedPreferences store,
+      record: _,
+    ) = await _phone(
+      t,
+      loom: loom,
+    );
+    final kept = <Object?, Object?>{};
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel("dev.petalnet.loom/media_drafts"),
+      (call) async {
+        switch (call.method) {
+          case "load":
+            return kept[call.arguments];
+          case "count":
+            return kept.length;
+          case "discardAll":
+            kept.clear();
+            return 0;
+        }
+        final [Object? key, Object? data] = call.arguments as List<Object?>;
+        data == null ? kept.remove(key) : kept[key] = data;
+        return null;
+      },
+    );
+    final NavigatorState pages = t.state(find.byType(Navigator).first);
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 500));
+      }
+    }
+
+    @Dependencies([Composer])
+    void stage(String name) => chatContainer(t)
+        .read(composerProvider.notifier)
+        .addPhotos([
+          XFile.fromData(
+            Uint8List(8),
+            path: name,
+            name: name,
+            mimeType: "application/pdf",
+          ),
+        ]);
+    // The chat, and the thread over it.
+    for (final ThreadRef? thread in [null, (room: room, root: root)]) {
+      pages
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => Conversation(
+                person: loom.book.contacts.firstWhere((p) => p.id == "theo"),
+                initialRoom: room,
+                thread: thread,
+              ),
+            ),
+          )
+          .ignore();
+      await settle();
+      stage("lease.pdf");
+      await settle();
+    }
+    // Another thread, with only words in it.
+    pages
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => Conversation(
+              person: loom.book.contacts.firstWhere((p) => p.id == "theo"),
+              initialRoom: room,
+              thread: (room: room, root: other),
+            ),
+          ),
+        )
+        .ignore();
+    await settle();
+    await t.enterText(find.byType(EditableText), "Not me");
+    await settle();
+    check(kept).length.equals(2);
+    check(store.getKeys()).any((it) => it.contains(other));
+    // From Settings, over both.
+    pages
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AccountDevices(service: account),
+          ),
+        )
+        .ignore();
+    await settle();
+    await t.tap(find.text("Sign out"));
+    for (var i = 0; i < 60; i++) {
+      await t.runAsync(() => Future<void>.delayed(Durations.short1));
+      await t.pump(Durations.medium2);
+      for (final agree in ["Continue", "Sign out"]) {
+        final Finder dialog = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text(agree),
+        );
+        if (dialog.evaluate().isNotEmpty) await t.tap(dialog);
+      }
+      if (account.log.contains("imessage")) break;
+    }
+    await settle();
+    check(account.log).contains("imessage");
+    check(find.byType(Conversation).evaluate()).isEmpty();
+    check(kept).isEmpty();
+    check(store.getKeys())
+        .deepEquals({"openbubbles.engine", "alerts.generation"});
     debugDefaultTargetPlatformOverride = null;
   });
 

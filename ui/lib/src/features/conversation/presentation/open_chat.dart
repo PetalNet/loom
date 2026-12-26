@@ -75,6 +75,27 @@ void openChat(BuildContext c, Contact p, {String? room, bool replace = false}) {
   );
 }
 
+/// Opens a thread (#236) over the chat with [p] it is in, at the message with
+/// the event ID [at] when given. It stays on its own room, so it is opened
+/// for only that one of the person's routes.
+void openThread(BuildContext c, Contact p, ThreadRef thread, {String? at}) =>
+    unawaited(
+      c.openPage<void>(
+        Conversation(
+          person: p.copyWith(
+            routes: [
+              for (final r in p.routes)
+                if (r.roomId == thread.room) r,
+            ],
+          ),
+          initialRoom: thread.room,
+          thread: thread,
+          matches: [if (at != null) (thread.room, at)],
+        ),
+        screen: Screen("thread", {"${thread.room} ${thread.root}"}),
+      ),
+    );
+
 /// Leaves the screens that were about [room], which this account has just
 /// left, from [c], the details page of [p] it was left on. [p] is the
 /// contact as it was before.
@@ -136,6 +157,35 @@ void closeLeft(BuildContext c, Contact p, String room) {
   // On a phone the chat may have been opened over another one, such as a
   // group whose member was tapped: that one is still there to go back to.
   open.length > 1 ? router.pop() : router.go("/");
+}
+
+/// Heard by the page of each chat and thread while it is there, for
+/// [leavePagesAboveChats].
+final class _Leaving extends ChangeNotifier {
+  void leave() => notifyListeners();
+}
+
+final _leaving = _Leaving();
+
+/// Closes what was opened on top of any chat, a thread or a contact's page,
+/// before one is opened from outside: by a notification or a link. The router
+/// only turns the chat's page to another room, with whatever is over it still
+/// in front, where an answer would go to somebody else.
+void leavePagesAboveChats() => _leaving.leave();
+
+/// Has the chat or [thread] whose page [c] is follow [leavePagesAboveChats].
+/// Returns what ends that.
+VoidCallback followLeaving(BuildContext c, {required bool thread}) {
+  void leave() {
+    if (!c.mounted) return;
+    if (!thread) return _leavePagesAbove(c);
+    // Another chat was opened from this thread, and is what was left to.
+    final ModalRoute<Object?>? page = ModalRoute.of(c);
+    if (page != null && page.isActive) Navigator.of(c).removeRoute(page);
+  }
+
+  _leaving.addListener(leave);
+  return () => _leaving.removeListener(leave);
 }
 
 /// Closes what was opened on top of the chat that is showing, such as its

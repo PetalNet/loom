@@ -7,12 +7,9 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/loom.dart';
-
 import 'dart:async';
 import 'dart:convert';
-
 import 'frb_generated.dart';
-
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
 abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
@@ -130,12 +127,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<KeyUpload> dco_decode_StreamSink_key_upload_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<String>> dco_decode_StreamSink_list_String_Sse(
     dynamic raw,
   );
 
   @protected
   RustStreamSink<List<Typer>> dco_decode_StreamSink_list_typer_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<String?> dco_decode_StreamSink_opt_String_Sse(dynamic raw);
 
   @protected
   RustStreamSink<PersonPresence?>
@@ -176,6 +179,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  BotCommand dco_decode_bot_command(dynamic raw);
+
+  @protected
   bool dco_decode_box_autoadd_bool(dynamic raw);
 
   @protected
@@ -186,6 +192,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
+
+  @protected
+  FoundRoom dco_decode_box_autoadd_found_room(dynamic raw);
+
+  @protected
+  JoinRefusal dco_decode_box_autoadd_join_refusal(dynamic raw);
 
   @protected
   MediaInfo dco_decode_box_autoadd_media_info(dynamic raw);
@@ -242,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  FoundRoom dco_decode_found_room(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -251,10 +266,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_isize(dynamic raw);
 
   @protected
+  JoinRefusal dco_decode_join_refusal(dynamic raw);
+
+  @protected
+  KeyUpload dco_decode_key_upload(dynamic raw);
+
+  @protected
+  KeyUploadState dco_decode_key_upload_state(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
   List<MessageHit> dco_decode_list_message_hit(dynamic raw);
+
+  @protected
+  List<OwnBridgeBot> dco_decode_list_own_bridge_bot(dynamic raw);
 
   @protected
   List<PersonTrust> dco_decode_list_person_trust(dynamic raw);
@@ -348,6 +375,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  JoinRefusal? dco_decode_opt_box_autoadd_join_refusal(dynamic raw);
+
+  @protected
   MediaInfo? dco_decode_opt_box_autoadd_media_info(dynamic raw);
 
   @protected
@@ -388,6 +418,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  OwnBridgeBot dco_decode_own_bridge_bot(dynamic raw);
 
   @protected
   PersonPresence dco_decode_person_presence(dynamic raw);
@@ -445,6 +478,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails dco_decode_room_details(dynamic raw);
+
+  @protected
+  RoomEntry dco_decode_room_entry(dynamic raw);
+
+  @protected
+  RoomLookup dco_decode_room_lookup(dynamic raw);
 
   @protected
   RoomMove dco_decode_room_move(dynamic raw);
@@ -628,12 +667,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<KeyUpload> sse_decode_StreamSink_key_upload_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<String>> sse_decode_StreamSink_list_String_Sse(
     SseDeserializer deserializer,
   );
 
   @protected
   RustStreamSink<List<Typer>> sse_decode_StreamSink_list_typer_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<String?> sse_decode_StreamSink_opt_String_Sse(
     SseDeserializer deserializer,
   );
 
@@ -686,6 +735,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  BotCommand sse_decode_bot_command(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
 
   @protected
@@ -700,6 +752,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
+  FoundRoom sse_decode_box_autoadd_found_room(SseDeserializer deserializer);
+
+  @protected
+  JoinRefusal sse_decode_box_autoadd_join_refusal(SseDeserializer deserializer);
 
   @protected
   MediaInfo sse_decode_box_autoadd_media_info(SseDeserializer deserializer);
@@ -764,6 +822,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  FoundRoom sse_decode_found_room(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
@@ -773,10 +834,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
 
   @protected
+  JoinRefusal sse_decode_join_refusal(SseDeserializer deserializer);
+
+  @protected
+  KeyUpload sse_decode_key_upload(SseDeserializer deserializer);
+
+  @protected
+  KeyUploadState sse_decode_key_upload_state(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
   List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
+
+  @protected
+  List<OwnBridgeBot> sse_decode_list_own_bridge_bot(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<PersonTrust> sse_decode_list_person_trust(SseDeserializer deserializer);
@@ -884,6 +959,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  JoinRefusal? sse_decode_opt_box_autoadd_join_refusal(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaInfo? sse_decode_opt_box_autoadd_media_info(
     SseDeserializer deserializer,
   );
@@ -942,6 +1022,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  OwnBridgeBot sse_decode_own_bridge_bot(SseDeserializer deserializer);
 
   @protected
   PersonPresence sse_decode_person_presence(SseDeserializer deserializer);
@@ -1009,6 +1092,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RoomDetails sse_decode_room_details(SseDeserializer deserializer);
+
+  @protected
+  RoomEntry sse_decode_room_entry(SseDeserializer deserializer);
+
+  @protected
+  RoomLookup sse_decode_room_lookup(SseDeserializer deserializer);
 
   @protected
   RoomMove sse_decode_room_move(SseDeserializer deserializer);
@@ -1223,6 +1312,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_key_upload_Sse(
+    RustStreamSink<KeyUpload> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_String_Sse(
     RustStreamSink<List<String>> self,
     SseSerializer serializer,
@@ -1231,6 +1326,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_list_typer_Sse(
     RustStreamSink<List<Typer>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_opt_String_Sse(
+    RustStreamSink<String?> self,
     SseSerializer serializer,
   );
 
@@ -1289,6 +1390,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bot_command(BotCommand self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -1305,6 +1409,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_found_room(
+    FoundRoom self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_join_refusal(
+    JoinRefusal self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_media_info(
@@ -1388,6 +1504,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_found_room(FoundRoom self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
@@ -1397,11 +1516,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_join_refusal(JoinRefusal self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_key_upload(KeyUpload self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_key_upload_state(
+    KeyUploadState self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_message_hit(
     List<MessageHit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_own_bridge_bot(
+    List<OwnBridgeBot> self,
     SseSerializer serializer,
   );
 
@@ -1556,6 +1693,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_join_refusal(
+    JoinRefusal? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_media_info(
     MediaInfo? self,
     SseSerializer serializer,
@@ -1629,6 +1772,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     Uint8List? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_own_bridge_bot(OwnBridgeBot self, SseSerializer serializer);
 
   @protected
   void sse_encode_person_presence(
@@ -1705,6 +1851,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_room_details(RoomDetails self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_entry(RoomEntry self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_room_lookup(RoomLookup self, SseSerializer serializer);
 
   @protected
   void sse_encode_room_move(RoomMove self, SseSerializer serializer);

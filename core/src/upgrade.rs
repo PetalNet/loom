@@ -223,9 +223,11 @@ impl LoomClient {
             joined.room_id() == successor,
             "The server joined a different room"
         );
+        crate::room_details::joined(&self.client, [&successor]).await;
         let _ = self.changes.send(Stale {
             all: false,
             rooms: [room.room_id().to_owned(), successor.clone()].into(),
+            ..Default::default()
         });
         Ok(SuccessorJoin::Joined(successor.into()))
     }

@@ -10,6 +10,7 @@
 pub mod account;
 pub mod actions;
 pub mod beeper;
+pub mod bridge_bots;
 pub mod bridged;
 pub mod calls;
 mod contacts;
@@ -17,6 +18,8 @@ pub mod current;
 mod drafts;
 pub mod edits;
 pub mod faults;
+pub mod joining;
+pub mod key_upload;
 #[cfg(not(target_family = "wasm"))]
 pub mod local;
 pub mod log_text;
@@ -252,16 +255,26 @@ pub struct RoomSummary {
     /// room. What says who someone is (the app badge, #434) reads this, not
     /// `dm_user`, which is whoever `m.direct` or a bridge names.
     pub direct_member: Option<String>,
-    /// How many people have joined, from the server's summary: bridge bots
-    /// and this account count too. None before the first summary.
+    /// The one other member of a joined chat that is no bridge's portal, by
+    /// their membership event's state key: whose bot chat it would be
+    /// (#437). None when anyone else is there or invited. It says nothing
+    /// of who they are, and before anything is sent on the strength of it
+    /// the server is asked again ([`LoomClient::send_bot_command`]).
+    pub lone_member: Option<String>,
+    /// How many people have joined: bridge bots and this account count too.
+    /// None while that is not known, such as before the first sync of a room
+    /// just joined, which is not a small room.
     pub member_count: Option<u32>,
     pub is_direct: bool,
     /// The user flagged the room unread (`m.marked_unread`).
     pub marked_unread: bool,
     /// An invite this account has not answered. Everything such a room says
     /// about itself is the inviter's word, so its row carries no media and
-    /// no bridge, people or folder of its own (#242).
+    /// no bridge, people or folder of its own (#242). Also set while this
+    /// account only `asked` to join, for the same reason.
     pub invite: bool,
+    /// This account asked to join and has no answer yet (#242).
+    pub asked: bool,
     /// Who sent the invite, as a full Matrix ID. None for any other room, and
     /// for an invite that does not say, which can only be declined.
     pub inviter: Option<String>,
@@ -587,6 +600,73 @@ pub enum RecoverySetup {
 struct Stale {
     all: bool,
     rooms: std::collections::HashSet<OwnedRoomId>,
+    /// Messages a sync has deleted or edited: no row keeps what they said.
+    rewritten: std::collections::HashSet<String>,
+    /// Rooms a sync has left some of out, which may be that their messages
+    /// were deleted or edited.
+    gapped: std::collections::HashSet<OwnedRoomId>,
+    /// Something was missed, so any message may have been.
+    unsure: bool,
+}
+
+impl Stale {
+    fn add(&mut self, more: Self) {
+        self.all |= more.all;
+        self.rooms.extend(more.rooms);
+        self.rewritten.extend(more.rewritten);
+        self.gapped.extend(more.gapped);
+        self.unsure |= more.unsure;
+    }
+
+    fn missed(&mut self) {
+        (self.all, self.unsure) = (true, true);
+    }
+}
+
+/// The message this event deletes for everyone, or edits.
+fn rewrites(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<String> {
+    if let Some(edited) = threads::edited_by(e) {
+        return Some(edited.to_string());
+    }
+    let raw = e.raw();
+    if raw.get_field::<&str>("type").ok()?? != "m.room.redaction" {
+        return None;
+    }
+    // Where it says so depends on the room's version.
+    let content = raw.get_field::<serde_json::Value>("content").ok().flatten();
+    content
+        .and_then(|c| c["redacts"].as_str().map(ToOwned::to_owned))
+        .or_else(|| raw.get_field::<String>("redacts").ok()?)
+}
+
+/// The event a row's preview is of, and the one that is an edit of.
+#[derive(Clone, Default)]
+struct Previewed {
+    id: Option<String>,
+    edited: Option<String>,
+}
+
+impl Previewed {
+    fn of(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Self {
+        Self {
+            id: e.event_id().map(|id| id.to_string()),
+            edited: threads::edited_by(e).map(|id| id.to_string()),
+        }
+    }
+
+    /// Known, and in none of these.
+    fn outside(&self, gone: &std::collections::HashSet<String>) -> bool {
+        self.id.as_ref().is_some_and(|id| !gone.contains(id))
+            && !self.edited.as_ref().is_some_and(|id| gone.contains(id))
+    }
+}
+
+/// A row as it was, for [`summarize_in`], with the messages that have been
+/// deleted or edited since.
+struct Before<'a> {
+    row: &'a RoomSummary,
+    of: &'a Previewed,
+    rewritten: &'a std::collections::HashSet<String>,
 }
 
 /// Where a /sync response goes once the SDK has it: to whoever watches the
@@ -603,6 +683,7 @@ struct SyncNews {
     hidden: tokio::sync::watch::Sender<Hidden>,
     ignored: tokio::sync::watch::Sender<Muted>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
+    drafts: drafts::Changes,
     /// The token of the last response taken here.
     seen: Arc<Mutex<Option<String>>>,
     /// How often this device has changed the ignore list itself.
@@ -641,8 +722,10 @@ impl SyncNews {
         // Whoever hears of these reads the store again.
         self.contacts_updates
             .send_modify(|v| *v = v.wrapping_add(1));
+        let _ = self.drafts.send(None);
         let _ = self.changes.send(Stale {
             all: true,
+            unsure: true,
             ..Default::default()
         });
         *self.seen.lock().unwrap() = token;
@@ -663,9 +746,27 @@ impl SyncNews {
                 .chain(rooms.knocked.keys())
                 .cloned()
                 .collect(),
+            rewritten: rooms
+                .joined
+                .values()
+                .flat_map(|room| &room.timeline.events)
+                .filter_map(rewrites)
+                .collect(),
+            gapped: rooms
+                .joined
+                .iter()
+                .filter(|(_, room)| room.timeline.limited)
+                .map(|(id, _)| id.clone())
+                .collect(),
+            unsure: false,
         };
         if stale.all || !stale.rooms.is_empty() {
             let _ = self.changes.send(stale);
+        }
+        for (room, update) in &rooms.joined {
+            if drafts::among(&update.account_data) {
+                let _ = self.drafts.send(Some(room.clone()));
+            }
         }
         let mut contacts_touched = false;
         for event in &response.account_data {
@@ -1012,13 +1113,14 @@ async fn sync_once(
     let asked = presence.ask();
     let settings = settings.set_presence(asked.state());
     let mut sync = std::pin::pin!(client.sync_once(settings));
-    tokio::select! {
+    let updates = tokio::select! {
         biased;
         updates = response(&mut applied) => {
-            if let Some(updates) = updates {
-                members.synced(&updates);
+            if let Some(updates) = &updates {
+                members.synced(updates);
                 told.1 = true;
             }
+            updates
         },
         res = &mut sync => {
             // It can end in the same poll as it reports its rooms.
@@ -1027,6 +1129,7 @@ async fn sync_once(
                     Ok(updates) if !of_response(&updates) => {}
                     Ok(updates) => {
                         members.synced(&updates);
+                        room_details::joined(client, updates.joined.keys()).await;
                         break;
                     }
                     Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
@@ -1036,9 +1139,16 @@ async fn sync_once(
             told.1 = res.is_ok();
             return res;
         },
-    }
+    };
     drop((clear, applied));
-    sync.await
+    let joined = async {
+        if let Some(updates) = &updates {
+            room_details::joined(client, updates.joined.keys()).await;
+        }
+    };
+    // Together: a sync that is not polled may hold a lock on the store that
+    // the other then waits for, for good.
+    tokio::join!(joined, sync).1
 }
 
 /// The sync state once the server has refused this session's token for
@@ -1298,6 +1408,7 @@ pub struct LoomClient {
     /// one process opens the store. See [`guarded_sync`].
     shared_store: Option<Arc<SharedStore>>,
     contacts_updates: tokio::sync::watch::Sender<u64>,
+    drafts: drafts::Changes,
     client: Client,
     /// The networks that run on this device.
     #[cfg(not(target_family = "wasm"))]
@@ -1374,6 +1485,9 @@ pub struct LoomClient {
     /// is started, so two taps make one.
     pub(crate) started_chats:
         Mutex<HashMap<matrix_sdk::ruma::OwnedUserId, Arc<tokio::sync::Mutex<Vec<OwnedRoomId>>>>>,
+    /// Held for a room while it is joined or asked to let this account in, so
+    /// two taps are one request (#260).
+    pub(crate) joining: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
@@ -1911,6 +2025,7 @@ impl LoomClient {
         let incoming: Arc<Mutex<Option<String>>> = Default::default();
         let peers: Arc<Mutex<HashMap<String, matrix_sdk::ruma::OwnedUserId>>> = Default::default();
         let contacts_updates = tokio::sync::watch::channel(0u64).0;
+        let drafts: drafts::Changes = tokio::sync::broadcast::channel(64).0;
         let sync_presence = SyncPresence::default();
         {
             use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
@@ -1961,10 +2076,13 @@ impl LoomClient {
         {
             use matrix_sdk::ruma::events::secret::send::ToDeviceSecretSendEvent;
             let updates = contacts_updates.clone();
+            let drafts = drafts.clone();
             client.add_event_handler(move |_: ToDeviceSecretSendEvent| {
                 let updates = updates.clone();
+                let drafts = drafts.clone();
                 async move {
                     updates.send_modify(|v| *v = v.wrapping_add(1));
+                    let _ = drafts.send(None);
                 }
             });
         }
@@ -2006,11 +2124,13 @@ impl LoomClient {
             contact_store: Mutex::new(None),
             crypto_store,
             contacts_updates,
+            drafts,
             history: Default::default(),
             fill: Default::default(),
             unread: Default::default(),
             resent: Default::default(),
             started_chats: Default::default(),
+            joining: Default::default(),
             tasks: Mutex::new(Vec::new()),
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
@@ -2026,6 +2146,8 @@ impl LoomClient {
     pub(crate) fn notify_contacts_changed(&self) {
         self.contacts_updates
             .send_modify(|v| *v = v.wrapping_add(1));
+        // Drafts are sealed with a key from the same place.
+        let _ = self.drafts.send(None);
     }
 
     /// Calls `on_change` whenever remote contact data arrives over `/sync` or
@@ -2057,6 +2179,7 @@ impl LoomClient {
         let (client, crypto_store) =
             build_client(&data_dir, &s.store, &s.homeserver, s.client_id.is_some()).await?;
         let opened = Instant::now();
+        room_details::remove_declined(&client).await;
         // Restoring the session reads this device's keys.
         let holder = client.cross_process_lock_config().holder_name();
         let before = KeysBefore::look(holder, &*crypto_store).await?;
@@ -2602,6 +2725,7 @@ impl LoomClient {
             hidden: self.hidden.clone(),
             ignored: self.ignored.clone(),
             contacts_updates: self.contacts_updates.clone(),
+            drafts: self.drafts.clone(),
             seen: self.sync_seen.clone(),
             ignored_here: self.ignored_here.clone(),
         }
@@ -2631,8 +2755,8 @@ impl LoomClient {
         });
     }
 
-    /// Calls `on_rooms` with every joined and invited room, newest activity
-    /// first, now and when the list changes.
+    /// Calls `on_rooms` with every room joined, invited to or asked to join,
+    /// newest activity first, now and when the list changes.
     pub async fn subscribe_rooms(
         &self,
         on_rooms: impl Fn(Vec<RoomSummary>) + SendOutsideWasm + SyncOutsideWasm + 'static,
@@ -2660,6 +2784,42 @@ impl LoomClient {
         let fill = self.fill.clone();
         let unread = self.unread.clone();
         let sync_from = self.sync_from.clone();
+        // Rooms whose row has just lost its preview: nobody else would ask
+        // for one soon.
+        let (lose, lost) = tokio::sync::mpsc::unbounded_channel::<matrix_sdk::Room>();
+        let previews = self.previews();
+        let state = self.sync_state.clone();
+        let synced_at = self.synced_at.clone();
+        self.spawn_subscription(stop.clone(), async move {
+            let lost = futures_util::stream::unfold(lost, |mut lost| async {
+                Some((lost.recv().await?, lost))
+            });
+            let slots = tokio::sync::Semaphore::new(FILL_CONCURRENCY);
+            let (previews, state, synced_at, slots) = (&previews, &state, &synced_at, &slots);
+            lost.for_each_concurrent(None, |room| async move {
+                let fill = async || {
+                    let _slot = slots.acquire().await;
+                    let _ = previews.fill(&room).await;
+                };
+                fill().await;
+                if !previews.failed(room.room_id()) {
+                    return;
+                }
+                // Once more after a sync asked for later went well, and then
+                // no more by itself. Waiting takes no other room's turn.
+                let failed = now_ms();
+                let back = |s: &String| {
+                    s == "synced" && synced_at.load(std::sync::atomic::Ordering::SeqCst) >= failed
+                };
+                if state.subscribe().wait_for(back).await.is_ok() && previews.failed(room.room_id())
+                {
+                    let id = room.room_id();
+                    previews.fill.lock().unwrap().failed_at.remove(id);
+                    fill().await;
+                }
+            })
+            .await;
+        });
         self.spawn_subscription(stop, async move {
             use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
             let started = Instant::now();
@@ -2673,12 +2833,12 @@ impl LoomClient {
             // first, on global account data, and every few minutes so
             // time-based rules (archiving quiet rooms) catch up.
             // Cache successful latest-event registrations with their rows.
-            let mut rows: HashMap<OwnedRoomId, (RoomSummary, bool)> = HashMap::new();
+            let mut rows: HashMap<OwnedRoomId, (RoomSummary, Previewed, bool)> = HashMap::new();
             let mut full_at = started;
             let mut stale = Stale { all: true, ..Default::default() };
             let mut spaces = Spaces::default();
             loop {
-                let Stale { all, rooms: mut touched } = std::mem::take(&mut stale);
+                let Stale { all, rooms: mut touched, rewritten, gapped, unsure } = std::mem::take(&mut stale);
                 if all {
                     full_at = Instant::now();
                     spaces = Spaces::read(&client).await;
@@ -2702,7 +2862,7 @@ impl LoomClient {
                         // and whether others are in it (#42).
                         let before: Vec<_> = rows
                             .iter()
-                            .filter(|(_, (row, _))| names_its_space(row))
+                            .filter(|(_, (row, ..))| names_its_space(row))
                             .map(|(id, _)| (id.clone(), spaces.of(id), spaces.shares(id)))
                             .collect();
                         spaces.refresh(&client, &changed).await;
@@ -2724,40 +2884,62 @@ impl LoomClient {
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
-                    .chain(client.invited_rooms());
+                    .chain(client.invited_rooms())
+                    .chain(client.rooms_filtered(matrix_sdk_base::RoomStateFilter::KNOCKED));
                 // Overlap store round trips without queuing the whole inbox
                 // on IndexedDB. The final sort is independent of read order.
                 let mut previous = std::mem::take(&mut rows);
                 let reads = futures_util::stream::iter(rooms).map(|room| {
                     let id = room.room_id().to_owned();
                     let cached = previous.remove(&id);
-                    let listening = cached.as_ref().is_some_and(|(_, active)| *active);
-                    let cached = cached.filter(|_| !all && !touched.contains(&id));
+                    let listening = cached.as_ref().is_some_and(|(.., active)| *active);
+                    let missed = unsure || gapped.contains(&id);
+                    let had = cached.as_ref().is_some_and(|(row, ..)| {
+                        row.last_message.is_some() && !row.invite
+                    });
+                    let fresh = !all && !touched.contains(&id);
                     let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
-                    let (spaces, unread) = (&spaces, &unread);
+                    let (spaces, unread, rewritten) = (&spaces, &unread, &rewritten);
                     async move {
                         let listening = listening
                             || match latest {
                                 Some(latest) => {
-                                    matches!(latest.listen_to_room(&id).await, Ok(true))
+                                    let heard = matches!(latest.listen_to_room(&id).await, Ok(true));
+                                    if heard {
+                                        date_invite(&room).await;
+                                    }
+                                    heard
                                 }
                                 None => false,
                             };
-                        let row = match cached {
-                            Some((row, _)) => row,
-                            None => {
-                                summarize_in(&room, accounts, spaces, muted, hidden, unread).await
+                        let (row, of) = match cached {
+                            Some((row, of, _)) if fresh => (row, of),
+                            before => {
+                                let before = before.as_ref().filter(|_| !missed);
+                                let before = before.map(|(row, of, _)| Before { row, of, rewritten });
+                                summarize_in(&room, accounts, spaces, muted, hidden, unread, before)
+                                    .await
                             }
                         };
-                        (id, row, listening)
+                        (room, row, of, listening, had)
                     }
                 });
                 let mut out = Vec::new();
                 let mut reads = reads.buffer_unordered(8);
-                while let Some((id, mut row, listening)) = reads.next().await {
-                    rows.insert(id.clone(), (row.clone(), listening));
+                let mut losses = Vec::new();
+                while let Some((room, mut row, of, listening, had)) = reads.next().await {
+                    let id = room.room_id().to_owned();
+                    rows.insert(id.clone(), (row.clone(), of, listening));
                     // A fill that failed or timed out touches no room, so
                     // this is read on every pass, not cached with the row.
+                    if row.last_message.is_some() {
+                        fill.lock().unwrap().lost.remove(&id);
+                    } else if (had || gapped.contains(&id))
+                        && !row.invite
+                        && fill.lock().unwrap().lost.insert(id.clone())
+                    {
+                        losses.push(room);
+                    }
                     row.preview_settled |= fill.lock().unwrap().tried(&id);
                     // An ignored person's invite asks for no answer (#252).
                     if row.inviter.as_ref().is_some_and(|by| muted.contains(by)) {
@@ -2794,15 +2976,15 @@ impl LoomClient {
                 if !on_rooms(out) {
                     break;
                 }
+                for room in losses {
+                    let _ = lose.send(room);
+                }
                 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
                 loop {
                     tokio::select! {
                         update = changes.recv() => match update {
-                            Ok(s) => {
-                                stale.all |= s.all;
-                                stale.rooms.extend(s.rooms);
-                            }
-                            Err(RecvError::Lagged(_)) => stale.all = true,
+                            Ok(s) => stale.add(s),
+                            Err(RecvError::Lagged(_)) => stale.missed(),
                             Err(RecvError::Closed) => return,
                         },
                         update = notable.recv() => match update {
@@ -2843,11 +3025,8 @@ impl LoomClient {
                     // take long, so do not wait for it beyond the debounce.
                     tokio::select! {
                         update = changes.recv() => match update {
-                            Ok(s) => {
-                                stale.all |= s.all;
-                                stale.rooms.extend(s.rooms);
-                            }
-                            Err(RecvError::Lagged(_)) => stale.all = true,
+                            Ok(s) => stale.add(s),
+                            Err(RecvError::Lagged(_)) => stale.missed(),
                             Err(RecvError::Closed) => return,
                         },
                         () = sleep(std::time::Duration::from_millis(300)) => {},
@@ -2862,11 +3041,8 @@ impl LoomClient {
                 }
                 loop {
                     match changes.try_recv() {
-                        Ok(s) => {
-                            stale.all |= s.all;
-                            stale.rooms.extend(s.rooms);
-                        }
-                        Err(TryRecvError::Lagged(_)) => stale.all = true,
+                        Ok(s) => stale.add(s),
+                        Err(TryRecvError::Lagged(_)) => stale.missed(),
                         Err(_) => break,
                     }
                 }
@@ -2876,115 +3052,22 @@ impl LoomClient {
         Ok(())
     }
 
-    /// For a room with no previewable latest event, or whose unread count
-    /// nothing here explains (see [`unread_is_old`]), fetches its newest
-    /// events once so the room list gets a preview and time without the
-    /// room being opened. Gives up after [`FILL_TIMEOUT`]: the room then
-    /// keeps an empty preview and counts as done, so one stuck room never
-    /// holds up the rest.
+    /// Fetches a room's newest events once when it has no preview. See
+    /// [`Previews::fill`].
     pub async fn fill_preview(&self, room_id: &str) -> Result<()> {
-        let room = self.room(room_id)?;
-        // Nothing of a room is asked for before its invite is accepted (#242).
-        if room.state() == matrix_sdk::RoomState::Invited {
-            return Ok(());
+        self.previews().fill(&self.room(room_id)?).await
+    }
+
+    fn previews(&self) -> Previews {
+        Previews {
+            client: self.client.clone(),
+            fill: self.fill.clone(),
+            unread: self.unread.clone(),
+            changes: self.changes.clone(),
+            rescued: self.rescued.clone(),
+            ignored: self.ignored.clone(),
+            hidden: self.hidden.clone(),
         }
-        // Lazy loading skips the member events that name who left.
-        if is_alone(&room) && !room.are_members_synced() && room.sync_members().await.is_ok() {
-            let _ = self.changes.send(Stale {
-                all: false,
-                rooms: [room.room_id().to_owned()].into(),
-            });
-        }
-        // A latest event timestamp alone is not a preview: rooms whose newest
-        // events are state, membership, receipts or unknown types have one and
-        // no text.
-        let ignores = self.fill.lock().unwrap().ignores(&self.ignored);
-        let muted = self.ignored.borrow().clone();
-        let hidden = self.hidden.borrow().clone();
-        let old = unread_is_old(&room, &muted, &self.unread).await;
-        if local_bridge(room.room_id()).is_some()
-            || !old && has_preview(&room, &muted, &hidden).await
-        {
-            return Ok(());
-        }
-        {
-            let mut fill = self.fill.lock().unwrap();
-            if !fill.can_fetch(room.room_id(), old, ignores) {
-                return Ok(());
-            }
-            fill.pending
-                .insert(room.room_id().to_owned(), Instant::now());
-        }
-        let fetch = async {
-            let (cache, _drop) = self
-                .client
-                .event_cache()
-                .context("event cache")?
-                .room(room.room_id())
-                .await
-                .sdk()?;
-            // A batch of 20 gets past trailing state, reactions and receipts
-            // to a message in most rooms; rooms that end in a run of joins
-            // (bridged groups) need a few more. The timeout covers all pages.
-            let mut seen = cache.events().await.sdk()?;
-            seen.reverse(); // cache is oldest first, backward pages newest first
-            for _ in 0..3 {
-                if seen
-                    .iter()
-                    .find_map(|e| fallback_heard(e, &muted, &hidden))
-                    .is_some()
-                {
-                    break;
-                }
-                let out = cache.pagination().run_backwards_once(20).await.sdk()?;
-                seen.extend(out.events);
-                if out.reached_start {
-                    break;
-                }
-            }
-            anyhow::Ok(seen)
-        };
-        let res = matrix_sdk_common::timeout::timeout(fetch, FILL_TIMEOUT).await;
-        {
-            let mut fill = self.fill.lock().unwrap();
-            fill.pending.remove(room.room_id());
-            if matches!(&res, Ok(Ok(_))) {
-                fill.completed.insert(room.room_id().to_owned(), ignores);
-                fill.failed_at.remove(room.room_id());
-            } else {
-                fill.failed_at
-                    .insert(room.room_id().to_owned(), Instant::now());
-            }
-        }
-        if !matches!(&res, Ok(Ok(_))) {
-            // The room list stops showing this room as loading (#330).
-            let _ = self.changes.send(Stale {
-                all: false,
-                rooms: [room.room_id().to_owned()].into(),
-            });
-        }
-        let events = match res {
-            Ok(Ok(events)) => events,
-            Ok(Err(e)) => {
-                warn!(room = %room.room_id(), "preview fill: {e}");
-                return Err(e);
-            }
-            Err(_) => {
-                warn!(room = %room.room_id(), "preview fill timed out");
-                self.fill
-                    .lock()
-                    .unwrap()
-                    .timed_out
-                    .push(room.room_id().to_string());
-                return Ok(());
-            }
-        };
-        let _ = self.changes.send(Stale {
-            all: false,
-            rooms: [room.room_id().to_owned()].into(),
-        });
-        rescue_utds(&self.client, &self.rescued, room.room_id(), &events).await;
-        Ok(())
     }
 
     /// Fills the preview of every joined room that has none,
@@ -3427,18 +3510,33 @@ impl LoomClient {
         Ok(Some(Relation::Thread(threads::new_reply(&items, root))))
     }
 
+    /// What was typed, as the new message it makes in this room. Text that
+    /// begins "/me " is an action (`m.emote`) in a Matrix room (#260). No
+    /// bridge is known to carry one, so there it goes out as typed.
+    pub(crate) async fn typed_message(
+        &self,
+        room_id: &str,
+        body: &str,
+    ) -> RoomMessageEventContentWithoutRelation {
+        let formatting = self.formatting(room_id).await;
+        let call_room = self.may_call_room(room_id, body).await;
+        if let Some(action) = body.strip_prefix("/me ").map(str::trim_start)
+            && !action.is_empty()
+            && let Ok(room) = self.room(room_id)
+            && !has_bridge(&room).await
+        {
+            return as_emote(text_message(action, formatting, call_room));
+        }
+        text_message(body, formatting, call_room)
+    }
+
     pub async fn send_text(&self, view: impl Into<ChatView<'_>>, body: &str) -> Result<()> {
         let view = view.into();
-        let formatting = self.formatting(view.room).await;
-        let call_room = self.may_call_room(view.room, body).await;
+        let content = self.typed_message(view.room, body).await;
         let relation = self.relation_in(view).await?;
         self.timeline(view.room)
             .await?
-            .send(
-                text_message(body, formatting, call_room)
-                    .with_relation(relation)
-                    .into(),
-            )
+            .send(content.with_relation(relation).into())
             .await
             .sdk()?;
         Ok(())
@@ -3482,18 +3580,17 @@ impl LoomClient {
 
     /// Whether this account may call on the whole room with "@room" (#239):
     /// a Matrix group whose power levels let it. A chat of two has no one
-    /// else to call, and a bridged network is not known to carry it.
+    /// else to call, and a bridged network is not known to carry it. Nor is
+    /// it offered while it is not known how many are here.
     pub async fn can_mention_room(&self, room_id: &str) -> Result<bool> {
         let room = self.room(room_id)?;
-        if room.joined_members_count() <= 2 || room.is_direct().await.unwrap_or(false) {
+        let roster = Roster::default();
+        let group = roster.count(&room).await.is_some_and(|n| n.joined > 2);
+        if !group || room.is_direct().await.unwrap_or(false) {
             return Ok(false);
         }
         let accounts = bridge_accounts(&self.client).await;
-        if bridge_info(&room, &accounts, &Roster::default())
-            .await
-            .network
-            != "matrix"
-        {
+        if bridge_info(&room, &accounts, &roster).await.network != "matrix" {
             return Ok(false);
         }
         let levels = room.power_levels().await.sdk()?;
@@ -3868,6 +3965,14 @@ impl LoomClient {
         self.locals.named(id).context("not connected")?.hear(news)
     }
 
+    /// Waits until the rooms of what [`Self::hear_local`] took in are there.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn local_shown(&self, id: &str) {
+        if let Some(network) = self.locals.named(id) {
+            network.shown().await;
+        }
+    }
+
     /// The room of a chat on a network of this device's, which is made if it
     /// is not there.
     #[cfg(not(target_family = "wasm"))]
@@ -3884,15 +3989,8 @@ impl LoomClient {
     #[cfg(not(target_family = "wasm"))]
     pub async fn hide_local(&self, id: &str, remotes: &[String]) -> Result<()> {
         let room = matrix_sdk::ruma::RoomId::parse(id)?;
-        for event in self
-            .locals
-            .get(&room)
-            .context("not open")?
-            .events_of(id, remotes)?
-        {
-            self.hide_event(event).await?;
-        }
-        Ok(())
+        let network = self.locals.get(&room).context("not open")?;
+        self.hide_events(network.events_of(id, remotes)?).await
     }
 
     /// Takes a chat away again that [`Self::begin_local`] made and nothing
@@ -4040,6 +4138,19 @@ pub(crate) fn text_message(
     let mut content = content.add_mentions(mentions);
     if let MessageType::Text(t) = &mut content.msgtype {
         t.body = plain;
+    }
+    content
+}
+
+/// The same words as an action: `m.emote` (#260).
+pub(crate) fn as_emote(
+    mut content: RoomMessageEventContentWithoutRelation,
+) -> RoomMessageEventContentWithoutRelation {
+    use matrix_sdk::ruma::events::room::message::EmoteMessageEventContent;
+    if let MessageType::Text(text) = content.msgtype {
+        let mut emote = EmoteMessageEventContent::plain(text.body);
+        emote.formatted = text.formatted;
+        content.msgtype = MessageType::Emote(emote);
     }
     content
 }
@@ -5357,12 +5468,79 @@ fn shown(
 /// group decisions. Avoid loading the roster at all for large named rooms
 /// that don't need it, and never keep stale member events across summaries.
 #[derive(Default)]
-struct Roster(tokio::sync::OnceCell<Vec<serde_json::Value>>);
+struct Roster(
+    tokio::sync::OnceCell<Vec<serde_json::Value>>,
+    tokio::sync::OnceCell<Option<Headcount>>,
+);
 impl Roster {
     async fn members(&self, room: &matrix_sdk::Room) -> &[serde_json::Value] {
         self.0
             .get_or_init(|| raw_state(room, "m.room.member"))
             .await
+    }
+
+    /// How many are in a room this account has joined, or None while that is
+    /// not known. That is never few people: whoever asks takes the careful
+    /// side.
+    ///
+    /// A server's own count comes first. Many servers, Synapse among them,
+    /// send one only for a sync that leaves members out, which Loom does not
+    /// ask for, and the SDK then says 0. Such a sync carries every member
+    /// event, also those behind a gap in the messages, so the stored ones
+    /// are everyone as of the last sync once one has brought the whole room.
+    /// Until then, such as between accepting an invitation and the next
+    /// sync, the store has no more than the inviter told, or what is left of
+    /// an earlier stay. The SDK's own mark for a room's members is not asked:
+    /// it stays off until something fetches them apart. A chat on this device
+    /// always comes with everyone in it.
+    pub(crate) async fn count(&self, room: &matrix_sdk::Room) -> Option<Headcount> {
+        *self.1.get_or_init(|| self.counted(room)).await
+    }
+
+    async fn counted(&self, room: &matrix_sdk::Room) -> Option<Headcount> {
+        let whole =
+            room.is_state_fully_synced() || matrix_sdk::local_rooms::is_local(room.room_id());
+        if room.state() != matrix_sdk::RoomState::Joined || !whole {
+            return None;
+        }
+        let mut count = Headcount {
+            joined: room.joined_members_count(),
+            invited: room.invited_members_count(),
+        };
+        // This account is in it, so a count of none is no count.
+        if count.joined > 0 {
+            return Some(count);
+        }
+        count.invited = 0;
+        let mut own = false;
+        for member in self.members(room).await {
+            match member["content"]["membership"].as_str() {
+                Some("join") => {
+                    count.joined += 1;
+                    own |= member["state_key"] == room.own_user_id().as_str();
+                }
+                Some("invite") => count.invited += 1,
+                Some(_) => {}
+                // Nobody can say whether they are here.
+                None => return None,
+            }
+        }
+        own.then_some(count)
+    }
+}
+
+/// How many are in a room: [`Roster::count`]. Bridge bots and this account
+/// count too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Headcount {
+    pub joined: u64,
+    pub invited: u64,
+}
+
+impl Headcount {
+    /// Everyone who has joined or is invited.
+    pub fn active(self) -> u64 {
+        self.joined.saturating_add(self.invited)
     }
 }
 
@@ -5588,6 +5766,8 @@ struct Bridge {
     server: Option<String>,
     /// Every other member is a bridge bot: a bridge's management chat.
     bot: bool,
+    /// The room holds a bridge event, or its state could not be read.
+    portal: bool,
     identifiers: Vec<String>,
 }
 
@@ -5822,9 +6002,9 @@ async fn bridge_info(
     // bridge it is and who runs it.
     let mut manager = None;
     let mut own_join = false;
-    let joined = room.joined_members_count();
+    let count = roster.count(room).await;
     // Server/management classification keeps its original bounded scan.
-    let classify_roster = dm || joined <= 4;
+    let classify_roster = dm || count.is_none_or(|n| n.joined <= 4);
     if classify_roster || (bridged && (direct == Some(true) || room.name().is_none())) {
         for m in roster.members(room).await {
             let Some(user) = m["state_key"].as_str() else {
@@ -5884,19 +6064,15 @@ async fn bridge_info(
             }
         }
     }
-    // A bot may be the only *known* peer in a lazy-loaded room. Only move
-    // the room out of Chats when its joined roster accounts for the summary.
-    let bot = classify_roster
-        && !dm
-        && !channel
-        && room.state() == matrix_sdk::RoomState::Joined
-        && room.is_state_fully_synced()
-        && own_join
-        && others > 0
-        && bots == others
-        && others + 1 == joined
-        && room.invited_members_count() == 0;
-    let complete = own_join && others + 1 == joined && room.invited_members_count() == 0;
+    // A bot may be the only *known* peer. Only move the room out of Chats
+    // when the known members are as many as there are.
+    let complete = own_join
+        && count
+            == Some(Headcount {
+                joined: others + 1,
+                invited: 0,
+            });
+    let bot = classify_roster && !dm && !channel && complete && others > 0 && bots == others;
     let mut manages = None;
     if let Some(user) = manager.filter(|_| bot) {
         // This account's own entry for the bot's bridge says what it
@@ -5999,6 +6175,7 @@ async fn bridge_info(
         channel: channel && !dm,
         server: server.or(community).filter(|_| !dm),
         bot,
+        portal: bridged,
         identifiers,
     }
 }
@@ -6239,6 +6416,150 @@ const FILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const FILL_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 const FILL_CONCURRENCY: usize = 8;
 
+/// Has the SDK date an invite that came before it listened to the room, as a
+/// room's first one does: it dates one only on hearing that this account's
+/// membership changed. Without a time the row would sort below every chat.
+async fn date_invite(room: &matrix_sdk::Room) {
+    use matrix_sdk_base::RoomInfoNotableUpdateReasons as R;
+    if room.state() == matrix_sdk::RoomState::Invited && (**room).latest_event().is_none() {
+        let _ = room
+            .update_and_save_room_info(|info| (info, R::MEMBERSHIP))
+            .await;
+    }
+}
+
+/// What fetching a room's preview needs, so that the room list can do it by
+/// itself.
+struct Previews {
+    client: Client,
+    fill: Arc<Mutex<FillState>>,
+    unread: UnreadRooms,
+    changes: tokio::sync::broadcast::Sender<Stale>,
+    rescued: Arc<Mutex<std::collections::HashSet<String>>>,
+    ignored: tokio::sync::watch::Sender<Muted>,
+    hidden: tokio::sync::watch::Sender<Hidden>,
+}
+
+impl Previews {
+    /// Whether the room's lost preview was asked for, without an answer.
+    fn failed(&self, id: &matrix_sdk::ruma::RoomId) -> bool {
+        let fill = self.fill.lock().unwrap();
+        fill.lost.contains(id) && fill.failed_at.contains_key(id)
+    }
+
+    /// For a room with no previewable latest event, or whose unread count
+    /// nothing here explains (see [`unread_is_old`]), fetches its newest
+    /// events once so the room list gets a preview and time without the
+    /// room being opened. Gives up after [`FILL_TIMEOUT`]: the room then
+    /// keeps an empty preview and counts as done, so one stuck room never
+    /// holds up the rest.
+    async fn fill(&self, room: &matrix_sdk::Room) -> Result<()> {
+        // Nothing of a room is asked for before its invite is accepted (#242).
+        if unanswered(room) {
+            return Ok(());
+        }
+        // Lazy loading skips the member events that name who left.
+        if is_alone(room) && !room.are_members_synced() && room.sync_members().await.is_ok() {
+            let _ = self.changes.send(Stale {
+                rooms: [room.room_id().to_owned()].into(),
+                ..Default::default()
+            });
+        }
+        // A latest event timestamp alone is not a preview: rooms whose newest
+        // events are state, membership, receipts or unknown types have one and
+        // no text.
+        let ignores = self.fill.lock().unwrap().ignores(&self.ignored);
+        let muted = self.ignored.borrow().clone();
+        let hidden = self.hidden.borrow().clone();
+        let old = unread_is_old(room, &muted, &self.unread).await;
+        if local_bridge(room.room_id()).is_some()
+            || !old && has_preview(room, &muted, &hidden).await
+        {
+            self.fill.lock().unwrap().lost.remove(room.room_id());
+            return Ok(());
+        }
+        {
+            let mut fill = self.fill.lock().unwrap();
+            if !fill.can_fetch(room.room_id(), old, ignores) {
+                return Ok(());
+            }
+            fill.pending
+                .insert(room.room_id().to_owned(), Instant::now());
+        }
+        let fetch = async {
+            let (cache, _drop) = self
+                .client
+                .event_cache()
+                .context("event cache")?
+                .room(room.room_id())
+                .await
+                .sdk()?;
+            // A batch of 20 gets past trailing state, reactions and receipts
+            // to a message in most rooms; rooms that end in a run of joins
+            // (bridged groups) need a few more. The timeout covers all pages.
+            let mut seen = cache.events().await.sdk()?;
+            seen.reverse(); // cache is oldest first, backward pages newest first
+            for _ in 0..3 {
+                if seen
+                    .iter()
+                    .find_map(|e| fallback_heard(e, &muted, &hidden))
+                    .is_some()
+                {
+                    break;
+                }
+                let out = cache.pagination().run_backwards_once(20).await.sdk()?;
+                seen.extend(out.events);
+                if out.reached_start {
+                    break;
+                }
+            }
+            anyhow::Ok(seen)
+        };
+        let res = matrix_sdk_common::timeout::timeout(fetch, FILL_TIMEOUT).await;
+        {
+            let mut fill = self.fill.lock().unwrap();
+            fill.pending.remove(room.room_id());
+            if matches!(&res, Ok(Ok(_))) {
+                fill.completed.insert(room.room_id().to_owned(), ignores);
+                fill.lost.remove(room.room_id());
+                fill.failed_at.remove(room.room_id());
+            } else {
+                fill.failed_at
+                    .insert(room.room_id().to_owned(), Instant::now());
+            }
+        }
+        if !matches!(&res, Ok(Ok(_))) {
+            // The room list stops showing this room as loading (#330).
+            let _ = self.changes.send(Stale {
+                rooms: [room.room_id().to_owned()].into(),
+                ..Default::default()
+            });
+        }
+        let events = match res {
+            Ok(Ok(events)) => events,
+            Ok(Err(e)) => {
+                warn!(room = %room.room_id(), "preview fill: {e}");
+                return Err(e);
+            }
+            Err(_) => {
+                warn!(room = %room.room_id(), "preview fill timed out");
+                self.fill
+                    .lock()
+                    .unwrap()
+                    .timed_out
+                    .push(room.room_id().to_string());
+                return Ok(());
+            }
+        };
+        let _ = self.changes.send(Stale {
+            rooms: [room.room_id().to_owned()].into(),
+            ..Default::default()
+        });
+        rescue_utds(&self.client, &self.rescued, room.room_id(), &events).await;
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct FillState {
     running: bool,
@@ -6249,6 +6570,9 @@ struct FillState {
     pending: HashMap<OwnedRoomId, Instant>,
     /// The rooms filled, and [`FillState::ignores`] as of then.
     completed: HashMap<OwnedRoomId, u64>,
+    /// Rooms whose row had a preview and lost it, to a gap or otherwise, to
+    /// be filled once more.
+    lost: std::collections::HashSet<OwnedRoomId>,
     ignored: Option<tokio::sync::watch::Receiver<Muted>>,
     ignores: u64,
     failed_at: HashMap<OwnedRoomId, Instant>,
@@ -6272,14 +6596,16 @@ impl FillState {
         self.ignores
     }
 
-    /// Whether to fetch a room: once, and once more after each change of the
-    /// ignore list if that left its unread count `old`.
+    /// Whether to fetch a room: once, once more after each change of the
+    /// ignore list if that left its unread count `old`, and once more each
+    /// time its preview is lost.
     fn can_fetch(&self, id: &matrix_sdk::ruma::RoomId, old: bool, ignores: u64) -> bool {
         !self.pending.contains_key(id)
-            && self
-                .completed
-                .get(id)
-                .is_none_or(|then| old && *then != ignores)
+            && (self.lost.contains(id)
+                || self
+                    .completed
+                    .get(id)
+                    .is_none_or(|then| old && *then != ignores))
             && self
                 .failed_at
                 .get(id)
@@ -6462,6 +6788,11 @@ async fn unread_is_old(room: &matrix_sdk::Room, muted: &Muted, unread: &UnreadRo
     {
         return false;
     }
+    forgotten(room).await
+}
+
+/// Whether the SDK has none of this joined room's messages.
+async fn forgotten(room: &matrix_sdk::Room) -> bool {
     if let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
     {
@@ -6679,7 +7010,7 @@ async fn bridge_accounts(client: &Client) -> serde_json::Value {
 }
 
 /// Who a room is with, for the inbox and notifications alike: the SDK alone
-/// counts bridge bots and ghosts as people ("Parker, and 2 others") and
+/// counts bridge bots and ghosts as people ("Petra, and 2 others") and
 /// misses DMs that only the bridge declares.
 struct Identity {
     name: String,
@@ -6748,13 +7079,22 @@ async fn identity(
     };
     // Only you, and nobody known to have left: Beeper's "Notes to self".
     // Rooms everyone left keep their former members' names (#114).
+    // A bot is not named there, and anyone can say that of themselves: when
+    // others were here, it takes a room of this account's own making.
     let solo = bridge.name.is_none()
         && former.is_none()
         && present.is_none()
         && local_bridge(room.room_id()).is_none()
-        && room.state() == matrix_sdk::RoomState::Joined
-        && room.joined_members_count() == 1
-        && room.invited_members_count() == 0;
+        && roster.count(room).await
+            == Some(Headcount {
+                joined: 1,
+                invited: 0,
+            })
+        && match made_by(room).await {
+            Some(who) if who == room.own_user_id().as_str() => true,
+            // A server that counts may not have told who made it.
+            _ => room.joined_members_count() > 0 && !others_left(room, roster).await,
+        };
     // The server knows an on-device bridge's room by this account alone.
     let nameless = alone
         && room.state() == matrix_sdk::RoomState::Joined
@@ -6763,7 +7103,14 @@ async fn identity(
         && local_bridge(room.room_id()).is_some();
     let name = match bridge.name.take() {
         Some(name) => name,
-        None if solo => NOTES_TO_SELF.to_owned(),
+        // Beeper's own label wins over a name there, and its server counts.
+        // Anywhere else a name is what someone called the room.
+        None if solo
+            && (room.joined_members_count() > 0
+                || room.name().is_none() && room.canonical_alias().is_none()) =>
+        {
+            NOTES_TO_SELF.to_owned()
+        }
         None => present.or(former).unwrap_or(name),
     };
     // Other people write it, and it is drawn beside this app's own words.
@@ -6787,9 +7134,9 @@ async fn identity(
 struct Space {
     name: Option<String>,
     children: std::collections::HashSet<OwnedRoomId>,
-    /// Someone else has joined it too. One that only this account is in is
-    /// often a folder of its own, not a community (#42). False while the
-    /// member count is not known.
+    /// Someone else has joined it too: [`shared_with_people`]. One that only
+    /// this account is in is often a folder of its own, not a community
+    /// (#42). False while the member count is not known.
     shared: bool,
 }
 
@@ -6864,7 +7211,7 @@ impl Spaces {
                 Some(N::Named(n) | N::Aliased(n)) => clean_name(&n),
                 _ => None,
             };
-            let shared = space.joined_members_count() > 1;
+            let shared = shared_with_people(&space).await;
             self.0.insert(
                 id.clone(),
                 Space {
@@ -6925,29 +7272,62 @@ impl Spaces {
 
 /// Whether a room that a space lists is plainly the space's and not a private
 /// chat of two that nobody marked direct (#42): more than two people are in
-/// it or invited, or its join rule lets in people nobody invited. A count
-/// that is not known yet, which the SDK gives as 0, settles nothing.
+/// it or invited, or its join rule lets in people nobody invited. While the
+/// count is not known the room stays in Chats, whatever its join rule.
 ///
 /// The service members the room declares, such as a helper bot, are no
 /// people. All of them are taken off, not `active_service_members_count`:
 /// that leaves out one whose membership has not been loaded, and the room
 /// would move for a bot. One that has left makes the count too low, which
 /// only keeps the room in Chats.
-fn belongs_to_its_space(room: &matrix_sdk::Room) -> bool {
+fn belongs_to_its_space(room: &matrix_sdk::Room, count: Option<Headcount>) -> bool {
     use matrix_sdk::ruma::events::room::join_rules::JoinRule as J;
-    let active = room.active_members_count();
+    let Some(count) = count else {
+        return false;
+    };
     let bots = room.service_members().map_or(0, |declared| {
         declared
             .iter()
             .filter(|id| **id != room.own_user_id())
             .count() as u64
     });
-    active.saturating_sub(bots) > 2
-        || active > 0
-            && matches!(
-                room.join_rule(),
-                Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
-            )
+    count.active().saturating_sub(bots) > 2
+        || matches!(
+            room.join_rule(),
+            Some(J::Public | J::Restricted(_) | J::KnockRestricted(_))
+        )
+}
+
+/// How many can be in a space before nobody asks whether they are all bots.
+const BOTS_AT_MOST: u64 = 10;
+
+/// Whether anyone but this account and bots has joined `space`. A bridge
+/// makes a space for each login, with its bot in it. A bot is a member who is
+/// known to be in it and is one of the service members it declares, or has an
+/// ID of a bridge's. One that has left stands for nobody, and what someone
+/// says of themselves makes them no bot. Whoever is not known counts as a
+/// person.
+/// Nobody does while it is not known how many are in it.
+async fn shared_with_people(space: &matrix_sdk::Room) -> bool {
+    let roster = Roster::default();
+    let joined = roster.count(space).await.map_or(0, |n| n.joined);
+    if joined <= 1 || joined > BOTS_AT_MOST {
+        return joined > 1;
+    }
+    let me = space.own_user_id();
+    let declared = space.service_members().unwrap_or_default();
+    let bots = roster
+        .members(space)
+        .await
+        .iter()
+        .filter(|m| m["content"]["membership"] == "join")
+        .filter_map(|m| m["state_key"].as_str())
+        .filter(|id| {
+            *id != me.as_str()
+                && (declared.iter().any(|bot| bot.as_str() == *id) || moderation::bridge_id(id))
+        })
+        .count() as u64;
+    joined.saturating_sub(bots) > 1
 }
 
 /// A row that takes its `server` from a Matrix space: a room that is Matrix's
@@ -6973,14 +7353,18 @@ async fn summarize_without(
     hidden: &Hidden,
 ) -> RoomSummary {
     let spaces = Spaces::read(&room.client()).await;
-    summarize_in(room, accounts, &spaces, muted, hidden, &Default::default()).await
+    let unread = Default::default();
+    let row = summarize_in(room, accounts, &spaces, muted, hidden, &unread, None);
+    row.await.0
 }
 
 /// A room's row. `muted` is the account's ignore list: the preview, its
 /// sender and its time come from the newest event by anyone else, since the
 /// SDK's latest event still names an ignored person's message (#252). They
 /// pass over the `hidden` events the same way. `unread` is what
-/// [`unread_heard`] knows from one call to the next.
+/// [`unread_heard`] knows from one call to the next. `before` is the row as it
+/// was: its preview stays if the SDK has let go of the messages, as long as it
+/// would still be shown if they were here.
 async fn summarize_in(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
@@ -6988,7 +7372,8 @@ async fn summarize_in(
     muted: &Muted,
     hidden: &Hidden,
     unread_rooms: &UnreadRooms,
-) -> RoomSummary {
+    before: Option<Before<'_>>,
+) -> (RoomSummary, Previewed) {
     // One snapshot serves the order and the read check: each read clones the
     // event. The timestamp guard below drops the order if a sync replaced the
     // latest event while the preview loaded.
@@ -7032,6 +7417,10 @@ async fn summarize_in(
         LatestEventValue::None => (None, None, None),
     };
     let mut poll_id = latest_id.clone().filter(|_| names_poll);
+    let mut of = match &raw_latest {
+        matrix_sdk::latest_events::LatestEventValue::Remote(e) => Previewed::of(e),
+        _ => Previewed::default(),
+    };
     // The thread it is in, and what it edits.
     let (mut latest_root, edited) = match &raw_latest {
         matrix_sdk::latest_events::LatestEventValue::Remote(e) => {
@@ -7058,15 +7447,15 @@ async fn summarize_in(
     if last_message.is_none()
         && let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
-        && let Ok(Some(((sender, text, ts, seq), id))) = cache
+        && let Ok(Some(((sender, text, ts, seq), id, found))) = cache
             .rfind_map_event_in_memory_by(|e| {
                 let id = e.event_id().filter(|_| is_poll_start(e));
                 let id = id.map(ToOwned::to_owned);
-                fallback_heard(e, muted, hidden).map(|found| (found, id))
+                fallback_heard(e, muted, hidden).map(|found| (found, id, Previewed::of(e)))
             })
             .await
     {
-        poll_id = id;
+        (poll_id, of) = (id, found);
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
     }
     // The SDK's latest event passes over a poll of the `m.poll.*` types, so
@@ -7077,7 +7466,7 @@ async fn summarize_in(
         && let Some(latest) = edited.or_else(|| latest_id.clone())
         && let Some(ec) = room.client().event_cache()
         && let Ok((cache, _keep)) = ec.room(room.room_id()).await
-        && let Ok(Some(Some(((sender, text, ts, seq), id, thread)))) = cache
+        && let Ok(Some(Some(((sender, text, ts, seq), id, thread, found)))) = cache
             .rfind_map_event_in_memory_by(|e| {
                 let id = e.event_id()?;
                 if id == latest {
@@ -7088,14 +7477,40 @@ async fn summarize_in(
                     return None;
                 }
                 let found = fallback_heard(e, muted, hidden)?;
-                Some(Some((found, id.to_owned(), threads::root_in(e))))
+                let of = Previewed::of(e);
+                Some(Some((found, id.to_owned(), threads::root_in(e), of)))
             })
             .await
     {
         latest_id = Some(id.clone());
         poll_id = Some(id);
-        latest_root = thread;
+        (latest_root, of) = (thread, found);
         (last_sender, last_message, last_ts, order) = (sender, Some(text), ts, seq);
+    }
+    // A change of the ignore list has the SDK forget every room's messages,
+    // also where the ignored person never was (#252). What the row said is
+    // still so.
+    if last_message.is_none()
+        && room.state() == matrix_sdk::RoomState::Joined
+        && let Some(Before {
+            row: before,
+            of: was,
+            rewritten,
+        }) = before
+        && before.last_message.is_some()
+        && !before.invite
+        && before
+            .last_sender
+            .as_ref()
+            .is_some_and(|by| !muted.contains(by))
+        && was.outside(hidden)
+        && was.outside(rewritten)
+        && forgotten(room).await
+    {
+        of = was.clone();
+        last_sender = before.last_sender.clone();
+        last_message = before.last_message.clone();
+        (last_ts, order) = (before.last_ts, before.order);
     }
     if let Some(id) = poll_id
         && let Some(now) = poll_preview_now(room, &id).await
@@ -7122,12 +7537,13 @@ async fn summarize_in(
     // account's `m.direct` lists is a direct chat to someone, however many
     // are in it, and a bridge's bot is no community: both stay in Chats. So
     // does whatever only this account's own folders list.
+    let count = roster.count(room).await;
     let is_channel = bridge.channel
         || space.is_some()
             && !bridge.bot
             && room.direct_targets().is_empty()
             && spaces.shares(room.room_id())
-            && belongs_to_its_space(room);
+            && belongs_to_its_space(room, count);
     let server = bridge.server.clone().or(space);
     // The room ID names an on-device bridge, and before room version 12
     // whoever makes a room picks the text after the colon. So the ID alone
@@ -7166,6 +7582,11 @@ async fn summarize_in(
         direct_member(room, &roster).await
     } else {
         None
+    };
+    let lone_member = if room.is_space() || local_bridge {
+        None
+    } else {
+        bridge_bots::lone_member(room, &roster, bridge.bot, bridge.portal).await
     };
     let dm_identifiers = if is_direct {
         bridge.identifiers
@@ -7210,12 +7631,12 @@ async fn summarize_in(
         dm_identifiers,
         dm_user,
         direct_member,
-        member_count: u32::try_from(room.joined_members_count())
-            .ok()
-            .filter(|n| *n > 0),
+        lone_member,
+        member_count: count.and_then(|n| u32::try_from(n.joined).ok()),
         is_direct,
         marked_unread: room.is_marked_unread(),
-        invite: room.state() == matrix_sdk::RoomState::Invited,
+        invite: unanswered(room),
+        asked: room.state() == matrix_sdk::RoomState::Knocked,
         inviter: None,
         is_space: room.is_space(),
         is_channel,
@@ -7267,10 +7688,19 @@ async fn summarize_in(
         poll_repeats: features.poll_repeats,
     };
     if !row.invite {
-        return row;
+        return (row, of);
     }
-    let inviter = inviter(room).await;
-    unanswered_invite(row, inviter)
+    // The sender of a request is this account.
+    let inviter = if row.asked { None } else { inviter(room).await };
+    (unanswered_invite(row, inviter), Previewed::default())
+}
+
+/// Whether this account is not in `room` yet: it has an invite nobody has
+/// answered, or has asked to join (#242). All there is of the room is then
+/// what its own server chose to say.
+pub(crate) fn unanswered(room: &matrix_sdk::Room) -> bool {
+    use matrix_sdk::RoomState::{Invited, Knocked};
+    matches!(room.state(), Invited | Knocked)
 }
 
 /// Whether `room` is on this device and closed to this account. A server's
@@ -7329,6 +7759,7 @@ fn unanswered_invite(mut row: RoomSummary, inviter: Option<String>) -> RoomSumma
     row.local_bridge = false;
     row.dm_user = None;
     row.direct_member = None;
+    row.lone_member = None;
     row.dm_identifiers = Vec::new();
     row.server = None;
     row.is_channel = false;
@@ -7478,14 +7909,18 @@ fn local_server(server: &str) -> Option<(&str, &str)> {
 /// room `m.direct` lists can grow into a group (a DM someone added people
 /// to); Beeper then shows it as a group, so Loom does too. Bridge bots,
 /// the bridge's own users (`excluded`) and service members never count, so
-/// a bridged DM with its bot or a relay user stays a DM.
+/// a bridged DM with its bot or a relay user stays a DM. While the count is
+/// not known, two people who are known to be here are still two.
 async fn has_other_people(
     room: &matrix_sdk::Room,
     excluded: &std::collections::HashSet<String>,
     roster: &Roster,
 ) -> bool {
-    if room.joined_members_count() <= 2 {
-        return false;
+    match roster.count(room).await {
+        Some(n) if n.joined <= 2 => return false,
+        // An invitation's room is described by whoever sent it.
+        None if room.state() != matrix_sdk::RoomState::Joined => return false,
+        _ => {}
     }
     let mut service: std::collections::HashSet<String> = excluded.clone();
     for e in raw_state(room, "io.element.functional_members").await {
@@ -7520,13 +7955,9 @@ async fn has_other_people(
 /// typed. So all of it has to hold, and the ID is the membership event's
 /// state key, which only that person's homeserver can join under.
 async fn direct_member(room: &matrix_sdk::Room, roster: &Roster) -> Option<String> {
-    // An invitation's room is described by whoever sent it.
-    if room.state() != matrix_sdk::RoomState::Joined {
-        return None;
-    }
-    // Members load lazily, so the ones known here are only all of them when
-    // the server's own count says so. No count yet is not a count of two.
-    if room.joined_members_count() + room.invited_members_count() != 2 {
+    // The members known here are not always all of them, and an invitation's
+    // room is described by whoever sent it. No count is not a count of two.
+    if roster.count(room).await?.active() != 2 {
         return None;
     }
     let me = room.own_user_id().as_str();
@@ -7837,13 +8268,28 @@ async fn people_name(
     let count = match info.active_members_count().saturating_sub(service_heroes) {
         // An invitation has no count.
         0 => people.len() as u64 + 1,
-        _ if room.state() == matrix_sdk::RoomState::Invited => people.len() as u64 + 1,
+        _ if unanswered(room) => people.len() as u64 + 1,
         count => count,
     };
     Some(
         matrix_sdk::BaseRoom::compute_display_name_with_fields(None, None, people, count)
             .to_string(),
     )
+}
+
+/// Who made a room, going by who sent that event: what it says of its
+/// creators is their word.
+async fn made_by(room: &matrix_sdk::Room) -> Option<String> {
+    let made = raw_state(room, "m.room.create").await;
+    made.first()?["sender"].as_str().map(str::to_owned)
+}
+
+/// Whether anyone else was in the room, bots too.
+async fn others_left(room: &matrix_sdk::Room, roster: &Roster) -> bool {
+    roster.members(room).await.iter().any(|m| {
+        m["state_key"] != room.own_user_id().as_str()
+            && matches!(m["content"]["membership"].as_str(), Some("leave" | "ban"))
+    })
 }
 
 /// The people a room was with before they left, by their last display names.
@@ -9091,7 +9537,8 @@ mod tests {
         let mut joined = serde_json::Map::new();
         for (id, members, ts) in &rooms {
             // The sync carries only our own member event, as lazy loading does.
-            joined.insert(format!("!{id}:loom.test"), json!({"state": {"events": [own]},
+            let made = uncounted("m.room.create", "", json!({"room_version": "11"}));
+            joined.insert(format!("!{id}:loom.test"), json!({"state": {"events": [made, own]},
                 "timeline": {"prev_batch": "older", "events": ts.map(message).into_iter().collect::<Vec<_>>()}}));
             Mock::given(path_regex(format!(r"/rooms/(?:!|%21){id}(?::|%3A)loom\.test/members$")))
                 // /members returns full client events, with their room ID.
@@ -9140,7 +9587,11 @@ mod tests {
             ("Alice Example", false)
         );
         assert_eq!((stale.name.as_str(), stale.archived), ("Bob", true));
-        assert_eq!((never.name.as_str(), never.archived), ("Empty Room", true));
+        // The server knows of nobody who was ever here but this account.
+        assert_eq!(
+            (never.name.as_str(), never.archived),
+            ("Notes to self", false)
+        );
         assert_eq!((peer.name.as_str(), peer.archived), ("carol", false));
     }
 
@@ -9800,6 +10251,7 @@ mod tests {
         let _ = loom.changes.send(super::Stale {
             all: false,
             rooms: response.rooms.joined.keys().cloned().collect(),
+            ..Default::default()
         });
         while tokio::time::timeout(wait, rx.recv()).await.unwrap()
             != Some(Some((true, Some("Garden Club".into()))))
@@ -9821,6 +10273,7 @@ mod tests {
         let _ = loom.changes.send(super::Stale {
             all: false,
             rooms: response.rooms.joined.keys().cloned().collect(),
+            ..Default::default()
         });
         while tokio::time::timeout(wait, rx.recv()).await.unwrap() != Some(Some((false, None))) {}
         loom.stop().await;
@@ -9877,7 +10330,9 @@ mod tests {
         for (id, joined, invited, rule, _) in cases {
             let id = format!("!{id}:loom.test");
             garden.push(event("m.space.child", &id, json!({"via": ["loom.test"]})));
-            let mut events = vec![event("m.room.member", &me, json!({"membership": "join"}))];
+            // Without a count, not even this account is known to be in it.
+            let own = event("m.room.member", &me, json!({"membership": "join"}));
+            let mut events: Vec<_> = joined.map(|_| own).into_iter().collect();
             if let Some(rule) = rule {
                 events.push(event("m.room.join_rules", "", json!({"join_rule": rule})));
             }
@@ -10054,6 +10509,362 @@ mod tests {
         }
     }
 
+    /// Nor is a space whose only other member is a bot: a bridge makes one
+    /// for each login. A bot is one the space declares as a service member,
+    /// or one whose ID is a bridge's. Its own word is not enough, nor is one
+    /// that has left.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_space_shared_with_a_bot_alone_is_your_own() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let joined = json!({"membership": "join"});
+        let left = json!({"membership": "leave"});
+        let says = json!({"membership": "join", "com.beeper.bridge.is_bridge_bot": true});
+        const ROBIN: &str = "@robin:loom.test";
+        const HELPER: &str = "@helper:loom.test";
+        const WEATHER: &str = "@weatherbot:loom.test";
+        const BRIDGED: &str = "@helper:beeper.local";
+        const OLD: &str = "@old-helper:loom.test";
+        const SIGNAL: &str = "@signalbot:loom.test";
+        // (space, the others known, joined, declared, others are in it)
+        let cases = [
+            ("declared", vec![(HELPER, &joined)], 2, vec![HELPER], false),
+            // It may have left, and the other be anyone.
+            ("not-loaded", vec![], 2, vec![HELPER], true),
+            // Anyone can say that of themselves.
+            ("says-so", vec![(ROBIN, &says)], 2, vec![], true),
+            ("on-its-server", vec![(BRIDGED, &joined)], 2, vec![], false),
+            (
+                "robin-and-a-bot-that-left",
+                vec![(ROBIN, &joined), (OLD, &left)],
+                2,
+                vec![OLD],
+                true,
+            ),
+            (
+                "bots",
+                vec![(HELPER, &joined), (SIGNAL, &joined)],
+                3,
+                vec![HELPER],
+                false,
+            ),
+            ("named-so", vec![(SIGNAL, &joined)], 2, vec![], false),
+            // It is not known to be a bridge's, so it counts as anyone does.
+            ("some-bot", vec![(WEATHER, &joined)], 2, vec![], true),
+            ("robin", vec![(ROBIN, &joined)], 2, vec![], true),
+            ("unknown", vec![], 2, vec![], true),
+            (
+                "robin-and-bots",
+                vec![(ROBIN, &joined), (HELPER, &joined), (SIGNAL, &joined)],
+                4,
+                vec![HELPER],
+                true,
+            ),
+        ];
+        let mut rooms = serde_json::Map::new();
+        for (space, others, count, declared, _) in &cases {
+            let child = format!("!in-{space}:loom.test");
+            let mut events = vec![
+                event("m.room.member", &me, joined.clone()),
+                event(
+                    "m.room.create",
+                    "",
+                    json!({"type": "m.space", "room_version": "11"}),
+                ),
+                event("m.room.name", "", json!({"name": "Garden Club"})),
+                event("m.space.child", &child, json!({"via": ["loom.test"]})),
+                event(
+                    "io.element.functional_members",
+                    "",
+                    json!({"service_members": declared}),
+                ),
+            ];
+            events.extend(
+                others
+                    .iter()
+                    .map(|(user, content)| event("m.room.member", user, (*content).clone())),
+            );
+            rooms.insert(
+                format!("!{space}:loom.test"),
+                json!({"state": {"events": events}, "summary": {"m.joined_member_count": count}}),
+            );
+            rooms.insert(
+                child,
+                json!({"state": {"events": [event("m.room.member", &me, joined.clone())]},
+                    "summary": {"m.joined_member_count": 4}}),
+            );
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": rooms}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (space, .., shared) in &cases {
+            let id = RoomId::parse(format!("!in-{space}:loom.test")).unwrap();
+            let row =
+                super::summarize(&client.get_room(&id).unwrap(), &serde_json::Value::Null).await;
+            assert_eq!(row.is_channel, *shared, "{space}");
+            assert_eq!(row.server.as_deref(), Some("Garden Club"), "{space}");
+        }
+    }
+
+    /// A state event of a server that sends no member counts, as Synapse does.
+    #[cfg(not(target_family = "wasm"))]
+    fn uncounted(kind: &str, key: &str, content: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"type": kind, "state_key": key, "sender": "@example:localhost",
+            "event_id": format!("${kind}{key}"), "origin_server_ts": 1, "content": content})
+    }
+
+    /// Synapse counts a room's members only for a sync that leaves members
+    /// out. Loom's does not, so it has every member event: all that rests on
+    /// how many are in a room goes by those.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_server_that_sends_no_counts_has_its_rooms_counted() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::{Value, json};
+        const ROBIN: &str = "@robin:loom.test";
+        const NOOR: &str = "@noor:loom.test";
+        const BOT: &str = "@helperbot:loom.test";
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let person = |user: &str, membership: &str| {
+            uncounted("m.room.member", user, json!({"membership": membership}))
+        };
+        let mine = person(&me, "join");
+        let robin = person(ROBIN, "join");
+        let noor = person(NOOR, "join");
+        let public = uncounted("m.room.join_rules", "", json!({"join_rule": "public"}));
+        let bot = uncounted(
+            "m.room.member",
+            BOT,
+            json!({"membership": "join", "com.beeper.bridge.is_bridge_bot": true}),
+        );
+        // The SDK reads neither: a name that is no text, and no membership.
+        let odd = uncounted(
+            "m.room.member",
+            NOOR,
+            json!({"membership": "join", "displayname": 7}),
+        );
+        let empty = uncounted("m.room.member", NOOR, json!({}));
+        let sam = person("@sam:loom.test", "join");
+        let levels = uncounted("m.room.power_levels", "", json!({"users": {&me: 100}}));
+        let create = uncounted("m.room.create", "", json!({"room_version": "11"}));
+        let banned = person("@sam:loom.test", "ban");
+        let (gone, asked) = (person(NOOR, "leave"), person(NOOR, "invite"));
+        let named = uncounted("m.room.name", "", json!({"name": "Shopping list"}));
+        // (room, its other events, joined, in Channels, direct, who it is with)
+        let cases = [
+            ("trio", vec![&robin, &noor], Some(3), true, false, None),
+            ("pair", vec![&robin], Some(2), false, false, Some(ROBIN)),
+            (
+                "open",
+                vec![&robin, &public],
+                Some(2),
+                true,
+                false,
+                Some(ROBIN),
+            ),
+            (
+                "left",
+                vec![&robin, &gone, &banned],
+                Some(2),
+                false,
+                false,
+                Some(ROBIN),
+            ),
+            ("asked", vec![&robin, &asked], Some(2), true, false, None),
+            ("dm", vec![&robin], Some(2), false, true, Some(ROBIN)),
+            ("dm-odd", vec![&robin, &odd], Some(3), false, false, None),
+            ("dm-empty", vec![&robin, &empty], None, false, true, None),
+            (
+                "dm-grown",
+                vec![&robin, &noor, &sam],
+                Some(4),
+                false,
+                false,
+                None,
+            ),
+            // Too much is missing to count, and still it is no chat of two.
+            (
+                "dm-many",
+                vec![&robin, &sam, &empty],
+                None,
+                false,
+                false,
+                None,
+            ),
+            ("alone", vec![], Some(1), false, false, None),
+            // What someone called it stays.
+            ("list", vec![&named], Some(1), false, false, None),
+            ("bot", vec![&bot], Some(2), false, false, Some(BOT)),
+        ];
+        let id = |room: &str| format!("!{room}:loom.test");
+        let mut join = serde_json::Map::new();
+        for (room, others, ..) in &cases {
+            let events: Vec<_> = [&mine, &levels, &create]
+                .into_iter()
+                .chain(others.iter().copied())
+                .collect();
+            join.insert(id(room), json!({"state": {"events": events}}));
+        }
+        let mut space = vec![
+            mine.clone(),
+            robin.clone(),
+            uncounted(
+                "m.room.create",
+                "",
+                json!({"type": "m.space", "room_version": "11"}),
+            ),
+            uncounted("m.room.name", "", json!({"name": "Garden Club"})),
+        ];
+        space.extend(cases.iter().map(|(room, ..)| {
+            uncounted("m.space.child", &id(room), json!({"via": ["loom.test"]}))
+        }));
+        join.insert(id("space"), json!({"state": {"events": space}}));
+        let direct: Vec<_> = cases
+            .iter()
+            .map(|c| id(c.0))
+            .filter(|r| r.contains("dm"))
+            .collect();
+        server
+            .mock_sync()
+            .respond_with_code_and_json(
+                200,
+                json!({"next_batch": "s1", "rooms": {"join": join}, "account_data": {"events": [
+                    {"type": "m.direct", "content": {ROBIN: direct}}]}}),
+            )
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        for (room, _, joined, channel, is_direct, with) in cases {
+            let row = client.get_room(&RoomId::parse(id(room)).unwrap()).unwrap();
+            assert_eq!(row.joined_members_count(), 0, "the server sent a count");
+            let row = super::summarize(&row, &Value::Null).await;
+            assert_eq!(row.member_count, joined, "{room}");
+            assert_eq!(row.is_channel, channel, "{room}");
+            assert_eq!(row.is_direct, is_direct, "{room}");
+            assert_eq!(row.lone_member.as_deref(), with, "{room}");
+            let badge = with.filter(|_| room == "dm");
+            assert_eq!(row.direct_member.as_deref(), badge, "{room}");
+            assert_eq!(row.is_bridge_bot, room == "bot", "{room}");
+            assert_eq!(row.name == super::NOTES_TO_SELF, room == "alone", "{room}");
+            let everyone = loom.can_mention_room(&id(room)).await.unwrap();
+            assert_eq!(everyone, room == "trio", "{room}");
+        }
+    }
+
+    /// A room is counted once a sync has brought the whole of it, and not
+    /// from what an invitation told: until then it is no small room, no
+    /// chat of two and no channel. A gap in its messages leaves out no
+    /// member event, and a restart finds the count again.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_room_is_not_counted_before_a_sync_has_brought_it() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use serde_json::{Value, json};
+        const ROBIN: &str = "@robin:loom.test";
+        let server = MatrixMockServer::new().await;
+        let dir = std::env::temp_dir().join(format!("loom-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            server
+                .client_builder()
+                .on_builder(|b| b.sqlite_store(&dir, None))
+                .build()
+        };
+        let client = open().await;
+        let me = client.user_id().unwrap().to_string();
+        let person = |user: &str, membership: &str| {
+            uncounted("m.room.member", user, json!({"membership": membership}))
+        };
+        let public = uncounted("m.room.join_rules", "", json!({"join_rule": "public"}));
+        let room = room_id!("!club:loom.test");
+        let space = json!({"state": {"events": [
+            person(&me, "join"), person(ROBIN, "join"),
+            uncounted("m.room.create", "", json!({"type": "m.space", "room_version": "11"})),
+            uncounted("m.room.name", "", json!({"name": "Garden Club"})),
+            uncounted("m.space.child", room.as_str(), json!({"via": ["loom.test"]})),
+        ]}});
+        let sync = async |client: &matrix_sdk::Client, batch: &str, rooms: Value| {
+            let sync = server
+                .mock_sync()
+                .respond_with_code_and_json(200, json!({"next_batch": batch, "rooms": rooms}))
+                .mount_as_scoped()
+                .await;
+            client.sync_once(Default::default()).await.unwrap();
+            drop(sync);
+        };
+        let row = async |client: &matrix_sdk::Client| {
+            let row = super::summarize(&client.get_room(room).unwrap(), &Value::Null).await;
+            (row.member_count, row.is_channel, row.lone_member)
+        };
+
+        sync(
+            &client,
+            "s1",
+            json!({"join": {"!space:loom.test": space}, "invite": {room.as_str(): {
+                "invite_state": {"events": [person(&me, "invite"), person(ROBIN, "join"), public]}}}}),
+        )
+        .await;
+        assert_eq!(row(&client).await, (None, false, None), "invited");
+        server.mock_room_join(room).ok().mount().await;
+        client.join_room_by_id(room).await.unwrap();
+        assert_eq!(row(&client).await, (None, false, None), "not synced yet");
+
+        let everyone = [&me, ROBIN, "@noor:loom.test", "@sam:loom.test"].map(|u| person(u, "join"));
+        let mut state = everyone.to_vec();
+        state.push(public.clone());
+        sync(
+            &client,
+            "s2",
+            json!({"join": {room.as_str(): {"state": {"events": state}}}}),
+        )
+        .await;
+        assert_eq!(row(&client).await, (Some(4), true, None));
+
+        // One left behind a gap, and one after it.
+        sync(
+            &client,
+            "s3",
+            json!({"join": {room.as_str(): {
+                "state": {"events": [person("@noor:loom.test", "leave"),
+                    uncounted("m.room.join_rules", "", json!({"join_rule": "invite"}))]},
+                "timeline": {"limited": true, "prev_batch": "gap", "events": [
+                    person("@sam:loom.test", "leave")]}}}}),
+        )
+        .await;
+        let two = (Some(2), false, Some(ROBIN.to_owned()));
+        assert_eq!(row(&client).await, two);
+        drop(client);
+        assert_eq!(row(&open().await).await, two, "after a restart");
+
+        // Out, and let in again: what the store has is of the stay before.
+        let client = open().await;
+        sync(
+            &client,
+            "s4",
+            json!({"leave": {room.as_str(): {"timeline": {"events": [person(&me, "leave")]}}}}),
+        )
+        .await;
+        client.join_room_by_id(room).await.unwrap();
+        assert_eq!(row(&client).await, (None, false, None), "let in again");
+        drop(client);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A space that only this account is in is a folder of its own (#42): it
     /// names its rooms and moves none. Someone joining it changes the space
     /// alone, and its rooms still move at once, and back when they leave.
@@ -10088,8 +10899,10 @@ mod tests {
                 )
             }));
             let mut room = json!({"state": {"events": events}});
-            if let Some(people) = people {
-                room["summary"] = json!({"m.joined_member_count": people});
+            match people {
+                Some(people) => room["summary"] = json!({"m.joined_member_count": people}),
+                // Not even this account is known to be in it.
+                None => drop(room["state"]["events"].as_array_mut().unwrap().remove(0)),
             }
             room
         };
@@ -10164,6 +10977,7 @@ mod tests {
             let _ = loom.changes.send(super::Stale {
                 all: false,
                 rooms: response.rooms.joined.keys().cloned().collect(),
+                ..Default::default()
             });
             while tokio::time::timeout(wait, rx.recv())
                 .await
@@ -10303,7 +11117,10 @@ mod tests {
         server.mock_room_leave().ok(&*no).mock_once().mount().await;
         server.mock_room_forget().ok().mock_once().mount().await;
         loom.decline_invite(no.as_str()).await.unwrap();
-        assert!(client.get_room(&no).is_none());
+        assert_eq!(
+            client.get_room(&no).unwrap().state(),
+            matrix_sdk::RoomState::Left
+        );
     }
 
     /// Who sent an invite is read from the event's own sender, so content
@@ -11686,6 +12503,9 @@ mod tests {
         let me = client.user_id().unwrap().to_string();
         let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
             "origin_server_ts": 1, "content": {"membership": "join"}});
+        let gone = json!({"type": "m.room.member", "state_key": "@alice:loom.test",
+            "sender": "@alice:loom.test", "event_id": "$gone", "origin_server_ts": 1,
+            "content": {"membership": "leave"}});
         let pin = json!({"events": [{"type": "m.tag", "content": {"tags": {"m.favourite": {"order": 0.25}}}}]});
         let bridged = |bot: &str, network: &str, extra: serde_json::Value| {
             let mut content = json!({"protocol": {"id": network}, "bridgebot": bot, "com.beeper.room_type.v2": "dm"});
@@ -11705,7 +12525,7 @@ mod tests {
             "!x:ba_test.local-gvoice.localhost": {"state": {"events": [own]}},
             "!pinned:ba_test.local-gvoice.localhost": {"state": {"events": [own]}, "account_data": pin},
             "!pinned:loom.test": {"state": {"events": [own]}, "account_data": pin},
-            "!junk:loom.test": {"state": {"events": [own]}},
+            "!junk:loom.test": {"state": {"events": [own, gone]}},
             // Bridges whose rooms are on Beeper's server, with nothing in
             // them yet: neither says its messages are on another device.
             "!x:beeper.local": bridged("@sh-gvoicebot:beeper.local", "gvoice", json!({"com.beeper.bridge_name": "sh-gvoice", "com.beeper.self_hosted": true})),
@@ -11806,12 +12626,12 @@ mod tests {
                 "account_data": {"events": [rules]},
                 "rooms": {"join": {
                     "!open:loom.test": {"state": {"events": [own]}, "timeline": {"events": [
-                        msg("$old", "@eli:loom.test", now - 60_000),
+                        msg("$old", "@emre:loom.test", now - 60_000),
                         msg("$mine", &me, now + 1000),
-                        msg("$new", "@eli:loom.test", now + 2000),
+                        msg("$new", "@emre:loom.test", now + 2000),
                     ]}},
                     "!muted:loom.test": {"state": {"events": [own]}, "timeline": {"events": [
-                        msg("$quiet", "@eli:loom.test", now + 3000),
+                        msg("$quiet", "@emre:loom.test", now + 3000),
                     ]}},
                 }}}),
             )
@@ -11843,7 +12663,7 @@ mod tests {
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     /// A room m.direct lists with more than two real people is a group, as
-    /// Beeper shows it (Parker's "Janet" room); a bridged DM whose extra
+    /// Beeper shows it; a bridged DM whose extra
     /// members are only its bot and a service relay stays a DM.
     async fn direct_rooms_with_more_people_are_groups() {
         use matrix_sdk::test_utils::mocks::MatrixMockServer;
@@ -11863,9 +12683,9 @@ mod tests {
         };
         let group = vec![
             member(&me, json!({})),
-            member("@janet:mx.test", json!({})),
-            member("@eli:mx.test", json!({})),
-            member("@parker:mx.test", json!({})),
+            member("@noor:mx.test", json!({})),
+            member("@emre:mx.test", json!({})),
+            member("@petra:mx.test", json!({})),
         ];
         let bridged = vec![
             member(&me, json!({})),
@@ -11891,11 +12711,11 @@ mod tests {
                 200,
                 json!({"next_batch": "s1",
                 "account_data": {"events": [{"type": "m.direct", "content": {
-                    "@janet:mx.test": ["!janet:mx.test"],
+                    "@noor:mx.test": ["!noor:mx.test"],
                     "@whatsapp_123:beeper.local": ["!wa:beeper.local"],
                     "@ines:mx.test": ["!ines:mx.test"]}}]},
                 "rooms": {"join": {
-                    "!janet:mx.test": room(group),
+                    "!noor:mx.test": room(group),
                     "!wa:beeper.local": room(bridged),
                     "!ines:mx.test": room(pair),
                 }}}),
@@ -11905,18 +12725,18 @@ mod tests {
         client.sync_once(Default::default()).await.unwrap();
         let mut direct = std::collections::HashMap::new();
         let mut partner = std::collections::HashMap::new();
-        for id in ["!janet:mx.test", "!wa:beeper.local", "!ines:mx.test"] {
+        for id in ["!noor:mx.test", "!wa:beeper.local", "!ines:mx.test"] {
             let row = super::summarize(&loom.room(id).unwrap(), &serde_json::Value::Null).await;
             direct.insert(id, row.is_direct);
             partner.insert(id, row.dm_user);
         }
-        assert_eq!(partner["!janet:mx.test"], None, "a group has no partner");
+        assert_eq!(partner["!noor:mx.test"], None, "a group has no partner");
         assert_eq!(
             partner["!wa:beeper.local"].as_deref(),
             Some("@whatsapp_123:beeper.local")
         );
         assert_eq!(partner["!ines:mx.test"].as_deref(), Some("@ines:mx.test"));
-        assert!(!direct["!janet:mx.test"], "three other people: a group");
+        assert!(!direct["!noor:mx.test"], "three other people: a group");
         assert!(
             direct["!wa:beeper.local"],
             "only a bot and a relay besides the peer: still a DM"
@@ -11979,9 +12799,10 @@ mod tests {
                         mine(), member(wren, "join", None), member(moss, "join", None)]),
                     "!asked:mx.test": room(vec![
                         mine(), member(wren, "join", None), member(moss, "invite", None)]),
-                    // The server has not said how many are in the room, so
-                    // the members known here may not be all of them.
-                    "!uncounted:mx.test": {"state": {"events": [mine(), member(wren, "join", None)]}},
+                    // The server has not said how many are in the room, and
+                    // this account is not among the members known here, so
+                    // they are not all of them.
+                    "!uncounted:mx.test": {"state": {"events": [member(wren, "join", None)]}},
                     // Moss, under a name that reads like Wren's address: the
                     // ID is still Moss's own.
                     "!named:mx.test": room(vec![mine(), member(moss, "join", Some(wren))]),
@@ -12142,6 +12963,72 @@ mod tests {
 
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
+    /// Anyone can say of themselves that they are a bot. A room made by
+    /// somebody else is not this account's notes when they say so and leave:
+    /// they may come back and read what was written there. Neither is one
+    /// whose event claims another maker than the one who sent it.
+    async fn a_room_somebody_made_and_left_is_not_notes_to_self() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        const ROBIN: &str = "@robin:loom.test";
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let made = |by: &str, content: serde_json::Value| {
+            let mut event = uncounted("m.room.create", "", content);
+            event["sender"] = json!(by);
+            event
+        };
+        let mut gone = uncounted("m.room.member", ROBIN, json!({"membership": "leave"}));
+        gone["unsigned"] = json!({"prev_content":
+            {"membership": "join", "com.beeper.bridge.is_bridge_bot": true}});
+        let v11 = json!({"room_version": "11"});
+        let old = json!({"room_version": "10", "creator": me});
+        let both = json!({"room_version": "12", "additional_creators": [me]});
+        // (room, who made it, with what, whether its notes)
+        let cases = [
+            ("own", &*me, &v11, true),
+            ("trap", ROBIN, &v11, false),
+            ("claimed", ROBIN, &old, false),
+            ("shared", ROBIN, &both, false),
+            ("unknown", "", &v11, false),
+        ];
+        let mut join = serde_json::Map::new();
+        for (room, by, content, _) in &cases {
+            let mine = uncounted("m.room.member", &me, json!({"membership": "join"}));
+            let mut events = vec![mine, gone.clone()];
+            // A server need not have told who made it.
+            if !by.is_empty() {
+                events.push(made(by, (*content).clone()));
+            }
+            for counted in [false, true] {
+                let mut body = json!({"state": {"events": events}});
+                if counted {
+                    body["summary"] =
+                        json!({"m.joined_member_count": 1, "m.invited_member_count": 0});
+                }
+                join.insert(format!("!{room}-{counted}:loom.test"), body);
+            }
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": join}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (room, .., notes) in cases {
+            for counted in [false, true] {
+                let id = RoomId::parse(format!("!{room}-{counted}:loom.test")).unwrap();
+                let row = client.get_room(&id).unwrap();
+                let row = super::summarize(&row, &serde_json::Value::Null).await;
+                let says = row.name == super::NOTES_TO_SELF;
+                assert_eq!(says, notes, "{id} is {}", row.name);
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
     /// A group without an avatar shows its two most recently active people
     /// (Eli 12-05, as Beeper does), never this account or a bridge bot; a DM
     /// and a group with its own avatar show none.
@@ -12170,8 +13057,8 @@ mod tests {
                 member(&me, json!({})),
                 member("@aaron:mx.test", json!({"displayname": "Aaron"})),
                 member(
-                    "@parker:mx.test",
-                    json!({"displayname": "Parker", "avatar_url": "mxc://mx.test/parker"}),
+                    "@petra:mx.test",
+                    json!({"displayname": "Petra", "avatar_url": "mxc://mx.test/petra"}),
                 ),
                 member("@ines:mx.test", json!({})),
                 member(
@@ -12182,9 +13069,9 @@ mod tests {
             v.extend(extra);
             v
         };
-        // Oldest to newest: Parker, the bot, Ines, then me; Aaron never speaks.
+        // Oldest to newest: Petra, the bot, Ines, then me; Aaron never speaks.
         let timeline = vec![
-            msg("$1", "@parker:mx.test", 10),
+            msg("$1", "@petra:mx.test", 10),
             msg("$2", "@bot:mx.test", 20),
             msg("$3", "@ines:mx.test", 30),
             msg("$4", &me, 40),
@@ -12244,11 +13131,11 @@ mod tests {
         let got = faces("!group:mx.test").await;
         assert_eq!(
             got.iter().map(|f| f.user_id.as_str()).collect::<Vec<_>>(),
-            ["@ines:mx.test", "@parker:mx.test"]
+            ["@ines:mx.test", "@petra:mx.test"]
         );
         assert_eq!(
             (got[0].name.as_str(), got[1].name.as_str()),
-            ("ines", "Parker")
+            ("ines", "Petra")
         );
         assert!(got[0].avatar.is_none() && got[1].avatar.is_some());
         assert!(
@@ -12429,7 +13316,8 @@ mod tests {
         for (id, _, _, photo) in cases {
             let room = loom.room(&format!("{id}:mx.test")).unwrap();
             let row = super::summarize(&room, &serde_json::Value::Null).await;
-            assert!(row.is_direct, "{id}");
+            // A server that sends no count has sent everyone: a group.
+            assert_eq!(row.is_direct, id != "!three", "{id}");
             let shown = photo.map(|p| format!(r#"{{"url":"mxc://mx.test/{p}"}}"#));
             assert_eq!(row.avatar, shown, "{id}");
         }
@@ -13896,10 +14784,10 @@ mod tests {
         let me = client.user_id().unwrap().to_string();
         let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
         let room = room_id!("!lunch:loom.test");
-        let (host, dana, eli, pest) = (
+        let (host, dana, emre, pest) = (
             "@host:loom.test",
             "@dana:loom.test",
-            "@eli:loom.test",
+            "@emre:loom.test",
             "@pest:loom.test",
         );
         let mut forged = poll_start("Send me coins?", "disclosed", 1);
@@ -13930,7 +14818,7 @@ mod tests {
                         // A later vote replaces an earlier one.
                         poll_event("response", "$v2", dana, 30, poll_vote("$open", &["tacos"])),
                         // An answer the poll does not have spoils the vote.
-                        poll_event("response", "$v3", eli, 31, poll_vote("$open", &["pizza"])),
+                        poll_event("response", "$v3", emre, 31, poll_vote("$open", &["pizza"])),
                         poll_event("response", "$v4", pest, 32, poll_vote("$open", &["tacos"])),
                         poll_event("start", "$forged", pest, 33, forged),
                         poll_event(
@@ -14066,7 +14954,7 @@ mod tests {
                         poll_event(
                             "response",
                             "$late",
-                            eli,
+                            emre,
                             4_000_000_000_002,
                             poll_vote("$open", &["noodles"])
                         ),
@@ -14116,10 +15004,10 @@ mod tests {
         let me = client.user_id().unwrap().to_string();
         let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
         let room = room_id!("!supper:loom.test");
-        let (host, dana, eli, pest, warden) = (
+        let (host, dana, emre, pest, warden) = (
             "@host:loom.test",
             "@dana:loom.test",
-            "@eli:loom.test",
+            "@emre:loom.test",
             "@pest:loom.test",
             "@warden:loom.test",
         );
@@ -14175,7 +15063,7 @@ mod tests {
                             json!({"m.relates_to": {"event_id": "$secret"},
                                 "org.matrix.msc1767.text": "over"})
                         ),
-                        poll_event("response", "$v3", eli, 40, poll_vote("$open", &["tacos"])),
+                        poll_event("response", "$v3", emre, 40, poll_vote("$open", &["tacos"])),
                         poll_event("response", "$v4", dana, 41, poll_vote("$open", &["soup"])),
                     ]),
                 ),
@@ -14229,7 +15117,7 @@ mod tests {
             [
                 &[
                     "Noodles: ",
-                    &format!("Tacos: {eli}"),
+                    &format!("Tacos: {emre}"),
                     &format!("Soup: {dana}"),
                 ],
                 &["Noodles: ", "Tacos: ", "Soup: "],
@@ -14259,10 +15147,10 @@ mod tests {
                         {"type": "m.room.power_levels", "state_key": "", "sender": host,
                             "event_id": "$levels2", "origin_server_ts": 45,
                             "content": {"users": {host: 100, warden: 50, pest: 50}, "redact": 50}},
-                        poll_event("response", "$v5", eli, 50, poll_vote("$secret", &["soup"])),
+                        poll_event("response", "$v5", emre, 50, poll_vote("$secret", &["soup"])),
                         poll_event("end", "$e1", warden, 60, poll_end("$open")),
                         poll_event("end", "$e2", host, 61, poll_end("$secret")),
-                        poll_event("response", "$v6", eli, 70, poll_vote("$open", &["noodles"])),
+                        poll_event("response", "$v6", emre, 70, poll_vote("$open", &["noodles"])),
                     ]),
                 ),
             )
@@ -14276,7 +15164,7 @@ mod tests {
             [
                 &[
                     "Noodles: ",
-                    &format!("Tacos: {eli}"),
+                    &format!("Tacos: {emre}"),
                     &format!("Soup: {dana}"),
                 ],
                 // This account voted after the end that was nobody's to
@@ -14284,7 +15172,7 @@ mod tests {
                 &[
                     "Noodles: ",
                     &format!("Tacos: {me}"),
-                    &format!("Soup: {dana} {eli}"),
+                    &format!("Soup: {dana} {emre}"),
                 ],
             ],
         )
@@ -14314,7 +15202,7 @@ mod tests {
         let me = client.user_id().unwrap().to_string();
         let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
         let room = room_id!("!supper:loom.test");
-        let (host, pest, eli) = ("@host:loom.test", "@pest:loom.test", "@eli:loom.test");
+        let (host, pest, emre) = ("@host:loom.test", "@pest:loom.test", "@emre:loom.test");
         let mut edit = poll_start("Where for supper?", "disclosed", 1);
         edit["org.matrix.msc3381.poll.start"]["answers"] = json!([
             {"id": "noodles", "org.matrix.msc1767.text": "Noodles"},
@@ -14331,7 +15219,7 @@ mod tests {
                         poll_start("Where for lunch?", "disclosed", 1)),
                     poll_event("end", "$forged", pest, 20, poll_end("$open")),
                     poll_event("start", "$edit", host, 30, edit),
-                    poll_event("response", "$v1", eli, 40, poll_vote("$open", &["curry"])),
+                    poll_event("response", "$v1", emre, 40, poll_vote("$open", &["curry"])),
                 ]}}}}}),
             )
             .mount_as_scoped()
@@ -14370,7 +15258,7 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("never showed {want:?}, last {last:?}"))
         };
-        let item = until(["Noodles: ".into(), format!("Curry: {eli}")]).await;
+        let item = until(["Noodles: ".into(), format!("Curry: {emre}")]).await;
         assert_eq!(item.body, "Where for supper?");
         let poll = item.poll.unwrap();
         assert_eq!(poll.question, "Where for supper?");
@@ -14386,7 +15274,7 @@ mod tests {
         };
         assert!(vote("soup").await.is_err());
         assert!(vote("curry").await.unwrap());
-        until(["Noodles: ".into(), format!("Curry: {eli} {me}")]).await;
+        until(["Noodles: ".into(), format!("Curry: {emre} {me}")]).await;
         loom.stop().await;
     }
 
@@ -14402,7 +15290,7 @@ mod tests {
         let client = server.client_builder().build().await;
         let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
         let room = room_id!("!supper:loom.test");
-        let (host, dana, eli) = ("@host:loom.test", "@dana:loom.test", "@eli:loom.test");
+        let (host, dana, emre) = ("@host:loom.test", "@dana:loom.test", "@emre:loom.test");
         let mut edit = poll_start("Where for supper?", "disclosed", 1);
         edit["org.matrix.msc3381.poll.start"]["answers"][0]["org.matrix.msc1767.text"] =
             json!("Nothing at all");
@@ -14423,7 +15311,7 @@ mod tests {
                     poll_event("start", "$open", host, 10,
                         poll_start("Where for supper?", "disclosed", 1)),
                     poll_event("response", "$v1", dana, 20, poll_vote("$open", &["noodles"])),
-                    poll_event("response", "$v2", eli, 21, poll_vote("$open", &["soup"])),
+                    poll_event("response", "$v2", emre, 21, poll_vote("$open", &["soup"])),
                     poll_event("start", "$edit", host, 30, edit),
                     poll_event("start", "$wide", host, 40, sprawling),
                     poll_event("response", "$v3", dana, 50, poll_vote("$wide", &["a"])),
@@ -14456,10 +15344,10 @@ mod tests {
             .iter()
             .map(|a| format!("{}: {}", a.text, a.voters.join(" ")))
             .collect();
-        // Dana chose "Noodles", which now reads otherwise; Eli's stands.
+        // Dana chose "Noodles", which now reads otherwise; Emre's stands.
         assert_eq!(
             rows,
-            ["Nothing at all: ", "Tacos: ", &format!("Soup: {eli}")]
+            ["Nothing at all: ", "Tacos: ", &format!("Soup: {emre}")]
         );
 
         let wide = &polls[1];
@@ -14512,6 +15400,48 @@ mod tests {
             call("m.call.hangup", serde_json::json!({"call_id": "c"})),
             "Call"
         );
+    }
+
+    /// "/me " at the very start of a message makes it an action in a Matrix
+    /// room, and nothing anywhere else (#260).
+    #[tokio::test]
+    async fn me_is_an_action_only_at_the_start_and_only_on_matrix() {
+        use matrix_sdk::ruma::events::room::message::MessageType;
+        use serde_json::json;
+        let (_server, _client, loom) = crate::room_details::tests::joined(vec![]).await;
+        let room = crate::room_details::tests::ROOM;
+        let sent = loom.typed_message(room, "/me waves **twice**").await;
+        let MessageType::Emote(e) = sent.msgtype else {
+            panic!("not an emote")
+        };
+        assert_eq!(e.body, "waves **twice**");
+        assert!(e.formatted.unwrap().body.contains("<strong>twice</strong>"));
+        let link = "/me hugs [Alice](https://matrix.to/#/@alice:x.org)";
+        let sent = loom.typed_message(room, link).await;
+        assert!(sent.mentions.is_some_and(|m| m.user_ids.len() == 1));
+        assert!(matches!(sent.msgtype, MessageType::Emote(e) if e.body == "hugs Alice"));
+        for typed in [
+            "type /me waves",
+            " /me waves",
+            "/me",
+            "/me  ",
+            "/mean",
+            "/ME waves",
+        ] {
+            let sent = loom.typed_message(room, typed).await;
+            assert!(
+                matches!(&sent.msgtype, MessageType::Text(t) if t.body == typed),
+                "{typed:?}"
+            );
+        }
+
+        let (_server, _client, loom) = crate::room_details::tests::joined(vec![json!({
+            "type": "m.bridge", "state_key": "x", "sender": "@whatsappbot:loom.test",
+            "content": {"bridgebot": "@whatsappbot:loom.test", "protocol": {"id": "whatsapp"}},
+        })])
+        .await;
+        let sent = loom.typed_message(room, "/me waves").await;
+        assert!(matches!(&sent.msgtype, MessageType::Text(t) if t.body == "/me waves"));
     }
 
     #[test]

@@ -29,6 +29,7 @@ class HoverActions extends HookWidget {
     required this.onMore,
     required this.child,
     required this.narrow,
+    this.onThread,
     this.onLeave,
   });
   final bool own;
@@ -47,6 +48,9 @@ class HoverActions extends HookWidget {
 
   /// Null where the network carries no replies (#402).
   final VoidCallback? onReply;
+
+  /// Opens the message's thread. Null where there can be none (#236).
+  final VoidCallback? onThread;
 
   /// Gets the More button's global rect, for the menu to open beside.
   final ValueChanged<Rect> onMore;
@@ -102,6 +106,8 @@ class HoverActions extends HookWidget {
           action(Symbols.add_reaction_rounded, "React", react),
         if (onReply case final reply?)
           action(Symbols.reply_rounded, "Reply", (_) => reply()),
+        if (onThread case final open?)
+          action(Symbols.forum_rounded, "Reply in thread", (_) => open()),
         action(Symbols.more_vert_rounded, "More", onMore),
         if (!own) stamp,
       ],
@@ -170,6 +176,7 @@ class HoverActions extends HookWidget {
       ..add(StringProperty("time", time))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onThread", onThread))
       ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
   }

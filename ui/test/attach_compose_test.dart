@@ -102,7 +102,9 @@ void main() {
     await t.pump();
     // The same entry point Browse, the camera, paste and drop use.
     chatContainer(t).read(composerProvider.notifier).addPhotos(files);
+    // The row opens over a moment (#390).
     await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
     final Finder staged = find.byType(StagedPicks);
     check(staged).findsOne();
     for (final name in ["a.png", "b.png", "c.png"]) {
@@ -126,6 +128,9 @@ void main() {
     }
     // The caption rides on the first photo only.
     check(session.sent).deepEquals([("a.png", "trip"), ("c.png", null)]);
+    // The row closes over a moment (#390).
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 200));
     check(staged).findsNothing();
   });
 

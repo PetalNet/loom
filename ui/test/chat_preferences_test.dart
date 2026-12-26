@@ -5,6 +5,7 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/composer/presentation/emoji_panel.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
@@ -120,7 +121,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      check(find.widgetWithText(ListTile, "First button")).findsOne();
+      check(find.widgetWithText(SettingsRow, "First button")).findsOne();
       check(find.text("Read / Unread")).findsOne();
       check(find.text("Archive")).findsOne();
     },

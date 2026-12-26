@@ -98,6 +98,7 @@ void main() {
         "count": 3,
         "on": true,
         "list": ["one"],
+        "codes.used": ["local:imessage:$hash", "!a:example.org"],
       });
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       Map<String, Object?> all() => {
@@ -115,6 +116,7 @@ void main() {
         "count": 3,
         "on": true,
         "list": ["one"],
+        "codes.used": ["!$hash:imessage.loom.localhost", "!a:example.org"],
       };
       await moveRoomSettings(prefs);
       check(all()).deepEquals(now);

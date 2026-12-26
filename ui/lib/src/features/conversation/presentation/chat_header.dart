@@ -13,6 +13,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
@@ -31,13 +32,13 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
-import "../../settings/presentation/route_settings_page.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
 import "../application/offline.dart";
 import "../application/presence.dart";
+import "chat_visuals.dart";
 import "network_chips.dart";
 import "trust_lock.dart";
 import "typing.dart";
@@ -60,14 +61,6 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
   /// How far messages have gone under the header, from 0 to 1.
   final ValueListenable<double> behind;
 
-  /// The surface over the messages: the page's own while none are under it, and
-  /// lighter as they go [behind].
-  static Color surface(BuildContext c, double behind) => Color.lerp(
-    Theme.of(c).scaffoldBackgroundColor,
-    Theme.of(c).colorScheme.surfaceContainer,
-    behind,
-  )!;
-
   /// Beside the rail, in a window with little height to spare: 56 dp, with
   /// the person's networks in it.
   final bool compact;
@@ -80,7 +73,9 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
+    final (person: Contact p, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter chat = ref
         .watch(networkRegistryProvider(session))
@@ -96,7 +91,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       valueListenable: behind,
       builder: (c, behind, _) => AppBar(
         toolbarHeight: _height,
-        backgroundColor: surface(c, behind),
+        backgroundColor: headerSurface(c, behind),
         flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
         actions: [
           if (ChatNetworks.inHeader(c) && p.routes.length > 1)
@@ -142,7 +137,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                 case _MenuAction.settings:
                   unawaited(
                     c.openPage<void>(
-                      RouteSettingsPage(person: p, selected: route.roomId),
+                      routeSettingsPage(person: p, selected: route.roomId),
                     ),
                   );
               }
@@ -299,7 +294,9 @@ class ChatNetworks extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (:Contact person, room: _) = ref.watch(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.watch(
+      currentChatProvider,
+    );
     final List<Endpoint> chips = ref
         .watch(chipOrderProvider(session, person.id))
         .unlockView;
@@ -356,7 +353,9 @@ class _HeaderStatus extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
+    final (person: Contact p, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final Endpoint route = ref.watch(chatRouteProvider);
     final String? shownRoom = ref.watch(shownRoomProvider);
     final List<Endpoint> chips = ref

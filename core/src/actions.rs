@@ -185,7 +185,8 @@ impl LoomClient {
                 self.ensure_in_thread(room_id, root, &original).await?;
             }
             let tl = self.replies_to(room_id, &original, tl).await?;
-            tl.send_reply(text(body).await, original).await.sdk()?;
+            let content = self.typed_message(room_id, body).await;
+            tl.send_reply(content, original).await.sdk()?;
             return Ok(true);
         }
         let view_tl = tl;
@@ -220,6 +221,8 @@ impl LoomClient {
                     Some(MessageType::Location(_)) => {
                         anyhow::bail!("a location cannot be edited")
                     }
+                    // An action stays one.
+                    Some(MessageType::Emote(_)) => EditedContent::RoomMessage(crate::as_emote(new)),
                     _ => EditedContent::RoomMessage(new),
                 };
                 let edit = async { tl.edit(&id, content).await.sdk() };
@@ -233,7 +236,7 @@ impl LoomClient {
                 Ok(true)
             }
             ItemAction::Reply(body) => {
-                let content = text(&body).await;
+                let content = self.typed_message(room_id, &body).await;
                 // A sent local echo keeps its transaction ID until it syncs.
                 match (&id, event.event_id()) {
                     (_, Some(original)) => {
@@ -656,6 +659,7 @@ impl LoomClient {
             "the invite does not say who sent it"
         );
         room.join().await.sdk()?;
+        crate::room_details::joined(&self.client, [room.room_id().to_owned()]).await;
         self.room_changed(&room);
         Ok(())
     }
@@ -669,6 +673,7 @@ impl LoomClient {
         use matrix_sdk::RoomState;
         let room = self.room(room_id)?;
         if matches!(room.state(), RoomState::Left | RoomState::Banned) {
+            self.declined(&room).await;
             self.room_changed(&room);
             return Ok(());
         }
@@ -1095,10 +1100,18 @@ impl LoomClient {
 
     /// Adds an event ID to the account's "Delete for me" list.
     pub(crate) async fn hide_event(&self, id: String) -> Result<()> {
+        self.hide_events(vec![id]).await
+    }
+
+    pub(crate) async fn hide_events(&self, ids: Vec<String>) -> Result<()> {
         use matrix_sdk::ruma::{events::GlobalAccountDataEventType as T, serde::Raw};
         self.load_hidden().await;
         let mut all: Vec<String> = self.hidden.borrow().iter().cloned().collect();
-        all.push(id.clone());
+        all.extend(
+            ids.iter()
+                .filter(|id| !self.hidden.borrow().contains(*id))
+                .cloned(),
+        );
         let content = Raw::from_json(serde_json::value::to_raw_value(
             &serde_json::json!({ "events": all }),
         )?);
@@ -1107,7 +1120,11 @@ impl LoomClient {
             .set_account_data_raw(T::from(Self::HIDDEN), content)
             .await
             .sdk()?;
-        self.hidden.send_if_modified(|h| h.insert(id));
+        self.hidden.send_if_modified(|h| {
+            let before = h.len();
+            h.extend(ids);
+            h.len() != before
+        });
         Ok(())
     }
 
@@ -1419,7 +1436,8 @@ impl LoomClient {
         // An invite nobody has answered waits in the inbox (#242). Its name,
         // its people and their photos are the inviter's to choose, so it
         // never posts a notification that could pass for somebody else's.
-        if room.state() == matrix_sdk::RoomState::Invited {
+        // Nor does one this account has only asked to join.
+        if crate::unanswered(&room) {
             return Ok(PushResult::Filtered);
         }
         // A queued push may arrive after the user muted this room.
@@ -6360,17 +6378,20 @@ mod person_verification_tests {
             ],
         )
         .await;
+        let reached = std::sync::Arc::new(tokio::sync::Notify::new());
+        let reaches = reached.clone();
         Mock::given(method("GET"))
             .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/members$"))
-            .respond_with(
+            .respond_with(move |_: &wiremock::Request| {
+                reaches.notify_one();
                 ResponseTemplate::new(200)
-                    .set_delay(std::time::Duration::from_secs(1))
+                    .set_delay(std::time::Duration::from_secs(2))
                     .set_body_json(json!({"chunk": [
                         membership("@mira:loom.test", "join"),
                         membership("@dev:loom.test", "join"),
                         membership("@zed:far.test", "leave"),
-                    ]})),
-            )
+                    ]}))
+            })
             .up_to_n_times(1)
             .with_priority(1)
             .mount(server.server())
@@ -6397,7 +6418,7 @@ mod person_verification_tests {
         // The SDK asks on its own, and Zed joins before the answer is in.
         let room = loom.room(DM).unwrap();
         let asked = tokio::spawn(async move { room.sync_members().await });
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        reached.notified().await;
         sync_room(
             &server,
             &loom,
@@ -6405,6 +6426,7 @@ mod person_verification_tests {
             json!({"timeline": {"events": [membership("@zed:far.test", "join")]}}),
         )
         .await;
+        assert!(!asked.is_finished(), "the old list is still on its way");
         asked.await.unwrap().unwrap();
         // The SDK is satisfied with a list that has no Zed in it.
         assert!(loom.room(DM).unwrap().are_members_synced());

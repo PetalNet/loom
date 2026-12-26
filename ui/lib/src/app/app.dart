@@ -22,8 +22,13 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
+import "../features/composer/application/draft_sync.dart";
 import "../features/conversation/application/codes.dart";
+import "../features/conversation/application/message_search.dart"
+    show noticedMessageProvider;
 import "../features/conversation/application/offline.dart";
+import "../features/conversation/presentation/open_chat.dart"
+    show leavePagesAboveChats;
 import "../features/networks/registry.dart"
     show
         NetworkAdapter,
@@ -93,19 +98,39 @@ class LoomApp extends HookConsumerWidget {
       ),
     );
     useEffect(() => router.dispose, const []);
-    // A tapped notification opens its room (#123).
+    // A tapped notification opens its room (#123), and there the thread its
+    // message is in (#236).
+    void opened(TappedNotice notice) {
+      leavePagesAboveChats();
+      if (notice.event case final event?) {
+        ref
+            .read(noticedMessageProvider.notifier)
+            .show(room: notice.room, event: event);
+      }
+      router.go(Uri(pathSegments: ["", "room", notice.room]).toString());
+    }
+
+    // A link too. This hears of one before the router does, which observes
+    // from when it is first built.
+    useEffect(() {
+      final links = _RoomLinks();
+      WidgetsBinding.instance.addObserver(links);
+      return () => WidgetsBinding.instance.removeObserver(links);
+    }, const []);
     useEffect(() {
       void open() {
-        final String? room = tappedRoom.value;
-        if (room == null) return;
-        tappedRoom.value = null;
-        router.go(Uri(pathSegments: ["", "room", room]).toString());
+        final TappedNotice? notice = tappedNotice.value;
+        if (notice == null) return;
+        tappedNotice.value = null;
+        opened(notice);
       }
 
-      tappedRoom.addListener(open);
+      tappedNotice.addListener(open);
       open();
       unawaited(openLaunchNotification());
-      return () => tappedRoom.removeListener(open);
+      return () => tappedNotice.removeListener(open);
+      // It only uses the router, which stays.
+      // ignore_keys: opened
     }, const []);
     // Browser notifications (#95): only while the tab is in the background,
     // and only for networks whose Notifications switch is on. `?debug=1`
@@ -199,16 +224,14 @@ class LoomApp extends HookConsumerWidget {
                 body: body,
                 room: n.roomId,
                 tag: n.eventId,
-                onClick: () => router.go(
-                  Uri(pathSegments: ["", "room", n.roomId]).toString(),
-                ),
+                onClick: () => opened((room: n.roomId, event: n.eventId)),
               ) ??
               "shown",
         );
       });
       return sub.cancel;
       // n is the listener's own parameter, not a field.
-      // ignore_keys: n
+      // ignore_keys: n, opened
     }, [notify, session]);
     // On an iPhone, Safari's edge swipe fights leaving a channel by a drag.
     final RouterConfig<Object> config = useMemoized(
@@ -265,6 +288,18 @@ class LoomApp extends HookConsumerWidget {
           ? ThemeMode.dark
           : ThemeMode.light,
     );
+  }
+}
+
+/// Hears of the addresses the system opens the app at, and leaves them to the
+/// router.
+class _RoomLinks with WidgetsBindingObserver {
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation routeInformation) {
+    if (routeInformation.uri.pathSegments case ["room", _]) {
+      leavePagesAboveChats();
+    }
+    return Future.syncValue(false);
   }
 }
 
@@ -339,6 +374,8 @@ class _Started extends HookConsumerWidget {
       unifiedRoomsProvider(session),
     );
     final AsyncValue<String> status = ref.watch(syncStatusProvider(session));
+    // Drafts that couldn't be sent go out with no chat open too.
+    ref.listen(draftSyncProvider(session), (_, _) {});
     // Followed from the start, so a chat opened offline knows that it is.
     for (final NetworkAdapter adapter
         in ref.watch(networkRegistryProvider(session)).adapters) {
@@ -364,7 +401,9 @@ class _Started extends HookConsumerWidget {
     // The screens left out of the first download (#73) follow once a session is
     // open, behind the first sync.
     useEffect(() {
-      WidgetsBinding.instance.addPostFrameCallback((_) => warmScreens());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(warmScreens()),
+      );
       return null;
     }, const []);
     final bool failed =

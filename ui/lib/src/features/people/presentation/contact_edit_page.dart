@@ -19,6 +19,7 @@ import "../application/address_book.dart";
 import "../domain/people_book.dart";
 import "contact_backdrop.dart";
 import "contact_media_viewer.dart";
+import "remove_from_loom.dart";
 
 const _phoneLabels = ["mobile", "home", "work"];
 const _emailLabels = ["email", "work", "personal"];
@@ -188,35 +189,9 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
   }
 
   Future<void> _confirmRemove(AddressBook book, Contact p, String id) async {
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text("Remove from Loom?"),
-        content: Text(
-          "Removes ${p.name} from your Loom Contacts without deleting your phone contacts or chats.",
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text("Cancel"),
-          ),
-          FilledButton.tonal(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(c).colorScheme.errorContainer,
-              foregroundColor: Theme.of(c).colorScheme.onErrorContainer,
-            ),
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text("Remove"),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    book.store
-      ..pin(id, false)
-      ..put("saved/$id", false);
-    await book.commit();
-    if (mounted) Navigator.of(context).pop(false);
+    if (await removeFromLoom(context, book, p, id) && mounted) {
+      Navigator.of(context).pop(false);
+    }
   }
 
   @override

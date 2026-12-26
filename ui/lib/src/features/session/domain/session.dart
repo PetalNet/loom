@@ -197,6 +197,38 @@ abstract interface class RoomStarter {
   });
 }
 
+/// The Matrix bots that bridges are managed by messaging (#437).
+///
+/// What a bot or anyone else says of itself decides nothing here. A bot is
+/// known by its Matrix ID, and that comes from this account's own bridge
+/// state or from the person.
+abstract interface class BridgeBots {
+  /// The bots of this account's own bridges, whether or not it has a chat
+  /// with them yet.
+  Future<List<OwnBridgeBot>> ownBridgeBots();
+
+  /// Whether the server says [roomId] holds nobody but this account and
+  /// [userId], invited people included. Throws when it can't be asked.
+  Future<bool> onlyBotIn({required String roomId, required String userId});
+
+  /// The room of the chat with [userId] alone: the one this account already
+  /// has, an encrypted one first, or a new encrypted one. An unencrypted one
+  /// that outsiders could come to read is passed over.
+  Future<String> botChat({required String userId});
+
+  /// Sends [command], one line, to the bot [userId] exactly as it stands. The
+  /// server is asked first who is in the chat, and nothing is sent when
+  /// someone else is, when the chat was shown as [encrypted] and is not, when
+  /// it is unencrypted and outsiders could read it, or when the server does
+  /// not answer soon.
+  Future<BotCommand> sendBotCommand({
+    required String roomId,
+    required String userId,
+    required String command,
+    required bool encrypted,
+  });
+}
+
 /// Running a Matrix room (#245): who may join it and read its history, its
 /// address, people's roles, answering requests to join, and removing or
 /// banning someone. What this account may do comes from the room's power
@@ -260,28 +292,20 @@ abstract interface class RoomModerator {
   Future<void> unban({required String roomId, required String userId});
 }
 
-abstract interface class LoomSession {
-  String userId();
-  Stream<String> startSync();
-  Stream<List<RoomSummary>> rooms();
+/// A message's thread: its room, and the event ID of the thread's root (#236).
+typedef ThreadRef = ({String room, String root});
+
+/// Reading, sending and acting on messages, in the chat of each room or in one
+/// thread of it. An item ID holds only for the view its timeline came from.
+abstract interface class RoomMessages {
+  /// A chat's timeline has each thread's summary on its root and no replies
+  /// in threads. A thread's has the root, once history reaches back to it,
+  /// and the replies.
   Stream<List<TimelineEntry>> timeline({required String roomId});
+
+  /// Loads older messages. True once there are none, which a thread can take
+  /// back when a sync leaves some of its replies out.
   Future<bool> paginateBack({required String roomId, required int count});
-
-  /// Asks the homeserver for messages containing [term] in [rooms], newest
-  /// first (#256); [nextBatch] is the last page's, for older hits. A server
-  /// can only read rooms that are not encrypted, so only those are asked
-  /// about, and the page names them: the rest are searched from what is
-  /// loaded on this device.
-  Future<MessageSearchPage> searchMessages({
-    required List<String> rooms,
-    required String term,
-    String? nextBatch,
-  });
-
-  /// Fetches the newest events of every room the inbox has no preview or
-  /// time for yet, so its row fills in without being opened. A call during
-  /// a fill makes it go round again for rooms that arrived since.
-  Future<void> fillPreviews();
   Future<void> sendText({required String roomId, required String body});
 
   /// Shares a location as m.location; [geoUri] is an RFC 5870 `geo:` URI
@@ -316,106 +340,16 @@ abstract interface class LoomSession {
   /// Ends a poll this account started or, as someone who may delete other
   /// people's messages there, anyone's.
   Future<void> endPoll({required String roomId, required String itemId});
-  Future<void> recover({required String recoveryKey});
 
-  /// Turns encryption on for an account no client has set it up for and
-  /// returns the new recovery key (#257). [password] answers a server that
-  /// asks for the account password first; [approved] says the person has
-  /// approved the new keys on the page an earlier call named.
-  Future<RecoverySetup> setupRecovery({
-    String? password,
-    bool approved = false,
-  });
-  Future<E2eeStatus> e2EeStatus();
-
-  /// Verifying this device against the account's other devices, or null
-  /// when the session has no devices to verify against (the offline
-  /// preview).
-  DeviceVerification? get verification;
-
-  /// Starting new Matrix chats and groups, or null when the session has no
-  /// homeserver to create them on (the offline preview).
-  RoomStarter? get roomStarter;
-
-  /// Room settings and moderation, or null when the session has no
-  /// homeserver to change them on (the offline preview).
-  RoomModerator? get moderator;
-
-  /// Whether this account can be woken by pushes, so signing in to it
-  /// registers this device for them. False for the offline preview.
-  bool get receivesPushes;
-
-  /// Whether this account keeps anything on this device (its cache, keys
-  /// and unsent attachments) that sign-out has to review and clear. False
-  /// for the offline preview.
-  bool get storesOnDevice;
-
-  /// Chats decrypted so far while history recovers, as `[done, total]`, or
-  /// null when nothing is recovering.
-  Future<List<int>?> historyProgress();
-
-  /// A restored session holds its sync back until the first frame is
-  /// painted (#287); this lets it go. Does nothing once it runs.
-  void resumeAfterPaint();
-
-  /// Messages to notify about while the app is open (#95).
-  Stream<InAppNotice> get notices;
-
-  /// This account's avatar, a source for [mediaBytes].
-  Future<String?> ownAvatar();
-
-  /// The newest event the server has given the room.
-  Future<String?> newestEvent({required String roomId});
-
-  /// Marks the room read up to the event [upTo], or its newest: the
-  /// fully-read marker and a read receipt, private when [private] (#250).
-  /// Clears its unread count. Throws [ServerUnreachable] when it is worth
-  /// sending again later.
+  /// Marks the view read up to the event [upTo], or its newest, with a read
+  /// receipt, private when [private] (#250). For a chat that also moves the
+  /// fully-read marker and clears its unread count. Throws
+  /// [ServerUnreachable] when it is worth sending again later.
   Future<void> markRead({
     required String roomId,
     bool private = false,
     String? upTo,
   });
-
-  /// Starts or stops this account's typing notice in the room (#249).
-  Future<void> sendTyping({required String roomId, required bool typing});
-
-  /// Chat-row long-press (stock1, 4). Pin is the `m.favourite` tag, Low is
-  /// `m.lowpriority`, Mute is the room's push rule, and Mark unread sets
-  /// `m.marked_unread`, so each follows the account to other clients.
-  Future<void> setFavourite({required String roomId, required bool on});
-  Future<void> setLowPriority({required String roomId, required bool on});
-
-  /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings the
-  /// chat back to the inbox, as in Beeper.
-  Future<void> setArchived({required String roomId, required bool on});
-
-  /// The account's contacts combined or split by hand, as JSON (#111).
-  Future<String> peopleLinks();
-
-  /// The room's unsent draft as it travels with the account, sealed so only
-  /// this account's verified devices can read it (#413); null when the
-  /// account holds none. The JSON is `RoomDrafts`'s.
-  Future<String?> readDraft({required String roomId});
-  Future<void> writeDraft({required String roomId, required String data});
-
-  /// The people typing in the room right now, never this account; a new
-  /// list on every change.
-  Stream<List<Typer>> typing({required String roomId});
-
-  /// The people who can be @mentioned in the room, sorted by name: its
-  /// members other than this account and the bridge's bots (#140).
-  Future<List<Typer>> mentionCandidates({required String roomId});
-
-  /// Everyone joined to the room by their own name in it, this account and
-  /// bots included, or their Matrix ID: who a mention names (#239).
-  Future<List<Typer>> roomPeople({required String roomId});
-
-  /// Whether "@room" can be offered in the room (#239): a Matrix group
-  /// where this account's power level lets it notify everyone.
-  Future<bool> canMentionRoom({required String roomId});
-  Future<void> setMuted({required String roomId, required bool on});
-  Future<void> markUnread({required String roomId});
 
   /// [itemId] is the original's item ID or, when it has one, its event ID.
   Future<void> reply({
@@ -427,14 +361,6 @@ abstract interface class LoomSession {
   /// "Delete for me": hides a message on this account's devices only; the
   /// list lives in account data and nothing is sent to the room.
   Future<void> hideForMe({required String roomId, required String itemId});
-
-  /// The Matrix users this account ignores (`m.ignored_user_list`), sorted;
-  /// a new list on every change, from this device or another (#252).
-  Stream<List<String>> ignoredUsers();
-
-  /// Ignores a Matrix user or stops ignoring them. The list follows the
-  /// account, and their messages leave every chat while they are on it.
-  Future<void> setIgnored({required String userId, required bool on});
 
   /// Removes a sent message (redaction) for everyone.
   Future<void> redact({required String roomId, required String itemId});
@@ -474,6 +400,163 @@ abstract interface class LoomSession {
     /// The message it answers: its item ID or, when it has one, its event ID.
     String? replyTo,
   });
+}
+
+/// An account whose rooms can have threads (#236).
+abstract interface class Threads {
+  /// The messages of the thread under [root], in the room each call names.
+  RoomMessages inThread(String root);
+
+  /// The root of the thread a message is in, or null when it is in none.
+  /// Asks the server for a message this device lacks.
+  Future<String?> threadOf({required String roomId, required String eventId});
+}
+
+abstract interface class LoomSession implements RoomMessages {
+  String userId();
+  Stream<String> startSync();
+  Stream<List<RoomSummary>> rooms();
+
+  /// Asks the homeserver for messages containing [term] in [rooms], newest
+  /// first (#256); [nextBatch] is the last page's, for older hits. A server
+  /// can only read rooms that are not encrypted, so only those are asked
+  /// about, and the page names them: the rest are searched from what is
+  /// loaded on this device.
+  Future<MessageSearchPage> searchMessages({
+    required List<String> rooms,
+    required String term,
+    String? nextBatch,
+  });
+
+  /// Fetches the newest events of every room the inbox has no preview or
+  /// time for yet, so its row fills in without being opened. A call during
+  /// a fill makes it go round again for rooms that arrived since.
+  Future<void> fillPreviews();
+  Future<void> recover({required String recoveryKey});
+
+  /// Turns encryption on for an account no client has set it up for and
+  /// returns the new recovery key (#257). [password] answers a server that
+  /// asks for the account password first; [approved] says the person has
+  /// approved the new keys on the page an earlier call named.
+  Future<RecoverySetup> setupRecovery({
+    String? password,
+    bool approved = false,
+  });
+  Future<E2eeStatus> e2EeStatus();
+
+  /// Has the message keys uploaded that are not in the key backup yet, for a
+  /// limited time while this is listened to, and emits how that stands.
+  Stream<KeyUpload> keyUpload();
+
+  /// Verifying this device against the account's other devices, or null
+  /// when the session has no devices to verify against (the offline
+  /// preview).
+  DeviceVerification? get verification;
+
+  /// Starting new Matrix chats and groups, or null when the session has no
+  /// homeserver to create them on (the offline preview).
+  RoomStarter? get roomStarter;
+
+  /// The bots of the bridges this account manages.
+  BridgeBots get bridgeBots;
+
+  /// Room settings and moderation, or null when the session has no
+  /// homeserver to change them on (the offline preview).
+  RoomModerator? get moderator;
+
+  /// Whether this account can be woken by pushes, so signing in to it
+  /// registers this device for them. False for the offline preview.
+  bool get receivesPushes;
+
+  /// Whether this account keeps anything on this device (its cache, keys
+  /// and unsent attachments) that sign-out has to review and clear. False
+  /// for the offline preview.
+  bool get storesOnDevice;
+
+  /// Chats decrypted so far while history recovers, as `[done, total]`, or
+  /// null when nothing is recovering.
+  Future<List<int>?> historyProgress();
+
+  /// A restored session holds its sync back until the first frame is
+  /// painted (#287); this lets it go. Does nothing once it runs.
+  void resumeAfterPaint();
+
+  /// Messages to notify about while the app is open (#95).
+  Stream<InAppNotice> get notices;
+
+  /// This account's avatar, a source for [mediaBytes].
+  Future<String?> ownAvatar();
+
+  /// The newest event the server has given the room.
+  Future<String?> newestEvent({required String roomId});
+
+  /// Starts or stops this account's typing notice in the room (#249).
+  Future<void> sendTyping({required String roomId, required bool typing});
+
+  /// Chat-row long-press (stock1, 4). Pin is the `m.favourite` tag, Low is
+  /// `m.lowpriority`, Mute is the room's push rule, and Mark unread sets
+  /// `m.marked_unread`, so each follows the account to other clients.
+  Future<void> setFavourite({required String roomId, required bool on});
+  Future<void> setLowPriority({required String roomId, required bool on});
+
+  /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings the
+  /// chat back to the inbox, as in Beeper.
+  Future<void> setArchived({required String roomId, required bool on});
+
+  /// The account's contacts combined or split by hand, as JSON (#111).
+  Future<String> peopleLinks();
+
+  /// The room's unsent draft as it travels with the account, sealed so only
+  /// this account's verified devices can read it (#413); null when the
+  /// account holds none. The JSON is `RoomDrafts`'s.
+  Future<String?> readDraft({required String roomId});
+  Future<void> writeDraft({required String roomId, required String data});
+
+  /// The same as [readDraft], asked of the server, which can have one that no
+  /// sync has brought here yet.
+  Future<String?> fetchDraft({required String roomId});
+
+  /// Whether the account still has the identity this device was verified for,
+  /// asked of the server. Its other devices can't read what is written under
+  /// one it had before.
+  Future<bool> identityIsPublished();
+
+  /// Who wrote the message a draft replies to and what it says, for a draft
+  /// that only names it; null where it can't be shown.
+  Future<ReplyQuote?> quotedMessage({
+    required String roomId,
+    required String eventId,
+  });
+
+  /// A room whenever a sync brings a new draft for it, and null when any
+  /// room's may be new, or readable only now that this device is verified.
+  Stream<String?> draftChanges();
+
+  /// The people typing in the room right now, never this account; a new
+  /// list on every change.
+  Stream<List<Typer>> typing({required String roomId});
+
+  /// The people who can be @mentioned in the room, sorted by name: its
+  /// members other than this account and the bridge's bots (#140).
+  Future<List<Typer>> mentionCandidates({required String roomId});
+
+  /// Everyone joined to the room by their own name in it, this account and
+  /// bots included, or their Matrix ID: who a mention names (#239).
+  Future<List<Typer>> roomPeople({required String roomId});
+
+  /// Whether "@room" can be offered in the room (#239): a Matrix group
+  /// where this account's power level lets it notify everyone.
+  Future<bool> canMentionRoom({required String roomId});
+  Future<void> setMuted({required String roomId, required bool on});
+  Future<void> markUnread({required String roomId});
+
+  /// The Matrix users this account ignores (`m.ignored_user_list`), sorted;
+  /// a new list on every change, from this device or another (#252).
+  Stream<List<String>> ignoredUsers();
+
+  /// Ignores a Matrix user or stops ignoring them. The list follows the
+  /// account, and their messages leave every chat while they are on it.
+  Future<void> setIgnored({required String userId, required bool on});
 
   /// The preview service's card for a web link (the device never fetches
   /// the page), or null when it has none or no service is configured.
@@ -678,6 +761,13 @@ abstract class Event with _$Event {
 
     /// A poll's answers and votes; [body] is its question (#237).
     Poll? poll,
+
+    /// The event ID of the root of the thread this is a reply in (#236).
+    String? threadRoot,
+
+    /// The thread under this message, when it has replies: how many, who
+    /// wrote them and the latest. Only a chat's messages have it.
+    ThreadSummary? thread,
   }) = _Event;
 }
 
@@ -804,6 +894,17 @@ String hostedLabel(String label, String? host) => switch (hostLabel(host)) {
 /// membership event, so anyone can; `bridgeHost` is set only where the core
 /// matched the bot to a bridge this account has.
 bool ownBridgeBot(RoomSummary r) => r.isBridgeBot && r.bridgeHost != null;
+
+/// The Matrix ID of the bridge bot whose chat [r] is, when Loom manages it:
+/// the bot of one of this account's own bridges ([ownBridgeBot], or one of
+/// [own], from [BridgeBots.ownBridgeBots]), or [added], the one the person
+/// added for this chat. Null as soon as anyone else is in the chat, or
+/// invited to it.
+String? managedBot(RoomSummary r, {String? added, Set<String> own = const {}}) {
+  final String? bot = r.loneMember;
+  if (bot == null || r.invite) return null;
+  return ownBridgeBot(r) || bot == added || own.contains(bot) ? bot : null;
+}
 
 /// A Matrix app someone is known to use: their Matrix chat wears its mark and
 /// name in place of Matrix's (#434).
@@ -953,6 +1054,44 @@ abstract interface class RoomInvites {
 
   /// Leaves the room and forgets it.
   Future<void> declineInvite({required String roomId});
+}
+
+/// Joining a room by its address (#260), and asking to join one that lets
+/// people in on request (#242). Only ever for the person's own tap.
+abstract interface class RoomJoiner {
+  /// The room [address] leads to, as the person is asked about it. [via]
+  /// are the servers a link to it named. Joins nothing. Throws
+  /// [RoomRefused] when there is none.
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  });
+
+  /// Joins the room found. Throws [RoomRefused] when it does not let this
+  /// account in.
+  Future<void> joinRoom({required String roomId, required List<String> via});
+
+  /// Asks to be let into the room found. Everyone in it can read [reason].
+  /// Throws [RoomRefused] when it takes no such request.
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  });
+
+  /// Takes back a request nobody has answered, and forgets the room.
+  Future<void> withdrawRequest({required String roomId});
+
+  /// Whether there is an invite to the room that the list leaves out, because
+  /// someone this account ignores sent it: such as their answer to a request
+  /// to join.
+  Future<bool> hiddenInvite({required String roomId});
+}
+
+/// The server's word on why this account was not let into a room.
+class RoomRefused implements Exception {
+  const new(this.why);
+  final JoinRefusal why;
 }
 
 /// The account's own notification rules, kept on its server so every

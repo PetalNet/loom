@@ -28,7 +28,9 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/identity.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/section.dart";
+import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
+import "../../composer/application/room_drafts.dart" show isReplyById;
 import "../../composer/application/send.dart";
 import "../../composer/data/location.dart";
 import "../../composer/presentation/attach_panel.dart";
@@ -47,6 +49,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
+import "../application/quoted.dart";
 import "../application/timeline.dart";
 import "../domain/sender_label.dart";
 import "body_text.dart";
@@ -56,6 +59,8 @@ import "chat_visuals.dart";
 import "composer_text.dart";
 import "mention_menu.dart";
 import "message_parts.dart";
+import "network_swipe.dart";
+import "panel_slot.dart";
 import "send_label.dart";
 import "voice_bar.dart";
 
@@ -79,8 +84,9 @@ class ComposerBar extends HookConsumerWidget {
     super.key,
   });
 
-  /// The system insets at the bottom of the whole page: the page's own
-  /// Scaffold hides them from everything in its body.
+  /// The system inset at the bottom of the whole page, and how far the
+  /// keyboard reaches over it: the page's own Scaffold hides them from
+  /// everything in its body.
   final double padding;
   final double keyboard;
 
@@ -90,7 +96,9 @@ class ComposerBar extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (person: Contact p, room: _) = ref.watch(currentChatProvider);
+    final (person: Contact p, room: _, :ThreadRef? thread) = ref.watch(
+      currentChatProvider,
+    );
     final Endpoint route = ref.watch(chatRouteProvider);
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
@@ -133,15 +141,24 @@ class ComposerBar extends HookConsumerWidget {
     if (ref.watch(chatRoomsProvider.select((r) => r.local != null))) {
       return const SizedBox.shrink();
     }
+    // A thread from before the network stopped carrying them can be read.
+    if (thread != null &&
+        !ref.watch(chatRoomsProvider.select((r) => r.threads))) {
+      return const SizedBox.shrink();
+    }
     final MutationState<void> command = ref.watch(
-      sendMessage((session, route.roomId)),
+      sendMessage(sendKey(session, route.roomId, thread?.root)),
     );
     final bool sending = command is MutationPending || state.uploading;
     final bool busy =
         sending || state.capturing || state.recording || state.voice != null;
     // The gap under the composer matches the 12 dp at its sides (#393). A
-    // system inset below the chat already supplies part of it.
-    final double composerGap = math.max<double>(4, 12 - padding);
+    // system inset below the chat already supplies part of it, unless the
+    // keyboard is over that.
+    final double composerGap = math.min(
+      12,
+      math.max<double>(4, 12 - padding) + keyboard,
+    );
     final List<Endpoint> chips = ref
         .watch(chipOrderProvider(session, p.id))
         .unlockView;
@@ -153,8 +170,6 @@ class ComposerBar extends HookConsumerWidget {
     // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
     // and nothing staged that a switch would drop.
     final bool wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
-    final bool inlineTray =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.android && !popovers;
 
     /// The picker's people for the "@name" being typed, if it shows.
     List<Typer> mentioned() => !adapter.members || text.mention.value == null
@@ -250,34 +265,30 @@ class ComposerBar extends HookConsumerWidget {
         // Beside a rail the header's chips never scroll off, and the field
         // names the network.
         if (p.routes.length > 1 && !c.hasRail)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              // Each room's newest message, watched here: the label
-              // rebuilds when one changes, not with every snapshot.
-              child: Consumer(
-                builder: (_, ref, _) => SendLabel(
-                  swipe: controls.swipe,
-                  locked: !canSwitch,
-                  wide: wideSwipe,
-                  names: names,
-                  routes: chips,
-                  current: route,
-                  last: ref
-                      .watch(
-                        mergedConversationProvider(session, p.id).select(
-                          (s) => IMap({
-                            for (final e
-                                in s.value ?? const IListConst<Event>([]))
-                              if (e.delivery != Delivery.system)
-                                e.roomId: e.time,
-                          }),
-                        ),
-                      )
-                      .unlockView,
-                  onPick: composer.pickRoute,
-                ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            // Each room's newest message, watched here: the label
+            // rebuilds when one changes, not with every snapshot.
+            child: Consumer(
+              builder: (_, ref, _) => SendLabel(
+                swipe: controls.swipe,
+                locked: !canSwitch,
+                wide: wideSwipe,
+                names: names,
+                routes: chips,
+                current: route,
+                last: ref
+                    .watch(
+                      mergedConversationProvider(session, p.id).select(
+                        (s) => IMap({
+                          for (final e
+                              in s.value ?? const IListConst<Event>([]))
+                            if (e.delivery != Delivery.system) e.roomId: e.time,
+                        }),
+                      ),
+                    )
+                    .unlockView,
+                onPick: composer.pickRoute,
               ),
             ),
           ),
@@ -289,7 +300,11 @@ class ComposerBar extends HookConsumerWidget {
         SizedBox(
           key: controls.bar,
           width: double.infinity,
-          child: Padding(
+          // A sideways drag anywhere on the bar or beside it, the buttons too,
+          // switches network while the box is empty (#389).
+          child: NetworkSwipeArea(
+            swipe: controls.swipe,
+            enabled: wideSwipe,
             padding: EdgeInsets.fromLTRB(12, 0, 12, composerGap),
             // With a hardware keyboard, Enter sends and Shift+Enter
             // adds a line.
@@ -338,7 +353,6 @@ class ComposerBar extends HookConsumerWidget {
                     : KeyEventResult.ignored,
                 child: composerSurface(
                   c,
-                  swipe: wideSwipe ? controls.swipe : null,
                   leave: () => !wideSwipe && controls.swipe.idle.value,
                   button: ListenableBuilder(
                     // While an edit is on its way, Send is for other words
@@ -395,18 +409,25 @@ class ComposerBar extends HookConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (state.picks.isNotEmpty)
-                        StagedPicks(
-                          picks: state.picks.unlockView,
-                          onRemove: composer.removePick,
-                          onReview: state.uploading ? null : review,
-                        ),
-                      if (state.editing ?? state.reply case final r?)
-                        _ReplyBar(
-                          r,
-                          editing: state.editing != null,
-                          saving: state.savingEdit != null,
-                        ),
+                      UnfoldSlot(
+                        child: state.picks.isEmpty
+                            ? null
+                            : StagedPicks(
+                                picks: state.picks.unlockView,
+                                onRemove: composer.removePick,
+                                onReview: state.uploading ? null : review,
+                              ),
+                      ),
+                      UnfoldSlot(
+                        child: switch (state.editing ?? state.reply) {
+                          final Event r => _ReplyBar(
+                            r,
+                            editing: state.editing != null,
+                            saving: state.savingEdit != null,
+                          ),
+                          null => null,
+                        },
+                      ),
                       Focus(
                         canRequestFocus: false,
                         skipTraversal: true,
@@ -437,7 +458,7 @@ class ComposerBar extends HookConsumerWidget {
                           ),
                           onChanged: composer.typed,
                           focusNode: text.field,
-                          onTap: composer.closePanels,
+                          onTap: composer.tapped,
                           // Enter presses the focused button here,
                           // where the composer's own Enter sends.
                           leading: Shortcuts(
@@ -445,41 +466,47 @@ class ComposerBar extends HookConsumerWidget {
                               SingleActivator(LogicalKeyboardKey.enter):
                                   ActivateIntent(),
                             },
-                            child: MenuAnchor(
-                              controller: controls.attachMenu,
-                              onClose: composer.closeAttach,
-                              // Above the composer, which grows by the
-                              // staged row.
-                              alignmentOffset: Offset(
-                                0,
-                                -panelHeight -
-                                    56 -
-                                    (state.picks.isEmpty ? 0 : stagedHeight),
+                            // Above the composer, which grows by the staged
+                            // row over the same time.
+                            child: TweenAnimationBuilder(
+                              tween: Tween<double>(
+                                end: state.picks.isEmpty ? 0 : stagedHeight,
                               ),
-                              reservedPadding: const EdgeInsets.all(12),
-                              clipBehavior: Clip.antiAlias,
-                              style: const MenuStyle(
-                                shape: WidgetStatePropertyAll(
-                                  RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.all(
-                                      Radius.circular(16),
+                              duration: c.motion,
+                              curve: Unfold.curve,
+                              builder: (c, staged, button) => MenuAnchor(
+                                controller: controls.attachMenu,
+                                onClose: composer.closeAttach,
+                                alignmentOffset: Offset(
+                                  0,
+                                  -panelHeight - 56 - staged,
+                                ),
+                                reservedPadding: const EdgeInsets.all(12),
+                                clipBehavior: Clip.antiAlias,
+                                style: const MenuStyle(
+                                  shape: WidgetStatePropertyAll(
+                                    RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.all(
+                                        Radius.circular(16),
+                                      ),
                                     ),
                                   ),
-                                ),
-                                padding: WidgetStatePropertyAll(
-                                  EdgeInsets.zero,
-                                ),
-                              ),
-                              menuChildren: [
-                                if (popovers)
-                                  Focus(
-                                    focusNode: controls.attachFocus,
-                                    child: SizedBox(
-                                      width: 384,
-                                      child: attachPanel,
-                                    ),
+                                  padding: WidgetStatePropertyAll(
+                                    EdgeInsets.zero,
                                   ),
-                              ],
+                                ),
+                                menuChildren: [
+                                  if (popovers)
+                                    Focus(
+                                      focusNode: controls.attachFocus,
+                                      child: SizedBox(
+                                        width: 384,
+                                        child: attachPanel,
+                                      ),
+                                    ),
+                                ],
+                                child: button,
+                              ),
                               // A 48 dp target with the mocks' plain outlined
                               // add_circle (stock2, threads4).
                               child: SizedBox(
@@ -499,8 +526,7 @@ class ComposerBar extends HookConsumerWidget {
                                   disabledColor: Theme.of(c).disabledColor,
                                   onPressed: busy || state.editing != null
                                       ? null
-                                      : () =>
-                                            composer.attach(inline: inlineTray),
+                                      : composer.attach,
                                   icon: Badge.count(
                                     count: state.picks.length,
                                     isLabelVisible: state.picks.isNotEmpty,
@@ -598,25 +624,38 @@ class ComposerBar extends HookConsumerWidget {
           ),
         ),
         const _TrackersRemoved(),
-        if (state.panel && !popovers)
-          CallbackShortcuts(
-            bindings: {const SingleActivator(LogicalKeyboardKey.escape): emoji},
-            child: Focus(
-              focusNode: controls.emojiFocus,
-              child: EmojiPanel(onPick: pickEmoji),
+        if (!popovers)
+          // A short window has less room than a panel.
+          Flexible(
+            child: PanelSlot(
+              height: panelHeight,
+              keyboard: keyboard,
+              waiting: state.handoff,
+              gap: 12 - composerGap,
+              onHeight: (height) => controls.panel = height,
+              onLift: (lifted) => controls.panelLifted = lifted,
+              child: state.panel
+                  ? CallbackShortcuts(
+                      bindings: {
+                        const SingleActivator(LogicalKeyboardKey.escape): emoji,
+                      },
+                      child: Focus(
+                        focusNode: controls.emojiFocus,
+                        child: EmojiPanel(onPick: pickEmoji),
+                      ),
+                    )
+                  : state.attaching
+                  ? attachPanel
+                  : null,
             ),
           ),
-        if (state.attaching && !popovers)
-          attachPanel
-        else if (!popovers && !state.panel && state.handoff)
-          SizedBox(height: math.max(0, panelHeight - keyboard)),
       ],
     );
   }
 
   Future<void> _attach(BuildContext c, WidgetRef ref, String action) async {
     final LoomSession session = ref.read(currentSessionProvider);
-    final (:Contact person, room: _) = ref.read(currentChatProvider);
+    final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
     final Composer composer = ref.read(composerProvider.notifier);
     switch (action) {
       case "Camera":
@@ -873,22 +912,25 @@ class _ReplyBar extends ConsumerWidget {
   /// Its event ID; a message still being sent has only its row's.
   String get _id => r.eventId ?? r.id;
 
-  Future<void> _open(BuildContext c, WidgetRef ref) async {
-    final bool reached = await ref
-        .read(chatHistoryProvider.notifier)
-        .openMessage(room: r.roomId, id: _id);
-    if (reached || !c.mounted) return;
-    ref
-        .read(composerProvider.notifier)
-        .report("That message is too far back to show here.");
-  }
-
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (person: Contact(:String name, id: _, routes: _, kind: _), room: _) =
-        ref.watch(currentChatProvider);
+    final (person: Contact(:String name), room: _, thread: _) = ref.watch(
+      currentChatProvider,
+    );
     final bool group = ref.watch(chatRoomsProvider.select((r) => r.group));
     final Composer composer = ref.watch(composerProvider.notifier);
+    final Event r = isReplyById(this.r)
+        ? ref
+                  .watch(
+                    quotedProvider(
+                      ref.watch(currentSessionProvider),
+                      this.r.roomId,
+                      _id,
+                    ),
+                  )
+                  .value ??
+              this.r
+        : this.r;
     final PreviewPresentation preview = eventPreview(r, previewOf);
     final bool thumb = r.media != null && QuoteThumb.shows(r.media!);
     final bool seeking = ref.watch(
@@ -904,7 +946,11 @@ class _ReplyBar extends ConsumerWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            onTap: () => unawaited(_open(c, ref)),
+            onTap: () => unawaited(
+              ref
+                  .read(chatHistoryProvider.notifier)
+                  .openQuoted(room: r.roomId, id: _id),
+            ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
               child: Row(
@@ -1026,33 +1072,36 @@ class _TrackersRemoved extends ConsumerWidget {
       listenable: text.draft,
       builder: (c, _) {
         final int n = text.trackersRemoved;
-        if (n == 0) return const SizedBox.shrink();
         final ColorScheme cs = Theme.of(c).colorScheme;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
-          child: Row(
-            spacing: 6,
-            children: [
-              Icon(
-                Symbols.verified_user_rounded,
-                size: 16,
-                fill: 1,
-                color: cs.primary,
-              ),
-              Text(
-                "$n tracker${n == 1 ? "" : "s"} removed",
-                style: type(12, FontWeight.w500, c.muted),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        return UnfoldSlot(
+          child: n == 0
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 0, 16, 4),
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      Icon(
+                        Symbols.verified_user_rounded,
+                        size: 16,
+                        fill: 1,
+                        color: cs.primary,
+                      ),
+                      Text(
+                        "$n tracker${n == 1 ? "" : "s"} removed",
+                        style: type(12, FontWeight.w500, c.muted),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        onPressed: text.undoStrip,
+                        child: const Text("Undo"),
+                      ),
+                    ],
+                  ),
                 ),
-                onPressed: text.undoStrip,
-                child: const Text("Undo"),
-              ),
-            ],
-          ),
         );
       },
     );

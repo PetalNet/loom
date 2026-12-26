@@ -117,7 +117,9 @@ class _SecurityState extends ConsumerState<SecurityPage> {
                     ? "Checking…"
                     : trust == null
                     ? "Couldn’t check. Open to verify or restore."
-                    : trust.words,
+                    : trust.words(
+                        ref.watch(keyUploadProvider(_session)).latest,
+                      ),
                 onTap: () => _open(const VerificationPage()),
               ),
               if (_service case final service?)

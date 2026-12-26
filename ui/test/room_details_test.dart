@@ -79,6 +79,9 @@ class _Account extends MockLoom implements RoomTrustSource {
   /// device has not heard of.
   String? theirs;
 
+  /// Whose ID looks like a bridge's bot.
+  String? bridgeBot;
+
   /// How often a room's details were read.
   int detailReads = 0;
 
@@ -129,6 +132,7 @@ class _Account extends MockLoom implements RoomTrustSource {
       topicText: mayTopic ? whole : null,
       canSetTopic: mayTopic,
       canEncrypt: canEncrypt && plain.contains(roomId),
+      bridgeBot: bridgeBot,
       canRename: allowed && own.canRename,
       canSetAvatar: false,
       canInvite: allowed && own.canInvite,
@@ -709,6 +713,24 @@ void main() {
     check(session.encrypting).deepEquals([_walks]);
   });
 
+  testWidgets("whose name keeps encryption from being offered is said", (
+    tester,
+  ) async {
+    const says =
+        "Encryption isn't offered: @bridge:example.org looks like a bridge's bot";
+    await _open(
+      tester,
+      _Account(plain: {_walks})..bridgeBot = "@bridge:example.org",
+      _walks,
+    );
+    check(_count(says)).equals(1);
+    check(_count("Turn on encryption")).equals(0);
+    // Not of a room that is encrypted after all.
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _Account()..bridgeBot = "@bridge:example.org", _walks);
+    check(_count(says)).equals(0);
+  });
+
   testWidgets("encryption is not offered without the power or once it is on", (
     tester,
   ) async {
@@ -949,16 +971,17 @@ void main() {
     await tester.tap(find.text("Leave chat"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("Leave"));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
     check(_count("Could not leave Weekend walks")).equals(1);
     check(await listed()).isTrue();
-    await tester.pump(const Duration(seconds: 2));
+    // It stays in the page, with a way to try again that asks again.
+    await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
+    check(_count("Could not leave Weekend walks")).equals(1);
+    check(_count("Encrypted, not checked")).equals(1);
 
     session.refuse = false;
-    await _menu(tester);
-    await tester.tap(find.text("Leave chat"));
+    await tester.tap(find.text("Try again"));
     await tester.pumpAndSettle();
     await tester.tap(find.text("Leave"));
     await tester.pumpAndSettle();

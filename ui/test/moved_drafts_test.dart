@@ -8,6 +8,7 @@ import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/moved_drafts.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "imessage_fake.dart";
@@ -49,6 +50,10 @@ void main() {
   late List<Direct> opened;
   late bool closed;
 
+  /// The messages the worker has, and the rows the core was told of instead.
+  late Set<Object?> known;
+  late List<Wire> told;
+
   String old(Direct route) =>
       "local:imessage:${localRoomHash(localRoomId(route, login))}";
 
@@ -58,20 +63,26 @@ void main() {
     drafts = RoomDrafts(await SharedPreferences.getInstance(), _user);
     opened = [];
     closed = false;
+    known = {"1"};
+    told = [];
   });
 
-  Future<void> words(Direct route, String text) =>
-      MediaDrafts.save("local:imessage:text", old(route), [
-        (
-          id: null,
-          name: "",
-          mime: "text/plain",
-          bytes: Uint8List(0),
-          caption: text,
-          voiceMs: null,
-          voiceBars: null,
-        ),
-      ]);
+  Future<void> words(
+    Direct route,
+    String text, [
+    String? id,
+    String reply = "",
+  ]) => MediaDrafts.save("local:imessage:text", old(route), [
+    (
+      id: id,
+      name: reply,
+      mime: "text/plain",
+      bytes: Uint8List(0),
+      caption: text,
+      voiceMs: null,
+      voiceBars: null,
+    ),
+  ]);
 
   Future<void> staged(Direct route, List<DraftItem> files) =>
       MediaDrafts.save("local:imessage", old(route), files);
@@ -104,6 +115,11 @@ void main() {
     routes: routes,
     user: _user,
     drafts: drafts,
+    known: known,
+    lost: (rows) async {
+      if (closed) throw StateError("The core is closed");
+      told.addAll(rows);
+    },
     open: (route) async {
       if (closed) throw StateError("The core is closed");
       opened.add(route);
@@ -119,6 +135,72 @@ void main() {
   /// The keys of the stores there were.
   Iterable<String> left() =>
       phone.drafts.keys.where((key) => key.contains("local:imessage"));
+
+  test("what nobody knows went is shown as that, and not sent", () async {
+    known = {"2"};
+    await unsent(robin, [
+      {"id": "1", "text": "One", "time": 1, "handed": true, "reply": "0"},
+      {"id": "2", "text": "Two", "time": 2, "handed": true},
+      {"id": "3", "text": "", "time": 3, "handed": true, "file": "a.pdf"},
+    ]);
+    closed = true;
+    await check(move()).throws<StateError>();
+    check(left()).isNotEmpty();
+    closed = false;
+    await move();
+    check(told.map((r) => (r["id"], r["text"], r["replyTo"])))
+        .deepEquals([("1", "One", "0"), ("3", "a.pdf", null)]);
+    for (final row in told) {
+      check(row["status"]).equals("uncertain");
+      check(row["mine"]).equals(true);
+      check(row["sender"]).equals(robin.sender);
+      check(row["recipient"]).equals(robin.peer);
+    }
+    check(drafts.read(room).text).isEmpty();
+    check(left()).isEmpty();
+  });
+
+  test("a draft still answers what it did", () async {
+    await words(robin, "Yes", null, "asked");
+    await move();
+    check(drafts.read(room).text).equals("Yes");
+    check(drafts.read(room).reply?.eventId).equals(localEventId(room, "asked"));
+  });
+
+  test("what was sent from the bar is not a draft again", () async {
+    await unsent(robin, [
+      {"id": "1", "text": "On my way", "time": 1, "handed": true, "bar": "b"},
+    ]);
+    await words(robin, "On my way", "b");
+    await move();
+    check(drafts.read(room).text).equals("");
+    check(left()).isEmpty();
+  });
+
+  test("the same words typed again since are kept", () async {
+    await unsent(robin, [
+      {"id": "1", "text": "Ha", "time": 1, "handed": true, "bar": "b"},
+    ]);
+    await words(robin, "Ha", "c");
+    await move();
+    check(drafts.read(room).text).equals("Ha");
+  });
+
+  test("a message half put back in the bar is there once", () async {
+    await unsent(robin, [
+      {
+        "id": "1",
+        "text": "One",
+        "time": 1,
+        "refused": true,
+        "back": ["d", "One\nTwo", null],
+      },
+      {"id": "2", "text": "Two", "time": 2},
+    ]);
+    await words(robin, "One\nTwo ", "d");
+    await move();
+    check(drafts.read(room).text.trim()).equals("One\nTwo");
+  });
 
   test("what never went out comes before what was typed since", () async {
     await unsent(robin, [
@@ -235,26 +317,29 @@ void main() {
     check(saved.voiceBars).isNotNull().deepEquals([0, 255]);
   });
 
-  test("words written for a second try are kept, and its file is not", () async {
-    await unsent(robin, [
-      for (final (id, text, handed) in [
-        ("1", "The lease", true),
-        ("2", "The lease", false),
-        ("3", "The new lease", false),
-      ])
-        {
-          "id": id,
-          "text": text,
-          "time": 1,
-          "file": "a",
-          "fileId": "a",
-          if (handed) "handed": true,
-        },
-    ]);
-    await move();
-    check(await files()).isEmpty();
-    check(drafts.read(room).text).equals("The new lease");
-  });
+  test(
+    "words written for a second try are kept, and its file is not",
+    () async {
+      await unsent(robin, [
+        for (final (id, text, handed) in [
+          ("1", "The lease", true),
+          ("2", "The lease", false),
+          ("3", "The new lease", false),
+        ])
+          {
+            "id": id,
+            "text": text,
+            "time": 1,
+            "file": "a",
+            "fileId": "a",
+            if (handed) "handed": true,
+          },
+      ]);
+      await move();
+      check(await files()).isEmpty();
+      check(drafts.read(room).text).equals("The new lease");
+    },
+  );
 
   test("a chat only its list knows of is found", () async {
     await words(lena, "Hello");

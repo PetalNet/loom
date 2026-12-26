@@ -33,7 +33,7 @@ final class AccountProvider
   Account create() => Account();
 }
 
-String _$accountHash() => r'ef98d80b85780cd9ffddc09655fbe8b792c972b8';
+String _$accountHash() => r'6242da2358c2c872856be52345b1540f8823e2af';
 
 abstract class _$Account extends $AsyncNotifier<LoomSession?> {
   FutureOr<LoomSession?> build();

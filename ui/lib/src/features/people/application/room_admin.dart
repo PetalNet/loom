@@ -73,6 +73,12 @@ bool hasRoomSettings(RoomPowers? powers) =>
         powers.canSetAlias ||
         powers.canUnban);
 
+/// Whether someone whom nobody in the room invites or lets in can join it:
+/// anyone, the members of another room, or by a rule Loom does not know.
+bool opensToOthers(RoomPowers? powers) =>
+    powers != null &&
+    !const {"invite", "knock", "private"}.contains(powers.joinRule);
+
 /// Whether people may ask to join a room that is Matrix's own.
 bool takesRequests(RoomPowers? powers) =>
     powers != null &&

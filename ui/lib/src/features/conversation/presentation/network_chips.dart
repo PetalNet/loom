@@ -449,7 +449,14 @@ class _Chip extends HookWidget {
         ),
       ),
     );
-    return maxLabel > 0 ? chip : Tooltip(message: name, child: chip);
+    return maxLabel > 0
+        ? chip
+        // For a mouse only: held by a finger, the row slides from chip to chip.
+        : Tooltip(
+            message: name,
+            triggerMode: TooltipTriggerMode.manual,
+            child: chip,
+          );
   }
 
   @override

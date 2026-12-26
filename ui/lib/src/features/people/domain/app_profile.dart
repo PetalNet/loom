@@ -60,6 +60,27 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
     ),
   };
 
+  /// The summary of a thread, with its people as the contacts know them.
+  ThreadSummary? _thread(ThreadSummary? t) {
+    if (t == null) return null;
+    final ThreadReply? latest = t.latest;
+    final AppProfile? last = this[latest?.sender];
+    if (last == null && t.people.every((p) => this[p.userId] == null)) return t;
+    return ThreadSummary(
+      count: t.count,
+      people: t.people.map(typer).toList(),
+      latest: last == null
+          ? latest
+          : ThreadReply(
+              eventId: latest!.eventId,
+              sender: latest.sender,
+              senderName: last.name,
+              body: latest.body,
+              ts: latest.ts,
+            ),
+    );
+  }
+
   Event event(Event e) {
     final AppProfile? sender = this[e.sender];
     final ReplyQuote? reply = _quote(e.reply);
@@ -74,8 +95,15 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
     final String? html = _mentions(
       e.html == null ? null : emoteHtmlAs(e.html!, was, now),
     );
-    if (sender == null && identical(reply, e.reply) && html == e.html) return e;
+    final ThreadSummary? thread = _thread(e.thread);
+    if (sender == null &&
+        identical(reply, e.reply) &&
+        identical(thread, e.thread) &&
+        html == e.html) {
+      return e;
+    }
     return e.copyWith(
+      thread: thread,
       body: emoteLineAs(e.body, was, now),
       reply: reply,
       html: html,

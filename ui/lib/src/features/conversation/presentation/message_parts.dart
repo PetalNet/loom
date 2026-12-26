@@ -673,8 +673,8 @@ class SwipeToReply extends HookWidget {
     final ValueNotifier<double> dx = useState<double>(0);
     final ObjectRef<double> from = useRef<double>(0);
     useEffect(() {
-      void tick() => dx.value =
-          from.value * (1 - Easing.emphasizedDecelerate.transform(back.value));
+      void tick() =>
+          dx.value = from.value * (1 - easeEnter.transform(back.value));
       back.addListener(tick);
       return () => back.removeListener(tick);
     }, const []);
@@ -696,6 +696,10 @@ class SwipeToReply extends HookWidget {
     void release() {
       if ((dx.value * sign) >= threshold) onReply?.call();
       if (dx.value == 0) return;
+      if (MediaQuery.disableAnimationsOf(c)) {
+        dx.value = 0;
+        return;
+      }
       from.value = dx.value;
       back.forward(from: 0);
     }
@@ -1132,7 +1136,7 @@ class _ThreadPainter extends CustomPainter {
 /// The line under your message, per msgstates2: "Sending…" with a clock while
 /// in flight, or "Waiting for connection" while [offline] (#458);
 /// "Tap to retry" in the error colour when it failed; otherwise
-/// "Seen by Janet" under the last of your messages each reader read, like
+/// "Seen by Petra" under the last of your messages each reader read, like
 /// Beeper's (Parker 12-08): two names, then a count; tap for the full list,
 /// which is the caller's shared people sheet ([onSeenBy]).
 class DeliveryLine extends StatelessWidget {

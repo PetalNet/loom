@@ -1,11 +1,16 @@
+import "dart:async";
+import "dart:math" as math;
+
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        FlagProperty,
         IterableProperty,
         ObjectFlagProperty,
-        StringProperty;
+        StringProperty,
+        clampDouble;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -67,7 +72,10 @@ Color tapbackFill(ColorScheme cs, TapbackEntry t) {
 /// A tap toggles your own reaction and nothing else; a long press or a
 /// secondary click lists who reacted (#401). Without [onToggle] (a chat you
 /// cannot react in) a tap does nothing.
-class Tapbacks extends StatelessWidget {
+///
+/// A pill that comes later grows in, and one that goes shrinks out. Its line
+/// and the pills beside it move on the same value (#390).
+class Tapbacks extends StatefulWidget {
   const new({
     required this.entries,
     required this.own,
@@ -75,6 +83,8 @@ class Tapbacks extends StatelessWidget {
     required this.onToggle,
     required this.onInspect,
     this.avatar,
+    this.arriving = false,
+    this.onGone,
     super.key,
   });
   final List<TapbackEntry> entries;
@@ -86,29 +96,26 @@ class Tapbacks extends StatelessWidget {
   final ValueChanged<String> onInspect;
   final Widget Function(String userId, double size)? avatar;
 
+  /// The first [entries] come in too, rather than being there already.
+  final bool arriving;
+
+  /// Called when the last pill has left.
+  final VoidCallback? onGone;
+
+  /// The gap above each line, and after each pill (before it on your own
+  /// message). A pill brings its own, so that it opens with it.
+  static const above = 4.0;
+  static const beside = 6.0;
+
   @override
-  Widget build(BuildContext c) => Wrap(
-    alignment: own ? WrapAlignment.end : WrapAlignment.start,
-    spacing: 6,
-    runSpacing: 4,
-    children: [
-      for (final t in entries)
-        _ReactionPill(
-          entry: t,
-          label: label(t.key),
-          avatar: avatar,
-          onInspect: () => onInspect(t.key),
-          onToggle: onToggle == null ? null : () => onToggle!(t.key),
-        ),
-    ],
-  );
+  State<Tapbacks> createState() => _TapbacksState();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(IterableProperty<TapbackEntry>("entries", entries))
-      ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"))
       ..add(ObjectFlagProperty<String Function(String)>.has("label", label))
       ..add(
         ObjectFlagProperty<ValueChanged<String>>.has("onInspect", onInspect),
@@ -119,7 +126,184 @@ class Tapbacks extends StatelessWidget {
           "avatar",
           avatar,
         ),
-      );
+      )
+      ..add(FlagProperty("arriving", value: arriving, ifTrue: "arriving"))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onGone", onGone));
+  }
+}
+
+class _TapbacksState extends State<Tapbacks> with TickerProviderStateMixin {
+  /// The pills on screen in their order, with those still leaving.
+  List<_Pill> _pills = [];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_pills.isNotEmpty) return;
+    _pills = [for (final e in widget.entries) _come(e, grow: widget.arriving)];
+  }
+
+  @override
+  void didUpdateWidget(Tapbacks old) {
+    super.didUpdateWidget(old);
+    final Map<String, _Pill> before = {
+      for (final _Pill p in _pills) p.entry.key: p,
+    };
+    final next = <_Pill>[
+      for (final TapbackEntry e in widget.entries)
+        switch (before[e.key]) {
+          final _Pill p => _back(p, e),
+          null => _come(e, grow: true),
+        },
+    ];
+    final Set<String> here = {for (final e in widget.entries) e.key};
+    // One that leaves stays behind the pill it was behind.
+    for (final (int i, _Pill p) in _pills.indexed) {
+      if (here.contains(p.entry.key)) continue;
+      _leave(p);
+      next.insert(i == 0 ? 0 : next.indexOf(_pills[i - 1]) + 1, p);
+    }
+    _pills = next;
+  }
+
+  _Pill _come(TapbackEntry e, {required bool grow}) {
+    final p = _Pill(e, AnimationController.unbounded(vsync: this, value: 1));
+    if (grow && context.motion != Duration.zero) {
+      p.shown.value = 0;
+      _grow(p);
+    }
+    return p;
+  }
+
+  _Pill _back(_Pill p, TapbackEntry e) {
+    p.entry = e;
+    if (p.leaving) {
+      p.leaving = false;
+      _grow(p);
+    }
+    return p;
+  }
+
+  void _grow(_Pill p) {
+    if (context.motion == Duration.zero) {
+      p.shown.value = 1;
+    } else {
+      p.shown.animateTo(1, duration: context.springMotion, curve: springy);
+    }
+  }
+
+  void _leave(_Pill p) {
+    if (p.leaving) return;
+    p.leaving = true;
+    unawaited(
+      p.shown
+          .animateTo(0, duration: context.leaveMotion, curve: easeLeave)
+          .then((_) {
+            if (!mounted || !p.leaving) return;
+            setState(() => _pills = [..._pills]..remove(p));
+            // Its ticker is done, but its listeners go with the next build.
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => p.shown.dispose(),
+            );
+            if (_pills.isEmpty) widget.onGone?.call();
+          }),
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final _Pill p in _pills) {
+      p.shown.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    alignment: widget.own ? WrapAlignment.end : WrapAlignment.start,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      for (final p in _pills)
+        _Growing(
+          key: ObjectKey(p),
+          shown: p.shown,
+          leaving: p.leaving,
+          own: widget.own,
+          child: _ReactionPill(
+            entry: p.entry,
+            label: widget.label(p.entry.key),
+            avatar: widget.avatar,
+            onInspect: () => widget.onInspect(p.entry.key),
+            onToggle: widget.onToggle == null
+                ? null
+                : () => widget.onToggle!(p.entry.key),
+          ),
+        ),
+    ],
+  );
+}
+
+/// One pill of a [Tapbacks]: [shown] is 0 when it is not there, 1 when it is.
+class _Pill {
+  new(this.entry, this.shown);
+  TapbackEntry entry;
+  final AnimationController shown;
+  bool leaving = false;
+}
+
+/// A pill, its size and the room it takes all on one value. Only the pill's
+/// size goes past the end.
+class _Growing extends StatelessWidget {
+  const new({
+    required this.shown,
+    required this.leaving,
+    required this.own,
+    required this.child,
+    super.key,
+  });
+  final Animation<double> shown;
+  final bool leaving;
+  final bool own;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) => IgnorePointer(
+    ignoring: leaving,
+    child: ExcludeSemantics(
+      excluding: leaving,
+      child: AnimatedBuilder(
+        animation: shown,
+        child: child,
+        builder: (_, pill) {
+          final double t = shown.value;
+          final double room = clampDouble(t, 0, 1);
+          return Align(
+            widthFactor: room,
+            heightFactor: room,
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                top: Tapbacks.above,
+                start: own ? Tapbacks.beside : 0,
+                end: own ? 0 : Tapbacks.beside,
+              ),
+              child: Opacity(
+                opacity: leaving ? room : math.min(1, room * 2),
+                child: Transform.scale(scale: .6 + .4 * t, child: pill),
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Animation<double>>("shown", shown))
+      ..add(FlagProperty("leaving", value: leaving, ifTrue: "leaving"))
+      ..add(FlagProperty("own", value: own, ifTrue: "own"));
   }
 }
 

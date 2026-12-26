@@ -70,3 +70,14 @@ String plainName(String name, {int max = 60}) {
       ? clean
       : "${String.fromCharCodes(runes.take(max)).trimRight()}…";
 }
+
+// Every mark that opens or closes a quotation somewhere, but the single ones,
+// which are apostrophes too.
+final _quotes = RegExp('["“”„‟«»＂〝〞〟❝❞]');
+
+/// [name] as [plainName] has it, in quotation marks it can't close early to go
+/// on in the app's own words. Empty when nothing is left to show.
+String quotedName(String name, {int max = 60}) {
+  final String plain = plainName(name, max: max);
+  return plain.isEmpty ? "" : "“${plain.replaceAll(_quotes, "'")}”";
+}
