@@ -386,6 +386,76 @@ void main() {
     check(odd.title).startsWith("Log in very");
   });
 
+  test("a bot can't freeze its page with long lines", () {
+    final clock = Stopwatch()..start();
+    // One such line used to take seconds; the bound is far above what any of
+    // this takes, on a slow machine too.
+    const bound = Duration(seconds: 2);
+    final String gap = " " * 2000;
+    check(helpMenu("$_help\n**find**$gap")!.actions).isNotEmpty();
+    check(clock.elapsed).isLessThan(bound);
+
+    final String wide = " " * 230;
+    final String full = [
+      for (final line in [
+        "**find**$wide-$wide",
+        "**find** <${"_" * 440}",
+        "**find** ${" -" * 230}",
+        "* `1` ${"(a) " * 110}",
+        "* `1` (a)$wide-$wide",
+        "$wide$wide",
+      ])
+        for (var i = 0; i < 130; i++) line,
+    ].join("\n");
+    clock.reset();
+    helpMenu("$_help\n$full");
+    loginsIn(full);
+    bridgeMenu([_theirs(_help), _theirs(full), _me(gap * 30)]);
+    check(clock.elapsed).isLessThan(bound);
+  });
+
+  test("a long line is passed over, and there are only so many rows", () {
+    final String many = [
+      for (var i = 0; i < 5000; i++) "**find$i** - Find",
+      for (var i = 0; i < 5000; i++) "**debug-$i** - Dump",
+    ].join("\n");
+    final BridgeMenu menu = helpMenu("$_help\n$many")!;
+    check(menu.actions.length + menu.typed.length + menu.bridged.length)
+        .isLessOrEqual(100);
+    check(menu.actions.map((a) => a.command)).contains("start-chat");
+    final List<BridgeLogin> logins = loginsIn(
+      [for (var i = 0; i < 5000; i++) "* `$i` (Mina) - `CONNECTED`"].join("\n"),
+    )!;
+    check(logins.length).isLessOrEqual(20);
+    check(helpMenu("$_help\n$many", logins)!.actions.length).isLessOrEqual(120);
+
+    final String long = "x" * 500;
+    check(helpMenu("$_help\n**find** - $long")!.actions.map((a) => a.command))
+        .not((c) => c.contains("find"));
+    check(loginsIn("* `1` ($long) - `CONNECTED`")).isNull();
+  });
+
+  test("only commands known to be harmless go out on one tap", () {
+    BridgeAction action(String command) =>
+        helpMenu("$_help\n**$command** - Do it")!.actions
+            .firstWhere((a) => a.command == command);
+    for (final command in [
+      "disconnect",
+      "revoke",
+      "deactivate",
+      "unlink",
+      "logout-all",
+      "relay",
+      "loginx",
+      "delete-everything",
+    ]) {
+      check(because: command, action(command).confirm).isTrue();
+    }
+    for (final command in ["login", "list-logins", "ping", "version", "help"]) {
+      check(because: command, action(command).confirm).isFalse();
+    }
+  });
+
   test("a command that takes a login is a button for each login", () {
     final BridgeMenu menu = helpMenu(_help, loginsIn(_logins))!;
     final Map<String, BridgeAction> by = {

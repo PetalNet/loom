@@ -25,7 +25,7 @@ typedef BridgeAction = ({
   /// What the button says.
   String title,
 
-  /// Signs out or deletes something: asked about first.
+  /// Asked about first: Loom does not know it to be harmless.
   bool confirm,
 
   /// What else sending it leads to, said under the button.
@@ -99,9 +99,22 @@ const _onChat = {
 /// in another chat. A button could not tell what it would really do.
 const _wrappers = {"sudo", "doin"};
 
-final _risky = RegExp(
-  "(^|-)(logout|delete|unset|reset|wipe|clear|remove|leave|purge|drop)",
-);
+/// Commands known to end, delete or hand over nothing, so one tap sends them.
+/// Whatever else a bot offers is asked about first, by any name.
+const _harmless = {
+  "login",
+  "relogin",
+  "list-logins",
+  "ping",
+  "reconnect",
+  "sync",
+  "cancel",
+  "version",
+  "help",
+  "start-chat",
+  "resolve-identifier",
+  "search",
+};
 
 BridgeAction _action(
   String command, {
@@ -112,7 +125,7 @@ BridgeAction _action(
   command: command,
   parameters: parameters,
   title: _titles[command] ?? described ?? command,
-  confirm: _risky.hasMatch(command),
+  confirm: !_harmless.contains(command),
   note: note,
 );
 
@@ -131,10 +144,37 @@ String _plain(String text) {
 
 final _unseen = RegExp(r"[\p{Cc}\p{Cf}\p{Co}]", unicode: true);
 
-/// A line of a bot's help reply: `**login** [_flow ID_] - Log in`.
-final _line = RegExp(
-  r"^\s*(?:[-*•]\s+)?\*\*([a-z][a-z0-9-]*)\*\*\s*(.*?)\s+-\s+(.+?)\s*$",
-);
+/// The longest line of a bot's message that is read, and the most commands
+/// and logins taken from one. A bridge's own stay far below; a hostile bot
+/// must not be able to hold up the page it is removed from.
+const _maxLine = 500;
+const _maxCommands = 80;
+const _maxLogins = 20;
+
+final _command = RegExp(r"^[a-z][a-z0-9-]*$");
+final _bullet = RegExp(r"[-*•]\s");
+final _dash = RegExp(r"\s-\s");
+
+/// A line of a bot's help reply, `**login** [_flow ID_] - Log in`, with or
+/// without a bullet. Null when it is not one. Each part is looked for once,
+/// so the time it takes grows only with the line.
+({String command, String usage, String described})? _helpLine(String text) {
+  if (text.length > _maxLine) return null;
+  String line = text.trim();
+  if (line.startsWith(_bullet)) line = line.substring(1).trimLeft();
+  if (!line.startsWith("**")) return null;
+  final int end = line.indexOf("**", 2);
+  if (end < 0) return null;
+  final String command = line.substring(2, end);
+  final String rest = line.substring(end + 2);
+  final RegExpMatch? dash = _dash.firstMatch(rest);
+  if (dash == null || !_command.hasMatch(command)) return null;
+  return (
+    command: command,
+    usage: rest.substring(0, dash.start).trim(),
+    described: rest.substring(dash.end).trim(),
+  );
+}
 
 /// A parameter: `<_login ID_>`, or `[_login ID_]` when it may be left out.
 final _parameter = RegExp(r"\s*(?:<([^<>\[\]]+)>|\[([^<>\[\]]+)\])");
@@ -227,10 +267,11 @@ List<BridgeLogin>? loginsIn(String body) {
   if (body.trim() == "You're not logged in") return const [];
   final List<({String id, String name})> found = [
     for (final line in body.split("\n"))
-      if (_login.firstMatch(line) case final m?)
-        (id: m[1]!, name: _plain(m[2]!).isEmpty ? m[1]! : _plain(m[2]!)),
+      if (line.length <= _maxLine)
+        if (_login.firstMatch(line) case final m?)
+          (id: m[1]!, name: _plain(m[2]!).isEmpty ? m[1]! : _plain(m[2]!)),
   ];
-  return found.isEmpty ? null : found;
+  return found.isEmpty ? null : found.take(_maxLogins).toList();
 }
 
 /// What a bot's help reply offers, or null when [body] is not one.
@@ -249,17 +290,20 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
   var help = false;
   var listed = 0;
   for (final String line in body.split("\n")) {
-    final RegExpMatch? m = _line.firstMatch(line);
-    if (m == null) continue;
-    final String command = m[1]!;
+    if (listed == _maxCommands) break;
+    final ({String command, String described, String usage})? read = _helpLine(
+      line,
+    );
+    if (read == null) continue;
+    final String command = read.command;
     help |= command == "help";
     listed++;
-    final String usage = _plain("$command ${m[2]!.replaceAll("_", "")}");
+    final String usage = _plain("$command ${read.usage.replaceAll("_", "")}");
     if (_onChat.contains(command)) {
       bridged.add(usage);
       continue;
     }
-    final List<BridgeParameter>? parameters = parametersIn(m[2]!);
+    final List<BridgeParameter>? parameters = parametersIn(read.usage);
     if (parameters == null ||
         command.length > 40 ||
         command.startsWith("debug-") ||
@@ -267,7 +311,7 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
       typed.add(usage);
       continue;
     }
-    final String described = _plain(m[3]!);
+    final String described = _plain(read.described);
     final String Function(String name)? title = _onLogin[command];
     if (!parameters.any((p) => p.required)) {
       found[command] ??= _action(
@@ -290,7 +334,7 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? logins]) {
           command: message,
           parameters: const [],
           title: title(login.name),
-          confirm: _risky.hasMatch(command),
+          confirm: !_harmless.contains(command),
           note: null,
         );
       }
