@@ -595,7 +595,14 @@ void main() {
         (
           "missing a backup",
           () async => _keys(backup: "Unknown", recovery: "Disabled"),
-          "Key backup isn’t on for this device · Recovery isn’t set up",
+          "Key backup isn’t on for this device · Recovery isn’t set up\n"
+              "If you sign out now, some messages may never be readable again.",
+        ),
+        (
+          "whose backup is being turned on",
+          () async => _keys(backup: "Enabling", recovery: "Enabled"),
+          "Key backup is being turned on · Recovery is set up\n"
+              "If you sign out now, some messages may never be readable again.",
         ),
         (
           "one that can't be checked",
@@ -647,11 +654,11 @@ void main() {
             check(says.contains("up to date")).equals(done);
             check(says).not((it) => it.contains("is on"));
             check(says.contains("is set up")).equals(recovery == "Enabled");
-            check(keys.signOutRisk(upload) != null).equals(
-              state == KeyUploadState.gone ||
-                  state == KeyUploadState.replaced ||
-                  (backup == "Enabled" && state != KeyUploadState.done),
-            );
+            // Nothing but that lets signing out go without a warning.
+            final String? risk = keys.signOutRisk(upload);
+            check(risk == null).equals(done);
+            // One that isn't on has nothing to wait for.
+            if (backup != "Enabled") check(risk!).contains("sign out now");
           }
         }
       }
@@ -788,8 +795,12 @@ void main() {
     );
     backup = "Unknown";
     await askToSignOut(t);
-    check(find.text("Key backup isn’t on for this device · Recovery is set up"))
-        .findsOne();
+    check(
+      find.text(
+        "Key backup isn’t on for this device · Recovery is set up\n"
+        "If you sign out now, some messages may never be readable again.",
+      ),
+    ).findsOne();
   });
 
   for (final (String name, Future<E2eeStatus> Function() answer) in [

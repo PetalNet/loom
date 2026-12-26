@@ -84,17 +84,20 @@ extension E2eeWords on E2eeStatus {
     _ => "Recovery couldn’t be checked",
   };
 
-  /// What signing out can do while keys are missing from the backup, or the
-  /// backup may be, or null. A backup that was on and is off by now was found
-  /// gone by the upload.
+  /// What signing out may do, or null when every key is known to be in the
+  /// backup. A backup that isn't on is no exception, whether it was turned off
+  /// or never on: this can't tell whether the account has encrypted chats.
   String? signOutRisk(KeyUpload upload) => switch (upload.state) {
-    KeyUploadState.gone || KeyUploadState.replaced => _riskNow,
-    _ when backup != "Enabled" => null,
+    // [backup] isn't on, whatever was uploaded, so there's nothing to wait for.
+    _ when backup != "Enabled" => _riskNow,
     KeyUploadState.done => null,
-    KeyUploadState.off || KeyUploadState.unchecked => _riskNow,
     KeyUploadState.uploading || KeyUploadState.unfinished =>
       "If you sign out before that’s done, some messages may never be "
           "readable again.",
+    KeyUploadState.off ||
+    KeyUploadState.gone ||
+    KeyUploadState.replaced ||
+    KeyUploadState.unchecked => _riskNow,
   };
 
   static const _riskNow =

@@ -137,7 +137,10 @@ void main() {
     check(find.text("Sign out of Loom?").evaluate()).length.equals(1);
     check(
       find
-          .text("Key backup isn’t on for this device · Recovery isn’t set up")
+          .text(
+            "Key backup isn’t on for this device · Recovery isn’t set up\n"
+            "If you sign out now, some messages may never be readable again.",
+          )
           .evaluate(),
     ).length.equals(1);
   });
