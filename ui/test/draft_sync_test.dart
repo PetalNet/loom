@@ -252,6 +252,9 @@ void main() {
       ..write(room, "Mine", null);
     check(theirs.read(room).text).equals("Mine");
     check(mine.ended).isTrue();
+    // The first tab still has its bar, and empties it. It is the same person.
+    mine.write(room, "", null);
+    check(theirs.read(room).text).equals("Mine");
   });
 
   test("a tab left on an earlier login that signs out ends no other", () async {

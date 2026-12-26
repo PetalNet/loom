@@ -123,6 +123,8 @@ class RoomDrafts {
   }
 
   void _remove(String room) {
+    // By now they may be those of the same person's next login.
+    if (ended) return;
     final String key = _key(room);
     if (prefs?.containsKey(key) ?? false) _save(key, null);
   }
