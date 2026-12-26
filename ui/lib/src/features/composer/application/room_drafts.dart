@@ -31,12 +31,16 @@ typedef _Entry = ({
 /// newer of the two copies wins, except that text typed here which never
 /// reached the account is never dropped for it.
 class RoomDrafts {
-  const new(this.prefs, this.user, [this.login]);
+  const new(this.prefs, this.user, [this.login, this.thread]);
   final SharedPreferences? prefs;
   final String user;
 
   /// Whose drafts these are, so that nothing is saved for it once it [ended].
   final LoomSession? login;
+
+  /// Set for the drafts of the threads under this message (#236). They stay on
+  /// this device: the account holds one draft per room, the chat's.
+  final String? thread;
 
   static final _ended = Expando<bool>();
 
@@ -74,7 +78,7 @@ class RoomDrafts {
     return _ended[login] = true;
   }
 
-  String _key(String room) => "draft.${jsonEncode([user, room])}";
+  String _key(String room) => "draft.${jsonEncode([user, room, ?thread])}";
 
   static final _pushing = <String, Future<void>>{};
 
@@ -160,6 +164,7 @@ class RoomDrafts {
   /// time. Throws where the account can't take it (offline, or a device that
   /// hasn't been verified); the draft then stays here and is retried.
   Future<void> push(LoomSession session, String room) async {
+    if (thread != null) return;
     final String key = _key(room);
     // One upload per room at a time; it picks up whatever is newest.
     final Future<void> running = _pushing[key] ??= _push(session, room);
@@ -258,8 +263,12 @@ class RoomDrafts {
     final List<String> rooms = [
       for (final key in prefs?.getKeys() ?? const <String>{})
         if (isAccountDraft(key, user))
-          (jsonDecode(key.substring("draft.".length)) as List<Object?>)[1]!
-              as String,
+          // A thread's has its root after the room.
+          if (jsonDecode(key.substring("draft.".length)) case [
+            _,
+            final String room,
+          ])
+            room,
     ];
     for (final room in rooms) {
       try {
