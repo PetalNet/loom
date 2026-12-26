@@ -60,9 +60,12 @@ pub struct KeyUpload {
 const CHANCE: Duration = Duration::from_secs(20);
 /// How long after one try the next begins.
 const AGAIN: Duration = Duration::from_secs(3);
-/// How long until the store is looked at again: a key that arrives is
-/// not told of until its upload begins.
+/// How long until the store is looked at again while keys are uploaded: one
+/// that arrives is not told of until its upload begins.
 const LOOK: Duration = Duration::from_secs(1);
+/// The same when nothing is being worked on. Each look reads every key, and
+/// an upload that begins or ends is told of anyway.
+const RARELY: Duration = Duration::from_secs(10);
 /// How long the server has to say which backup it has.
 const ANSWER: Duration = Duration::from_secs(10);
 
@@ -185,11 +188,15 @@ async fn follow(
                 }
                 told = Some(now);
             }
+            let again = match state {
+                KeyUploadState::Uploading => LOOK,
+                _ => RARELY,
+            };
             tokio::select! {
                 _ = progress.next() => {},
                 _ = states.next() => {},
                 _ = answered.changed() => {},
-                () = sleep(LOOK) => {},
+                () = sleep(again) => {},
             }
         }
     };
@@ -418,7 +425,8 @@ mod tests {
         let backups = d.client.encryption().backups();
         backups.wait_for_steady_state().await.unwrap();
         assert_eq!(next(&mut told).await, is(KeyUploadState::Done, Some(0)));
-        // Nor is a key that comes later passed over.
+        // Nor is a key that comes later passed over, but it isn't looked for
+        // all the time: that reads every key.
         d.takes.store(false, Relaxed);
         d.client
             .olm_machine_for_testing()
@@ -429,6 +437,7 @@ mod tests {
             .await
             .unwrap();
         new_key(&d.client).await;
+        assert!(quiet(&mut told).await);
         assert_eq!(
             next(&mut told).await,
             is(KeyUploadState::Unfinished, Some(1))
