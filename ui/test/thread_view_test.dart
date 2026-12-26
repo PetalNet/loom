@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_actions.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_search.dart";
+import "package:loom_ui_shell/src/features/conversation/application/receipts.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
 import "package:loom_ui_shell/src/features/conversation/data/event_cache.dart";
@@ -20,6 +21,7 @@ import "package:loom_ui_shell/src/features/conversation/domain/room_events.dart"
 import "package:loom_ui_shell/src/features/conversation/presentation/chat_controls.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/chat_header.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/chat_history.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/chat_messages.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/composer_bar.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/hover_actions.dart";
@@ -33,6 +35,7 @@ import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/inbox/application/room_reads.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
@@ -61,13 +64,34 @@ class _Loom extends MockLoom {
   final _paged = StreamController<void>.broadcast(sync: true);
   final marked = <String>[];
 
+  /// How many of the chat's messages are unread.
+  int unread = 0;
+
   @override
   Stream<List<RoomSummary>> rooms() => super.rooms().map(
     (rooms) => [
       for (final r in rooms)
-        if (threads) r else _without(r),
+        if (r.id == _room && (!threads || unread > 0))
+          _roomWith(r, threads: threads, unread: unread)
+        else
+          r,
     ],
   );
+
+  /// Answers which thread a message is in, in place of the preview.
+  Future<String?> Function(String event)? asked;
+
+  @override
+  Future<String?> threadOf({required String roomId, required String eventId}) =>
+      asked?.call(eventId) ?? super.threadOf(roomId: roomId, eventId: eventId);
+
+  /// What marking the chat read does besides, and how often that fails.
+  VoidCallback? onMark;
+  int refusals = 0;
+
+  /// Has the next message to a thread refused.
+  bool refuse = false;
+  final retried = <String>[];
 
   @override
   MockThread inThread(String root) => _Thread(this, root);
@@ -79,6 +103,12 @@ class _Loom extends MockLoom {
     String? upTo,
   }) {
     marked.add(roomId);
+    onMark?.call();
+    if (refusals > 0) {
+      refusals--;
+      return Future.error(StateError("offline"));
+    }
+    unread = 0;
     return super.markRead(roomId: roomId, private: private, upTo: upTo);
   }
 
@@ -125,6 +155,16 @@ class _Thread extends MockThread {
   }
 
   @override
+  Future<void> sendText({required String roomId, required String body}) =>
+      _loom.refuse
+      ? Future.error(StateError("offline"))
+      : super.sendText(roomId: roomId, body: body);
+
+  @override
+  Future<void> retry({required String roomId, required String itemId}) async =>
+      _loom.retried.add("$root $itemId");
+
+  @override
   Future<bool> paginateBack({required String roomId, required int count}) {
     if (_loom.pageSize == null) return Future.syncValue(true);
     _loom.pages++;
@@ -164,11 +204,15 @@ class _Thread extends MockThread {
   }
 }
 
-RoomSummary _without(RoomSummary r) => RoomSummary(
+RoomSummary _roomWith(
+  RoomSummary r, {
+  required bool threads,
+  required int unread,
+}) => RoomSummary(
   id: r.id,
   name: r.name,
   lastRead: r.lastRead,
-  unread: r.unread,
+  unread: BigInt.from(unread),
   previewSettled: true,
   encrypted: r.encrypted,
   network: r.network,
@@ -187,10 +231,11 @@ RoomSummary _without(RoomSummary r) => RoomSummary(
   reactions: true,
   lastMessage: r.lastMessage,
   lastTs: r.lastTs,
-  threads: false,
+  threads: threads,
 );
 
 @Dependencies([
+  Receipts,
   currentChat,
   chatRoute,
   shownRoom,
@@ -253,6 +298,7 @@ void main() {
     Size window = const Size(390, 844),
     ThemeData? theme,
     bool still = false,
+    bool cold = true,
   }) async {
     t.view.physicalSize = window;
     t.view.devicePixelRatio = 1;
@@ -261,22 +307,37 @@ void main() {
       const MethodChannel("dev.petalnet.loom/media_drafts"),
       (_) async => null,
     );
-    await t.pumpWidget(
+    Future<void> pump(Widget child) => t.pumpWidget(
       ProviderScope(
         overrides: [
           ...previewOverrides(loom),
           deviceSettingsProvider.overrideWithValue(prefs),
         ],
-        child: MaterialApp(
-          theme: theme,
-          builder: (c, child) => MediaQuery(
-            data: MediaQuery.of(c).copyWith(disableAnimations: still),
-            child: child!,
-          ),
-          home: Conversation(person: person ?? theo(loom), initialRoom: _room),
-        ),
+        child: child,
       ),
     );
+    if (!cold) {
+      // The inbox has the rooms before it opens a chat.
+      await pump(const SizedBox());
+      ProviderScope.containerOf(t.element(find.byType(SizedBox)))
+          .listen(unifiedRoomsProvider(loom), (_, _) {});
+      await t.pumpAndSettle();
+    }
+    await pump(
+      MaterialApp(
+        theme: theme,
+        builder: (c, child) => MediaQuery(
+          data: MediaQuery.of(c).copyWith(disableAnimations: still),
+          child: child!,
+        ),
+        home: Conversation(person: person ?? theo(loom), initialRoom: _room),
+      ),
+    );
+    if (loom.unread > 0) {
+      // As the inbox does, for the badge of what was read.
+      ProviderScope.containerOf(t.element(find.byType(Conversation)))
+          .listen(roomReadsProvider(loom), (_, _) {});
+    }
     await t.pumpAndSettle();
   }
 
@@ -620,6 +681,41 @@ void main() {
       check(field().controller.text).equals("For the chat");
     });
 
+    testWidgets("keeps what it could not send, and sends it again", (t) async {
+      final (_Loom loom, String root) = seed();
+      await show(t, loom);
+      await openThreadFrom(t);
+      loom.refuse = true;
+      await send(t, "Noodles");
+      EditableText field() => t.widget(find.byType(EditableText));
+      check(field().controller.text).equals("Noodles");
+      check(find.textContaining("Send not confirmed")).findsOne();
+      loom.refuse = false;
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(field().controller.text).isEmpty();
+      final TimelineEntry sent = (await held(t, loom, root: root)).last;
+      check(sent.body).equals("Noodles");
+      check((await held(t, loom)).map((e) => e.body))
+          .not((it) => it.contains("Noodles"));
+
+      // One the core kept shows as not sent, and goes again to the thread.
+      loom.unsent.add(sent.id);
+      final String next = loom.post(_room, "Or soup", thread: root);
+      loom.unsent.add(next);
+      loom.post(_room, "Anyone?", own: false);
+      await t.pumpAndSettle();
+      final MessageActions actions = chatContainer(t)
+          .read(messageActionsProvider.notifier);
+      final Event event = chatContainer(t)
+          .read(shownTimelineProvider)
+          .events
+          .last;
+      check(event.delivery).equals(Delivery.failed);
+      await actions.retry(event);
+      check(loom.retried).deepEquals(["$root $next"]);
+    });
+
     testWidgets("can be read, not answered, where the network has none", (
       t,
     ) async {
@@ -805,6 +901,83 @@ void main() {
       check(header).findsNothing();
     });
 
+    for (final failing in [true, false]) {
+      testWidgets("a message is found though threads "
+          "${failing ? "can't be asked about" : "are never answered for"}", (
+        t,
+      ) async {
+        final (_Loom loom, _) = seed();
+        await show(t, loom);
+        loom.asked = (_) => failing
+            ? Future.error(StateError("offline"))
+            : Completer<String?>().future;
+        final ChatHistory chat = chatContainer(t)
+            .read(chatHistoryProvider.notifier);
+        bool? found;
+        chat
+            .openMessage(room: _room, id: r"$none")
+            .then((f) => found = f)
+            .ignore();
+        await t.pump(const Duration(seconds: 5));
+        await t.pumpAndSettle();
+        check(found).equals(false);
+      });
+    }
+
+    testWidgets("a slow answer still opens the thread", (t) async {
+      final (_Loom loom, String root) = seed();
+      await show(t, loom);
+      final String reply = (await held(t, loom, root: root)).last.eventId!;
+      loom.asked = (_) =>
+          Future.delayed(const Duration(seconds: 1), () => root);
+      chatContainer(t)
+          .read(chatHistoryProvider.notifier)
+          .openMessage(room: _room, id: reply)
+          .ignore();
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+      check(header).findsOne();
+    });
+
+    testWidgets("a quote whose original is nowhere says so", (t) async {
+      final (_Loom loom, _) = seed();
+      loom.post(
+        _room,
+        "That one!",
+        own: false,
+        quote: const ReplyQuote(eventId: r"$gone", body: "The green one"),
+      );
+      await show(t, loom);
+      await t.tap(text("The green one"));
+      await t.pumpAndSettle();
+      check(find.text("That message is too far back to show here.")).findsOne();
+    });
+
+    testWidgets("a step to another hit while the first is asked about", (
+      t,
+    ) async {
+      final (_Loom loom, String root) = seed();
+      await show(t, loom);
+      final String reply = (await held(t, loom, root: root)).last.eventId!;
+      final first = Completer<String?>();
+      loom.asked = (event) async => event == reply ? root : await first.future;
+      ProviderScope.containerOf(t.element(find.byType(Conversation)))
+          .read(foundInChatProvider.notifier)
+          .show(
+            rooms: {_room},
+            keys: [(_room, r"$old"), (_room, reply)],
+            at: 0,
+          );
+      await t.pump(const Duration(milliseconds: 500));
+      await t.pump(const Duration(milliseconds: 500));
+      await t.tap(find.byTooltip("Older match"));
+      await t.pump(const Duration(milliseconds: 100));
+      check(header).findsNothing();
+      first.complete(null);
+      await t.pumpAndSettle();
+      check(header).findsOne();
+    });
+
     testWidgets("a search that found one opens the thread at it", (t) async {
       final (_Loom loom, String root) = seed(replies: 30);
       await show(t, loom);
@@ -903,6 +1076,152 @@ void main() {
       check(loom.threadReads).length.equals(2);
       // The chat was read before, so it stays read.
       check(loom.marked).length.equals(chat + 1);
+    });
+
+    /// Buries the thread under [n] messages.
+    void bury(_Loom loom, {int n = 30, String words = "Filler"}) {
+      for (var i = 1; i <= n; i++) {
+        loom.post(_room, "$words $i.", own: false);
+      }
+    }
+
+    final Finder cue = find.textContaining("in a thread");
+
+    testWidgets("a reply out of sight is told of before the chat is read", (
+      t,
+    ) async {
+      final (_Loom loom, String root) = seed();
+      bury(loom);
+      await show(t, loom);
+      check(cue).findsNothing();
+      final told = <bool>[];
+      loom
+        ..marked.clear()
+        ..onMark = (() => told.add(cue.evaluate().isNotEmpty))
+        ..post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(cue).findsOne();
+      check(told).deepEquals([true]);
+      // Read or not, it stays until the reply is seen.
+      loom.post(_room, "Something else.", own: false);
+      await t.pumpAndSettle();
+      check(cue).findsOne();
+      await t.tap(cue);
+      await t.pumpAndSettle();
+      check(header).findsOne();
+      check(text("Noodles after all")).findsOne();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(cue).findsNothing();
+    });
+
+    testWidgets("a reply whose summary shows needs no telling", (t) async {
+      final (_Loom loom, String root) = seed();
+      await show(t, loom);
+      loom.marked.clear();
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      for (var i = 0; i < 40; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+        check(cue).findsNothing();
+      }
+      check(loom.marked).length.equals(1);
+    });
+
+    testWidgets("scrolling to the summary is seeing it", (t) async {
+      final (_Loom loom, String root) = seed();
+      bury(loom, n: 25);
+      await show(t, loom);
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(cue).findsOne();
+      for (var i = 0; i < 20 && pill.hitTestable().evaluate().isEmpty; i++) {
+        await t.drag(find.byType(ChatMessages), const Offset(0, 200));
+        await t.pumpAndSettle();
+      }
+      check(pill).findsOne();
+      check(cue).findsNothing();
+    });
+
+    testWidgets("the unread pill leads to the chat's first new message", (
+      t,
+    ) async {
+      final (_Loom loom, String root) = seed();
+      bury(loom, n: 9);
+      final String read = loom.post(_room, "Read this far.", own: false);
+      bury(loom, words: "New");
+      for (var i = 1; i <= 4; i++) {
+        loom.post(_room, "Later answer $i", thread: root, own: false);
+      }
+      loom
+        ..unread = 34
+        ..readUpTo[_room] = (eventId: read, time: null);
+      await show(t, loom, cold: false);
+      check(find.textContaining("30 unread since")).findsOne();
+      check(cue).findsOne();
+      await t.tap(find.textContaining("30 unread since"));
+      await t.pumpAndSettle();
+      check(text("New 1.").hitTestable()).findsAny();
+      check(find.textContaining("unread since")).findsNothing();
+    });
+
+    for (final cold in [false, true]) {
+      testWidgets("with only threads unread, no message is pointed at"
+          "${cold ? ", nor before the rooms are here" : ""}", (t) async {
+        final (_Loom loom, String root) = seed();
+        bury(loom);
+        loom
+          ..readUpTo[_room] = (
+            eventId: loom.post(_room, "Read this far.", own: false),
+            time: null,
+          )
+          ..post(_room, "Later answer", thread: root, own: false)
+          ..unread = 1;
+        await show(t, loom, cold: cold);
+        check(find.textContaining("unread since")).findsNothing();
+        check(cue).findsOne();
+        check(loom.marked).isNotEmpty();
+      });
+    }
+
+    testWidgets("one thread never reads another's reply", (t) async {
+      final (_Loom loom, String root) = seed();
+      final String other = loom.post(_room, "And who drives?", own: false);
+      loom.post(_room, "Not me", thread: other, own: false);
+      await show(t, loom);
+      await t.tap(find.text("3 replies"));
+      await t.pumpAndSettle();
+      check(text("Answer 1")).findsOne();
+      loom.marked.clear();
+      // Alone in the chat, a reply here is all there is to read.
+      loom.post(_room, "Noodles after all", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).length.equals(1);
+      loom.marked.clear();
+      loom.post(_room, "Pell will", thread: other, own: false);
+      await t.pumpAndSettle();
+      loom.post(_room, "Noodles it is", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).isEmpty();
+      await t.pageBack();
+      await t.pumpAndSettle();
+      check(loom.marked).isNotEmpty();
+    });
+
+    testWidgets("a chat that couldn't be marked read is tried again", (
+      t,
+    ) async {
+      final (_Loom loom, String root) = seed();
+      await show(t, loom);
+      await openThreadFrom(t);
+      loom
+        ..marked.clear()
+        ..refusals = 1
+        ..post(_room, "One more", thread: root, own: false);
+      await t.pumpAndSettle();
+      check(loom.marked).length.equals(1);
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpAndSettle();
+      check(loom.marked).length.equals(2);
     });
 
     testWidgets("Ghost Mode keeps a thread unread", (t) async {

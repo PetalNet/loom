@@ -134,11 +134,21 @@ class JumpDown extends StatelessWidget {
   }
 }
 
-/// The pill that jumps to the first unread message (jumpdown2, P2).
+/// The pill that jumps to the first unread message (jumpdown2, P2), or opens
+/// a thread with a new reply (#236).
 class JumpPill extends StatelessWidget {
-  const new(this.label, {super.key, required this.onTap, this.down = false});
+  const new(
+    this.label, {
+    super.key,
+    required this.onTap,
+    this.down = false,
+    this.icon,
+  });
   final String label;
   final VoidCallback onTap;
+
+  /// In place of the arrow, for what is not up or down from here.
+  final IconData? icon;
 
   /// The unread is below the view, not up in history.
   final bool down;
@@ -161,13 +171,21 @@ class JumpPill extends StatelessWidget {
             spacing: 6,
             children: [
               Icon(
-                down
-                    ? Symbols.arrow_downward_rounded
-                    : Symbols.arrow_upward_rounded,
+                icon ??
+                    (down
+                        ? Symbols.arrow_downward_rounded
+                        : Symbols.arrow_upward_rounded),
                 size: 18,
                 color: s.onSurface,
               ),
-              Text(label, style: type(13, FontWeight.w500, s.onSurface)),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(13, FontWeight.w500, s.onSurface),
+                ),
+              ),
             ],
           ),
         ),
@@ -181,6 +199,7 @@ class JumpPill extends StatelessWidget {
     properties
       ..add(StringProperty("label", label))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap))
+      ..add(DiagnosticsProperty<IconData?>("icon", icon))
       ..add(FlagProperty("down", value: down, ifTrue: "down"));
   }
 }

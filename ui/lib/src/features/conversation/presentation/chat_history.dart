@@ -14,6 +14,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
+import "../application/seen.dart";
 import "../application/timeline.dart";
 import "../application/timeline_view.dart";
 import "../domain/photo_stack.dart";
@@ -33,9 +34,9 @@ abstract class ChatHistoryState with _$ChatHistoryState {
     @Default(false) bool paging,
     @Default(false) bool atStart,
 
-    /// Unread count across this person's rooms when the chat opened (the
-    /// SDK's count of others' messages); the pill shows until it is used or
-    /// the first unread has been on screen (#28).
+    /// How many of this person's messages were unread when the chat opened
+    /// (the SDK's count of others' messages, less those in threads); the pill
+    /// shows until it is used or the first unread has been on screen (#28).
     @Default(0) int unread,
 
     /// The first unread is built and below the view, so the pill points down.
@@ -118,6 +119,10 @@ class ChatHistory extends _$ChatHistory {
           unlight();
         }
       })
+      // The threads told of say which of the unread are in the chat itself.
+      ..listen(receiptsProvider, (_, _) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _checkUnread());
+      })
       ..listen(foundInChatProvider, (_, found) {
         if (inChat && ref.read(searchMatchesProvider).isEmpty) {
           _takeFound(_mine(found));
@@ -150,6 +155,8 @@ class ChatHistory extends _$ChatHistory {
     }
     anchors.index(events);
     _seen = events.lastOrNull?.id;
+    _unread = unread;
+    ref.read(receiptsProvider.notifier).watchSummaries(_summaryShows);
     // What is under the timeline is measured once laid out (before the
     // unread check uses it), and again whenever its size changes.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -167,7 +174,7 @@ class ChatHistory extends _$ChatHistory {
       });
     }
     return ChatHistoryState(
-      unread: unread,
+      unread: _threaded(events) ? 0 : unread,
       paging: events.isEmpty,
       found: _held,
       match: _held?.first ?? 0,
@@ -250,7 +257,7 @@ class ChatHistory extends _$ChatHistory {
       }
       _seen = newest;
     }
-    if (state.unread > 0) {
+    if (_unread > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkUnread());
     }
   }
@@ -264,6 +271,7 @@ class ChatHistory extends _$ChatHistory {
     _roomMoved = true;
     anchors.index(list);
     _seen = list.lastOrNull?.id;
+    _unread = 0;
     state = state.copyWith(paging: false, atStart: false, unread: 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _roomMoved = false;
@@ -366,11 +374,23 @@ class ChatHistory extends _$ChatHistory {
     openThread(context, ref.read(currentChatProvider).person, thread, at: at);
   }
 
+  /// Opens the latest of the threads the chat tells of.
+  void openNewReply() {
+    if (ref.read(receiptsProvider).threads.lastOrNull case final thread?) {
+      _openThread(thread);
+    }
+  }
+
+  /// How long a jump waits to hear whether a message is in a thread, before
+  /// it looks for it in the chat.
+  static const _askFor = Duration(seconds: 3);
+
   /// Opens the thread the message is in, at that message. False when it is in
-  /// none, or that can't be asked now.
+  /// none, or that can't be told [within] the time given.
   Future<bool> _openInThread(
     String room,
     String id, {
+    Duration within = _askFor,
     bool Function()? dropped,
   }) async {
     if (ref.read(currentChatProvider).thread != null) return false;
@@ -381,7 +401,8 @@ class ChatHistory extends _$ChatHistory {
           .read(networkRegistryProvider(session))
           .forRoom(room)
           .chat
-          .threadOf(room, id);
+          .threadOf(room, id)
+          .timeout(within);
     } on Object {
       return false;
     }
@@ -399,23 +420,94 @@ class ChatHistory extends _$ChatHistory {
     final ({String event, String room})? noticed = ref
         .read(noticedMessageProvider.notifier)
         .take({for (final r in person.routes) r.roomId});
-    if (noticed != null) await _openInThread(noticed.room, noticed.event);
+    if (noticed == null) return;
+    // Nothing else is tried after this one, and the app may just have
+    // started.
+    await _openInThread(
+      noticed.room,
+      noticed.event,
+      within: const Duration(seconds: 10),
+    );
   }
 
   // The unread pill.
+
+  /// How many were unread when the chat opened, threads included, until the
+  /// pill is done with.
+  int _unread = 0;
+
+  bool _threaded(Iterable<Event> events) =>
+      threadNews(events, ref.read(currentSessionProvider).userId()).isNotEmpty;
+
+  /// The first message of [list] that was unread as the chat opened, and how
+  /// many are. Replies in threads are counted with the rest but not in the
+  /// list, so with some of those unread the account's read marker says where
+  /// it is.
+  ({int count, int? first}) unreadIn(List<Event> list) {
+    if (_unread == 0) return (count: 0, first: null);
+    final String me = ref.read(currentSessionProvider).userId();
+    final IMap<String, int> opened = ref.read(receiptsProvider).opened;
+    final List<ThreadNews> news = threadNews(list, me).toList();
+    // Not known yet.
+    if (news.any((n) => !opened.containsKey(n.thread.room))) {
+      return (count: 0, first: null);
+    }
+    final int hidden = news.where((n) => n.ts > opened[n.thread.room]!).length;
+    if (hidden == 0) {
+      return (count: _unread, first: firstUnreadIndex(list, _unread));
+    }
+    bool isNew(Event e) =>
+        e.time.millisecondsSinceEpoch > (opened[e.roomId] ?? 0);
+    final int first = list.indexWhere(
+      (e) => e.delivery == Delivery.received && isNew(e),
+    );
+    if (first < 0) return (count: 0, first: null);
+    // Older ones may not be loaded yet.
+    if (isNew(list.first) && !state.atStart) {
+      return (count: math.max(1, _unread - hidden), first: null);
+    }
+    final int count = list
+        .skip(first)
+        .where((e) => e.delivery == Delivery.received && isNew(e))
+        .length;
+    return (count: math.min(count, _unread), first: first);
+  }
+
+  /// Whether the summary of [thread] is on screen, under its message.
+  bool _summaryShows(ThreadRef thread) {
+    final Event? root = _events
+        .where((e) => e.roomId == thread.room && e.eventId == thread.root)
+        .firstOrNull;
+    final pill =
+        anchors.summaries[(root?.roomId, root?.id)]?.currentContext
+                ?.findRenderObject()
+            as RenderBox?;
+    final box = area.currentContext?.findRenderObject() as RenderBox?;
+    if (pill == null || box == null || !pill.hasSize || !box.hasSize) {
+      return false;
+    }
+    final double top = box.localToGlobal(Offset.zero).dy;
+    final double middle = pill
+        .localToGlobal(Offset(0, pill.size.height / 2))
+        .dy;
+    return middle > top && middle < top + box.size.height;
+  }
 
   /// The first unread row's key, worked out when asked rather than on
   /// every build.
   GlobalKey? get _firstUnread {
     final List<Event> list = ref.read(shownTimelineProvider).events.unlockView;
-    final int? i = firstUnreadIndex(list, state.unread);
+    final int? i = unreadIn(list).first;
     return i == null ? null : anchors.rows[(list[i].roomId, list[i].id)];
   }
 
   /// Hides the pill once the first unread is on screen, and turns its arrow
   /// to where that message is. A row not built yet is up in history.
   void _checkUnread() {
-    if (!ref.mounted || state.unread == 0) return;
+    if (!ref.mounted || _unread == 0) return;
+    final int count = unreadIn(_events.unlockView).count;
+    if (count != state.unread) state = state.copyWith(unread: count);
+    if (count == 0) return;
     final row = _firstUnread?.currentContext?.findRenderObject() as RenderBox?;
     final box = area.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
@@ -426,9 +518,12 @@ class ChatHistory extends _$ChatHistory {
     final double top = box.localToGlobal(Offset.zero).dy;
     final double bottom = top + box.size.height - state.under;
     final double rowTop = row.localToGlobal(Offset.zero).dy;
-    state = rowTop + row.size.height > top && rowTop < bottom
-        ? state.copyWith(unread: 0)
-        : state.copyWith(unreadBelow: rowTop >= bottom);
+    if (rowTop + row.size.height > top && rowTop < bottom) {
+      _unread = 0;
+      state = state.copyWith(unread: 0);
+    } else {
+      state = state.copyWith(unreadBelow: rowTop >= bottom);
+    }
   }
 
   /// Measures the controls under the timeline.
@@ -481,7 +576,9 @@ class ChatHistory extends _$ChatHistory {
         duration: target.motion,
       );
     }
-    if (ref.mounted) state = state.copyWith(unread: 0);
+    if (!ref.mounted) return;
+    _unread = 0;
+    state = state.copyWith(unread: 0);
   }
 
   // Search hits.
@@ -600,51 +697,62 @@ class ChatHistory extends _$ChatHistory {
 
   bool _seeking = false;
 
-  /// A hit the server found can be older than anything loaded: pages back
-  /// until its row is here, the chat's start is reached, or paging stops
-  /// bringing anything (offline). The timeline listener jumps to it.
+  /// Seeks the hit to show, and whichever has taken its place meanwhile.
   Future<void> _seekMatch() async {
     if (_seeking) return;
     _seeking = true;
     try {
-      // The caller may be about to page for reasons of its own.
-      await Future<void>.value();
-      // One in a thread is not in the chat, however far back it goes.
-      if (!ref.mounted || state.match >= _matches.length) return;
-      final (String room, String id) = _matches[state.match];
-      bool moved() =>
-          !ref.mounted ||
-          state.match >= _matches.length ||
-          _matches[state.match] != (room, id);
-      if (await _openInThread(room, id, dropped: moved)) {
-        if (!moved()) _openedMatch = true;
-        return;
-      }
-      var stalled = 0;
-      for (
-        var i = 0;
-        i < 200 &&
-            stalled < 3 &&
-            ref.mounted &&
-            !_openedMatch &&
-            !state.atStart &&
-            state.match < _matches.length &&
-            _shows(_matches[state.match].$1);
-        i++
-      ) {
-        if (state.paging) {
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          continue;
-        }
-        final int before = ref.read(shownTimelineProvider).events.length;
-        await _older();
-        if (!ref.mounted) return;
-        stalled = ref.read(shownTimelineProvider).events.length == before
-            ? stalled + 1
-            : 0;
+      (String, String)? sought;
+      while (ref.mounted &&
+          !_openedMatch &&
+          state.match < _matches.length &&
+          _shows(_matches[state.match].$1) &&
+          _matches[state.match] != sought) {
+        sought = _matches[state.match];
+        await _seek(sought);
       }
     } finally {
       _seeking = false;
+    }
+  }
+
+  /// A hit the server found can be older than anything loaded: pages back
+  /// until its row is here, the chat's start is reached, or paging stops
+  /// bringing anything (offline). The timeline listener jumps to it.
+  Future<void> _seek((String, String) key) async {
+    // The caller may be about to page for reasons of its own.
+    await Future<void>.value();
+    bool moved() =>
+        !ref.mounted ||
+        state.match >= _matches.length ||
+        _matches[state.match] != key;
+    if (moved()) return;
+    // One in a thread is not in the chat, however far back it goes.
+    if (await _openInThread(key.$1, key.$2, dropped: moved)) {
+      if (!moved()) _openedMatch = true;
+      return;
+    }
+    var stalled = 0;
+    for (
+      var i = 0;
+      i < 200 &&
+          stalled < 3 &&
+          !moved() &&
+          !_openedMatch &&
+          !state.atStart &&
+          _shows(key.$1);
+      i++
+    ) {
+      if (state.paging) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        continue;
+      }
+      final int before = ref.read(shownTimelineProvider).events.length;
+      await _older();
+      if (!ref.mounted) return;
+      stalled = ref.read(shownTimelineProvider).events.length == before
+          ? stalled + 1
+          : 0;
     }
   }
 
@@ -654,6 +762,14 @@ class ChatHistory extends _$ChatHistory {
   static const _openPages = 20;
 
   IList<Event> get _events => ref.read(shownTimelineProvider).events;
+
+  /// Goes to the message a quote is of, or says that it can't.
+  Future<void> openQuoted({required String room, required String id}) async {
+    if (await openMessage(room: room, id: id) || !ref.mounted) return;
+    ref
+        .read(composerProvider.notifier)
+        .report("That message is too far back to show here.");
+  }
 
   /// Brings a message into view, loading older history up to it. [id] is its
   /// event ID, or its row's while it has none. False when it is too far back

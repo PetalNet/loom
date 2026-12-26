@@ -1027,6 +1027,9 @@ echo "$sheets sheets written to $out"''';
   /// Empty unless a demo or a test sets it: the preview opens all read.
   final readUpTo = <String, ReadMarker>{};
 
+  /// The messages that show as not sent.
+  final unsent = <String>{};
+
   @override
   Future<ReadMarker?> fullyRead({required String roomId}) async =>
       readUpTo[roomId];
@@ -1419,7 +1422,10 @@ echo "$sheets sheets written to $out"''';
                 },
                 reactionBridge: const {},
                 tapbacks: _tapbackDemo[e.id]?.$2 ?? const {},
-                delivery: e.delivery == Delivery.received ? null : "sent",
+                delivery:
+                    e.delivery == Delivery.received || unsent.contains(e.id)
+                    ? null
+                    : "sent",
                 readReceipts: [
                   if (e.readAt case final t?)
                     ReadReceipt(
@@ -1462,7 +1468,11 @@ echo "$sheets sheets written to $out"''';
                 reply: e.reply,
                 geoUri: e.geo,
                 html: e.html,
-                sendState: e.delivery != Delivery.received ? "sent" : null,
+                sendState: unsent.contains(e.id)
+                    ? "failed"
+                    : e.delivery != Delivery.received
+                    ? "sent"
+                    : null,
                 threadRoot: e.threadRoot,
                 thread: thread == null ? _summary(e) : null,
               ),
@@ -1934,6 +1944,7 @@ echo "$sheets sheets written to $out"''';
     Poll? poll,
     MediaInfo? media,
     String? thread,
+    ReplyQuote? quote,
     bool own = true,
   }) {
     final Contact p = _people.singleWhere(
@@ -1958,6 +1969,7 @@ echo "$sheets sheets written to $out"''';
         geo: geo,
         poll: poll,
         media: media,
+        reply: quote,
         threadRoot: thread,
       ),
     );

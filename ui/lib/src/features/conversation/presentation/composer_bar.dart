@@ -880,16 +880,6 @@ class _ReplyBar extends ConsumerWidget {
   /// Its event ID; a message still being sent has only its row's.
   String get _id => r.eventId ?? r.id;
 
-  Future<void> _open(BuildContext c, WidgetRef ref) async {
-    final bool reached = await ref
-        .read(chatHistoryProvider.notifier)
-        .openMessage(room: r.roomId, id: _id);
-    if (reached || !c.mounted) return;
-    ref
-        .read(composerProvider.notifier)
-        .report("That message is too far back to show here.");
-  }
-
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final (person: Contact(:String name), room: _, thread: _) = ref.watch(
@@ -912,7 +902,11 @@ class _ReplyBar extends ConsumerWidget {
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            onTap: () => unawaited(_open(c, ref)),
+            onTap: () => unawaited(
+              ref
+                  .read(chatHistoryProvider.notifier)
+                  .openQuoted(room: r.roomId, id: _id),
+            ),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 4, 0),
               child: Row(

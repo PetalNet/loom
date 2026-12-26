@@ -11,6 +11,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
+import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/knot_loader.dart";
@@ -22,6 +23,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/message_actions.dart";
+import "../application/receipts.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
 import "bar_glass.dart";
@@ -50,6 +52,7 @@ const _edge = 8.0;
   Composer,
   MessageActions,
   MessageDialogs,
+  Receipts,
 ])
 class ChatMessages extends HookConsumerWidget {
   const new({required this.behind, super.key});
@@ -101,6 +104,10 @@ class ChatMessages extends HookConsumerWidget {
       :bool barOnTop,
     ) = ref.watch(
       chatHistoryProvider,
+    );
+    // How many threads have a reply that came in out of sight.
+    final int replies = ref.watch(
+      receiptsProvider.select((r) => r.threads.length),
     );
     final ScrollController scroll = ref.watch(chatControlsProvider).scroll;
     final UniqueKey center = useMemoized(UniqueKey.new);
@@ -387,19 +394,41 @@ class ChatMessages extends HookConsumerWidget {
               ],
               // Jump up (jumpdown2, P2): a tonal pill under the header that
               // jumps to the first unread from when the chat was opened.
-              if (firstUnreadIndex(list, unread) case final i?)
-                Positioned(
-                  top: 8,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: JumpPill(
-                      "$unread unread since ${clock(list[i].time)}",
-                      down: unreadBelow,
-                      onTap: () => unawaited(history.jumpToUnread()),
+              // Under it, what is new in a thread whose summary is out of
+              // sight (#236).
+              Positioned(
+                top: 8,
+                left: 16,
+                right: 16,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (unread > 0)
+                      if (history.unreadIn(list).first case final i?)
+                        JumpPill(
+                          "$unread unread since ${clock(list[i].time)}",
+                          down: unreadBelow,
+                          onTap: () => unawaited(history.jumpToUnread()),
+                        ),
+                    AnimatedSwitcher(
+                      duration: c.motion,
+                      child: replies == 0
+                          ? const SizedBox.shrink()
+                          : Semantics(
+                              liveRegion: true,
+                              child: JumpPill(
+                                replies == 1
+                                    ? "New reply in a thread"
+                                    : "New replies in $replies threads",
+                                icon: Symbols.forum_rounded,
+                                onTap: history.openNewReply,
+                              ),
+                            ),
                     ),
-                  ),
+                  ],
                 ),
+              ),
               // Jump down (stock2b, 6): a small round button at the bottom right,
               // floating over history only while scrolled up, with a
               // count of what came in since (Eli 12-08 19:06). It fades

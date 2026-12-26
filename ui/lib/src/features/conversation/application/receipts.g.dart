@@ -11,9 +11,8 @@ part of 'receipts.dart';
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
 ///
-/// A thread sends receipts of its own (#236). The chat counts a thread's
-/// replies as unread, so one that arrives in an open thread is read there too,
-/// if nothing else was.
+/// A thread sends receipts of its own (#236), and the chat counts its replies
+/// as unread too. [SeenUpTo] has the one rule for when each is read.
 
 @ProviderFor(Receipts)
 final receiptsProvider = ReceiptsProvider._();
@@ -21,16 +20,14 @@ final receiptsProvider = ReceiptsProvider._();
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
 ///
-/// A thread sends receipts of its own (#236). The chat counts a thread's
-/// replies as unread, so one that arrives in an open thread is read there too,
-/// if nothing else was.
-final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
+/// A thread sends receipts of its own (#236), and the chat counts its replies
+/// as unread too. [SeenUpTo] has the one rule for when each is read.
+final class ReceiptsProvider extends $NotifierProvider<Receipts, Unseen> {
   /// Marks what the open chat shows as read, once someone can see it: the chat
   /// is in front, at its newest message, in an app that is too.
   ///
-  /// A thread sends receipts of its own (#236). The chat counts a thread's
-  /// replies as unread, so one that arrives in an open thread is read there too,
-  /// if nothing else was.
+  /// A thread sends receipts of its own (#236), and the chat counts its replies
+  /// as unread too. [SeenUpTo] has the one rule for when each is read.
   ReceiptsProvider._()
     : super(
         from: null,
@@ -77,34 +74,33 @@ final class ReceiptsProvider extends $NotifierProvider<Receipts, void> {
   Receipts create() => Receipts();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(void value) {
+  Override overrideWithValue(Unseen value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<void>(value),
+      providerOverride: $SyncValueProvider<Unseen>(value),
     );
   }
 }
 
-String _$receiptsHash() => r'8f92f92f973822749ef912666f1022953f1781c5';
+String _$receiptsHash() => r'0a8be63399ffdf46101100eeab105b45085682e3';
 
 /// Marks what the open chat shows as read, once someone can see it: the chat
 /// is in front, at its newest message, in an app that is too.
 ///
-/// A thread sends receipts of its own (#236). The chat counts a thread's
-/// replies as unread, so one that arrives in an open thread is read there too,
-/// if nothing else was.
+/// A thread sends receipts of its own (#236), and the chat counts its replies
+/// as unread too. [SeenUpTo] has the one rule for when each is read.
 
-abstract class _$Receipts extends $Notifier<void> {
-  void build();
+abstract class _$Receipts extends $Notifier<Unseen> {
+  Unseen build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<void, void>;
+    final ref = this.ref as $Ref<Unseen, Unseen>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<void, void>,
-              void,
+              AnyNotifier<Unseen, Unseen>,
+              Unseen,
               Object?,
               Object?
             >;

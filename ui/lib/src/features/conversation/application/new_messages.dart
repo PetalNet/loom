@@ -27,10 +27,10 @@ class NewMessages extends _$NewMessages {
   bool _painted = false;
   String? _seen;
 
-  /// Done once the markers are read. Marking the chat read moves them, so
-  /// that waits for this.
+  /// The markers, by room. Marking the chat read moves them, so that waits
+  /// for this.
   @override
-  Future<void> build() {
+  Future<Map<String, ReadMarker>> build() {
     ref.listen(shownTimelineProvider, _onTimeline);
     _seen = ref.read(shownTimelineProvider).events.lastOrNull?.id;
     WidgetsBinding.instance.addPostFrameCallback((_) => _painted = true);
@@ -53,13 +53,13 @@ class NewMessages extends _$NewMessages {
         );
       });
 
-  Future<void> _load() async {
+  Future<Map<String, ReadMarker>> _load() async {
     final LoomSession session = ref.read(currentSessionProvider);
     final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
       currentChatProvider,
     );
     // The marker is the chat's: it says nothing of where a thread was read to.
-    if (thread != null) return;
+    if (thread != null) return const {};
     final markers = <String, ReadMarker>{};
     if (session case final ReadMarkers account) {
       // A read that waits here for a connection is ahead of the server.
@@ -81,9 +81,10 @@ class NewMessages extends _$NewMessages {
           }(),
       ]);
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted) return markers;
     _readTo = markers;
     _place();
+    return markers;
   }
 
   void _onTimeline(ShownTimeline? prev, ShownTimeline next) {

@@ -19,7 +19,7 @@ final newMessagesProvider = NewMessagesProvider._();
 /// account last read it, by the server's fully-read marker, so it is in the
 /// same place on every device.
 final class NewMessagesProvider
-    extends $AsyncNotifierProvider<NewMessages, void> {
+    extends $AsyncNotifierProvider<NewMessages, Map<String, ReadMarker>> {
   /// Places the open chat's "New" line (#250) above what came in since the
   /// account last read it, by the server's fully-read marker, so it is in the
   /// same place on every device.
@@ -60,23 +60,31 @@ final class NewMessagesProvider
   NewMessages create() => NewMessages();
 }
 
-String _$newMessagesHash() => r'acf714757a14a8056138015d552db8686d3944ca';
+String _$newMessagesHash() => r'ad7437aa3ce603f37d2bf02e8929198febb68dce';
 
 /// Places the open chat's "New" line (#250) above what came in since the
 /// account last read it, by the server's fully-read marker, so it is in the
 /// same place on every device.
 
-abstract class _$NewMessages extends $AsyncNotifier<void> {
-  FutureOr<void> build();
+abstract class _$NewMessages extends $AsyncNotifier<Map<String, ReadMarker>> {
+  FutureOr<Map<String, ReadMarker>> build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<AsyncValue<void>, void>;
+    final ref =
+        this.ref
+            as $Ref<
+              AsyncValue<Map<String, ReadMarker>>,
+              Map<String, ReadMarker>
+            >;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<AsyncValue<void>, void>,
-              AsyncValue<void>,
+              AnyNotifier<
+                AsyncValue<Map<String, ReadMarker>>,
+                Map<String, ReadMarker>
+              >,
+              AsyncValue<Map<String, ReadMarker>>,
               Object?,
               Object?
             >;

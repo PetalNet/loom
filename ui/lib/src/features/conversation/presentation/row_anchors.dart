@@ -15,6 +15,9 @@ class RowAnchors {
   /// picked, a message hidden or removed) don't keep their keys.
   final faces = <(String, String), GlobalKey>{};
 
+  /// The thread summary under each message, to tell whether it is on screen.
+  final summaries = <(String, String), GlobalKey>{};
+
   /// Which photo of a stack the pointer means, by the stack's row.
   final aims = <(String, String), StackAim>{};
 
@@ -33,6 +36,8 @@ class RowAnchors {
         if (e.delivery != Delivery.system)
           (e.roomId, e.id): rows[(e.roomId, e.id)] ?? GlobalKey(),
     };
+    final Set<(String, String)> all = {for (final e in list) (e.roomId, e.id)};
+    summaries.removeWhere((key, _) => !all.contains(key));
     faces.removeWhere((key, _) => !rows.containsKey(key));
     aims.removeWhere((key, _) => !rows.containsKey(key));
   }

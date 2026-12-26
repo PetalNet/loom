@@ -17,9 +17,9 @@ mixin _$ChatHistoryState {
 
 /// v3 sync hands the timeline only what arrived live, so history comes
 /// from back-pagination: on open, then whenever the top is near.
- bool get paging; bool get atStart;/// Unread count across this person's rooms when the chat opened (the
-/// SDK's count of others' messages); the pill shows until it is used or
-/// the first unread has been on screen (#28).
+ bool get paging; bool get atStart;/// How many of this person's messages were unread when the chat opened
+/// (the SDK's count of others' messages, less those in threads); the pill
+/// shows until it is used or the first unread has been on screen (#28).
  int get unread;/// The first unread is built and below the view, so the pill points down.
  bool get unreadBelow;/// The message being fetched from further back than the chat has loaded,
 /// as [ChatHistory.openMessage] was given it.
@@ -243,9 +243,9 @@ class _ChatHistoryState extends ChatHistoryState {
 /// from back-pagination: on open, then whenever the top is near.
 @override@JsonKey() final  bool paging;
 @override@JsonKey() final  bool atStart;
-/// Unread count across this person's rooms when the chat opened (the
-/// SDK's count of others' messages); the pill shows until it is used or
-/// the first unread has been on screen (#28).
+/// How many of this person's messages were unread when the chat opened
+/// (the SDK's count of others' messages, less those in threads); the pill
+/// shows until it is used or the first unread has been on screen (#28).
 @override@JsonKey() final  int unread;
 /// The first unread is built and below the view, so the pill points down.
 @override@JsonKey() final  bool unreadBelow;

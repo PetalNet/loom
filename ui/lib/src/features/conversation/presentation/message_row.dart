@@ -174,7 +174,12 @@ class _MessageRow extends ConsumerWidget {
     final Widget? divider = _dividerAbove(r, start);
     final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
     if (e.delivery == Delivery.system) {
-      return _Notice(e, divider, onThread: () => history.openThreadOf(e));
+      return _Notice(
+        e,
+        divider,
+        summary: history.anchors.summaries[(e.roomId, e.id)] ??= GlobalKey(),
+        onThread: () => history.openThreadOf(e),
+      );
     }
     final RowAnchors anchors = history.anchors;
     final Event? next = r.next;
@@ -432,6 +437,8 @@ class _MessageRow extends ConsumerWidget {
                 key: ValueKey(("thread", m.id)),
                 padding: EdgeInsetsDirectional.only(start: face ? 36 : 0),
                 child: ThreadSummaryPill(
+                  key: history.anchors.summaries[(m.roomId, m.id)] ??=
+                      GlobalKey(),
                   m.thread,
                   alignment: own
                       ? AlignmentDirectional.centerEnd
@@ -564,9 +571,17 @@ class _RowDivider extends ConsumerWidget {
 /// A quiet line of text for what isn't a message: a room change (#241),
 /// a call (#254), or a message that can't be read here.
 class _Notice extends StatelessWidget {
-  const new(this.event, this.divider, {required this.onThread});
+  const new(
+    this.event,
+    this.divider, {
+    required this.summary,
+    required this.onThread,
+  });
   final Event event;
   final Widget? divider;
+
+  /// Of the thread's summary, among the chat's anchors.
+  final GlobalKey summary;
 
   /// Opens the thread under a removed message.
   final VoidCallback onThread;
@@ -607,7 +622,7 @@ class _Notice extends StatelessWidget {
                 )
               : text,
         ),
-        ThreadSummaryPill(e.thread, onTap: onThread),
+        ThreadSummaryPill(key: summary, e.thread, onTap: onThread),
       ],
     );
   }
@@ -617,6 +632,7 @@ class _Notice extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(DiagnosticsProperty<GlobalKey>("summary", summary))
       ..add(ObjectFlagProperty<VoidCallback>.has("onThread", onThread));
   }
 }
@@ -717,7 +733,7 @@ class _QuotePill extends ConsumerWidget {
               ? () => unawaited(
                   ref
                       .read(chatHistoryProvider.notifier)
-                      .openMessage(room: row.event.roomId, id: quote.eventId),
+                      .openQuoted(room: row.event.roomId, id: quote.eventId),
                 )
               : null,
         ),
