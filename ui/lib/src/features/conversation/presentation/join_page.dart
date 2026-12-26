@@ -70,8 +70,10 @@ class JoinPage extends HookConsumerWidget {
     final ValueNotifier<FoundRoom?> found = useState<FoundRoom?>(null);
     final ValueNotifier<bool> busy = useState(false);
     final ValueNotifier<String?> failed = useState<String?>(null);
-    // Nothing more to try: there is no such room.
-    final ValueNotifier<bool> over = useState(false);
+    // Nothing to try again: there is no such room.
+    final ValueNotifier<bool> nowhere = useState(false);
+    // What it came to, when there is no chat to close with yet.
+    final ValueNotifier<String?> done = useState<String?>(null);
     final TextEditingController reason = useTextEditingController();
     final RoomJoiner? joiner =
         opened is RoomJoiner && identical(opened, session)
@@ -119,14 +121,13 @@ class JoinPage extends HookConsumerWidget {
           if (!c.mounted) return;
         }
         if (here != null && here.isSpace && !here.invite) {
-          over.value = true;
-          failed.value = "You are already in this space.";
+          done.value = "You are already in this space.";
           return;
         }
         found.value = room;
       } on RoomRefused catch (e) {
         if (!c.mounted) return;
-        over.value = e.why == JoinRefusal.notFound;
+        nowhere.value = e.why == JoinRefusal.notFound;
         failed.value = _whyNotFound(e.why);
       } on Object {
         if (!c.mounted) return;
@@ -170,8 +171,7 @@ class JoinPage extends HookConsumerWidget {
         }
         if (!c.mounted) return;
         if (!await leaveFor(room.roomId) && c.mounted) {
-          over.value = true;
-          failed.value = asks
+          done.value = asks
               ? "Asked to join. The request will appear in Invites soon."
               : "Joined. The $place will appear in your chats soon.";
         }
@@ -196,12 +196,14 @@ class JoinPage extends HookConsumerWidget {
       },
       icon: Symbols.tag_rounded,
       title: link.address,
-      line: room != null
+      line: done.value != null
+          ? done.value!
+          : room != null
           ? _about(room, place)
           : busy.value
           ? "Looking for this chat."
           : "Nothing was joined.",
-      field: asks && !over.value
+      field: asks && done.value == null
           ? Padding(
               padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
               child: TextField(
@@ -217,27 +219,22 @@ class JoinPage extends HookConsumerWidget {
             )
           : null,
       failed: failed.value,
-      buttons: [
-        if (joiner != null && !over.value)
+      answers: [
+        if (joiner != null && done.value == null && !nowhere.value)
           if (room == null)
-            FilledButton.tonalIcon(
-              onPressed: () => unawaited(look()),
-              icon: AnswerView.busyMark(
-                Symbols.search_rounded,
-                busy: busy.value,
-              ),
-              label: Text(busy.value ? "Looking" : "Try again"),
-              style: AnswerView.buttonStyle,
+            Answer(
+              busy.value ? "Looking" : "Try again",
+              Symbols.search_rounded,
+              onTap: busy.value ? null : () => unawaited(look()),
+              busy: busy.value,
             )
           else if (room.entry != RoomEntry.inviteOnly)
-            FilledButton.icon(
-              onPressed: () => unawaited(answer()),
-              icon: AnswerView.busyMark(
-                asks ? Symbols.front_hand_rounded : Symbols.login_rounded,
-                busy: busy.value,
-              ),
-              label: Text(asks ? "Ask to join" : "Join"),
-              style: AnswerView.buttonStyle,
+            Answer(
+              asks ? "Ask to join" : "Join",
+              asks ? Symbols.front_hand_rounded : Symbols.login_rounded,
+              onTap: () => unawaited(answer()),
+              main: true,
+              busy: busy.value,
             ),
       ],
     );
@@ -253,14 +250,16 @@ class JoinPage extends HookConsumerWidget {
   }
 
   String _about(FoundRoom room, String place) {
-    final String name = _quoted(room.name, 60);
-    final String topic = _quoted(room.topic, 200);
+    final String name = quotedName(room.name ?? "");
+    final String topic = quotedName(room.topic ?? "", max: 200);
     final asks = room.entry == RoomEntry.ask;
     return [
       if (name.isNotEmpty) "It calls itself $name.",
       if (topic.isNotEmpty) "It says it is about $topic.",
       if (link.via.isNotEmpty)
         "The link looks for it through ${link.via.join(", ")}.",
+      if (link.message)
+        "The link is to a message, but Loom opens only the $place.",
       switch (room.entry) {
         RoomEntry.inviteOnly => "It only takes people by invite.",
         RoomEntry.ask => "Someone in it has to let you in.",
@@ -270,15 +269,6 @@ class JoinPage extends HookConsumerWidget {
       },
       if (asks) "Nothing is sent until you tap Ask to join.",
     ].join("\n");
-  }
-
-  /// What a room says of itself, on one line and in quotation marks it can't
-  /// close early.
-  static String _quoted(String? text, int max) {
-    final String plain = plainName(text ?? "", max: max);
-    return plain.isEmpty
-        ? ""
-        : "“${plain.replaceAll(RegExp('["“”„‟«»]'), "'")}”";
   }
 
   static String _whyNotFound(JoinRefusal why) => switch (why) {

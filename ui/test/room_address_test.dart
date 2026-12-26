@@ -50,11 +50,13 @@ void main() {
     for (final url in [
       "https://matrix.to/#/$alias",
       "https://matrix.to/#/%23allotment%3Aelse.test",
+      "https://matrix.to/#/%23allotment:else.test/",
       "https://matrix.to/#/%23allotment:else.test/%24event",
     ]) {
       final RoomLink? to = link(url);
       check(because: url, to?.address).equals(alias);
       check(to!.via).isEmpty();
+      check(because: url, to.message).equals(url.endsWith("event"));
     }
     final RoomLink? to = link(
       "https://matrix.to/#/!club:else.test?via=a.test&via=a.test"

@@ -15,8 +15,8 @@ final _address = RegExp("^[#!]$_local:$_server\$");
 final _hashId = RegExp(r"^![A-Za-z0-9_-]{43}$");
 
 /// A room to ask about: its address, and the servers whoever linked to it
-/// said know it.
-typedef RoomLink = ({String address, List<String> via});
+/// said know it. `message` is set when the link was to one message in it.
+typedef RoomLink = ({String address, List<String> via, bool message});
 
 /// The most servers taken from a link, which its writer chose.
 const _viaMax = 3;
@@ -44,11 +44,10 @@ RoomLink? roomLink(Uri uri) {
   final int query = rest.indexOf("?");
   final String path = query < 0 ? rest : rest.substring(0, query);
   try {
+    final List<String> parts = path.split("/");
     // Decoded once, so that an address in it can't be written to turn into
     // another one later.
-    final String? address = roomAddress(
-      Uri.decodeComponent(path.split("/").first),
-    );
+    final String? address = roomAddress(Uri.decodeComponent(parts.first));
     if (address == null) return null;
     final via = <String>{};
     for (final String part
@@ -60,7 +59,11 @@ RoomLink? roomLink(Uri uri) {
       if (server.length <= 255 && _serverName.hasMatch(server)) via.add(server);
       if (via.length == _viaMax) break;
     }
-    return (address: address, via: [...via]);
+    return (
+      address: address,
+      via: [...via],
+      message: parts.length > 1 && parts[1].isNotEmpty,
+    );
   } on Object {
     // An escape that spells no text.
     return null;
@@ -70,7 +73,7 @@ RoomLink? roomLink(Uri uri) {
 /// The room [text] names, typed or pasted: an address, or a link to one.
 RoomLink? typedRoom(String text) {
   final String? address = roomAddress(text);
-  if (address != null) return (address: address, via: const []);
+  if (address != null) return (address: address, via: const [], message: false);
   final Uri? uri = Uri.tryParse(text);
   return uri == null ? null : roomLink(uri);
 }

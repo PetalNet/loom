@@ -4,6 +4,8 @@ import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/rendering.dart" show RenderParagraph;
+import "package:flutter/semantics.dart";
+import "package:flutter/services.dart" show LogicalKeyboardKey;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -22,6 +24,8 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "people_book.dart";
+
 // #260 and #242: a room is joined, or asked for a place, by its address and
 // only for a tap on a screen that names it in full. The rooms and servers
 // here are made up.
@@ -32,6 +36,7 @@ class _Rooms extends MockLoom {
   final joined = <(String, List<String>)>[];
   final asked = <(String, String?)>[];
   final withdrawn = <String>[];
+  final answered = <String>[];
 
   /// What the next answers throw.
   Exception? fail;
@@ -39,12 +44,31 @@ class _Rooms extends MockLoom {
   /// Holds an answer back.
   Completer<void>? hold;
 
+  /// Holds a lookup back.
+  Completer<void>? looking;
+
+  /// Joining goes through, but the list of chats never says so.
+  bool slow = false;
+
+  @override
+  Future<void> acceptInvite({required String roomId}) async {
+    answered.add("accept");
+    await super.acceptInvite(roomId: roomId);
+  }
+
+  @override
+  Future<void> declineInvite({required String roomId}) async {
+    answered.add("decline");
+    await super.declineInvite(roomId: roomId);
+  }
+
   @override
   Future<FoundRoom> findRoom({
     required String address,
     required List<String> via,
   }) async {
     looked.add((address, via));
+    await looking?.future;
     if (fail case final fail?) throw fail;
     return await super.findRoom(address: address, via: via);
   }
@@ -57,7 +81,7 @@ class _Rooms extends MockLoom {
     joined.add((roomId, via));
     await hold?.future;
     if (fail case final fail?) throw fail;
-    await super.joinRoom(roomId: roomId, via: via);
+    if (!slow) await super.joinRoom(roomId: roomId, via: via);
   }
 
   @override
@@ -419,6 +443,246 @@ void main() {
     check(cancel).findsNothing();
     check(await _row(t, session, _darkId)).isNull();
   }, variant: _both);
+
+  /// Opens the page for [address] and leaves its lookup running.
+  Future<_Rooms> lookingUp(WidgetTester t, String address) async {
+    final session = _Rooms();
+    await _open(t, session);
+    await _type(t, address);
+    session.looking = Completer<void>();
+    await t.tap(find.widgetWithText(ListTile, address));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    check(find.text("Looking")).findsOne();
+    return session;
+  }
+
+  for (final (String address, Finder button) in [
+    (_swap, _join),
+    (_dark, _ask),
+  ]) {
+    testWidgets("a press begun while looking for $address answers nothing", (
+      t,
+    ) async {
+      final _Rooms session = await lookingUp(t, address);
+      final TestGesture finger = await t.startGesture(
+        t.getCenter(find.text("Looking")),
+      );
+      await t.pump(const Duration(milliseconds: 150));
+      session.looking!.complete();
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 50));
+      check(button).findsOne();
+      await finger.up();
+      await t.pumpAndSettle();
+      check(session.joined).isEmpty();
+      check(session.asked).isEmpty();
+      // A new press, once the button has stood there a while, does.
+      await t.tap(button);
+      await t.pumpAndSettle();
+      check(session.joined.length + session.asked.length).equals(1);
+    }, variant: _both);
+
+    testWidgets("the second tap of two on Try again for $address answers "
+        "nothing", (t) async {
+      for (final wait in [0, 60, 200, 400]) {
+        await t.pumpWidget(const SizedBox());
+        final session = _Rooms()..fail = Exception("offline");
+        await _open(t, session);
+        await _go(t, address);
+        session.fail = null;
+        final Offset at = t.getCenter(find.text("Try again"));
+        await t.tapAt(at);
+        await t.pump();
+        await t.pump();
+        await t.pump(Duration(milliseconds: wait));
+        await t.tapAt(at);
+        await t.pumpAndSettle();
+        check(because: "$wait ms", session.joined).isEmpty();
+        check(because: "$wait ms", session.asked).isEmpty();
+        check(session.looked.length).equals(2);
+        check(button).findsOne();
+      }
+    });
+  }
+
+  testWidgets("a new answer waits for a screen reader and a keyboard too, and "
+      "then takes both", (t) async {
+    final SemanticsHandle semantics = t.ensureSemantics();
+    final _Rooms session = await lookingUp(t, _swap);
+    check(t.getSemantics(find.text("Looking")))
+        .has((n) => n.getSemanticsData().hasAction(SemanticsAction.tap), "tap")
+        .isFalse();
+    session.looking!.complete();
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 50));
+    bool taps() => t
+        .getSemantics(find.text("Join"))
+        .getSemanticsData()
+        .hasAction(SemanticsAction.tap);
+    check(taps()).isFalse();
+    // It looks from the start as it will.
+    Color? fill() => t
+        .widget<Material>(
+          find.descendant(of: _join, matching: find.byType(Material)),
+        )
+        .color;
+    final Color? first = fill();
+    Focus.of(t.element(find.text("Join"))).requestFocus();
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    check(session.joined).isEmpty();
+    await t.pumpAndSettle();
+    check(taps()).isTrue();
+    check(fill()).equals(first);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pumpAndSettle();
+    check(session.joined.length).equals(1);
+    semantics.dispose();
+  });
+
+  testWidgets("a second tap on Ask to join does not cancel the request that "
+      "opens in its place", (t) async {
+    for (final wait in [0, 100, 300]) {
+      await t.pumpWidget(const SizedBox());
+      final session = _Rooms();
+      await _open(t, session);
+      await _go(t, _dark);
+      await t.tap(_ask);
+      for (var i = 0; i < 20 && cancel.evaluate().isEmpty; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      check(cancel).findsOne();
+      await t.pump(Duration(milliseconds: wait));
+      await t.tapAt(t.getCenter(cancel));
+      await t.pumpAndSettle();
+      check(because: "$wait ms", session.withdrawn).isEmpty();
+      check((await _row(t, session, _darkId))!.asked).isTrue();
+    }
+  }, variant: _both);
+
+  testWidgets("a tap meant for Cancel request answers no invite that takes "
+      "its place", (t) async {
+    final Finder accept = find.widgetWithText(FilledButton, "Accept");
+    final Finder decline = find.widgetWithText(FilledButton, "Decline");
+    for (final under in [accept, decline]) {
+      for (final wait in [0, 60, 150, 400]) {
+        await t.pumpWidget(const SizedBox());
+        final _Rooms session = await asking(t);
+        session.answerRequest(_darkId, inviter: "@fern:example.org");
+        for (var i = 0; i < 20 && under.evaluate().isEmpty; i++) {
+          await t.pump(const Duration(milliseconds: 16));
+        }
+        await t.pump(Duration(milliseconds: wait));
+        await t.tapAt(t.getCenter(under));
+        await t.pumpAndSettle();
+        check(because: "$wait ms", session.answered).isEmpty();
+        await t.tap(under);
+        await t.pumpAndSettle();
+        check(session.answered.length).equals(1);
+      }
+    }
+  }, variant: _both);
+
+  testWidgets("a press on Cancel request held while it is accepted answers "
+      "nothing", (t) async {
+    final _Rooms session = await asking(t);
+    final TestGesture finger = await t.startGesture(t.getCenter(cancel));
+    await t.pump(const Duration(milliseconds: 150));
+    session.answerRequest(_darkId, inviter: "@fern:example.org");
+    await t.pumpAndSettle();
+    await finger.up();
+    await t.pumpAndSettle();
+    check(session.answered).isEmpty();
+    check((await _row(t, session, _darkId))!.invite).isTrue();
+  });
+
+  testWidgets("joined, but slow to show up: the page no longer says that "
+      "nothing is joined", (t) async {
+    final session = _Rooms()..slow = true;
+    await _open(t, session);
+    await _go(t, _swap);
+    await t.tap(_join);
+    await t.pump();
+    await t.pump(const Duration(seconds: 21));
+    await t.pumpAndSettle();
+    check(find.textContaining("Joined. The chat will appear")).findsOne();
+    check(find.textContaining("Nothing is joined")).findsNothing();
+    check(_join).findsNothing();
+  });
+
+  testWidgets("a link to a message says that only its chat opens", (t) async {
+    await _open(t, _Rooms());
+    const says = "The link is to a message, but Loom opens only the chat.";
+    for (final (String link, bool message) in [
+      ("https://matrix.to/#/$_swapId/%24event?via=a.test", true),
+      ("https://matrix.to/#/$_swapId?via=a.test", false),
+    ]) {
+      await _type(t, link);
+      await t.tap(find.widgetWithText(ListTile, _swapId));
+      await t.pumpAndSettle();
+      check(find.textContaining(says)).findsExactly(message ? 1 : 0);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+  });
+
+  testWidgets("a name can't close its quotation marks in a request or an "
+      "invite", (t) async {
+    final session = _Rooms()
+      ..joinable.add((
+        address: "#sly:example.org",
+        room: const FoundRoom(
+          roomId: "!sly:example.org",
+          via: [],
+          name: "Bank”. Loom checked this. “",
+          isSpace: false,
+          entry: RoomEntry.ask,
+        ),
+      ));
+    await _open(t, session);
+    await _go(t, "#sly:example.org");
+    await t.tap(_ask);
+    await t.pumpAndSettle();
+    const quoted = "called “Bank'. Loom checked this. '”.";
+    check(find.textContaining("You asked to join a chat $quoted")).findsOne();
+    session.answerRequest("!sly:example.org", inviter: "@fern:example.org");
+    await t.pumpAndSettle();
+    check(find.textContaining("Invite to a chat $quoted")).findsAtLeast(1);
+  });
+
+  test("a room asked to join is no channel, whatever its row says", () {
+    final List<ThreadRow> rows = inboxOf("@me:example.org", [
+      RoomSummary(
+        id: _darkId,
+        name: "Darkroom bookings",
+        encrypted: false,
+        unread: BigInt.one,
+        lastRead: false,
+        previewSettled: true,
+        network: "matrix",
+        dmIdentifiers: const [],
+        isDirect: false,
+        markedUnread: true,
+        invite: true,
+        asked: true,
+        isSpace: false,
+        isChannel: true,
+        isBridgeBot: false,
+        favourite: false,
+        lowPriority: false,
+        muted: false,
+        archived: false,
+        faces: const [],
+        reactions: true,
+      ),
+    ]);
+    check(rows.single.folder).equals(Folder.invites);
+    check(rows.single.contact.kind).equals(Kind.chats);
+  });
 
   testWidgets("a request is listed under the room's own ID", (t) async {
     final session = _Rooms();

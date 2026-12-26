@@ -71,4 +71,12 @@ void main() {
   test("a sentence can carry less of a name", () {
     check(plainName("a" * 200, max: 40)).equals("${"a" * 40}…");
   });
+
+  test("a quoted name can't close its quotation marks", () {
+    for (final String mark in '"“”„‟«»＂〝〞〟❝❞'.split("")) {
+      check(because: mark, quotedName("a$mark b")).equals("“a' b”");
+    }
+    check(quotedName("Nana's")).equals("“Nana's”");
+    check(quotedName(" \u202e ")).equals("");
+  });
 }

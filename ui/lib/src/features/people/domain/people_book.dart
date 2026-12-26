@@ -61,8 +61,8 @@ String inviterName(RoomSummary invite) => switch (invite.inviter) {
 /// What an unanswered invite says it is to, or a request to join asks for.
 String invitedTo(RoomSummary invite) {
   final to = invite.isSpace ? "space" : "chat";
-  final String name = plainName(invite.name);
-  final called = name.isEmpty ? "" : " called “$name”";
+  final String name = quotedName(invite.name);
+  final called = name.isEmpty ? "" : " called $name";
   return invite.asked
       ? "Asked to join a $to$called. Waiting for an answer."
       : "Invite to a $to$called";

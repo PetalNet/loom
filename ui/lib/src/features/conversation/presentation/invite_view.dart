@@ -93,8 +93,8 @@ class InviteView extends HookConsumerWidget {
 
     final Widget mark = Hero(tag: tag, child: const InviteMark(size: 44));
     if (room.asked) {
-      final String name = plainName(room.name);
-      final called = name.isEmpty ? "" : " called “$name”";
+      final String name = quotedName(room.name);
+      final called = name.isEmpty ? "" : " called $name";
       return AnswerView(
         heading: "Request to join",
         mark: mark,
@@ -110,16 +110,13 @@ class InviteView extends HookConsumerWidget {
         failed: failed.value == null
             ? null
             : "Couldn't cancel. Check the connection and try again.",
-        buttons: [
+        answers: [
           if (open && session is RoomJoiner)
-            FilledButton.tonalIcon(
-              onPressed: () => unawaited(answer(_Answer.withdraw)),
-              icon: AnswerView.busyMark(
-                Symbols.close_rounded,
-                busy: sending.value == _Answer.withdraw,
-              ),
-              label: const Text("Cancel request"),
-              style: AnswerView.buttonStyle,
+            Answer(
+              "Cancel request",
+              Symbols.close_rounded,
+              onTap: () => unawaited(answer(_Answer.withdraw)),
+              busy: sending.value == _Answer.withdraw,
             ),
         ],
       );
@@ -167,29 +164,24 @@ class InviteView extends HookConsumerWidget {
           "Couldn't accept. Check the connection and try again.",
         _ => "Couldn't decline. Check the connection and try again.",
       },
-      buttons: [
+      answers: [
         if (invites != null)
-          FilledButton.tonalIcon(
-            onPressed: () => unawaited(answer(_Answer.decline)),
-            icon: AnswerView.busyMark(
-              Symbols.close_rounded,
-              busy:
-                  sending.value == _Answer.decline ||
-                  sending.value == _Answer.ignore,
-            ),
-            label: const Text("Decline"),
-            style: AnswerView.buttonStyle,
+          Answer(
+            "Decline",
+            Symbols.close_rounded,
+            onTap: () => unawaited(answer(_Answer.decline)),
+            busy:
+                sending.value == _Answer.decline ||
+                sending.value == _Answer.ignore,
           ),
         // Never blind: only an invite that says who sent it.
         if (invites != null && inviter != null)
-          FilledButton.icon(
-            onPressed: () => unawaited(answer(_Answer.accept)),
-            icon: AnswerView.busyMark(
-              Symbols.check_rounded,
-              busy: sending.value == _Answer.accept,
-            ),
-            label: const Text("Accept"),
-            style: AnswerView.buttonStyle,
+          Answer(
+            "Accept",
+            Symbols.check_rounded,
+            onTap: () => unawaited(answer(_Answer.accept)),
+            main: true,
+            busy: sending.value == _Answer.accept,
           ),
       ],
     );
