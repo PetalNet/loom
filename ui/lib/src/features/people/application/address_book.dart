@@ -13,6 +13,7 @@ import "package:loom_contacts/loom_contacts.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../shared/storage.dart";
+import "../../conversation/application/room_move.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
@@ -60,6 +61,22 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
             }
           }
         }, fireImmediately: true);
+      // A chat the user put somewhere by hand keeps its place through an
+      // upgrade of its room (#246). Only those are asked where they went.
+      final asked = <String>{};
+      void follow() {
+        for (final String room in book.placedRooms) {
+          if (!asked.add(room)) continue;
+          ref.listen(roomMoveProvider((session, room)), (_, next) {
+            if (next.value case RoomMove(linked: true, :final successor)) {
+              book.upgraded(room, to: successor);
+            }
+          }, fireImmediately: true);
+        }
+      }
+
+      book.addListener(follow);
+      follow();
       book.start();
       return book;
     });
@@ -593,6 +610,38 @@ class AddressBook extends ChangeNotifier {
     store.importPins(entries.map((r) => sources[r.id]).nonNulls);
   }
 
+  /// Matrix rooms of the chats the user put in Chats or Channels by hand.
+  Iterable<String> get placedRooms => [
+    if (channelMoves.isNotEmpty)
+      for (final card in cards)
+        if (channelMoves.containsKey(card.id))
+          for (final route in card.routes)
+            if (route.roomId.startsWith("!")) route.roomId,
+  ];
+
+  /// New rooms by the room each replaced, once both sides confirm it.
+  final _upgrades = <String, String>{};
+
+  /// [room] was replaced by [to], which both rooms say. The user's choice of
+  /// Chats or Channels goes along to the new room when it is in the list,
+  /// unless there is a choice for that one already.
+  void upgraded(String room, {required String to}) {
+    if (_closed || _upgrades[room] == to) return;
+    _upgrades[room] = to;
+    update(rooms);
+  }
+
+  void _carryChoices() {
+    for (final MapEntry(key: old, value: next) in _upgrades.entries) {
+      final String? from = sources[old];
+      final String? to = sources[next];
+      if (from == null || to == null) continue;
+      if (store.get("channel/${store.root(from)}") case final bool on) {
+        store.initial("channel/${store.root(to)}", on);
+      }
+    }
+  }
+
   /// Whether a chat of [before] has since gone from Chats to Channels by
   /// itself: neither the user's choice, nor a chat that has just come.
   bool leftChats(List<Contact> before) {
@@ -724,6 +773,7 @@ class AddressBook extends ChangeNotifier {
         (byHandle[key] ??= {}).add(store.root(id));
       }
     }
+    _carryChoices();
     for (final RoomSummary r in rooms) {
       final String? source = sources[r.id];
       if (source == null) continue;

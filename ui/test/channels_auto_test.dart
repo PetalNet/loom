@@ -4,6 +4,7 @@ import "package:flutter/semantics.dart" show SemanticsHandle, SemanticsNode;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -14,7 +15,8 @@ import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 /// #42: rooms go to Channels by themselves. The tab says when one is unread,
-/// Chats says once that chats left it.
+/// Chats says once that chats left it, and an upgraded room keeps the place
+/// it was given by hand.
 void main() {
   const remy = "!remy-chat:example.org";
   const nora = "!nora-chat:example.org";
@@ -316,6 +318,91 @@ void main() {
           check(most, because: "no jump").isLessThan(12);
         }
       }
+    });
+  });
+
+  group("an upgraded room", () {
+    Future<AddressBook> book(WidgetTester t, MockLoom session) async {
+      await start(t, session);
+      final ProviderContainer scope = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+      );
+      final AddressBook book = scope.read(addressBookProvider(session));
+      return book;
+    }
+
+    String id(AddressBook b, String room) => b.store.root(b.sources[room]!);
+    Object? choice(AddressBook b, String room) =>
+        b.store.get("channel/${id(b, room)}");
+
+    for (final on in [true, false]) {
+      testWidgets("takes the choice of ${on ? "Channels" : "Chats"} along", (
+        t,
+      ) async {
+        final session = MockLoom(
+          placed: {
+            if (!on) nora: Network.matrix,
+            if (!on) remy: Network.matrix,
+          },
+        );
+        final AddressBook b = await book(t, session);
+        await b.setChannel(id(b, remy), on: on);
+        await t.pumpAndSettle();
+        check(choice(b, nora)).isNull();
+
+        session.moveRoom(remy, to: nora);
+        await t.pumpAndSettle();
+        check(choice(b, nora)).equals(on);
+        check(b.cards.firstWhere((p) => p.id == id(b, nora)).kind)
+            .equals(on ? Kind.channels : Kind.chats);
+        check(choice(b, remy), because: "the old room's own").equals(on);
+
+        // A later choice for the new room is its own.
+        await b.setChannel(id(b, nora), on: !on);
+        await t.pumpAndSettle();
+        session.moveRoom(remy, to: nora);
+        await t.pumpAndSettle();
+        check(choice(b, nora)).equals(!on);
+      });
+    }
+
+    testWidgets("keeps a choice made for the new room before", (t) async {
+      final session = MockLoom();
+      final AddressBook b = await book(t, session);
+      await b.setChannel(id(b, nora), on: false);
+      await b.setChannel(id(b, remy), on: true);
+      session.moveRoom(remy, to: nora);
+      await t.pumpAndSettle();
+      check(choice(b, nora)).equals(false);
+    });
+
+    testWidgets("loses to a choice another device made for the new room", (
+      t,
+    ) async {
+      final session = MockLoom();
+      final AddressBook b = await book(t, session);
+      await b.setChannel(id(b, remy), on: true);
+      // Made before this device carried its own over, and heard of after.
+      final other = ContactStore(clock: () => 5)
+        ..put("channel/${id(b, nora)}", false);
+      session.moveRoom(remy, to: nora);
+      await t.pumpAndSettle();
+      check(choice(b, nora)).equals(true);
+      b.store.merge(other.encode());
+      check(choice(b, nora)).equals(false);
+    });
+
+    testWidgets("takes nothing along until both rooms say so", (t) async {
+      final session = MockLoom()..unconfirmed.add(remy);
+      final AddressBook b = await book(t, session);
+      await b.setChannel(id(b, remy), on: true);
+      session.moveRoom(remy, to: nora);
+      await t.pumpAndSettle();
+      check(choice(b, nora)).isNull();
+      session.unconfirmed.clear();
+      session.moveRoom(remy, to: nora);
+      await t.pumpAndSettle();
+      check(choice(b, nora)).equals(true);
     });
   });
 }

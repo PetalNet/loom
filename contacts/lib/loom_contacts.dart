@@ -192,17 +192,18 @@ class ContactStore {
       double next = pins.map(position).fold<double>(-1, max) + 1;
       for (final String id in ordered.map(root).toSet()) {
         if (has("pin/$id")) continue;
-        _initial("order/$id", next++);
-        _initial("saved/$id", true);
-        _initial("pin/$id", true);
+        initial("order/$id", next++);
+        initial("saved/$id", true);
+        initial("pin/$id", true);
       }
-      _initial("imported", true);
+      initial("imported", true);
     }
-    _initial("imported.v2", true);
+    initial("imported.v2", true);
   }
 
-  /// Sets [field] at time zero unless it already has a value.
-  void _initial(String field, Object? value) {
+  /// Sets [field] at time zero unless it already has a value. A value set by
+  /// hand on any device, received yet or not, wins a merge with it.
+  void initial(String field, Object? value) {
     if (has(field)) return;
     _fields[field] = [0, _device, value];
     revision++;
