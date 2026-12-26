@@ -70,10 +70,6 @@ typedef _LinkedAvatarOption = ({
 
 const _customKey = "custom";
 
-/// The size the contact page shows a photo at, so the viewer and the edit
-/// page can open on the bytes already on screen there.
-const contactPhotoSize = 86.0;
-
 class _ContactMediaViewerState extends ConsumerState<ContactMediaViewer> {
   PageController? _pages;
   List<String> _keys = const [];

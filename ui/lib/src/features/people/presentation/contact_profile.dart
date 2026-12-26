@@ -51,12 +51,9 @@ import "../application/room_admin.dart";
 import "../domain/people_book.dart";
 import "call_menu.dart";
 import "contact_backdrop.dart";
-import "contact_edit_page.dart";
-import "contact_link_page.dart";
-import "contact_media_viewer.dart";
 import "contact_search_page.dart";
+import "remove_from_loom.dart";
 import "room_details.dart";
-import "room_settings_page.dart";
 import "start_chat_card.dart";
 
 Future<void> openContactProfile(BuildContext context, Contact contact) async {
@@ -793,23 +790,21 @@ class _ProfileState extends ConsumerState<_Profile> {
 
     Future<void> openEdit() async {
       final double? from = _place;
-      final bool? kept = await context.openPage<bool>(
-        ContactEditPage(contact: p),
-      );
+      final bool? kept = await context.openPage<bool>(contactEditPage(p));
       // The editor can take the person out of Loom too.
       if (kept == false && mounted) _tellRemoved(from);
     }
 
     void openLink() {
-      unawaited(context.openPage<void>(ContactLinkPage(contact: p)));
+      unawaited(context.openPage<void>(contactLinkPage(p)));
     }
 
     void openAvatarViewer() {
-      unawaited(context.openPage<void>(ContactMediaViewer.avatar(contact: p)));
+      unawaited(context.openPage<void>(contactPhotoPage(p)));
     }
 
     void openBannerViewer() {
-      unawaited(context.openPage<void>(ContactMediaViewer.banner(contact: p)));
+      unawaited(context.openPage<void>(contactBannerPage(p)));
     }
 
     final bool isIgnored =
@@ -1449,7 +1444,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                           if (newestRoute != null) {
                             unawaited(
                               context.openPage<void>(
-                                RoomSettingsPage(
+                                roomSettingsPage(
                                   room: newestRoute.route.roomId,
                                   name: p.name,
                                 ),

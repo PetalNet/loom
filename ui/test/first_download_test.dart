@@ -14,6 +14,11 @@ const _features = "lib/src/features";
 /// The screens that must wait. What screens.dart defers, and what those files
 /// export, is added to them.
 const _waiting = [
+  "$_features/people/presentation/contact_edit_page.dart",
+  "$_features/people/presentation/contact_link_page.dart",
+  "$_features/people/presentation/contact_media_viewer.dart",
+  "$_features/people/presentation/new_group_page.dart",
+  "$_features/people/presentation/room_settings_page.dart",
   "$_features/push/presentation/notification_settings.dart",
   "$_features/settings/presentation/route_settings_page.dart",
   "$_features/verification/presentation/verification_page.dart",

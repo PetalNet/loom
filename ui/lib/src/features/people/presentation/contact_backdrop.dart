@@ -12,6 +12,10 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 
+/// The size the contact page shows a photo at, so the viewer and the edit
+/// page can open on the bytes already on screen there.
+const contactPhotoSize = 86.0;
+
 /// The one background of every contact screen: the contact's banner, or the
 /// tint of their colour, at the top of the page's surface.
 ///

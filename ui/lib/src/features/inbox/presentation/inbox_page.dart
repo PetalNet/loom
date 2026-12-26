@@ -63,7 +63,6 @@ import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/people_book.dart" show placedByLoom;
-import "../../people/presentation/contact_link_page.dart";
 import "../../people/presentation/contact_profile.dart";
 import "../../people/presentation/directory_page.dart";
 import "../../session/application/account.dart";

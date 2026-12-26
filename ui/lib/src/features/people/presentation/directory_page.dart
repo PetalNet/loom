@@ -12,6 +12,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
+import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/chats_pending.dart";
@@ -29,7 +30,6 @@ import "../application/new_chat.dart";
 import "../domain/room_address.dart";
 import "contact_profile.dart";
 import "matrix_person_tile.dart";
-import "new_group_page.dart";
 
 /// New chat's row for the room whose address was typed (#260), by that
 /// address in full.
@@ -193,7 +193,7 @@ class DirectoryPage extends HookConsumerWidget {
 
     Future<void> newGroup() async {
       notice.value = null;
-      final NewGroup? made = await c.openPage<NewGroup>(const NewGroupPage());
+      final NewGroup? made = await c.openPage<NewGroup>(newGroupPage());
       if (made == null || !c.mounted) return;
       if (made.contact case final contact?) {
         onOpen?.call(contact, room: made.room);

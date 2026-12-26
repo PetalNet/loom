@@ -8,10 +8,16 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
 import "package:loom_ui_shell/src/app/screens.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/components/deferred.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_edit_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/contact_media_viewer.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/people/presentation/new_group_page.dart";
+import "package:loom_ui_shell/src/features/people/presentation/room_settings_page.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -148,4 +154,61 @@ void main() {
       from: find.byTooltip("Chat settings"),
     );
   });
+
+  for (final (String item, Type page) in [
+    ("Edit details", ContactEditPage),
+    ("Add banner", ContactMediaViewer),
+    ("Manage networks", ContactLinkPage),
+  ]) {
+    testWidgets("$item from the person's page", (t) async {
+      final Contact ines = await chat(t);
+      unawaited(openContactProfile(t.element(find.byType(Conversation)), ines));
+      await t.pumpAndSettle();
+      await waits(
+        t,
+        library: peopleLibrary,
+        open: () async {
+          await t.tap(find.byTooltip("More options").hitTestable());
+          await t.pumpAndSettle();
+          await t.tap(find.text(item));
+        },
+        page: page,
+        from: find.byTooltip("Chat settings"),
+      );
+    });
+  }
+
+  // The other two open from a room only its owner has settings for and from
+  // New chat, so here from a page of their own.
+  for (final (String name, Widget Function() make, Type page) in [
+    ("New group", newGroupPage, NewGroupPage),
+    (
+      "Room settings",
+      () => roomSettingsPage(room: "!allotment:loom.test", name: "Allotment"),
+      RoomSettingsPage,
+    ),
+  ]) {
+    testWidgets(name, (t) async {
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
+          child: MaterialApp(
+            home: Builder(
+              builder: (c) => TextButton(
+                onPressed: () => c.openPage<void>(make()),
+                child: const Text("open"),
+              ),
+            ),
+          ),
+        ),
+      );
+      await waits(
+        t,
+        library: peopleLibrary,
+        open: () => t.tap(find.text("open")),
+        page: page,
+        from: find.text("open"),
+      );
+    });
+  }
 }

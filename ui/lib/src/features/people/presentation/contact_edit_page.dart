@@ -13,13 +13,13 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
-import "../../../components/confirm_dialog.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "../domain/people_book.dart";
 import "contact_backdrop.dart";
 import "contact_media_viewer.dart";
+import "remove_from_loom.dart";
 
 const _phoneLabels = ["mobile", "home", "work"];
 const _emailLabels = ["email", "work", "personal"];
@@ -37,29 +37,6 @@ class _EditableField {
     controller.dispose();
     focusNode.dispose();
   }
-}
-
-/// Takes [p], saved as [id], out of Loom's contacts after asking. False when
-/// the answer was no.
-Future<bool> removeFromLoom(
-  BuildContext context,
-  AddressBook book,
-  Contact p,
-  String id,
-) async {
-  final bool sure = await context.confirm(
-    title: "Remove from Loom?",
-    action: "Remove",
-    icon: Symbols.person_remove_rounded,
-    note:
-        "Removes ${p.name} from your Loom Contacts without deleting your phone contacts or chats.",
-  );
-  if (!sure || !context.mounted) return false;
-  book.store
-    ..pin(id, false)
-    ..put("saved/$id", false);
-  await book.commit();
-  return true;
 }
 
 /// Apple-calm Material 3 full-page editor for a contact's structured details

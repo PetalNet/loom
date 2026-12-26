@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 import "../components/deferred.dart";
 import "../features/media/application/arrival.dart";
 import "../features/media/presentation/lightbox.dart" deferred as lightbox;
+import "../features/people/presentation/people_screens.dart" deferred as people;
 import "../features/session/domain/session.dart";
 import "../features/settings/presentation/route_settings_page.dart"
     deferred as route_settings;
@@ -26,6 +27,10 @@ final lightboxLibrary = DeferredLibrary(lightbox.loadLibrary);
 /// One chat's settings, with the alerts and reactions pages under it.
 final chatSettingsLibrary = DeferredLibrary(route_settings.loadLibrary);
 
+/// What is opened now and then from a person, a group or New chat: a
+/// contact's details, networks and pictures, a room's settings, a new group.
+final peopleLibrary = DeferredLibrary(people.loadLibrary);
+
 /// Fetches every deferred screen in the background once the inbox is up, so
 /// each is there by the time it is asked for. A failure here is silent: the
 /// screen loads again when it is opened.
@@ -34,6 +39,7 @@ Future<void> warmScreens() => Future.wait([
     settingsLibrary,
     lightboxLibrary,
     chatSettingsLibrary,
+    peopleLibrary,
   ])
     library.load().catchError((Object _) {}),
 ]);
@@ -51,6 +57,33 @@ Widget routeSettingsPage({required Contact person, required String selected}) =>
       builder: (_) =>
           route_settings.RouteSettingsPage(person: person, selected: selected),
     );
+
+Widget _people(WidgetBuilder page) =>
+    Deferred(library: peopleLibrary, builder: page);
+
+/// The editor of [contact]'s details. Pops with false when they were taken
+/// out of Loom.
+Widget contactEditPage(Contact contact) =>
+    _people((_) => people.ContactEditPage(contact: contact));
+
+/// The networks and accounts that make up [contact].
+Widget contactLinkPage(Contact contact) =>
+    _people((_) => people.ContactLinkPage(contact: contact));
+
+/// [contact]'s photo, to see and to change.
+Widget contactPhotoPage(Contact contact) =>
+    _people((_) => people.ContactMediaViewer.avatar(contact: contact));
+
+/// [contact]'s banner, to see and to change.
+Widget contactBannerPage(Contact contact) =>
+    _people((_) => people.ContactMediaViewer.banner(contact: contact));
+
+/// The settings of the Matrix room [room], called [name].
+Widget roomSettingsPage({required String room, required String name}) =>
+    _people((_) => people.RoomSettingsPage(room: room, name: name));
+
+/// New group, which pops with the group it made.
+Widget newGroupPage() => _people((_) => people.NewGroupPage());
 
 /// Opens the photo viewer over [items] at [at]. Its page opens on the tap
 /// whether or not the viewer has downloaded, so a second tap cannot open a

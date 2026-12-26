@@ -162,6 +162,7 @@ void main() {
       settingsLibrary,
       lightboxLibrary,
       chatSettingsLibrary,
+      peopleLibrary,
     ];
     final fetched = <DeferredLibrary>[];
     for (final library in all) {

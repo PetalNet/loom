@@ -763,7 +763,7 @@ Future<void> _openMenu(
   );
   if (action == null || !page.mounted) return;
   if (action == ChatAction.combine) {
-    await page.openPage<void>(ContactLinkPage(contact: person));
+    await page.openPage<void>(contactLinkPage(person));
     return;
   }
   await actions.apply(entry, action);
