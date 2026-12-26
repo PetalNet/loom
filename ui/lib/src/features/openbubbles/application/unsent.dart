@@ -410,7 +410,8 @@ class UnsentItems {
           1024 * 1024 -
           staged.fold(0, (n, item) => n + item.bytes.length);
       for (final UnsentItem item in room.before.where((i) => !i._handed)) {
-        if (back.contains(item.fileId)) {
+        // One that was handed over as well shows as unconfirmed already.
+        if (back.contains(item.fileId) || handed.contains(item.fileId)) {
           taken.add(item);
           continue;
         }

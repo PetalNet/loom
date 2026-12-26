@@ -290,6 +290,38 @@ void main() {
         .deepEquals([("b.pdf", "The lease"), ("c.pdf", "The keys")]);
   });
 
+  test("a file the worker had does not come back for waiting again", () async {
+    final OpenBubblesNetwork before = await start();
+    silent = true;
+    // Sent again while the first try is still unanswered.
+    for (final caption in ["The lease", "The lease"]) {
+      unawaited(
+        before.sendMedia(
+          route,
+          Uint8List(2),
+          name: "a.pdf",
+          mime: "application/pdf",
+          caption: caption,
+          fileId: "a",
+        ),
+      );
+    }
+    unawaited(before.send(route, "The keys"));
+    await saved();
+    check(asked).deepEquals(["a.pdf"]);
+    final OpenBubblesNetwork after = await start();
+    await after.recoverUnsent(route);
+    check(await files()).isEmpty();
+    check((await text()).$1).equals("The keys");
+    // It shows once, as unconfirmed, and one copy is kept of it.
+    check(after.chats[route]!.values.where((m) => m["status"] == "uncertain"))
+        .length
+        .equals(1);
+    final OpenBubblesNetwork third = await start();
+    await third.recoverUnsent(route);
+    check(await files()).isEmpty();
+  });
+
   test("a voice note comes back as one", () async {
     final OpenBubblesNetwork before = await start();
     silent = true;
