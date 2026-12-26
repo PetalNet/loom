@@ -2349,6 +2349,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_action_in_a_thread_stays_in_it() {
+        let home = Home::with_thread().await;
+        let view = ChatView {
+            room: ROOM,
+            thread: Some("$root"),
+        };
+        let all = home.view(view.thread).await;
+        let all = { all }.until(|all| bodies(all).contains(&"yes")).await;
+        home.loom.send_text(view, "/me waves").await.unwrap();
+        home.sent(1).await;
+        let nods = ItemAction::Reply("/me nods".into());
+        let id = &by(&all, "yes").id;
+        home.loom.item_action(view, id, nods).await.unwrap();
+        let sent = home.sent(2).await;
+        for (content, body) in sent.iter().zip(["waves", "nods"]) {
+            assert_eq!(content["msgtype"], "m.emote");
+            assert_eq!(content["body"], body);
+            let relation = &content["m.relates_to"];
+            assert_eq!(relation["rel_type"], "m.thread", "{body}");
+            assert_eq!(relation["event_id"], "$root", "{body}");
+            assert_eq!(relation["is_falling_back"] == true, body == "waves");
+        }
+        assert_eq!(sent[1]["m.relates_to"]["m.in_reply_to"]["event_id"], "$one");
+    }
+
+    #[tokio::test]
     async fn a_reply_from_the_chat_keeps_the_thread_it_answers() {
         let home = Home::with_thread().await;
         let mut chat = home.view(None).await;

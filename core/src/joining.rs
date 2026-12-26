@@ -791,6 +791,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A space's room goes to Channels by itself (#42), but not one this
+    /// account is only asking to join, whatever its space says.
+    #[tokio::test]
+    async fn a_spaces_room_asked_to_join_is_no_channel_until_it_is_joined() {
+        let (server, client, loom) = account().await;
+        let me = client.user_id().unwrap().to_string();
+        let state = |kind: &str, key: &str, content: Value| {
+            json!({"type": kind, "state_key": key, "sender": "@noor:loom.test",
+                "event_id": format!("${kind}{}", key.len()), "origin_server_ts": 1,
+                "content": content})
+        };
+        let mine = |key: &str| state("m.room.member", key, json!({"membership": "join"}));
+        let hub = json!({"join": {"!hub:else.test": {
+            "summary": {"m.joined_member_count": 5}, "state": {"events": [
+            state("m.room.create", "", json!({"room_version": "10", "type": "m.space",
+                "creator": "@noor:loom.test"})),
+            state("m.room.name", "", json!({"name": "Allotments"})),
+            state("m.space.child", CLUB, json!({"via": ["else.test"]})),
+            mine(&me),
+        ]}}}});
+        sync(&server, &client, hub).await;
+        sync(&server, &client, knocked(&me)).await;
+        let club = async || rows(&loom).await.into_iter().find(|r| r.id == CLUB);
+        let row = club().await.unwrap();
+        assert!(row.asked && !row.is_channel);
+        assert_eq!(row.server, None);
+        let joined = json!({"join": {CLUB: {
+        "summary": {"m.joined_member_count": 9},
+        "state": {"events": [
+            state("m.room.create", "", json!({"room_version": "10",
+                "creator": "@noor:loom.test"})),
+            state("m.room.name", "", json!({"name": "Allotment rota"})),
+            mine("@noor:loom.test"),
+            mine(&me),
+        ]}}}});
+        sync(&server, &client, joined).await;
+        let row = club().await.unwrap();
+        assert!(!row.asked && row.is_channel);
+    }
+
     #[tokio::test]
     async fn an_accepted_request_is_an_invite_to_answer_and_a_denied_one_is_gone() {
         let (server, client, loom) = account().await;
