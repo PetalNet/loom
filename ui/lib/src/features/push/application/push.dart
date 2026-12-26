@@ -130,14 +130,28 @@ Future<int> _generation({bool reload = true}) async {
   return prefs.getInt(_generationKey) ?? 0;
 }
 
-String? roomForNotice(String? payload, int generation) {
+/// The room of a notification, as its [payload] has it.
+String? roomForNotice(String? payload, int generation) =>
+    _noticed(payload, generation)?.room;
+
+/// The message a notification is about, or null for one that doesn't say:
+/// from an older build, or about more than one.
+String? eventForNotice(String? payload, int generation) =>
+    _noticed(payload, generation)?.event;
+
+/// The payload is "generation:room event". Neither ID can hold a space.
+TappedNotice? _noticed(String? payload, int generation) {
   if (payload == null || payload.isEmpty) return null;
   // Only the original installation can accept legacy room-only payloads.
-  if (payload.startsWith("!")) return generation == 0 ? payload : null;
+  if (payload.startsWith("!")) {
+    return generation == 0 ? (room: payload, event: null) : null;
+  }
   final prefix = "$generation:";
   if (!payload.startsWith(prefix)) return null;
-  final String room = payload.substring(prefix.length);
-  return room.isEmpty ? null : room;
+  final [String room, ...List<String> rest] = payload
+      .substring(prefix.length)
+      .split(" ");
+  return room.isEmpty ? null : (room: room, event: rest.firstOrNull);
 }
 
 /// The distributor serves the Matrix push gateway on its own host
@@ -345,7 +359,14 @@ Future<void> _deliver(
           throw StateError("Listener closed");
         }
         if (result case final rust.PushPreview_Message message) {
-          await _showMessage(session!, room, message, generation, active);
+          await _showMessage(
+            session!,
+            room,
+            event,
+            message,
+            generation,
+            active,
+          );
         }
       }),
     );
@@ -758,6 +779,7 @@ String _contentUri(String path) =>
 Future<void> _showMessage(
   LiveSession session,
   String roomId,
+  String event,
   rust.PushPreview_Message message,
   int generation,
   FutureOr<bool> Function()? active,
@@ -797,7 +819,7 @@ Future<void> _showMessage(
   }
   if (!(await active?.call() ?? true)) throw StateError("Listener closed");
   if (policy.preview != NoticePreview.full) {
-    await _showRestricted(roomId, m, policy, generation);
+    await _showRestricted(roomId, event, m, policy, generation);
     return;
   }
   // Stack onto the room's notification only while it is still showing: one
@@ -861,7 +883,7 @@ Future<void> _showMessage(
     }
     if (!(await active?.call() ?? true)) throw StateError("Listener closed");
     if (latest.preview != NoticePreview.full) {
-      await _showRestricted(roomId, m, latest, generation);
+      await _showRestricted(roomId, event, m, latest, generation);
       return;
     }
   }
@@ -934,7 +956,7 @@ Future<void> _showMessage(
         onlyAlertOnce: rapidBurst,
       ),
     ),
-    payload: "$generation:$roomId",
+    payload: "$generation:$roomId $event",
   );
   if (!conversation) return;
   try {
@@ -944,13 +966,16 @@ Future<void> _showMessage(
   }
 }
 
-/// The room of the notification the user last tapped, for the app to open.
-final tappedRoom = ValueNotifier<String?>(null);
+/// What a notification is about.
+typedef TappedNotice = ({String room, String? event});
+
+/// The notification the user last tapped, for the app to open.
+final tappedNotice = ValueNotifier<TappedNotice?>(null);
 
 /// Notifications are set up ([initPush] ran); tests never set them up.
 var _ready = false;
 
-/// Sets [tappedRoom] when a notification tap started the app.
+/// Sets [tappedNotice] when a notification tap started the app.
 Future<void> openLaunchNotification() async {
   if (!_ready) return;
   final NotificationAppLaunchDetails? launch = await _notes
@@ -958,7 +983,7 @@ Future<void> openLaunchNotification() async {
   final NotificationResponse? r = launch?.notificationResponse;
   if (launch?.didNotificationLaunchApp ?? false) {
     if (r != null && r.actionId == null) {
-      tappedRoom.value = roomForNotice(r.payload, await _generation());
+      tappedNotice.value = _noticed(r.payload, await _generation());
     }
   }
 }
@@ -972,7 +997,7 @@ Future<void> notificationAction(NotificationResponse r) async {
   final String? roomId = roomForNotice(r.payload, generation);
   if (roomId == null) return;
   if (r.actionId == null) {
-    tappedRoom.value = roomId;
+    tappedNotice.value = _noticed(r.payload, generation);
     return;
   }
   final int startedAtMs = DateTime.now().millisecondsSinceEpoch;
@@ -1096,6 +1121,7 @@ List<AndroidNotificationAction> noticeActions(NoticePolicy policy) => [
 
 Future<void> _showRestricted(
   String id,
+  String event,
   rust.PushPreview_Message message,
   NoticePolicy policy,
   int generation,
@@ -1127,7 +1153,7 @@ Future<void> _showRestricted(
             : ByteArrayAndroidBitmap(policy.artwork!),
       ),
     ),
-    payload: "$generation:$id",
+    payload: "$generation:$id $event",
   );
 }
 
@@ -1182,7 +1208,7 @@ Future<void> clearAccountPush() async {
       in prefs.getKeys().where((k) => k.startsWith("push.")).toList()) {
     await prefs.remove(key);
   }
-  tappedRoom.value = null;
+  tappedNotice.value = null;
   _publishedShortcuts.clear();
   _lastRoomAlertMs.clear();
   if (pushSupported) {

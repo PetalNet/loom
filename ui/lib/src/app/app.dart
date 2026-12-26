@@ -23,6 +23,8 @@ import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
 import "../features/conversation/application/codes.dart";
+import "../features/conversation/application/message_search.dart"
+    show noticedMessageProvider;
 import "../features/conversation/application/offline.dart";
 import "../features/networks/registry.dart"
     show
@@ -92,19 +94,31 @@ class LoomApp extends HookConsumerWidget {
       ),
     );
     useEffect(() => router.dispose, const []);
-    // A tapped notification opens its room (#123).
+    // A tapped notification opens its room (#123), and there the thread its
+    // message is in (#236).
+    void opened(TappedNotice notice) {
+      if (notice.event case final event?) {
+        ref
+            .read(noticedMessageProvider.notifier)
+            .show(room: notice.room, event: event);
+      }
+      router.go(Uri(pathSegments: ["", "room", notice.room]).toString());
+    }
+
     useEffect(() {
       void open() {
-        final String? room = tappedRoom.value;
-        if (room == null) return;
-        tappedRoom.value = null;
-        router.go(Uri(pathSegments: ["", "room", room]).toString());
+        final TappedNotice? notice = tappedNotice.value;
+        if (notice == null) return;
+        tappedNotice.value = null;
+        opened(notice);
       }
 
-      tappedRoom.addListener(open);
+      tappedNotice.addListener(open);
       open();
       unawaited(openLaunchNotification());
-      return () => tappedRoom.removeListener(open);
+      return () => tappedNotice.removeListener(open);
+      // It only uses the router, which stays.
+      // ignore_keys: opened
     }, const []);
     // Browser notifications (#95): only while the tab is in the background,
     // and only for networks whose Notifications switch is on. `?debug=1`
@@ -198,16 +212,14 @@ class LoomApp extends HookConsumerWidget {
                 body: body,
                 room: n.roomId,
                 tag: n.eventId,
-                onClick: () => router.go(
-                  Uri(pathSegments: ["", "room", n.roomId]).toString(),
-                ),
+                onClick: () => opened((room: n.roomId, event: n.eventId)),
               ) ??
               "shown",
         );
       });
       return sub.cancel;
       // n is the listener's own parameter, not a field.
-      // ignore_keys: n
+      // ignore_keys: n, opened
     }, [notify, session]);
     // On an iPhone, Safari's edge swipe fights leaving a channel by a drag.
     final RouterConfig<Object> config = useMemoized(
