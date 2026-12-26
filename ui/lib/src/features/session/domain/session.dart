@@ -1032,6 +1032,39 @@ abstract interface class RoomInvites {
   Future<void> declineInvite({required String roomId});
 }
 
+/// Joining a room by its address (#260), and asking to join one that lets
+/// people in on request (#242). Only ever for the person's own tap.
+abstract interface class RoomJoiner {
+  /// The room [address] leads to, as the person is asked about it. [via]
+  /// are the servers a link to it named. Joins nothing. Throws
+  /// [RoomRefused] when there is none.
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  });
+
+  /// Joins the room found. Throws [RoomRefused] when it does not let this
+  /// account in.
+  Future<void> joinRoom({required String roomId, required List<String> via});
+
+  /// Asks to be let into the room found. Everyone in it can read [reason].
+  /// Throws [RoomRefused] when it takes no such request.
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  });
+
+  /// Takes back a request nobody has answered, and forgets the room.
+  Future<void> withdrawRequest({required String roomId});
+}
+
+/// The server's word on why this account was not let into a room.
+class RoomRefused implements Exception {
+  const new(this.why);
+  final JoinRefusal why;
+}
+
 /// The account's own notification rules, kept on its server so every
 /// client of the account follows them (#253). Only a session whose account
 /// has such rules implements this; a page shows the controls for those

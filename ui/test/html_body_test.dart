@@ -266,7 +266,7 @@ void main() {
     testWidgets("coloured text can be read in every bubble, ${look.name}", (
       t,
     ) async {
-      final ColorScheme colors = ColorScheme.fromSeed(
+      final colors = ColorScheme.fromSeed(
         seedColor: const Color(0xff6750a4),
         brightness: look,
       );

@@ -108,9 +108,11 @@ class Conversation extends HookConsumerWidget {
           Stack(fit: StackFit.expand, children: [...previous, ?current]),
       child: invite != null || gone
           ? InviteView(
-              key: const ValueKey("invite"),
+              // An accepted request is an invite, with answers of its own.
+              key: ValueKey(first.asked ? "asked" : "invite"),
               tag: person.id,
               room: first,
+              open: invite != null,
               onGone: () => _close(context, ref),
             )
           : KeyedSubtree(

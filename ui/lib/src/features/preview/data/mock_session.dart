@@ -90,6 +90,34 @@ const previewInvites = <MockInvite>[
   ),
 ];
 
+/// A room of the offline preview that can be looked up by its address, and
+/// joined or asked to let this account in.
+typedef MockRoom = ({String address, FoundRoom room});
+
+const previewRooms = <MockRoom>[
+  (
+    address: "#seed-swap:example.org",
+    room: FoundRoom(
+      roomId: "!seedswap:example.org",
+      via: ["example.org"],
+      name: "Seed swap",
+      topic: "Spare seeds, cuttings and pots",
+      isSpace: false,
+      entry: RoomEntry.join,
+    ),
+  ),
+  (
+    address: "#darkroom:example.org",
+    room: FoundRoom(
+      roomId: "!darkroom:example.org",
+      via: ["example.org"],
+      name: "Darkroom bookings",
+      isSpace: false,
+      entry: RoomEntry.ask,
+    ),
+  ),
+];
+
 /// A sign-in code in the offline preview (#443): the number it came from,
 /// which nobody has named, its text, and how long ago it arrived.
 typedef MockCode = ({String number, String body, Duration ago});
@@ -117,6 +145,7 @@ class MockLoom
         RoomControl,
         PresenceSource,
         RoomInvites,
+        RoomJoiner,
         AccountAlerts,
         BridgeBots,
         ReadMarkers,
@@ -1297,7 +1326,72 @@ echo "$sheets sheets written to $out"''';
     _updates.add(null);
   }
 
-  RoomSummary _invited(MockInvite i, {required bool pending}) => RoomSummary(
+  /// The rooms an address leads to, and the requests nobody has answered.
+  final List<MockRoom> joinable = [...previewRooms];
+  final _asked = <FoundRoom>[];
+
+  @override
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  }) async =>
+      joinable
+          .where((r) => r.address == address || r.room.roomId == address)
+          .firstOrNull
+          ?.room ??
+      (throw const RoomRefused(JoinRefusal.notFound));
+
+  MockInvite _found(FoundRoom r) =>
+      (roomId: r.roomId, name: r.name ?? "", inviter: null, space: r.isSpace);
+
+  @override
+  Future<void> joinRoom({
+    required String roomId,
+    required List<String> via,
+  }) async {
+    final FoundRoom room = await findRoom(address: roomId, via: via);
+    if (!_accepted.any((r) => r.roomId == roomId)) _accepted.add(_found(room));
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  }) async {
+    final FoundRoom room = await findRoom(address: roomId, via: via);
+    if (!_asked.contains(room)) _asked.add(room);
+    _updates.add(null);
+  }
+
+  @override
+  Future<void> withdrawRequest({required String roomId}) async {
+    _asked.removeWhere((r) => r.roomId == roomId);
+    _updates.add(null);
+  }
+
+  /// Someone in the room answers this account's request: with an invite
+  /// from [inviter], or by turning it down.
+  void answerRequest(String roomId, {String? inviter}) {
+    final FoundRoom room = _asked.firstWhere((r) => r.roomId == roomId);
+    _asked.remove(room);
+    if (inviter != null) {
+      _invites.add((
+        roomId: roomId,
+        name: room.name ?? "",
+        inviter: inviter,
+        space: room.isSpace,
+      ));
+    }
+    _updates.add(null);
+  }
+
+  RoomSummary _invited(
+    MockInvite i, {
+    required bool pending,
+    bool asked = false,
+  }) => RoomSummary(
     id: i.roomId,
     name: i.name,
     encrypted: true,
@@ -1313,6 +1407,7 @@ echo "$sheets sheets written to $out"''';
     isDirect: false,
     markedUnread: false,
     invite: pending,
+    asked: asked,
     inviter: pending ? i.inviter : null,
     isSpace: i.space,
     isChannel: false,
@@ -1330,6 +1425,7 @@ echo "$sheets sheets written to $out"''';
     final rows = <RoomSummary>[
       for (final i in _invites) _invited(i, pending: true),
       for (final i in _accepted) _invited(i, pending: false),
+      for (final r in _asked) _invited(_found(r), pending: true, asked: true),
     ];
     for (final Contact p in _people) {
       for (final Endpoint r in p.routes) {

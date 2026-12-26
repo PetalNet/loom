@@ -50,16 +50,22 @@ PeopleLinks parseLinks(String json) {
 /// Matrix ID, spelled out. The name the chat gives itself is the inviter's to choose, so
 /// it could be the name of somebody already here; it is only ever shown as
 /// what the invite says ([invitedTo]).
+///
+/// A request to join nobody has answered (#242) is under the room's full ID.
 String inviterName(RoomSummary invite) => switch (invite.inviter) {
+  _ when invite.asked => shownId(invite.id),
   final String id => shownId(id),
   null => "Unknown sender",
 };
 
-/// What an unanswered invite says it is to.
+/// What an unanswered invite says it is to, or a request to join asks for.
 String invitedTo(RoomSummary invite) {
   final to = invite.isSpace ? "space" : "chat";
   final String name = plainName(invite.name);
-  return name.isEmpty ? "Invite to a $to" : "Invite to a $to called “$name”";
+  final called = name.isEmpty ? "" : " called “$name”";
+  return invite.asked
+      ? "Asked to join a $to$called. Waiting for an answer."
+      : "Invite to a $to$called";
 }
 
 /// Whether Loom put [room] in Channels by itself and may be wrong about it: a

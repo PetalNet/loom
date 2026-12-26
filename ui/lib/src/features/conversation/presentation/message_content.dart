@@ -15,6 +15,7 @@ import "../../media/application/viewable.dart";
 import "../../media/presentation/attachment_row.dart";
 import "../../media/presentation/link_card.dart";
 import "../../networks/chat_adapter.dart";
+import "../../people/domain/room_address.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
@@ -24,12 +25,15 @@ import "../domain/verification_code.dart";
 import "body_blocks.dart";
 import "body_text.dart";
 import "bubble_style.dart";
+import "chat_visuals.dart" show mentionFill;
 import "code_view.dart";
 import "expandable_body.dart";
+import "join_page.dart";
 import "location_card.dart";
 import "message_dialogs.dart";
 import "message_parts.dart";
 import "message_text.dart";
+import "open_chat.dart";
 import "poll_card.dart";
 
 /// A sticker, or a photo or video without a caption: a bare tile, no bubble
@@ -74,7 +78,8 @@ List<MessageLink> messageLinks(Event e, ChatAdapter chat) {
   final seen = <Uri>{};
   return [
     for (final l in webLinks(e.body))
-      if (seen.add(l.uri)) l,
+      // A room is asked about on its own page, and no website knows it.
+      if (roomLink(l.uri) == null && seen.add(l.uri)) l,
   ].take(5).toList();
 }
 
@@ -138,6 +143,12 @@ class MessageContent extends ConsumerWidget {
         key: ValueKey((e.roomId, e.id, "caption")),
       ),
     );
+    // Asks before it joins anything (#260).
+    Future<void> openRoom(RoomLink link) async {
+      final RoomChat? to = await chatOfLink(c, session, link);
+      if (to != null && c.mounted) openChat(c, to.contact, room: to.room);
+    }
+
     Widget body() => HookConsumer(
       builder: (_, ref, _) {
         // Only a message that mentions someone needs the room's people, for
@@ -153,6 +164,16 @@ class MessageContent extends ConsumerWidget {
             html: e.html,
             me: session.userId(),
             mentioned: names,
+            fill: e.delivery == Delivery.failed
+                ? null
+                : own
+                ? scheme.primaryContainer
+                : e.mentionsMe
+                ? mentionFill(scheme)
+                : scheme.surfaceContainerHigh,
+            onRoom: session is RoomJoiner
+                ? (link) => unawaited(openRoom(link))
+                : null,
           ),
           actionColor: own ? ink : scheme.primary,
           key: ValueKey((e.roomId, e.id)),

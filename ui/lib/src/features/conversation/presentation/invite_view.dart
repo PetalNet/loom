@@ -6,14 +6,14 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
-import "../../../app/theme.dart";
-import "../../../components/empty_state.dart";
 import "../../../components/rounded_menu_item.dart";
-import "../../../components/unfold.dart";
+import "../../../shared/shown_id.dart";
+import "../../../shared/untrusted_text.dart";
 import "../../people/application/ignored.dart";
 import "../../people/domain/people_book.dart" show invitedTo, inviterName;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "answer_view.dart";
 
 /// What the chat screen shows for an invite nobody has answered (#242).
 ///
@@ -24,11 +24,15 @@ import "../../session/domain/session.dart";
 /// where the message bar would be, and Ignore in the menu. Loom never
 /// accepts by itself, and an invite that does not say who sent it can only be
 /// declined. Accepting turns this same screen into the chat.
+///
+/// A request to join that this account made and nobody has answered is shown
+/// the same way, by the room's full ID, and can only be cancelled.
 class InviteView extends HookConsumerWidget {
   const new({
     required this.tag,
     required this.room,
     required this.onGone,
+    this.open = true,
     super.key,
   });
 
@@ -37,6 +41,10 @@ class InviteView extends HookConsumerWidget {
 
   /// The invite, as the room list has it.
   final RoomSummary room;
+
+  /// Whether it still waits for an answer. A request to join that was turned
+  /// down stays on screen and says so.
+  final bool open;
 
   /// The invite was declined, or was to a space, which is no chat: there is
   /// no screen to stay on.
@@ -51,27 +59,29 @@ class InviteView extends HookConsumerWidget {
     final RoomInvites? invites = session is RoomInvites
         ? session as RoomInvites
         : null;
-    final ColorScheme colors = Theme.of(c).colorScheme;
     final RoomSummary(id: String roomId, :String? inviter, :bool isSpace) =
         room;
     final place = isSpace ? "space" : "chat";
 
     Future<void> answer(_Answer a) async {
-      if (invites == null || sending.value != null) return;
+      if (sending.value != null) return;
       sending.value = a;
       failed.value = null;
       try {
         switch (a) {
           case _Answer.accept:
             // The screen becomes the chat when the room list says so.
-            await invites.acceptInvite(roomId: roomId);
+            await invites!.acceptInvite(roomId: roomId);
             if (isSpace) onGone();
           case _Answer.decline:
-            await invites.declineInvite(roomId: roomId);
+            await invites!.declineInvite(roomId: roomId);
             onGone();
           case _Answer.ignore:
             await session.setIgnored(userId: inviter!, on: true);
-            await invites.declineInvite(roomId: roomId);
+            await invites!.declineInvite(roomId: roomId);
+            onGone();
+          case _Answer.withdraw:
+            await (session as RoomJoiner).withdrawRequest(roomId: roomId);
             onGone();
         }
       } on Object {
@@ -81,14 +91,46 @@ class InviteView extends HookConsumerWidget {
       }
     }
 
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 64,
-        titleSpacing: 0,
-        actions: [
-          // Only what an invite can take: ignoring whoever sent it.
-          if (invites != null && inviter != null)
-            PopupMenuButton<_Answer>(
+    final Widget mark = Hero(tag: tag, child: const InviteMark(size: 44));
+    if (room.asked) {
+      final String name = plainName(room.name);
+      final called = name.isEmpty ? "" : " called “$name”";
+      return AnswerView(
+        heading: "Request to join",
+        mark: mark,
+        icon: Symbols.hourglass_empty_rounded,
+        // By its ID: what it is called is its own word.
+        title: shownId(roomId),
+        line: open || sending.value != null
+            ? "You asked to join a $place$called.\n"
+                  "Waiting for someone there to answer. Nothing from it is "
+                  "loaded until you are in."
+            : "You asked to join a $place$called.\n"
+                  "This request is no longer open.",
+        failed: failed.value == null
+            ? null
+            : "Couldn't cancel. Check the connection and try again.",
+        buttons: [
+          if (open && session is RoomJoiner)
+            FilledButton.tonalIcon(
+              onPressed: () => unawaited(answer(_Answer.withdraw)),
+              icon: AnswerView.busyMark(
+                Symbols.close_rounded,
+                busy: sending.value == _Answer.withdraw,
+              ),
+              label: const Text("Cancel request"),
+              style: AnswerView.buttonStyle,
+            ),
+        ],
+      );
+    }
+    return AnswerView(
+      heading: isSpace ? "Space invite" : "Chat invite",
+      mark: mark,
+      // Only what an invite can take: ignoring whoever sent it.
+      menu: invites == null || inviter == null
+          ? null
+          : PopupMenuButton<_Answer>(
               tooltip: "More options",
               icon: const Icon(Symbols.more_vert_rounded),
               onSelected: (_) async {
@@ -106,133 +148,52 @@ class InviteView extends HookConsumerWidget {
                 ),
               ],
             ),
-          const SizedBox(width: 4),
-        ],
-        title: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Row(
-            children: [
-              Hero(tag: tag, child: const InviteMark(size: 44)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  isSpace ? "Space invite" : "Chat invite",
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type(20),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (_, box) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: box.maxHeight),
-                    child: EmptyState(
-                      Symbols.mail_rounded,
-                      // In full and never cut short: the server part is
-                      // what tells one sender from another.
-                      inviterName(room),
-                      inviter == null
-                          ? "${invitedTo(room)}.\n"
-                                "Loom can't tell who sent this, so it can "
-                                "only be declined."
-                          : "${invitedTo(room)}.\n"
-                                "Whoever sent it chose what it is called. "
-                                "Nothing from this $place is loaded until "
-                                "you accept."
-                                "${isSpace ? " Accepting joins none of its chats." : ""}",
-                    ),
-                  ),
-                ),
-              ),
+      icon: Symbols.mail_rounded,
+      // In full and never cut short: the server part is what tells one
+      // sender from another.
+      title: inviterName(room),
+      line: inviter == null
+          ? "${invitedTo(room)}.\n"
+                "Loom can't tell who sent this, so it can "
+                "only be declined."
+          : "${invitedTo(room)}.\n"
+                "Whoever sent it chose what it is called. "
+                "Nothing from this $place is loaded until "
+                "you accept."
+                "${isSpace ? " Accepting joins none of its chats." : ""}",
+      failed: switch (failed.value) {
+        null => null,
+        _Answer.accept =>
+          "Couldn't accept. Check the connection and try again.",
+        _ => "Couldn't decline. Check the connection and try again.",
+      },
+      buttons: [
+        if (invites != null)
+          FilledButton.tonalIcon(
+            onPressed: () => unawaited(answer(_Answer.decline)),
+            icon: AnswerView.busyMark(
+              Symbols.close_rounded,
+              busy:
+                  sending.value == _Answer.decline ||
+                  sending.value == _Answer.ignore,
             ),
-            if (invites != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Unfold(
-                      open: failed.value != null,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          failed.value == _Answer.accept
-                              ? "Couldn't accept. Check the connection and "
-                                    "try again."
-                              : "Couldn't decline. Check the connection and "
-                                    "try again.",
-                          textAlign: TextAlign.center,
-                          style: type(13, FontWeight.w400, colors.error),
-                        ),
-                      ),
-                    ),
-                    Row(
-                      spacing: 8,
-                      children: [
-                        Expanded(
-                          child: FilledButton.tonalIcon(
-                            onPressed: () => unawaited(answer(_Answer.decline)),
-                            icon: _mark(
-                              Symbols.close_rounded,
-                              busy:
-                                  sending.value == _Answer.decline ||
-                                  sending.value == _Answer.ignore,
-                            ),
-                            label: const Text("Decline"),
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size.fromHeight(48),
-                            ),
-                          ),
-                        ),
-                        // Never blind: only an invite that says who sent it.
-                        if (inviter != null)
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: () =>
-                                  unawaited(answer(_Answer.accept)),
-                              icon: _mark(
-                                Symbols.check_rounded,
-                                busy: sending.value == _Answer.accept,
-                              ),
-                              label: const Text("Accept"),
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size.fromHeight(48),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
+            label: const Text("Decline"),
+            style: AnswerView.buttonStyle,
+          ),
+        // Never blind: only an invite that says who sent it.
+        if (invites != null && inviter != null)
+          FilledButton.icon(
+            onPressed: () => unawaited(answer(_Answer.accept)),
+            icon: AnswerView.busyMark(
+              Symbols.check_rounded,
+              busy: sending.value == _Answer.accept,
+            ),
+            label: const Text("Accept"),
+            style: AnswerView.buttonStyle,
+          ),
+      ],
     );
   }
-
-  /// A button's icon, or its progress ring in the same 18 dp while its
-  /// answer is on the way, so the label never moves.
-  static Widget _mark(IconData icon, {required bool busy}) => SizedBox.square(
-    dimension: 18,
-    child: busy
-        ? Builder(
-            builder: (c) => CircularProgressIndicator(
-              strokeWidth: 2,
-              color: IconTheme.of(c).color,
-            ),
-          )
-        : Icon(icon, size: 18),
-  );
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -240,11 +201,12 @@ class InviteView extends HookConsumerWidget {
     properties
       ..add(StringProperty("tag", tag))
       ..add(DiagnosticsProperty<RoomSummary>("room", room))
+      ..add(FlagProperty("open", value: open, ifFalse: "no longer open"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onGone", onGone));
   }
 }
 
-enum _Answer { accept, decline, ignore }
+enum _Answer { accept, decline, ignore, withdraw }
 
 /// Stands where a chat's photo would be for an invite: never a photo, a
 /// letter or a network's mark, which would all be the inviter's to choose.

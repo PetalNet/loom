@@ -40,6 +40,7 @@ class LiveSession
         PresenceSource,
         RoomControl,
         RoomInvites,
+        RoomJoiner,
         AccountAlerts,
         ReadMarkers,
         RoomTrustSource,
@@ -1023,6 +1024,46 @@ class LiveSession
   @override
   Future<void> declineInvite({required String roomId}) =>
       ready.then((h) => h.declineInvite(roomId: roomId));
+  @override
+  Future<FoundRoom> findRoom({
+    required String address,
+    required List<String> via,
+  }) async =>
+      switch (await (await ready).findRoom(address: address, via: via)) {
+        rust.RoomLookup_Found(:final FoundRoom field0) => field0,
+        rust.RoomLookup_Refused(:final JoinRefusal field0) => throw RoomRefused(
+          field0,
+        ),
+      };
+  @override
+  Future<void> joinRoom({
+    required String roomId,
+    required List<String> via,
+  }) async {
+    final JoinRefusal? why = await (await ready).joinRoom(
+      roomId: roomId,
+      via: via,
+    );
+    if (why != null) throw RoomRefused(why);
+  }
+
+  @override
+  Future<void> askToJoin({
+    required String roomId,
+    required List<String> via,
+    String? reason,
+  }) async {
+    final JoinRefusal? why = await (await ready).askToJoin(
+      roomId: roomId,
+      via: via,
+      reason: reason,
+    );
+    if (why != null) throw RoomRefused(why);
+  }
+
+  @override
+  Future<void> withdrawRequest({required String roomId}) =>
+      ready.then((h) => h.withdrawRequest(roomId: roomId));
   @override
   Stream<List<Typer>> typing({required String roomId}) async* {
     yield* (await ready).typing(roomId: roomId);

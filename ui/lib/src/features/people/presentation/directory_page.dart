@@ -17,6 +17,7 @@ import "../../../components/avatar.dart";
 import "../../../components/chats_pending.dart";
 import "../../../components/section.dart";
 import "../../../shared/shown_id.dart";
+import "../../conversation/presentation/join_page.dart";
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -25,9 +26,18 @@ import "../application/address_book.dart";
 import "../application/directory.dart";
 import "../application/ignored.dart";
 import "../application/new_chat.dart";
+import "../domain/room_address.dart";
 import "contact_profile.dart";
 import "matrix_person_tile.dart";
 import "new_group_page.dart";
+
+/// New chat's row for the room whose address was typed (#260), by that
+/// address in full.
+@immutable
+class _Room {
+  const new(this.link);
+  final RoomLink link;
+}
 
 /// New chat's first row, which opens New group.
 const _newGroup = Object();
@@ -53,6 +63,10 @@ class DirectoryPage extends HookConsumerWidget {
     final RoomStarter? starter = title == "New chat"
         ? session.roomStarter
         : null;
+    // A room's address, or a link to one, is no person to search for.
+    final RoomLink? typed = title == "New chat" && session is RoomJoiner
+        ? typedRoom(term)
+        : null;
     final ValueNotifier<String?> starting = useState<String?>(null);
     final ValueNotifier<String?> notice = useState<String?>(null);
     final AddressBook book = ref.watch(addressBookProvider(session));
@@ -71,7 +85,10 @@ class DirectoryPage extends HookConsumerWidget {
       "Contacts": people.contacts.where(matches).toList(),
       "From chats": people.fromChats.where(matches).toList(),
     };
-    final rows = <Object>[if (starter != null && needle.isEmpty) _newGroup];
+    final rows = <Object>[
+      if (starter != null && needle.isEmpty) _newGroup,
+      if (typed != null) _Room(typed),
+    ];
     for (final MapEntry<String, List<Contact>> entry in groups.entries) {
       final List<Contact> matches = entry.value;
       if (matches.isEmpty) continue;
@@ -84,13 +101,13 @@ class DirectoryPage extends HookConsumerWidget {
     }
     final AsyncValue<IList<Typer>>? search = starter == null
         ? null
-        : ref.watch(matrixPeopleProvider((session, term)));
+        : ref.watch(matrixPeopleProvider((session, typed == null ? term : "")));
     // The last answer stays while the next one loads, so rows never blink
     // out between keystrokes. A failed search has no answer to show.
     final ObjectRef<IList<Typer>> found = useRef<IList<Typer>>(
       const IListConst([]),
     );
-    if (term.length < 2) {
+    if (term.length < 2 || typed != null) {
       found.value = const IListConst([]);
     } else if (search != null && search.hasValue) {
       found.value = search.requireValue;
@@ -165,6 +182,15 @@ class DirectoryPage extends HookConsumerWidget {
       }
     }
 
+    /// Opens the chat at [link], which asks first when it is not one of
+    /// this account's.
+    Future<void> room(RoomLink link) async {
+      FocusScope.of(c).unfocus();
+      notice.value = null;
+      final RoomChat? to = await chatOfLink(c, session, link);
+      if (to != null && c.mounted) onOpen?.call(to.contact, room: to.room);
+    }
+
     Future<void> newGroup() async {
       notice.value = null;
       final NewGroup? made = await c.openPage<NewGroup>(const NewGroupPage());
@@ -206,7 +232,7 @@ class DirectoryPage extends HookConsumerWidget {
                   prefixIcon: const Icon(Symbols.search_rounded),
                   hintText: starter == null
                       ? "Name, phone, email or handle"
-                      : "Name, phone, email or Matrix ID",
+                      : "Name, phone, email or Matrix address",
                 ),
               ),
             ),
@@ -263,6 +289,18 @@ class DirectoryPage extends HookConsumerWidget {
                       ),
                       title: const Text("New group"),
                       onTap: () => unawaited(newGroup()),
+                    );
+                  }
+                  if (item is _Room) {
+                    return ListTile(
+                      leading: const CircleAvatar(
+                        radius: 22,
+                        child: Icon(Symbols.tag_rounded),
+                      ),
+                      title: Text(item.link.address),
+                      subtitle: const Text("Open this address"),
+                      trailing: const Icon(Symbols.chevron_right_rounded),
+                      onTap: () => unawaited(room(item.link)),
                     );
                   }
                   if (item is String) {
