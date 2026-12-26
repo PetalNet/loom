@@ -79,6 +79,16 @@ class _Account extends MockLoom implements RoomTrustSource {
   /// device has not heard of.
   String? theirs;
 
+  /// How often a room's details were read.
+  int detailReads = 0;
+
+  /// What the core tells of the room, in place of every change there is.
+  StreamController<void>? tells;
+
+  @override
+  Stream<void> roomChanges({required String roomId}) =>
+      tells?.stream ?? super.roomChanges(roomId: roomId);
+
   /// Nobody else is in the room.
   bool alone = false;
 
@@ -96,6 +106,7 @@ class _Account extends MockLoom implements RoomTrustSource {
 
   @override
   Future<RoomDetails> roomDetails({required String roomId}) async {
+    detailReads++;
     final RoomDetails own = await super.roomDetails(roomId: roomId);
     final String? whole = noTopic ? null : topic ?? own.topic;
     final bool mayTopic = allowed && own.canSetTopic;
@@ -742,6 +753,26 @@ void main() {
     check(find.byType(TextField).evaluate()).length.equals(1);
     check(find.textContaining("Someone just removed it").evaluate()).length
         .equals(1);
+  });
+
+  testWidgets("a message does not have the details read again, a change to "
+      "the room does", (tester) async {
+    final session = _Account()..tells = StreamController<void>.broadcast();
+    addTearDown(session.tells!.close);
+    await _open(tester, session, _walks);
+    final int reads = session.detailReads;
+    check(reads).isGreaterThan(0);
+    for (final body in ["On my way", "Nearly there"]) {
+      await session.sendText(roomId: _walks, body: body);
+      await tester.pumpAndSettle();
+    }
+    check(session.detailReads).equals(reads);
+
+    session.topic = "Evening loops";
+    session.tells!.add(null);
+    await tester.pumpAndSettle();
+    check(session.detailReads).equals(reads + 1);
+    check(_count("Evening loops")).equals(1);
   });
 
   testWidgets("a request left over in an otherwise empty, invite-only room "

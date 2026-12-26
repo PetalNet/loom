@@ -209,8 +209,8 @@ impl LoomClient {
     }
 
     /// Calls `on_change` once it is listening, then whenever the room's
-    /// people, power levels, topic or encryption change, until it returns
-    /// false or `stop` is cancelled: what [`Self::room_details`] and
+    /// people, power levels, topic, encryption or bridge change, until it
+    /// returns false or `stop` is cancelled: what [`Self::room_details`] and
     /// [`Self::moderated_people`] say may have changed. Someone asking to
     /// join, giving up or being answered from elsewhere is such a change.
     pub async fn subscribe_room_changes_until(
@@ -243,6 +243,12 @@ impl LoomClient {
                 room.topic(),
                 (encryption.is_encrypted(), encryption.is_unknown()),
                 raw_state(room, "m.room.power_levels").await,
+                // What a bridge says of itself, which takes controls away.
+                (
+                    raw_state(room, "m.bridge").await,
+                    raw_state(room, "uk.half-shot.bridge").await,
+                    raw_state(room, "com.beeper.bridge").await,
+                ),
             )
         };
         let mut info = room.subscribe_info();
@@ -1068,6 +1074,30 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_bridge_coming_to_a_room_is_a_change_to_it() {
+        let (server, client, loom) = joined(vec![levels(ME, 100, 50, 50)]).await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_room_changes_until(ROOM, Default::default(), move || tx.send(()).is_ok())
+            .await
+            .unwrap();
+        let wait = std::time::Duration::from_secs(5);
+        let told = tokio::time::timeout(wait, rx.recv()).await;
+        assert!(matches!(told, Ok(Some(()))));
+        let mut event = bridge();
+        event["sender"] = json!("@noor:loom.test");
+        event["event_id"] = json!("$bridge");
+        event["origin_server_ts"] = json!(900);
+        sync(
+            &server,
+            &client,
+            json!({"join": {ROOM: {"timeline": {"events": [event]}}}}),
+        )
+        .await;
+        let told = tokio::time::timeout(wait, rx.recv()).await;
+        assert!(matches!(told, Ok(Some(()))));
+    }
+
+    #[tokio::test]
     async fn a_topic_that_cannot_be_compared_is_not_sent() {
         let (server, _client, loom) = joined(vec![levels(ME, 50, 50, 50), topic("Old")]).await;
         let sent = state_sent(&server, r"m\.room\.topic").await;
@@ -1135,6 +1165,14 @@ pub(crate) mod tests {
             vec![plain("@whatsapp-bridge:example.org")],
             vec![plain("@appservice-irc:example.org")],
             vec![plain("@heisenbridge:example.org")],
+            // Of a bridge to many networks, or that says no network.
+            vec![plain("@matterbridge:example.org")],
+            vec![plain("@matterbridge-bot:example.org")],
+            vec![plain("@bridgebot:example.org")],
+            vec![plain("@sh-bridge-bot:example.org")],
+            vec![plain("@_slackpuppet_bot:example.org")],
+            vec![plain("@_skypepuppet_bot:example.org")],
+            vec![plain("@slackpuppet:example.org")],
             // One of Beeper's, or of an on-device bridge, with someone else.
             vec![plain("@examplechatbot:beeper.local"), fern()],
             vec![plain("@examplechat_1:beeper.local"), fern()],
@@ -1171,6 +1209,9 @@ pub(crate) mod tests {
                 with("@weatherbot:example.org", "join", json!({})),
                 with("@onlinebot:example.org", "join", json!({})),
                 with("@abbot:example.org", "join", json!({})),
+                with("@puppetbot:example.org", "join", json!({})),
+                with("@weatherpuppet:example.org", "join", json!({})),
+                with("@cambridgebot:example.org", "join", json!({})),
                 with("@signal.fern:example.org", "join", json!({})),
                 with("@cambridge:example.org", "join", json!({})),
                 with(

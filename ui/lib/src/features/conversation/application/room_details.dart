@@ -11,8 +11,10 @@ import "../../session/domain/session.dart";
 /// room controls) and when they could not be read, so the page then offers
 /// nothing that would be refused.
 ///
-/// Read again whenever the room's row changes, as a new name or photo does,
-/// or the room itself: its topic, power levels or encryption.
+/// Read again whenever the room changes: its people, topic, power levels,
+/// encryption or bridge. Its row changes with every message too, and a read
+/// goes through everyone in the room, so only what the row says of the room
+/// itself counts.
 final FutureProviderFamily<RoomDetails?, (LoomSession, String)>
 roomDetailsProvider = FutureProvider.autoDispose
     .family<RoomDetails?, (LoomSession, String)>((ref, key) async {
@@ -25,8 +27,17 @@ roomDetailsProvider = FutureProvider.autoDispose
       if (!registry.adapters.any((a) => a is MatrixAdapter && a.owns(roomId))) {
         return null;
       }
-      final RoomSummary? row = ref.watch(
-        roomMapProvider(session).select((rooms) => rooms.value?[roomId]),
+      final ({bool encrypted, bool invite, String network})? row = ref.watch(
+        roomMapProvider(session).select((rooms) {
+          final RoomSummary? row = rooms.value?[roomId];
+          return row == null
+              ? null
+              : (
+                  invite: row.invite,
+                  network: row.network,
+                  encrypted: row.encrypted,
+                );
+        }),
       );
       if (row == null || row.invite) return null;
       ref.listen(roomChangesProvider(key), (_, _) => ref.invalidateSelf());

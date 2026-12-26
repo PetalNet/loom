@@ -331,35 +331,31 @@ fn of_a_bridge(member: &serde_json::Value) -> bool {
 }
 
 /// Whether the localpart `name` is one a bridge's bot goes by:
-/// `whatsappbot`, `sh-whatsappbot`, `_discord_bot`, `telegram-bridge`. The
-/// bot of anything else, such as `weatherbot`, is not.
+/// `whatsappbot`, `sh-whatsappbot`, `_discord_bot`, `telegram-bridge`,
+/// `_slackpuppet_bot`, or `bridgebot` and `matterbridge` without a network.
+/// The bot of anything else, such as `weatherbot`, is not.
 fn bridge_bot_name(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let words = |text: &str| -> Vec<String> {
-        text.split(|c: char| !c.is_ascii_alphanumeric())
-            .map(ToOwned::to_owned)
-            .collect()
-    };
-    if words(&name)
-        .iter()
-        .any(|w| w == "heisenbridge" || w == "appservice")
-    {
-        return true;
-    }
     // One of several has a number after it.
     let name = name.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
-    let Some(stem) = name
-        .strip_suffix("bot")
-        .or_else(|| name.strip_suffix("bridge"))
-    else {
-        return false;
-    };
-    words(stem).iter().any(|word| {
-        NETWORKS
-            .iter()
-            // A short name is part of too many words: `online`, `circle`.
-            .any(|n| word == n || (n.len() >= 6 && word.contains(n)))
-    })
+    let bot = name.strip_suffix("bot");
+    let bridge = name.strip_suffix("bridge");
+    bot.or(bridge)
+        .unwrap_or(name)
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .chain(name.split(|c: char| !c.is_ascii_alphanumeric()))
+        .any(|word| {
+            matches!(word, "heisenbridge" | "matterbridge" | "appservice")
+                || (bot.is_some() && word == "bridge")
+                || word
+                    .strip_suffix("puppet")
+                    .is_some_and(|network| NETWORKS.contains(&network))
+                || ((bot.is_some() || bridge.is_some())
+                    && NETWORKS
+                        .iter()
+                        // A short name is part of too many words: `online`.
+                        .any(|n| word == *n || (n.len() >= 6 && word.contains(n))))
+        })
 }
 
 impl LoomClient {
