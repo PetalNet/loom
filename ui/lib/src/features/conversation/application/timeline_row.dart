@@ -23,7 +23,10 @@ part "timeline_row.g.dart";
 RowKey currentRowKey(Ref ref) => throw UnimplementedError();
 
 /// What sits under a bubble: its delivery line, or a failed tapback's retry.
-typedef RowFooter = ({bool delivery, TapbackEntry? retry});
+typedef RowFooter = ({bool delivery, FailedReaction? retry});
+
+/// A reaction of yours that failed, and the message it is on.
+typedef FailedReaction = ({Event on, TapbackEntry reaction});
 
 /// Everything one timeline row draws from. Rows compare by value, so a new
 /// snapshot or page rebuilds only the rows whose data changed (#100).
@@ -150,7 +153,10 @@ IMap<RowKey, TimelineRow> timelineRows(
               t.mine && (t.step?.step == "failed" || (t.step?.retry ?? false)),
         )
         .firstOrNull;
-    return (delivery: delivery, retry: retry);
+    return (
+      delivery: delivery,
+      retry: retry == null ? null : (on: e, reaction: retry),
+    );
   }
 
   // What sits under a stack of photos is what would sit under any of them:
@@ -158,7 +164,11 @@ IMap<RowKey, TimelineRow> timelineRows(
   // shows under the stack.
   RowFooter stackFooter(Iterable<Event> photos) {
     final List<RowFooter> each = photos.map(footer).toList();
-    return (delivery: each.any((f) => f.delivery), retry: each.last.retry);
+    return (
+      delivery: each.any((f) => f.delivery),
+      // The newest photo's first, and then what is left.
+      retry: each.reversed.map((f) => f.retry).nonNulls.firstOrNull,
+    );
   }
 
   // The chat's own count has the replies still to be loaded.

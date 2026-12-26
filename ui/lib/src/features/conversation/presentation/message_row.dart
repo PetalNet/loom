@@ -413,10 +413,10 @@ class _MessageRow extends ConsumerWidget {
                         : null,
                   ),
                 ),
-            if (below.retry case final bad?)
+            if (below.retry case (:final on, :final reaction))
               TapbackRetry(
-                bad: bad,
-                onRetry: (k) => unawaited(actions.retry(e, reaction: k)),
+                bad: reaction,
+                onRetry: (k) => unawaited(actions.retry(on, reaction: k)),
               ),
             if (e.edited)
               Padding(

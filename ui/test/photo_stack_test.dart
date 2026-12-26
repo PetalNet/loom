@@ -11,6 +11,8 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/conversation/presentation/message_arrival.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/photo_stack.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart"
+    show TapbackRetry;
 import "package:loom_ui_shell/src/features/conversation/presentation/time_reveal.dart";
 import "package:loom_ui_shell/src/features/media/presentation/lightbox.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -32,10 +34,22 @@ final _feed = NotifierProvider<_Feed, IList<Event>>(
   () => _Feed(const IListConst([])),
 );
 
+class _Loom extends MockLoom {
+  /// The reactions tried again: the message, and the emoji.
+  final tried = <(String, String)>[];
+
+  @override
+  Future<void> retryReaction({
+    required String roomId,
+    required String itemId,
+    required String key,
+  }) async => tried.add((itemId, key));
+}
+
 /// #399: photos sent close together draw as one stack, as in Beeper; photos
 /// sent apart stay separate messages.
 void main() {
-  final session = MockLoom();
+  final session = _Loom();
   final Contact person = session.book.contacts.firstWhere(
     (p) => p.id == "ines",
   );
@@ -220,6 +234,58 @@ void main() {
     of: find.byType(PhotoStack),
     matching: find.byType(MediaView),
   );
+
+  /// [e] with a reaction of yours that [step] says how far it got.
+  Event reacted(Event e, Tapback step) => e.copyWith(
+    reactions: IMap(const {
+      "👍": IListConst(["@me:example.org"]),
+    }),
+    tapbacks: IMap({"👍": step}),
+  );
+  const failed = Tapback(step: "failed", retry: false);
+  const stuck = Tapback(step: "sent", retry: true);
+
+  for (final (String name, Tapback step, String line) in [
+    ("failed", failed, "Tap to retry"),
+    ("can be sent again", stuck, "Retry"),
+  ]) {
+    for (final on in ["a", "c"]) {
+      testWidgets(
+        "a reaction that $name on photo $on of a stack is tried again "
+        "there",
+        (t) async {
+          session.tried.clear();
+          await show(t, [
+            for (final (i, id) in ["a", "b", "c"].indexed)
+              id == on ? reacted(event(id, i * 3), step) : event(id, i * 3),
+          ]);
+          check(find.byType(PhotoStack).evaluate()).length.equals(1);
+          await t.tap(find.text(line));
+          await t.pumpAndSettle();
+          check(session.tried).deepEquals([(on, "👍")]);
+        },
+      );
+    }
+  }
+
+  testWidgets("only a failed reaction shows Retry, on any message", (t) async {
+    session.tried.clear();
+    const sent = Tapback(step: "sent", retry: false);
+    await show(t, [
+      reacted(event("a", 0), sent),
+      event("b", 3),
+      event("text", 200, photo: false),
+    ]);
+    check(find.byType(TapbackRetry).evaluate()).isEmpty();
+    arrive(t, [
+      event("a", 0),
+      reacted(event("text", 200, photo: false), failed),
+    ]);
+    await t.pumpAndSettle();
+    await t.tap(find.text("Tap to retry"));
+    await t.pumpAndSettle();
+    check(session.tried).deepEquals([("text", "👍")]);
+  });
 
   testWidgets("three photos sent together are one stack", (t) async {
     await show(t, [
