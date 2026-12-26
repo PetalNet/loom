@@ -1,6 +1,8 @@
 import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -50,46 +52,94 @@ void main() {
     check(prefs.value("typing", false, scope: roomScope("a"))).isTrue();
   });
 
-  testWidgets("selected route starts active and a Ghost rule disables retry", (
-    t,
-  ) async {
+  /// The settings of a made-up person's last chat, with their read status.
+  Future<({MockLoom session, ProviderContainer scope, String id, Contact who})>
+  chat(WidgetTester t, {required bool ghost, String? attempt}) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 2400);
+    addTearDown(t.view.reset);
     final session = MockLoom();
-    final Contact person = session.book.contacts.firstWhere(
+    final Contact who = session.book.contacts.firstWhere(
       (p) => p.routes.length > 1,
     );
-    final String id = person.routes.last.roomId;
-    final container = ProviderContainer.test(
-      overrides: previewOverrides(session),
-    );
-    final Control prefs = container.read(controlProvider(session));
-    await container
-        .read(ghostProvider(session))
-        .setChat(person.id, ghostForever);
-    prefs.record(id, "Skipped · Ghost Mode");
+    final String id = who.routes.last.roomId;
+    final scope = ProviderContainer.test(overrides: previewOverrides(session));
+    final Control prefs = scope.read(controlProvider(session));
+    if (ghost) {
+      await scope.read(ghostProvider(session)).setChat(who.id, ghostForever);
+    }
+    if (attempt != null) prefs.record(id, attempt);
     await t.pumpWidget(
       UncontrolledProviderScope(
-        container: container,
+        container: scope,
         child: MaterialApp(
-          home: RouteSettingsPage(person: person, selected: id),
+          home: RouteSettingsPage(person: who, selected: id),
         ),
       ),
     );
     await t.pumpAndSettle();
-    // Ghost Mode is switched from the contact page and the chat menu, not here.
-    check(find.text("Ghost Mode for this chat").evaluate()).isEmpty();
-    check(find.textContaining("Protected ·").evaluate()).isEmpty();
-    await t.scrollUntilVisible(
-      find.text("Retry mark as read"),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
+    return (session: session, scope: scope, id: id, who: who);
+  }
+
+  const parts = [
+    "Unread messages",
+    "Marked unread manually",
+    "Last read attempt",
+    "Last sync",
+  ];
+
+  testWidgets("chat settings has one row for read status, which opens it all "
+      "and the retry", (t) async {
+    final (:MockLoom session, :ProviderContainer scope, :String id, who: _) =
+        await chat(t, ghost: false);
+    check(find.widgetWithText(SettingsRow, "Read status")).findsOne();
+    for (final part in [...parts, "Retry mark as read"]) {
+      check(because: part, find.text(part)).findsNothing();
+    }
+    await t.tap(find.text("Read status"));
     await t.pumpAndSettle();
+    for (final part in parts) {
+      check(because: part, find.text(part)).findsOne();
+    }
+    check(find.text("No attempt this session")).findsOne();
+    check(find.textContaining("Ghost Mode")).findsNothing();
+    final Control prefs = scope.read(controlProvider(session));
+    check(prefs.attempts[id]).isNull();
+    await t.tap(find.text("Retry mark as read"));
+    await t.pumpAndSettle();
+    // It was sent again, and what came of it shows here.
+    check(prefs.attempts[id]).isNotNull();
+    check(find.text("No attempt this session")).findsNothing();
+    await t.pageBack();
+    await t.pumpAndSettle();
+    check(find.widgetWithText(AppBar, "Chat settings")).findsOne();
+  });
+
+  testWidgets("selected route starts active and a Ghost rule hides retry and "
+      "says why", (t) async {
+    final (:MockLoom session, :ProviderContainer scope, id: _, :Contact who) =
+        await chat(t, ghost: true, attempt: "Skipped · Ghost Mode");
+    // Ghost Mode is switched from the contact page and the chat menu, not here.
+    check(find.text("Ghost Mode for this chat")).findsNothing();
+    check(find.textContaining("Protected ·")).findsNothing();
+    // The chat asked for, the person's last, is the one selected.
     check(
       t
-          .widget<ListTile>(find.widgetWithText(ListTile, "Retry mark as read"))
-          .enabled,
-    ).isFalse();
-    check(find.textContaining("Skipped · Ghost Mode").evaluate().length)
-        .equals(1);
+          .widgetList<ListTile>(find.byType(ListTile))
+          .map((tile) => tile.selected)
+          .toList(),
+    ).deepEquals([
+      for (final r in who.routes) r.roomId == who.routes.last.roomId,
+    ]);
+    await t.tap(find.text("Read status"));
+    await t.pumpAndSettle();
+    check(find.text("Retry mark as read")).findsNothing();
+    check(find.textContaining("Ghost Mode protects this chat")).findsOne();
+    check(find.textContaining("Skipped · Ghost Mode")).findsOne();
+    // Once Ghost Mode is off for the chat, it can be sent.
+    await scope.read(ghostProvider(session)).setChat(who.id, null);
+    await t.pumpAndSettle();
+    check(find.text("Retry mark as read")).findsOne();
+    check(find.textContaining("Ghost Mode protects this chat")).findsNothing();
   });
 }

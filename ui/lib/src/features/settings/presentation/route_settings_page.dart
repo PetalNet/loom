@@ -198,7 +198,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     final bool protected = ref.watch(
       ghostProvider(session).select((g) => g.isRoomProtected(id)),
     );
-    final ({DateTime at, String result})? attempt = prefs.attempts[id];
     final bool typingDefault = ref.watch(typingPreferenceProvider);
     final ({String favorite, List<String> quick}) reactions = reactionsFor(
       prefs,
@@ -222,8 +221,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       senderLabel: (room) => registry.forRoom(room).senderLabel(room),
     );
     String label(Endpoint r) => names[r.roomId]!;
-    String stamp(DateTime? time) =>
-        time?.toLocal().toString().split(".").first ?? "Unknown";
     Widget toggle(String title, String key, String hint) => SettingsRow(
       title,
       detail: hint,
@@ -286,15 +283,6 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       });
     }
 
-    final bool accepted = attempt?.result.startsWith("Accepted") ?? false;
-    final bool confirmed =
-        accepted &&
-        room != null &&
-        room.unread == BigInt.zero &&
-        !room.markedUnread;
-    final String result = confirmed
-        ? "Confirmed"
-        : attempt?.result ?? "No attempt this session";
     final bool? muted = local
         ? prefs.value("muted", false, scope: scope)
         : room?.muted;
@@ -475,7 +463,94 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   ),
                 ),
             ]),
-            SettingsGroup("Read status on this device", [
+            SettingsGroup(null, [
+              SettingsRow(
+                "Read status",
+                detail: _unread(room),
+                onTap: () => context.openPage<void>(_ReadStatus(id)),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// What the "Read status" row says before it is opened.
+String _unread(RoomSummary? room) => switch (room) {
+  null => "Unknown",
+  final r when r.unread > BigInt.zero => "${r.unread} unread",
+  final r when r.markedUnread => "Marked unread",
+  _ => "Nothing unread",
+};
+
+/// What the "Read status" row of a chat's settings opens (#418): each part
+/// of it, and a way to send the read again.
+class _ReadStatus extends ConsumerStatefulWidget {
+  const new(this.id);
+  final String id;
+
+  @override
+  ConsumerState<_ReadStatus> createState() => _ReadStatusState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("id", id));
+  }
+}
+
+class _ReadStatusState extends ConsumerState<_ReadStatus> {
+  bool _busy = false;
+  String? _failure;
+
+  Future<void> _retry(LoomSession session) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _failure = null;
+    });
+    try {
+      await markRoomRead(ref, session, widget.id);
+    } on Object {
+      _failure = "Couldn’t complete the change. Try again.";
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String id = widget.id;
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final Control prefs = ref.watch(controlProvider(session));
+    final RoomSummary? room = ref.watch(roomMapProvider(session)).value?[id];
+    final bool local = ref
+        .watch(networkRegistryProvider(session))
+        .forRoom(id)
+        .deviceOnly;
+    final bool protected = ref.watch(
+      ghostProvider(session).select((g) => g.isRoomProtected(id)),
+    );
+    final ({DateTime at, String result})? attempt = prefs.attempts[id];
+    final bool accepted = attempt?.result.startsWith("Accepted") ?? false;
+    final bool confirmed =
+        accepted &&
+        room != null &&
+        room.unread == BigInt.zero &&
+        !room.markedUnread;
+    final String result = confirmed
+        ? "Confirmed"
+        : attempt?.result ?? "No attempt this session";
+    String stamp(DateTime? time) =>
+        time?.toLocal().toString().split(".").first ?? "Unknown";
+    return Scaffold(
+      appBar: AppBar(title: const Text("Read status")),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 24),
+          children: [
+            SettingsGroup("On this device", [
               SettingsRow(
                 "Unread messages",
                 detail: room?.unread.toString() ?? "Unknown",
@@ -496,20 +571,20 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
               ),
               if (!local)
                 SettingsRow("Last sync", detail: stamp(prefs.lastSync)),
-              ListTile(
-                title: const Text("Retry mark as read"),
-                subtitle: protected
-                    ? const Text("Disabled by Ghost Mode")
-                    : null,
-                enabled: !protected && !_busy,
-                onTap: protected || _busy
-                    ? null
-                    : () => _run(() async {
-                        await markRoomRead(ref, session, id);
-                        return null;
-                      }),
+              SettingsReveal(
+                show: !protected,
+                child: SettingsRow(
+                  "Retry mark as read",
+                  detail: _failure,
+                  onTap: _busy ? null : () => _retry(session),
+                ),
               ),
             ]),
+            if (protected)
+              const SettingsNote(
+                Symbols.visibility_off_rounded,
+                "Ghost Mode protects this chat, so Loom doesn’t mark it as read.",
+              ),
           ],
         ),
       ),
