@@ -204,12 +204,11 @@ void main() {
       await check(drafts.push(account, room)).throws<StateError>();
       check(drafts.read(room).text).equals("Bring the folding chairs");
       check(await drafts.flush(account)).equals(1);
-      check(signOutNote(apple: false, text: 1, media: 0))
-          .endsWith("Text drafts not synced yet: 1");
+      check(signOutLoss(text: 1, media: 0))
+          .equals("Text drafts not synced yet: 1");
       account.reachable = true;
       check(await drafts.flush(account)).equals(0);
-      check(signOutNote(apple: false, text: 0, media: 0))
-          .not((it) => it.contains("drafts"));
+      check(signOutLoss(text: 0, media: 0)).isNull();
     },
   );
 

@@ -361,7 +361,7 @@ Future<_Account?> _open(
 @Dependencies([Composer])
 void main() {
   test("the sign-out confirmation is one full log out", () {
-    final String plain = signOutNote(apple: false, text: 0, media: 0);
+    final String plain = signOutNote(apple: false);
     check(plain).contains("signed out of everything in Loom on this device");
     for (final gone in [
       "Matrix",
@@ -372,22 +372,21 @@ void main() {
       check(plain).not((it) => it.contains(gone));
     }
     // iMessage is named only where it runs, and never as something left behind.
-    final String phone = signOutNote(apple: true, text: 0, media: 0);
+    final String phone = signOutNote(apple: true);
     check(phone).contains("including iMessage on this phone and its drafts");
     check(phone).not((it) => it.contains("stay"));
     // Drafts are counted only while some would be lost: text drafts sync
     // with the account, so only ones that couldn't are named.
-    check(signOutNote(apple: false, text: 2, media: 0))
-        .endsWith("Text drafts not synced yet: 2");
-    check(signOutNote(apple: false, text: 0, media: 3))
-        .endsWith("Media drafts: 3");
-    check(signOutNote(apple: false, text: 1))
-        .endsWith("Text drafts not synced yet: 1\nMedia drafts: unknown");
+    check(signOutLoss(text: 0, media: 0)).isNull();
+    check(signOutLoss(text: 2, media: 0))
+        .equals("Text drafts not synced yet: 2");
+    check(signOutLoss(text: 0, media: 3)).equals("Media drafts: 3");
+    check(signOutLoss(text: 1, media: null))
+        .equals("Text drafts not synced yet: 1\nMedia drafts: unknown");
     // The server may never have heard of a sign-out from a session it ended.
     const listed = "This device may still be listed there.";
     check(plain).not((it) => it.contains(listed));
-    check(signOutNote(apple: false, text: 0, media: 0, ended: true))
-        .contains(listed);
+    check(signOutNote(apple: false, ended: true)).contains(listed);
   });
 
   test("cache cleanup selects only that login’s keys", () {
@@ -717,6 +716,39 @@ void main() {
     check(account.log).deepEquals(["server", "media", "imessage"]);
     check(record.existsSync()).isFalse();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("what signing out would lose is in view on a short screen", (
+    t,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    await _open(
+      t,
+      session:
+          _Backed(() async => _keys(backup: "Enabled", recovery: "Enabled"))
+            ..upload = () => Stream.value(
+              const KeyUpload(state: KeyUploadState.unfinished, left: 2),
+            ),
+    );
+    await askToSignOut(t);
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(640, 320);
+    addTearDown(t.view.reset);
+    await t.pumpAndSettle();
+    final Rect view = t.getRect(
+      find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(SingleChildScrollView),
+      ),
+    );
+    // Nothing can be asked for the media drafts here, which is said too.
+    for (final lost in ["Media drafts: unknown", "2 message keys"]) {
+      final Rect at = t.getRect(find.textContaining(lost));
+      check(because: lost, at.top).isGreaterOrEqual(view.top);
+      check(because: lost, at.top + 20).isLessOrEqual(view.bottom);
+    }
+    check(t.getRect(find.textContaining("Media drafts")).bottom)
+        .isLessOrEqual(view.bottom);
   });
 
   testWidgets("the sign-out confirmation doesn't wait for a slow check, and "

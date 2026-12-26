@@ -58,24 +58,23 @@ bool isAccountCache(String key, String user) =>
 /// What the one sign-out confirmation says. Signing out is a full log out of
 /// Loom on this device, so it names everything that goes: [apple] where
 /// iMessage runs on this phone. Text drafts travel with the account (#413),
-/// so only what hasn't reached it is counted: [text] drafts that couldn't
-/// sync, and [media] drafts, which stay on the device. iMessage drafts are
-/// not in either count, so the note names them.
-String signOutNote({
-  required bool apple,
-  required int text,
-  int? media,
-  bool ended = false,
-}) => [
+/// so [signOutLoss] counts only what hasn't reached it. iMessage drafts are
+/// not counted there, so this names them.
+String signOutNote({required bool apple, bool ended = false}) => [
   "You’ll be signed out of everything in Loom on this device${apple ? ", including iMessage on this phone and its drafts" : ""}. Chats, keys and anything unsent that’s saved here are removed.",
   "Make sure you can recover your encrypted history first.",
   if (ended) "Your server has ended this session. This device may still be listed there.",
-  if (text > 0 || media != 0)
-    [
-      if (text > 0) "Text drafts not synced yet: $text",
-      if (media != 0) "Media drafts: ${media ?? "unknown"}",
-    ].join("\n"),
 ].join("\n\n");
+
+/// The drafts signing out would lose, or null for none: [text] drafts that
+/// couldn't sync, and [media] drafts, which stay on the device.
+String? signOutLoss({required int text, required int? media}) =>
+    text > 0 || media != 0
+    ? [
+        if (text > 0) "Text drafts not synced yet: $text",
+        if (media != 0) "Media drafts: ${media ?? "unknown"}",
+      ].join("\n")
+    : null;
 
 /// How the header's one sync indicator reads.
 enum _Sync { synced, syncing, offline, reconnecting, attention }
@@ -334,13 +333,18 @@ class _Devices extends ConsumerState<AccountDevices> {
             icon: Symbols.logout_rounded,
             subject: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
-              children: [Text(user), _Recoverable(login)],
+              spacing: 8,
+              // What would be lost comes first: on a short screen the rest
+              // may have to be scrolled to.
+              children: [
+                if (signOutLoss(text: text, media: media) case final loss?)
+                  Text(loss),
+                _Recoverable(login),
+                Text(user),
+              ],
             ),
             note: signOutNote(
               apple: apple,
-              text: text,
-              media: media,
               ended: ref.read(syncStatusProvider(login)).value == signedOut,
             ),
           )) {
