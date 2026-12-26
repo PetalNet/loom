@@ -1729,13 +1729,14 @@ class RoomSummary {
   /// A space, not a chat; the inbox hides these.
   final bool isSpace;
 
-  /// A bridged community channel (Discord guild or Slack workspace
-  /// channel): Channels tab.
+  /// In the Channels tab unless the user has chosen otherwise: a Discord
+  /// guild's or Slack workspace's channel, a Matrix space's room or a
+  /// Telegram broadcast channel.
   final bool isChannel;
 
-  /// The Discord server or Slack workspace of a channel. Also the Matrix
-  /// space of a Matrix room or the community of another network's group,
-  /// which both stay chats until sent to Channels by hand.
+  /// The Discord server or Slack workspace of a channel, or the Matrix
+  /// space of a Matrix room. Also the community of another network's
+  /// group, which stays a chat until sent to Channels by hand.
   final String? server;
 
   /// A bridge bot's management chat; kept out of Chats.

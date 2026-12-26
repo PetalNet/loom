@@ -5,23 +5,30 @@ its design references. Written for #42, #248 and #436, December 2026.
 
 ## Rules
 
-- **Channels holds server-style rooms; Chats holds people.** A Discord
-  server's and a Slack workspace's channels go to Channels on their own,
-  because those networks say plainly that a room is a channel. Their DMs and
-  group DMs stay in Chats.
-- **Nothing ambiguous is moved for you.** A Matrix space's rooms, and a group
-  in a community on any other bridged network (a WhatsApp community, an IRC
-  network), stay in Chats until you send them over. This is the owner's rule
-  from the 23 December review.
-- **Sending is by hand, and so is undoing it.** Press and hold a chat, open
-  More, pick Move to Channels. A chat sent by hand offers Move back to Chats.
-  The choice is stored with the contact (`channel/<id>`), so every verified
-  device agrees.
-- **A whole space can go at once.** A space or community with chats still in
+- **Channels holds server-style rooms; Chats holds people.** These go to
+  Channels on their own:
+  - a Discord server's and a Slack workspace's channels, because those
+    networks say plainly that a room is a channel;
+  - the rooms of a Matrix space you have joined, when the space has a name;
+  - a Telegram broadcast channel, where only its owners post.
+
+  The owner decided this in December 2026. Until then a Matrix space's rooms
+  and Telegram broadcasts stayed in Chats until sent over by hand.
+- **Nothing ambiguous is moved for you.** Every other group moves only by
+  hand: a group in a community on any other bridged network (a WhatsApp
+  community, an IRC network), a Telegram group of any kind, a Matrix room in
+  no space. Direct chats, group DMs and invites are never channels, even when
+  a space lists them. Whatever Loom does not recognise is a chat.
+- **Your own choice always wins.** Press and hold a chat, open More, pick
+  Move to Channels. A chat you sent there offers Move back to Chats, and so
+  does a Matrix space's room or a Telegram channel that Loom placed. A Discord
+  server's and a Slack workspace's own channels offer neither. The choice is
+  stored with the contact (`channel/<id>`), so every verified device agrees,
+  and nothing Loom works out later changes it.
+- **A whole space or community can go at once.** One with chats still in
   Chats has a tile in the server strip. Its page lists those chats under
-  "Still in Chats" with one button, Move all to Channels. This is still a
-  deliberate press; it is the only way a chat changes tab besides its own
-  hold menu.
+  "Still in Chats" with one button, Move all to Channels. For a Matrix space
+  these are the rooms you moved back, and any that Loom left in Chats.
 - **A channel is left by a drag; a chat is not.** On a phone, dragging right
   anywhere in an open channel slides it away to the inbox (#466), so swipe to
   reply goes left on every message there. Chats keep their own swipes. The
@@ -30,20 +37,20 @@ its design references. Written for #42, #248 and #436, December 2026.
 ## Matrix spaces (#248)
 
 The core reads each joined space's `m.space.child` events and gives every
-Matrix room the name of the space it sits in (`RoomSummary.server`). The
-space's own child list decides; a room that only claims a parent is ignored.
+Matrix room the name of the space it sits in (`RoomSummary.server`), which
+also makes the room a channel (`RoomSummary.is_channel`). The space's own
+child list decides; a room that only claims a parent is ignored.
 A room in a space inside a space takes the outermost space, as a channel in
 a Discord category belongs to the server. A room in several spaces takes the
-first by name. Beeper's per-account bridge spaces are not communities and
-name nothing.
+first by name. A space nobody has named says nothing about its rooms, so they
+stay chats. So does a room this account's `m.direct` lists. Beeper's
+per-account bridge spaces are not communities and name nothing.
 
 In the app a space is then one more group on the Channels tab:
 
-- a tile in the strip, so the space can be picked and its rooms browsed,
-  whether or not any of them has been sent to Channels;
-- a card under "Servers & communities" once at least one of its rooms is in
-  Channels;
-- "Still in Chats" on the space's page for the rest.
+- a tile in the strip, so the space can be picked and its rooms browsed;
+- a card under "Servers & communities", unless all its rooms were moved back;
+- "Still in Chats" on the space's page for the ones that were.
 
 Decided, not missing:
 
@@ -59,9 +66,27 @@ Decided, not missing:
 
 The space map is built once and kept between room-list passes. When a space
 changes, only that space is read again, and only the Matrix rooms whose
-space changed are summarized again. Bridges add each new portal to a
-per-account space, so redoing every room on each space change would stall
-the web app (#100).
+space changed are summarized again, so a room added to a space moves to
+Channels at once, and one that is dropped moves back. Bridges add each new
+portal to a per-account space, so redoing every room on each space change
+would stall the web app (#100).
+
+## Telegram broadcast channels (#42)
+
+The Telegram bridge does not say that a room is a broadcast channel, so the
+core goes by the power levels it gives one: 42 to send a message, and 75 for
+the channel's own ghost, which is who posts there. Both must match exactly, in
+a room whose bridge event names a Telegram channel and not a forum's topic.
+This was checked against mautrix-telegram's `pkg/connector/chatinfo.go` on 25
+December 2026 (last changed on 21 December), and v26.04, v26.10 and v26.12
+give the same two levels. Up to v26.10 a group where only admins may send
+also needed 42, which is why the ghost's level is asked for too.
+
+If the bridge changes these levels, new channels stay in Chats until sent over
+by hand, as do those of any other Telegram bridge that gives other levels.
+
+A broadcast channel sits under its community when the bridge names one, and
+otherwise in Communities.
 
 ## Compared with the design references
 
@@ -87,7 +112,7 @@ elsewhere, it has not been compared.
 | Search flattens channels and tags each with its server | Matches. |
 | Rows, swipes, hold menu, ghost marks reuse the inbox's own | Matches: the rows are the inbox's rows. |
 | No bottom drawers, theme roles only | Matches. |
-| Matrix spaces and Telegram broadcast channels belong in Channels | Different on purpose. #436 listed classifying these automatically as an optional follow-up; the owner's rule is that an ambiguous chat is never moved automatically. Spaces are grouped and offered as above. A Telegram broadcast channel carries no community in its bridge data, so it stays in Chats until sent by hand and then sits in Communities. |
+| Matrix spaces and Telegram broadcast channels belong in Channels | Matches. Both are placed automatically, and either can be moved back to Chats. |
 
 ### The #103 screenshot (`103/channels-grouped.png`, 8 December)
 
