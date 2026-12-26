@@ -270,6 +270,8 @@ void main() {
       check(page(t)).equals(to);
       check(shown(t)).equals(1);
       // The next change is the finger's or the marker's alone again.
+      // From Search the page goes with the thread (thread_bar_test.dart).
+      if (to == 0) continue;
       await t.tap(find.byTooltip("Chats"));
       await t.pump();
       for (var i = 0; i < 12; i++) {
@@ -485,7 +487,7 @@ void main() {
     }
   });
 
-  testWidgets("caught over Chats on the way to Channels, Chats comes in", (
+  testWidgets("a finger on the marker leaves a tap to or from Search alone", (
     t,
   ) async {
     await openMeasured(t);
@@ -497,26 +499,20 @@ void main() {
       while (at(t).round() != 1) {
         await t.pump(frame);
       }
-      check(shown(t)).equals(0);
-      final double caught = at(t);
       final TestGesture finger = await t.startGesture(
         t.getCenter(find.byTooltip("Chats")),
       );
       await finger.moveBy(const Offset(20, 0));
-      await t.pump(frame);
-      check(at(t)).isCloseTo(caught, .001);
-      double before = shown(t);
+      final double way = to == "Search" ? -1 : 1;
+      double x = at(t);
       for (var i = 0; i < 40; i++) {
         await t.pump(frame);
-        check(shown(t)).isGreaterOrEqual(before);
-        before = shown(t);
+        check((at(t) - x) * way).isGreaterThan(-1e-9);
+        x = at(t);
       }
-      // The finger is still held.
-      check(page(t)).equals(1);
-      check(before).isGreaterThan(.3);
       await finger.up();
       await t.pumpAndSettle();
-      check(selected(t)).equals("Chats");
+      check(selected(t)).equals(to);
       check(shown(t)).equals(1);
     }
   });
@@ -534,18 +530,13 @@ void main() {
       await t.tap(find.byTooltip(to));
       await t.pump();
       double x = at(t);
-      double bright = shown(t);
       var done = false;
-      for (var i = 0; i < 60; i++) {
+      for (var i = 0; i < 170; i++) {
         await t.pump(frame);
         check((at(t) - x) * way).isGreaterThan(-1e-9);
         check(find.byType(InboxViewSwitcher)).findsNothing();
-        check((shown(t) - bright).abs()).isLessThan(.35);
         x = at(t);
-        bright = shown(t);
-        // One lands with the other.
-        if (!done) check(bright == 1).equals(x == (way > 0 ? 2 : 0));
-        done = bright == 1;
+        done = x == (way > 0 ? 2 : 0);
       }
       check(done).isTrue();
       check(selected(t)).equals(to);
@@ -577,18 +568,22 @@ void main() {
 
   testWidgets("Back while Search is still coming in goes back", (t) async {
     await openMeasured(t);
-    await t.tap(find.byTooltip("Search"));
-    await t.pump();
-    while (field.evaluate().isEmpty) {
-      await t.pump(frame);
+    for (final frames in [0, 1, 8, 30]) {
+      await t.tap(find.byTooltip("Search"));
+      await t.pump();
+      for (var i = 0; i < frames; i++) {
+        await t.pump(frame);
+      }
+      // Search takes Back once its page is there; before, the app would.
+      while (field.evaluate().isEmpty) {
+        await t.pump(frame);
+      }
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      check(because: "after $frames frames", selected(t)).equals("Chats");
+      check(field).findsNothing();
+      check(shown(t)).equals(1);
     }
-    await t.pump(frame);
-    check(shown(t)).isLessThan(1);
-    await t.binding.handlePopRoute();
-    await t.pumpAndSettle();
-    check(selected(t)).equals("Chats");
-    check(field).findsNothing();
-    check(shown(t)).equals(1);
   });
 
   testWidgets("a finger that goes to Channels and back finds the same view", (

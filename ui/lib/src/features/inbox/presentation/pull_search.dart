@@ -29,7 +29,41 @@ class _SearchPull {
   /// The spring that has the page. One that was cut short is over too, but
   /// whatever cut it has the page by then.
   TickerFuture? _spring;
-  bool get settling => _spring != null;
+  bool get settling => _spring != null || _waiting;
+
+  /// The spring brings Search in.
+  bool get opening => settling && _to == 1;
+
+  /// The deepest a pull has the thread hanging as it arms, in dp, and how deep
+  /// it was last under a finger.
+  static const double deep = 30;
+  double hang = 0;
+
+  /// How much of the thread is through to the search bar, which the finger
+  /// leaves alone: what it was as the spring took over, and where the spring
+  /// came from and goes to.
+  double _thread = 0;
+  double _from = 0;
+  double _to = 0;
+  bool _waiting = false;
+
+  /// A finger is on the page.
+  VoidCallback? onTouch;
+
+  /// Something that has to finish before the page changes.
+  Future<void>? Function()? ready;
+
+  /// How long the spring has had it, in seconds.
+  double get sprung => _spring == null
+      ? 0
+      : (at.lastElapsedDuration ?? Duration.zero).inMicroseconds / 1e6;
+
+  double get thread => _spring == null || _to == _from
+      ? _thread
+      : (_thread + (_to - _thread) * (at.value - _from) / (_to - _from)).clamp(
+          0,
+          1,
+        );
 
   /// A finger has the page. Whatever else moves it takes it from the finger,
   /// which has to start again.
@@ -40,6 +74,8 @@ class _SearchPull {
   /// Lets go at once, on Search or not.
   void drop({required bool searching}) {
     _spring = null;
+    _waiting = false;
+    hang = 0;
     inHand = false;
     armed.value = false;
     at.value = searching ? 1 : 0;
@@ -50,6 +86,8 @@ class _SearchPull {
     final double p = pulled <= 1
         ? armedAt * pulled
         : armedAt + (held - armedAt) * (1 - math.exp(1 - pulled));
+    hang = deep * p / armedAt;
+    _thread = closing ? 1 : 0;
     // Closing stays short of [swap], so the page never changes in the hand.
     at.value = closing ? 1 - p * 0.8 : p;
   }
@@ -64,8 +102,20 @@ class _SearchPull {
     ValueChanged<double>? onMove,
   }) async {
     inHand = false;
+    _to = target;
+    if (resting) {
+      hang = 0;
+      _thread = at.value;
+    }
+    if (ready?.call() case final Future<void> wait) {
+      _waiting = true;
+      await wait;
+      // Dropped meanwhile, or the inbox is gone.
+      if (!_waiting) return;
+      _waiting = false;
+    }
     var swapped = false;
-    final double from = at.value;
+    final double from = _from = at.value;
     void watch() {
       onMove?.call((at.value - from) / (target - from));
       if (swapped || (target == 1 ? at.value < swap : at.value > swap)) return;
@@ -99,16 +149,12 @@ class _SearchPull {
 
   void dispose() {
     _spring = null;
+    _waiting = false;
     armed.dispose();
   }
 }
 
-/// How far [x] is between [from] and [to], eased.
-double _eased(double from, double to, double x) =>
-    Curves.easeInOut.transform(((x - from) / (to - from)).clamp(0, 1));
-
-/// Reads the finger over the page, and paints the droplet that stretches into
-/// the search bar.
+/// Reads the finger over the page.
 class _PullStage extends HookWidget {
   const new({
     required this.pull,
@@ -223,6 +269,7 @@ class _PullStage extends HookWidget {
           return;
         }
         down.value = e;
+        pull.onTouch?.call();
         hold.value = Timer(kLongPressTimeout, reset);
         tracker.value = VelocityTracker.withKind(e.kind)
           ..addPosition(e.timeStamp, e.localPosition);
@@ -240,15 +287,7 @@ class _PullStage extends HookWidget {
           if (n.leading) n.disallowIndicator();
           return false;
         },
-        child: ClipRect(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              child,
-              IgnorePointer(child: _Droplet(pull: pull)),
-            ],
-          ),
-        ),
+        child: ClipRect(child: child),
       ),
     );
   }
@@ -268,118 +307,7 @@ class _PullStage extends HookWidget {
   }
 }
 
-/// Falls in from the top under the finger, lights up once letting go will
-/// open Search, and stretches into the search bar's shape.
-class _Droplet extends StatelessWidget {
-  const new({required this.pull});
-  final _SearchPull pull;
-
-  @override
-  Widget build(BuildContext c) {
-    final ColorScheme cs = Theme.of(c).colorScheme;
-    // It still follows the finger with reduced motion, but nothing in it
-    // moves by itself.
-    final bool still = MediaQuery.disableAnimationsOf(c);
-    return AnimatedBuilder(
-      animation: Listenable.merge([pull.at, pull.armed]),
-      builder: (c, _) {
-        if (pull.resting) return const SizedBox.shrink();
-        final double p = pull.at.value;
-        final double inset = MediaQuery.paddingOf(c).top;
-        final bool lit = pull.armed.value && p < _SearchPull.swap;
-        final double fall = _eased(0, 0.26, p);
-        final double stretch = Curves.easeOutCubic.transform(
-          ((p - _SearchPull.armedAt * 0.8) / 0.6).clamp(0, 1),
-        );
-        return LayoutBuilder(
-          builder: (c, box) {
-            final double width = 48 + (box.maxWidth - 24 - 48) * stretch;
-            return Stack(
-              children: [
-                Positioned(
-                  top: inset + 10 - (inset + 64) * (1 - fall),
-                  left: (box.maxWidth - width) / 2,
-                  width: width,
-                  height: 48,
-                  child: Opacity(
-                    // The real bar is under it by now.
-                    opacity: 1 - _eased(0.88, 1, p),
-                    child: AnimatedScale(
-                      key: const ValueKey("pull droplet"),
-                      scale: lit && p < _SearchPull.held ? 1.14 : 1,
-                      duration: still
-                          ? Duration.zero
-                          : const Duration(milliseconds: 260),
-                      curve: Curves.easeOutBack,
-                      child: AnimatedContainer(
-                        duration: still
-                            ? Duration.zero
-                            : const Duration(milliseconds: 160),
-                        clipBehavior: Clip.hardEdge,
-                        decoration: BoxDecoration(
-                          color: lit ? cs.primary : cs.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Stack(
-                          children: [
-                            // Centred in the droplet, and where Back is in
-                            // the bar.
-                            Positioned(
-                              left: 13,
-                              top: 13,
-                              child: Transform.rotate(
-                                angle: (1 - fall) * -1.4,
-                                child: Icon(
-                                  Symbols.search_rounded,
-                                  size: 22,
-                                  color: lit ? cs.onPrimary : cs.onSurface,
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              left: 48,
-                              top: 0,
-                              bottom: 0,
-                              child: Center(
-                                child: Opacity(
-                                  opacity: _eased(0.55, 0.85, p),
-                                  child: ExcludeSemantics(
-                                    child: Text(
-                                      _searchHint,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: type(
-                                        16,
-                                        FontWeight.w400,
-                                        cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<_SearchPull>("pull", pull));
-  }
-}
-
-/// The search bar, hidden until the droplet has its shape.
+/// The search bar, which comes in as the thread closes round it.
 class _PullBar extends StatelessWidget {
   const new({required this.pull, required this.child});
   final _SearchPull pull;
@@ -389,7 +317,7 @@ class _PullBar extends StatelessWidget {
   Widget build(BuildContext c) => AnimatedBuilder(
     animation: pull.at,
     builder: (_, child) => Opacity(
-      opacity: pull.resting || pull.at.value > 0.87 ? 1 : 0,
+      opacity: pull.resting ? 1 : threadBend(.72, .98, pull.at.value),
       child: child,
     ),
     child: child,
@@ -402,7 +330,7 @@ class _PullBar extends StatelessWidget {
   }
 }
 
-/// The list: it sinks and fades out of the droplet's way, and the next page's
+/// The list: it sinks and fades out of the thread's way, and the next page's
 /// rises into its place.
 class _PullBody extends StatelessWidget {
   const new({required this.pull, required this.child});

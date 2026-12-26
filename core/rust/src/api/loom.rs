@@ -1461,6 +1461,22 @@ impl LoomSession {
         .await
     }
 
+    /// The networks whose bridge is down, by this account's own bridge state.
+    pub async fn bridges_down(&self) -> Result<Vec<BridgeDown>> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            Ok(c.bridges_down()
+                .await
+                .into_iter()
+                .map(|(network, signed_out)| BridgeDown {
+                    network,
+                    signed_out,
+                })
+                .collect())
+        })
+        .await
+    }
+
     /// Whether the server has nobody but this account and `user_id` in the
     /// room, invited people included.
     pub async fn only_bot_in(&self, room_id: String, user_id: String) -> Result<bool> {
@@ -2623,6 +2639,15 @@ pub struct OwnBridgeBot {
     pub network: String,
     /// Who runs it, as in `RoomSummary::bridge_host`.
     pub host: String,
+}
+
+/// A network whose bridge is down.
+#[derive(Clone, Debug)]
+pub struct BridgeDown {
+    /// The bridge's protocol ID, as in `RoomSummary::network`.
+    pub network: String,
+    /// Someone has to sign in to it again.
+    pub signed_out: bool,
 }
 
 /// What became of a command for a bridge's bot.

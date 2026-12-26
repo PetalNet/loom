@@ -7,9 +7,12 @@
 // ignore_for_file: argument_type_not_assignable
 
 import 'api/loom.dart';
+
 import 'dart:async';
 import 'dart:convert';
+
 import 'frb_generated.dart';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
 abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
@@ -236,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
 
   @protected
+  BridgeDown dco_decode_bridge_down(dynamic raw);
+
+  @protected
   BridgeStatus dco_decode_bridge_status(dynamic raw);
 
   @protected
@@ -276,6 +282,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BridgeDown> dco_decode_list_bridge_down(dynamic raw);
 
   @protected
   List<MessageHit> dco_decode_list_message_hit(dynamic raw);
@@ -804,6 +813,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  BridgeDown sse_decode_bridge_down(SseDeserializer deserializer);
+
+  @protected
   BridgeStatus sse_decode_bridge_status(SseDeserializer deserializer);
 
   @protected
@@ -844,6 +856,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BridgeDown> sse_decode_list_bridge_down(SseDeserializer deserializer);
 
   @protected
   List<MessageHit> sse_decode_list_message_hit(SseDeserializer deserializer);
@@ -1486,6 +1501,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_bridge_down(BridgeDown self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_status(BridgeStatus self, SseSerializer serializer);
 
   @protected
@@ -1529,6 +1547,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_bridge_down(
+    List<BridgeDown> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_message_hit(

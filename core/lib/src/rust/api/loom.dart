@@ -4,13 +4,14 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `shared`, `typer`, `view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -169,6 +170,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// encrypted or not, or a new encrypted one.
   Future<String> botChat({required String userId});
 
+  /// The networks whose bridge is down, by this account's own bridge state.
+  Future<List<BridgeDown>> bridgesDown();
+
   /// Whether "@room" can be offered in a room: a Matrix group where this
   /// account's power level lets it notify everyone (#239).
   Future<bool> canMentionRoom({required String roomId});
@@ -277,7 +281,8 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String peer,
   });
 
-  /// What iMessage's engine says, in its own words.
+  /// What iMessage's engine says, in its own words. The rooms it is about
+  /// are there afterwards.
   Future<void> imessageNews({required String news});
 
   /// A pending request from another of this account's devices, or from
@@ -818,6 +823,28 @@ enum BotCommand {
   /// The server did not say in time who can read the chat: nothing was
   /// sent, and nothing will be.
   notChecked,
+}
+
+/// A network whose bridge is down.
+class BridgeDown {
+  /// The bridge's protocol ID, as in `RoomSummary::network`.
+  final String network;
+
+  /// Someone has to sign in to it again.
+  final bool signedOut;
+
+  const BridgeDown({required this.network, required this.signedOut});
+
+  @override
+  int get hashCode => network.hashCode ^ signedOut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BridgeDown &&
+          runtimeType == other.runtimeType &&
+          network == other.network &&
+          signedOut == other.signedOut;
 }
 
 /// A bridge's latest com.beeper.message_send_status for one event.

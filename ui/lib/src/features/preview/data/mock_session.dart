@@ -1713,6 +1713,11 @@ echo "$sheets sheets written to $out"''';
   BridgeBots get bridgeBots => this;
   @override
   Future<List<OwnBridgeBot>> ownBridgeBots() async => const [];
+
+  /// The networks whose bridge is down.
+  List<BridgeDown> downBridges = const [];
+  @override
+  Future<List<BridgeDown>> bridgesDown() async => downBridges;
   @override
   Future<bool> onlyBotIn({
     required String roomId,

@@ -2,7 +2,6 @@ import "package:checks/checks.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:loom_ui_shell/src/components/photo.dart" show AccountButton;
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/directory_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -93,8 +92,9 @@ void main() {
       final Rect button = t.getRect(contacts);
       check(button.width).isGreaterOrEqual(48);
       check(button.height).isGreaterOrEqual(48);
-      check(button.right)
-          .isLessOrEqual(t.getRect(find.byType(AccountButton)).left);
+      check(
+        button.right,
+      ).isLessOrEqual(t.getRect(find.byTooltip("Account and Settings")).left);
       // The field still has room to type a name in, on one line.
       final Rect field = t.getRect(find.byType(TextField));
       check(field.width).isGreaterOrEqual(140);

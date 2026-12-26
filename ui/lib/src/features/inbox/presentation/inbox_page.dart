@@ -16,7 +16,10 @@ import "package:flutter/foundation.dart"
         IterableProperty,
         ObjectFlagProperty,
         StringProperty,
-        mapEquals;
+        ValueListenable,
+        listEquals,
+        mapEquals,
+        visibleForTesting;
 import "package:flutter/gestures.dart"
     show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kTouchSlop;
 import "package:flutter/physics.dart";
@@ -41,6 +44,7 @@ import "../../../components/confirm_dialog.dart";
 import "../../../components/context_menu.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/history_progress.dart";
+import "../../../components/hold_picker.dart";
 import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
@@ -60,6 +64,7 @@ import "../../conversation/presentation/invite_view.dart" show InviteMark;
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
 import "../../conversation/presentation/open_chat.dart";
 import "../../ghost/ghost_ui.dart";
+import "../../networks/down_networks.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
@@ -77,12 +82,15 @@ import "../application/inbox_actions.dart";
 import "../application/inbox_rows.dart";
 import "../application/inbox_view.dart";
 import "../application/room_reads.dart";
+import "../application/thread_word.dart";
+import "../domain/thread_lines.dart";
 import "carried.dart";
 import "chat_menu.dart";
 import "fade_swap.dart";
 import "moving_rows.dart";
 import "pin_drag.dart";
 import "swipe_row.dart";
+import "thread_track.dart";
 import "view_switcher.dart";
 
 part "channels_view.dart";
@@ -91,6 +99,7 @@ part "pin_board.dart";
 part "pull_search.dart";
 part "rail.dart";
 part "tab_motion.dart";
+part "thread_bar.dart";
 
 /// A pin's short label: a person's first name, but a whole group name
 /// ("diddyblud, 26096" must not become "diddyblud,").
@@ -194,6 +203,17 @@ class _InboxPage extends HookConsumerWidget {
     // One change of page at a time: a pull, or Back from Search, has it until
     // it lands. Enter and a finger already on the bar get past what stops taps.
     bool busy() => pull.settling || !pull.resting;
+    // The panel keeps its own controls at the top.
+    final bool thread = !filter.panel;
+    // How far the page has gone under the thread bar.
+    final ValueNotifier<double> stuck = useValueNotifier(0);
+    useEffect(() {
+      void under() => stuck.value = scroll.hasClients
+          ? (scroll.offset / 16).clamp(0, 1).toDouble()
+          : 0;
+      scroll.addListener(under);
+      return () => scroll.removeListener(under);
+    }, const []);
     // The window to go back to from Search, and the view it showed.
     final ObjectRef<String> window = useRef("Chats");
     final ObjectRef<ChatsView> view = useRef(ChatsView.recent);
@@ -252,10 +272,26 @@ class _InboxPage extends HookConsumerWidget {
       }());
     }
 
+    // Opens or closes Search. Set below, once it is there.
+    final ObjectRef<VoidCallback> turnSearch = useRef(() {});
+    // Back was pressed while Search was on its way, and is for when it is there.
+    final ObjectRef<bool> back = useRef(false);
     @Dependencies([InboxFilters])
     void select(String name) {
       if (busy()) return;
       final int tab = _Toolbar.tabs.indexOf(name);
+      // To and from Search the thread has further to go than the page: they go
+      // together, as with a pull.
+      if (thread &&
+          tab != tabs.heading &&
+          tabs.resting &&
+          (name == "Search" || current().searching)) {
+        if (current().searching && name != window.value) {
+          window.value = name;
+          view.value = ChatsView.recent;
+        }
+        return turnSearch.value();
+      }
       if (tab != tabs.heading) {
         kept.value = null;
         return tabs.go(tab);
@@ -323,7 +359,11 @@ class _InboxPage extends HookConsumerWidget {
         pull.drop(searching: open);
         return tabs.go(to);
       }
-      if (pull.settling) return;
+      if (pull.settling) {
+        back.value = pull.opening;
+        return;
+      }
+      back.value = false;
       // The marker is still on its way: it turns back from where it is.
       if (!tabs.resting && pull.resting) return tabs.go(to);
       if (pull.resting) pullAt.value = open ? 0 : 1;
@@ -338,9 +378,16 @@ class _InboxPage extends HookConsumerWidget {
                 if (c.mounted) tabs.onChange(to);
               },
             )
-            .whenComplete(tabs.pulled),
+            .whenComplete(() {
+              tabs.pulled();
+              final bool again = back.value;
+              back.value = false;
+              if (again && c.mounted) turnSearch.value();
+            }),
       );
     }
+
+    turnSearch.value = turn;
 
     return Scaffold(
       // Back from Search is the window it was opened over. The panel closes
@@ -411,7 +458,9 @@ class _InboxPage extends HookConsumerWidget {
                                     .query,
                                 onBack: turn,
                               ),
-                            ),
+                            )
+                          else
+                            _ThreadSpace(stuck: stuck, onView: show),
                           Expanded(
                             child: _PullBody(
                               pull: pull,
@@ -423,6 +472,26 @@ class _InboxPage extends HookConsumerWidget {
                     ),
                   ),
                 ),
+                if (thread)
+                  Positioned.fill(
+                    child: _ThreadBar(
+                      pull: pull,
+                      position: position,
+                      page: () => (shown: tabs.opacity, shift: tabs.shift),
+                      fade: reveal,
+                      label: () {
+                        final InboxFilter f = current();
+                        return f.searching
+                            ? window.value == "Chats"
+                                  ? view.value.label
+                                  : window.value
+                            : f.chats
+                            ? f.view.label
+                            : f.tab;
+                      },
+                      stuck: stuck,
+                    ),
+                  ),
                 // The toolbar stays put while the page under it changes, so
                 // Search is one swipe away and one swipe back (#386).
                 Positioned(

@@ -207,6 +207,9 @@ abstract interface class BridgeBots {
   /// with them yet.
   Future<List<OwnBridgeBot>> ownBridgeBots();
 
+  /// The networks whose bridge is down, by this account's own bridge state.
+  Future<List<BridgeDown>> bridgesDown();
+
   /// Whether the server says [roomId] holds nobody but this account and
   /// [userId], invited people included. Throws when it can't be asked.
   Future<bool> onlyBotIn({required String roomId, required String userId});

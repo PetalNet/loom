@@ -14,6 +14,7 @@ class InboxViewSwitcher extends StatelessWidget {
     required this.view,
     required this.invites,
     required this.onPick,
+    this.painted,
     super.key,
   });
   final ChatsView view;
@@ -22,16 +23,22 @@ class InboxViewSwitcher extends StatelessWidget {
   final int invites;
   final ValueChanged<ChatsView> onPick;
 
+  /// The name as its open list shows it, when something else paints it on the
+  /// page.
+  final Widget? painted;
+
   @override
   Widget build(BuildContext c) {
-    final label = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(view.label, style: type(14, FontWeight.w500, c.muted)),
-        const SizedBox(width: 2),
-        Icon(Symbols.keyboard_arrow_down_rounded, size: 18, color: c.muted),
-      ],
-    );
+    final Widget label =
+        painted ??
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(view.label, style: type(14, FontWeight.w500, c.muted)),
+            const SizedBox(width: 2),
+            Icon(Symbols.keyboard_arrow_down_rounded, size: 18, color: c.muted),
+          ],
+        );
     final ColorScheme colors = Theme.of(c).colorScheme;
     return HoldPicker(
       tooltip: "Change view",
@@ -66,7 +73,9 @@ class InboxViewSwitcher extends StatelessWidget {
           child: Align(
             alignment: AlignmentDirectional.centerStart,
             widthFactor: 1,
-            child: label,
+            child: painted == null
+                ? label
+                : Visibility.maintain(visible: false, child: label),
           ),
         ),
       ),

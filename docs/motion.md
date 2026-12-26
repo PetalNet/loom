@@ -96,6 +96,9 @@ curve.
 | **Pin drag** | The finger, then one value | The tile lifts to 1.05 over `c.motion`, `swift`, and follows the finger exactly. The others slide aside as in a reorder. Let go, it travels from the finger to its slot on `moveSpring` with the finger's speed while it shrinks back | It follows the finger; lift, slots and drop are at once |
 | **Pane change** (another chat in a wide window) | One fade | The two chats cross over `c.motion`: `easeEnter` in, `easeLeave` out. The sidebar does not move. Never more than two are there | At once |
 | **Chat header** | How far messages have gone under it | From the page's colour to `surfaceContainer` over the first 16 dp, with what sits between it and the messages | The same: it follows the scroll |
+| **The thread's word** | One value, 0 to 1 | The old word runs out to the right and the new one follows it from the left, on one smooth curve over 1.3 to 2.8 s by its length. [Below](#the-thread) | At once |
+| **What a word does**, and a pluck | One clock | 2 to 3.4 s, once. Starts and ends exactly where the thread lies | Nothing |
+| **A network's knot** | One value, 0 to 1 | Pulls tight, or comes loose, over 700 ms, `Curves.easeInOut` | At once |
 | **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
 
 Pressing something is not a change of this kind: ink ripples and M3's own state
@@ -201,7 +204,57 @@ marker goes with it.
 
 **Reduced motion.** A tap, a release, a pull and Back all change the tab at
 once. A finger on the bar still moves the marker, and the page changes when it
-lets go. The droplet still follows a pull, and changes size and colour at once.
+lets go. The thread still hangs under a pull, and opens or closes the search bar
+at once.
+
+## The thread
+
+One thread runs across the top of the inbox. It underlines the view's name with
+small loops, ties a word and ends in a loop round the account's picture. The
+code is
+[`thread_bar.dart`](../ui/lib/src/features/inbox/presentation/thread_bar.dart);
+its shape is worked out in
+[`thread_track.dart`](../ui/lib/src/features/inbox/presentation/thread_track.dart).
+
+**It is one line.** It has one width and never fades, shrinks or breaks. What
+leaves always runs out along itself. Letters lie over themselves the way a real
+thread would.
+
+**To Search and back.** The pull, or the marker when the bar is dragged, is the
+driver. Under a finger the thread hangs up to 30 dp down and the view's name
+stays perfectly still. Let go, the word unwinds to the right and round into the
+outline of the search bar, and settles to `outlineVariant` over the last
+quarter. The chevron turns into Back's arrow, wipes the name away and shows
+the hint behind it. Everything lands with the page.
+
+**Between Chats and Channels.** The view's name fades and moves with the page,
+under a finger on the bottom bar too. The thread does not move.
+
+**Words.** A word changes when Loom opens, or when someone comes back to it
+after an hour, and never while they look at it. A finger on the page makes one
+that is changing hurry to its end, and the page waits for it. A tap plucks the
+thread as a string pinned at both ends. Several plucks add up, so that a new one
+never makes it jump.
+
+**Knots.** While a network is down, its knot takes the word's place in that
+network's colour, and the rest of the thread is quiet. A tap opens the page
+where it is put right.
+
+### Adding a word
+
+Add a line to `threadLines` in
+[`thread_lines.dart`](../ui/lib/src/features/inbox/domain/thread_lines.dart):
+
+```dart
+Line("knit happens"),
+Line("string theory", act: Act.hum),
+Line.moment("happy friday", (m) => m.at.weekday == DateTime.friday),
+Line.day("merry knitmas", days(12, 18, 12, 25)),
+```
+
+It may have 17 characters, of those on an English keyboard. A test checks that
+all of them fit and can be tied. How often each comes up is at the top of
+[`thread_dice.dart`](../ui/lib/src/features/inbox/domain/thread_dice.dart).
 
 ## What does not conform yet
 
@@ -216,10 +269,6 @@ what each should become.
 
 These have private times, and are not in the tables above:
 
-- **The droplet of a pull** (`pull_search.dart`), as it arms. It swells over
-  260 ms, its fill changes over 160 ms and its icon changes in one frame, so
-  they do not land together. One value over `c.motion` should drive all three,
-  with `springy` for the size only.
 - **Ghost Mode** (`ghost_ui.dart`): the pill, the header's tint, and the fade
   and mark on a chat's row, all over 220 ms. The pill should open and fade like
   a fold, the tint and the row should change over `c.motion` with `swift`, and

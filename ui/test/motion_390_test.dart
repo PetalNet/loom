@@ -764,66 +764,6 @@ void main() {
       check(key("ghost pill")).findsNothing();
       check(after()).equals(0);
     });
-
-    testWidgets("the pull's droplet swells and lights up $how", (t) async {
-      await app(t, still: still);
-      final Finder droplet = key("pull droplet");
-      double scale() => t
-          .widget<ScaleTransition>(
-            find
-                .descendant(of: droplet, matching: find.byType(ScaleTransition))
-                .first,
-          )
-          .scale
-          .value;
-      Color? fill() =>
-          (t
-                      .widget<Container>(
-                        find
-                            .descendant(
-                              of: droplet,
-                              matching: find.byType(Container),
-                            )
-                            .first,
-                      )
-                      .decoration!
-                  as BoxDecoration)
-              .color;
-      final ColorScheme cs = Theme.of(t.element(find.byType(CustomScrollView)))
-          .colorScheme;
-      final TestGesture finger = await t.startGesture(const Offset(200, 300));
-      await finger.moveBy(const Offset(0, 140));
-      await t.pump();
-      // It follows the finger either way.
-      check(droplet).findsOne();
-      check(scale()).equals(1);
-      check(fill()).equals(cs.surfaceContainerHigh);
-      // Now letting go would open Search.
-      await finger.moveBy(const Offset(0, 20));
-      await t.pump();
-      if (still) {
-        check(scale()).equals(1.14);
-        check(fill()).equals(cs.primary);
-        check(t.hasRunningAnimations).isFalse();
-      } else {
-        check(scale()).equals(1);
-        await t.pump(part);
-        check(scale()).isGreaterThan(1);
-        check(fill()!)
-          ..not((f) => f.equals(cs.primary))
-          ..not((f) => f.equals(cs.surfaceContainerHigh));
-        await t.pump(const Duration(milliseconds: 300));
-        check(scale()).equals(1.14);
-        check(fill()).equals(cs.primary);
-      }
-      // Pushed back up and let go, it is gone and the list is all there.
-      await finger.moveBy(const Offset(0, -60));
-      await finger.up();
-      await t.pump();
-      if (!still) await t.pumpAndSettle();
-      check(droplet).findsNothing();
-      check(find.text("Remy Diaz").hitTestable()).findsOne();
-    });
   }
 
   for (final inThread in [false, true]) {

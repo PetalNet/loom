@@ -62,7 +62,7 @@ void main() {
   final Finder switcher = find.byType(InboxViewSwitcher);
   ChatsView shown(WidgetTester t) => t.widget<InboxViewSwitcher>(switcher).view;
 
-  testWidgets("the heading is above the pins and scrolls away with them", (
+  testWidgets("the heading is above the pins and stays as they scroll away", (
     t,
   ) async {
     await open(t);
@@ -72,15 +72,14 @@ void main() {
     final Rect place = t.getRect(switcher);
     check(place.bottom).isLessThan(t.getRect(find.byType(PinDrag).first).top);
     final Rect pin = t.getRect(find.byType(PinDrag).first);
-    final ScrollController scroll =
-        t.widget<CustomScrollView>(find.byType(CustomScrollView)).controller!
-          ..jumpTo(30);
+    t
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!
+        .jumpTo(30);
     await t.pumpAndSettle();
-    check(t.getRect(switcher)).equals(place.translate(0, -30));
+    check(t.getRect(switcher)).equals(place);
     check(t.getRect(find.byType(PinDrag).first)).equals(pin.translate(0, -30));
-    scroll.jumpTo(200);
-    await t.pumpAndSettle();
-    check(switcher.hitTestable()).findsNothing();
+    check(switcher.hitTestable()).findsOne();
   });
 
   testWidgets("a tap on the heading lists the views, and a tap picks one", (

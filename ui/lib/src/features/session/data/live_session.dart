@@ -782,6 +782,9 @@ class LiveSession
   BridgeBots get bridgeBots => this;
 
   @override
+  Future<List<BridgeDown>> bridgesDown() => ready.then((h) => h.bridgesDown());
+
+  @override
   Future<List<OwnBridgeBot>> ownBridgeBots() =>
       ready.then((h) => h.ownBridgeBots());
 

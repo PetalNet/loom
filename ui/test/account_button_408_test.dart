@@ -62,7 +62,7 @@ void main() {
     t,
   ) async {
     await inbox(t);
-    check(find.byType(AccountButton)).findsOne();
+    check(button).findsOne();
     final Rect place = t.getRect(button);
     check(place.width).isGreaterOrEqual(48);
     check(place.height).isGreaterOrEqual(48);
@@ -70,7 +70,7 @@ void main() {
     for (final tab in ["Channels", "Chats"]) {
       await t.tap(find.byTooltip(tab));
       await t.pumpAndSettle();
-      check(find.byType(AccountButton)).findsOne();
+      check(button).findsOne();
       check(t.getRect(button)).equals(place);
       await t.tap(button);
       await t.pumpAndSettle();
@@ -79,14 +79,14 @@ void main() {
       await t.pumpAndSettle();
       check(find.byType(SettingsPage)).findsNothing();
     }
-    // Search has it in the same place, in its bar, and no other.
+    // Search has it in the same place, and no other.
     await t.tap(find.byTooltip("Search"));
     await t.pumpAndSettle();
-    check(find.byType(AccountButton)).findsOne();
+    check(button).findsOne();
     check(t.getRect(button)).equals(place);
   });
 
-  testWidgets("it covers none of the pins, and scrolls away with them", (
+  testWidgets("it covers none of the pins, and stays as they scroll away", (
     t,
   ) async {
     final session = MockLoom();
@@ -112,10 +112,7 @@ void main() {
         .isLessOrEqual(t.getRect(find.byType(PinDrag).first).top);
     await t.drag(find.byType(CustomScrollView), const Offset(0, -400));
     await t.pumpAndSettle();
-    check(button.hitTestable()).findsNothing();
-    // The tab you are on brings it back.
-    await t.tap(find.byTooltip("Chats"));
-    await t.pumpAndSettle();
+    check(button.hitTestable()).findsOne();
     check(t.getRect(button)).equals(place);
   });
 
@@ -187,63 +184,36 @@ void main() {
           timeStamp: const Duration(milliseconds: 16) * i,
         );
         await t.pump(const Duration(milliseconds: 16));
-        check(find.byType(AccountButton)).findsOne();
+        check(button).findsOne();
       }
       await g.up(timeStamp: const Duration(milliseconds: 400));
       for (var i = 0; i < 50; i++) {
         await t.pump(const Duration(milliseconds: 16));
-        check(find.byType(AccountButton)).findsOne();
+        check(button).findsOne();
       }
       await t.pumpAndSettle();
       check(find.byType(TextField)).findsExactly(searching ? 1 : 0);
     }
   });
 
-  testWidgets("The profile picture beside search has a ring and opens "
-      "Settings", (t) async {
-    final session = MockLoom();
-    await t.pumpWidget(
-      ProviderScope(
-        overrides: [...previewOverrides(session)],
-        child: const MaterialApp(home: Inbox(search: true)),
-      ),
+  testWidgets("the picture is a true circle inside the thread's loop, and "
+      "opens Settings", (t) async {
+    await inbox(t);
+    final Finder photo = find.descendant(
+      of: button,
+      matching: find.byType(AccountPhoto),
     );
-    await t.pumpAndSettle();
-
-    final Finder button = find.byType(AccountButton);
-    check(button.evaluate()).length.equals(1);
-    check(find.byTooltip("Account and Settings").evaluate()).length.equals(1);
-
-    // A full circle in the theme's primary colour, clear of the photo.
-    final Finder ring = find
-        .descendant(of: button, matching: find.byType(Container))
-        .first;
-    final box = t.widget<Container>(ring).decoration! as BoxDecoration;
-    final ThemeData theme = Theme.of(t.element(button));
-    check(box.shape).equals(BoxShape.circle);
-    check((box.border! as Border).top.color).equals(theme.colorScheme.primary);
-    check((box.border! as Border).top.width).equals(2);
-    final Rect outer = t.getRect(ring);
-    final Rect photo = t.getRect(
-      find.descendant(of: button, matching: find.byType(AccountPhoto)),
-    );
-    check(outer.size).equals(const Size.square(AccountButton.extent));
-    check(photo.center).equals(outer.center);
-    check(outer.width - photo.width).equals(8);
-    // The tap target stays a full 48 dp.
-    check(t.getSize(find.byType(IconButton).last).height).isGreaterOrEqual(48);
-
+    for (final tab in ["Chats", "Search"]) {
+      await t.tap(find.byTooltip(tab));
+      await t.pumpAndSettle();
+      final Rect picture = t.getRect(photo);
+      check(picture.width).isCloseTo(picture.height, 1e-6);
+      check((picture.center - t.getCenter(button)).distance).isLessThan(1e-6);
+      // Clear of the loop, which is 48 dp across.
+      check(picture.width).isLessThan(48 - 2.3);
+    }
     await t.tap(button);
     await t.pumpAndSettle();
-    check(find.byType(SettingsPage).evaluate()).isNotEmpty();
-    // Inside Settings the photo is not a button, so it has no ring.
-    check(
-      find
-          .descendant(
-            of: find.byType(SettingsPage),
-            matching: find.byType(AccountButton),
-          )
-          .evaluate(),
-    ).isEmpty();
+    check(find.byType(SettingsPage)).findsOne();
   });
 }

@@ -4,6 +4,7 @@ export "package:loom_spike/src/rust/api/loom.dart"
         AlertLevel,
         AlertRules,
         BotCommand,
+        BridgeDown,
         E2eeStatus,
         FoundRoom,
         InAppNotice,

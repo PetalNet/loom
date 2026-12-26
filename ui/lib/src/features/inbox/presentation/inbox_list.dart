@@ -1,11 +1,12 @@
 part of "inbox_page.dart";
 
-/// What the search bar says while empty, and the droplet that becomes it.
+/// What the search bar says while empty, which the thread bar paints.
 const _searchHint = "Search conversations";
 
-/// Search (stock1, 3 search pill): one 48 dp pill holding back, the field,
-/// Contacts and the account button. The panel beside the rail has none of the
-/// buttons: it has no page to go back to, and the rail has the others.
+/// Search (stock1, 3 search pill): one 48 dp pill holding back, the field and
+/// Contacts. The [_ThreadBar] over it paints Back's arrow and the hint, and has
+/// the account button. The panel beside the rail has none of the buttons: it
+/// has no page to go back to, and the rail has the others.
 @Dependencies([inboxView, InboxFilters])
 class _SearchBar extends ConsumerWidget {
   const new({
@@ -47,7 +48,7 @@ class _SearchBar extends ConsumerWidget {
               IconButton(
                 tooltip: "Back",
                 onPressed: onBack,
-                icon: const Icon(Symbols.arrow_back_rounded, size: 22),
+                icon: const SizedBox.square(dimension: 22),
               ),
             Expanded(
               child: TextField(
@@ -71,12 +72,16 @@ class _SearchBar extends ConsumerWidget {
                   FontWeight.w400,
                   Theme.of(c).colorScheme.onSurface,
                 ),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   hintText: _searchHint,
+                  // Still there to be read out.
+                  hintStyle: onBack == null
+                      ? null
+                      : const TextStyle(color: Color(0x00000000)),
                   hintMaxLines: 1,
                   filled: false,
                   isDense: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: 12),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
@@ -93,9 +98,8 @@ class _SearchBar extends ConsumerWidget {
                 onPressed: () => unawaited(c.openPage<void>(_contacts)),
                 icon: const Icon(Symbols.contacts_rounded, size: 22),
               ),
-              // Where [_AccountRow] has it on the other tabs. Ringed so it
-              // reads as a button (#408).
-              AccountButton(onPressed: () => c.openSettings(settingsPage())),
+              // The account button's place.
+              const SizedBox(width: 48),
             ] else
               const SizedBox(width: 12),
           ],
@@ -115,10 +119,9 @@ class _SearchBar extends ConsumerWidget {
   }
 }
 
-/// The first row of Chats and Channels, which scrolls with the rest: the view
-/// switcher over Chats (#242) and, where the search pill has it, the account
-/// button (#54). It is there while the list loads or is empty too. The panel
-/// beside the rail has no account button: the rail does.
+/// The first row of Chats and Channels, which scrolls with the rest. The panel
+/// beside the rail has the view switcher here (#242). Everywhere else the
+/// [_ThreadSpace] above the list does, and this has the invites that wait.
 @Dependencies([inboxView, InboxFilters])
 class _ListHeader extends ConsumerWidget {
   const new({required this.onView});
@@ -128,35 +131,35 @@ class _ListHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool chats, :bool panel) = ref.watch(
-      inboxFiltersProvider.select((f) => (chats: f.chats, panel: f.panel)),
+    final (:bool chats, :bool panel, :ChatsView view) = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (chats: f.chats, panel: f.panel, view: f.view),
+      ),
     );
-    final bool loaded = ref.watch(
-      inboxViewProvider.select((v) => v.rooms.hasValue),
+    final (:bool loaded, :int invites) = ref.watch(
+      inboxViewProvider.select(
+        (v) => (loaded: v.rooms.hasValue, invites: v.invites),
+      ),
     );
-    final Widget heading = chats && loaded
-        ? _ViewHeading(onView: onView)
-        : const SizedBox.shrink();
     if (panel) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(_gutter, 6, _gutter, 0),
-        child: heading,
+        child: chats && loaded
+            ? _ViewHeading(onView: onView)
+            : const SizedBox.shrink(),
       );
     }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        _gutter,
-        10 + MediaQuery.paddingOf(c).top,
-        _gutter,
-        0,
-      ),
-      child: Row(
-        // The search pill puts the button on the right however the text runs.
-        textDirection: TextDirection.ltr,
-        children: [
-          Expanded(child: heading),
-          AccountButton(onPressed: () => c.openSettings(settingsPage())),
-        ],
+    return Unfold(
+      open: chats && loaded && view == ChatsView.recent && invites > 0,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(_gutter, 4, _gutter, 0),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: InviteCount(
+            count: math.max(1, invites),
+            onTap: () => onView(ChatsView.invites),
+          ),
+        ),
       ),
     );
   }
@@ -554,13 +557,11 @@ class _InboxList extends HookConsumerWidget {
             ],
           ),
           if (!searching) ...[
-            // Rows dim toward both edges as they slide off the screen, under
-            // the status bar and the floating toolbar and FAB, which keep
-            // their elevation (M3 FAB and floating toolbar guidelines; Eli
-            // 12-05, #155). The panel's list starts under its own controls.
-            ScrollEdgeFade(
-              extent: 16 + (panel ? 0 : MediaQuery.paddingOf(c).top),
-            ),
+            // Rows dim toward both edges as they slide away, under the thread
+            // bar or the panel's controls, and under the floating toolbar and
+            // FAB, which keep their elevation (M3 FAB and floating toolbar
+            // guidelines; Eli 12-05, #155).
+            const ScrollEdgeFade(extent: 16),
             const ScrollEdgeFade(extent: 48, bottom: true),
           ],
         ],
