@@ -10,6 +10,7 @@ import "../../../app/theme.dart";
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/message_search.dart";
@@ -24,6 +25,10 @@ import "row_anchors.dart";
 
 part "chat_history.freezed.dart";
 part "chat_history.g.dart";
+
+/// How old a message may be and still count as coming in now: time for a
+/// bridge to carry it, and for clocks that differ a little.
+const _live = Duration(minutes: 2);
 
 /// How far back an open chat's messages go and which of them are on screen.
 @freezed
@@ -208,12 +213,34 @@ class ChatHistory extends _$ChatHistory {
   /// Newest event seen; only a newer one (not older history) lights the dot.
   String? _seen;
 
+  final DateTime _opened = DateTime.now();
+
+  /// Ticks once when someone else's message comes in live. Older history, the
+  /// first load and a catch-up are never felt: those are not among [came], or
+  /// were written longer ago than [_live]. Nor is one from before the chat was
+  /// opened, which would double the tick of the tap that opened it.
+  void _feel(List<Event> list, Set<(String, String)> came) {
+    if (came.isEmpty) return;
+    final AppLifecycleState? app = WidgetsBinding.instance.lifecycleState;
+    if (app != null && app != AppLifecycleState.resumed) return;
+    final DateTime since = DateTime.now().subtract(_live);
+    if (list.any(
+      (e) =>
+          e.delivery == Delivery.received &&
+          e.time.isAfter(since) &&
+          e.time.isAfter(_opened) &&
+          came.contains((e.roomId, e.id)),
+    )) {
+      ref.read(preferencesProvider.notifier).tick();
+    }
+  }
+
   /// A new snapshot: eases in what arrived, counts what came in below while
   /// scrolled up, and checks the unread pill once the rows are laid out.
   void _onTimeline(ShownTimeline? prev, ShownTimeline next) {
     final List<Event> list = next.events.unlockView;
     if (prev != null && prev.room != next.room) return _onRoom(list);
-    if (prev != null) anchors.arrive(prev.events.unlockView, list);
+    if (prev != null) _feel(list, anchors.arrive(prev.events.unlockView, list));
     // A change of the ignore list lets go of everything loaded in the Matrix
     // rooms, also of a chat read back to its start (#252). Another network's
     // messages beside them stay.

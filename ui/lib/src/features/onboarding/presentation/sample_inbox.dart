@@ -3,24 +3,26 @@ import "dart:async";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, EnumProperty, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/unfold.dart";
 import "../../inbox/presentation/swipe_row.dart";
+import "../../settings/application/preferences.dart";
 import "../../settings/presentation/chat_preferences.dart";
 import "sample_chat.dart";
 
 /// One made-up chat as it sits in the inbox, to try the chosen swipes on. It
 /// shows what each action does, and comes back after one that takes a chat
 /// out of the list.
-class SampleInbox extends HookWidget {
+class SampleInbox extends HookConsumerWidget {
   const new({required this.left, required this.right, super.key});
   final SwipeChoice left;
   final SwipeChoice right;
 
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     final ColorScheme colors = Theme.of(c).colorScheme;
     final ValueNotifier<Set<SwipeChoice>> on = useState(const {});
     final ValueNotifier<bool> away = useState(false);
@@ -83,6 +85,7 @@ class SampleInbox extends HookWidget {
                 left: left,
                 right: right,
                 run: run,
+                haptics: () => ref.read(preferencesProvider).haptics,
                 radius: 20,
                 backdrop: ColoredBox(color: colors.surfaceContainer),
                 // Between the texts too, the row takes the finger.

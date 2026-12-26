@@ -869,7 +869,13 @@ class _InboxTile extends HookConsumerWidget {
       if (action == SwipeChoice.setup) {
         unawaited(c.openPage<void>(settingsPage(initialPage: "swipes")));
       } else if (action != SwipeChoice.none) {
-        unawaited(actions.apply(entry, ChatAction.values.byName(action.name)));
+        unawaited(
+          actions.apply(
+            entry,
+            ChatAction.values.byName(action.name),
+            felt: true,
+          ),
+        );
       }
     }
 
@@ -882,6 +888,7 @@ class _InboxTile extends HookConsumerWidget {
         right: right,
         archived: r.folder == Folder.archive,
         run: swipe,
+        haptics: () => ref.read(preferencesProvider).haptics,
         backdrop: _RowFill(selected: selected, ticked: ticked),
         child: _InboxRow(
           contact: r.contact,

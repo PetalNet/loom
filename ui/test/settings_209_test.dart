@@ -243,6 +243,7 @@ void main() {
             home: Scaffold(
               body: Builder(
                 builder: (c) => SwipeRow(
+                  haptics: () => false,
                   left: SwipeChoice.setup,
                   right: SwipeChoice.setup,
                   run: (action) async {

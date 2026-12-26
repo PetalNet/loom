@@ -175,6 +175,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SwipeRow(
+            haptics: () => false,
             left: SwipeChoice.setup,
             right: SwipeChoice.none,
             run: calls.add,
@@ -201,6 +202,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: SwipeRow(
+              haptics: () => false,
               left: SwipeChoice.ghost,
               right: SwipeChoice.pin,
               run: calls.add,

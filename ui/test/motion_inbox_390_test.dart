@@ -263,6 +263,7 @@ void main() {
                     scope: "",
                     row: (id) => SwipeRow(
                       key: ValueKey(id),
+                      haptics: () => false,
                       left: SwipeChoice.archive,
                       right: SwipeChoice.archive,
                       run: (_) => got.add("swipe $id"),

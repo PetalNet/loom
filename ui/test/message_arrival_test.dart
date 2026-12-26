@@ -1,4 +1,5 @@
 import "package:checks/checks.dart";
+import "package:flutter/services.dart" show SystemChannels;
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -140,6 +141,52 @@ void main() {
           .opacity
           .value,
     ).equals(1);
+  });
+
+  testWidgets("only a new message from someone else is felt", (t) async {
+    var ticks = 0;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == "HapticFeedback.vibrate") ticks++;
+        return null;
+      },
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final (MockLoom session, String room) = await open(t);
+    check(ticks, because: "the first load").equals(0);
+    // Back through the history.
+    await t.drag(
+      find.byWidgetPredicate((w) => w is ScrollView && w.reverse),
+      const Offset(0, 2000),
+    );
+    await t.pumpAndSettle();
+    check(ticks, because: "older messages").equals(0);
+    session.receive(
+      room,
+      "Sent while you were away",
+      DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    await t.pumpAndSettle();
+    check(ticks, because: "a message that is only now loaded").equals(0);
+    session.receive(
+      room,
+      "Sent just before you opened this",
+      DateTime.now().subtract(const Duration(seconds: 30)),
+    );
+    await t.pumpAndSettle();
+    check(ticks, because: "it would double the tap's tick").equals(0);
+    session.receive(room, "I'm at the fountain", DateTime.now());
+    await t.pumpAndSettle();
+    check(ticks).equals(1);
+    await session.sendText(roomId: room, body: "On my way");
+    await t.pumpAndSettle();
+    check(ticks, because: "your own message").equals(1);
   });
 
   testWidgets("a message that arrives sits on its own side", (t) async {

@@ -42,14 +42,14 @@ class RowAnchors {
     aims.removeWhere((key, _) => !rows.containsKey(key));
   }
 
-  /// Notes which rows of [list] came in since [prev].
-  void arrive(List<Event> prev, List<Event> list) {
+  /// Notes which rows of [list] came in since [prev], and returns them.
+  Set<(String, String)> arrive(List<Event> prev, List<Event> list) {
     (String, String) key(Event e) => (e.roomId, e.id);
     final Set<(String, String)> keys = arrivedKeys(
       prev.map(key).toList(),
       list.map(key).toList(),
     );
-    if (keys.isEmpty) return;
+    if (keys.isEmpty) return keys;
     // Worked out from the new list itself: the rows derived from it are not
     // yet rebuilt when this hears of it.
     final Set<int> at = {
@@ -91,5 +91,6 @@ class RowAnchors {
       arrivals.removeWhere((_, a) => arrived.contains(a));
       joins.removeWhere((_, a) => arrived.contains(a));
     });
+    return keys;
   }
 }

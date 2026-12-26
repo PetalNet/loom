@@ -81,13 +81,13 @@ curve.
 |---|---|---|---|
 | **Tab change** | The marker's position | `moveSpring`. [Below](#the-bottom-bar) | At once; a finger still moves the marker |
 | **View of Chats** | One fade | `c.leaveMotion`, the swap, `c.enterMotion`; nothing slides, since the marker does not move | At once |
-| **Row swipe** | The row's offset | Follows the finger to 80 dp. The action's strip, icon, colour and scale come from the offset and are full at 48 dp, where it is armed. Goes back over `c.motion`, `easeEnter`. Both directions are the same | The offset follows the finger and goes back at once |
+| **Row swipe** | The row's offset | Follows the finger to 72 dp, then gives by up to 24 more. The action's strip and icon come in with the offset, and light up over `c.motion`, `swift`, when it arms at 48 dp. Goes back on `moveSpring` with the finger's speed. Both directions are the same. [Below](#the-row-swipe) | The offset follows the finger and goes back at once |
 | **Swipe to reply**, and the pull that shows the times | The offset | Follows the finger, and goes back over `c.motion`, `easeEnter` | The offset follows the finger and goes back at once |
 | **Menu** | The route's animation | The menu fades over `c.motion`, and one that opens out of a label also grows from 0.96 with `swift`. The item that was held is in place from the first frame | At once |
 | **Fold** (`Unfold`) | One value, 0 to 1 | `c.motion`, `easeEnter`, for height and opacity together. The content stays until it has closed. The chevron of a menu's More turns over with it | At once |
 | **Message arrival** | One value, 0 to 1 | `arrivalMotion`. The row opens on `Easing.standard` while the bubble fades in over the first 70% on `Easing.standardDecelerate`. A typing bubble leaves on the same value. More than three at once is a catch-up and shows at once | At once |
 | **List entry** | One value for each row | Opens and fades like a fold | At once |
-| **List exit** | The same value, reversed | Closes and fades like a fold. A row that was swiped away closes from where the finger left it | At once |
+| **List exit** | The same value, reversed | Closes and fades like a fold. A row that was swiped away closes while it is open on its action | At once |
 | **List reorder** | One value for the whole move | Every row that changes place slides from its old one over `c.motion`, `swift`, and they land together. A row coming from off screen starts at the edge. Rows that enter or leave with it go on the same value. More than three rows entering or moving at once is a catch-up and shows at once | At once |
 | **Message bar panels** (emoji, attachments, reply, recording) | The panel's height | `c.motion`, `easeEnter`. The bar and the chat above ride the height. When the keyboard gives way to a panel, or a panel to the keyboard, the total height does not dip. While a search in the panel is typed, the panel stands on the keyboard. Based on OpenBubbles' 250 ms `AnimatedSize` (`conversation_text_field.dart`) | At once |
 | **Reaction pills** | One value for each pill | A new pill grows from 0.6 over `c.springMotion`, `springy`, and is opaque by halfway. One that leaves shrinks and fades over `c.leaveMotion`, `easeLeave`. The line opens and closes like a fold on the same value. Your own tint changes over `c.motion` | At once |
@@ -103,6 +103,38 @@ curve.
 
 Pressing something is not a change of this kind: ink ripples and M3's own state
 layers keep their Material timing.
+
+## The row swipe
+
+A finger swipes a chat's row to run the action picked for that side. The code
+is [`swipe_row.dart`](../ui/lib/src/features/inbox/presentation/swipe_row.dart).
+
+**Arming.** The action arms at 48 dp, and lets go again at 40, so that a finger
+that trembles at the edge does not rattle. Until then the strip is only a hint;
+armed, it takes the primary colour as its icon comes up to full size.
+
+**Letting go.** An armed action runs, unless the finger is on its way back at
+300 dp a second: that is a change of mind. A flick of 900 dp a second runs it
+from 24 dp on: the row goes out at the finger's speed until its action shows
+whole, and turns back in one move. It never comes out on the other side.
+
+**A row that leaves** (Archive, Low priority) stays open on its action, and the
+list closes it like that. If it is still there after 600 ms, it goes back.
+
+**What is felt.** One thud (`mediumImpact`) as the action arms, which promises
+that letting go will do it, so letting go then is silent. A flick thuds as it is
+let go. Backing out is a faint click (`selectionClick`), and so is arming the
+gear, which only opens. The start, the give and the way back are never felt.
+Flutter's `heavyImpact` is not used: on Android it is a weaker tick than
+`mediumImpact`.
+
+## A message coming in
+
+In an open chat, someone else's message ticks once (`selectionClick`) as it
+comes in, and up to three together tick once. Nothing else that fills the chat
+is felt: the first load, older history, a catch-up after a gap, a message
+written before the chat was opened or more than two minutes ago, or your own.
+Tapping a chat ticks once, and nothing that loads after it ticks again.
 
 ## The bottom bar
 
@@ -259,13 +291,11 @@ all of them fit and can be tied. How often each comes up is at the top of
 ## What does not conform yet
 
 #390 is the standing issue for animations that break the rule. When this was
-last changed these were still open there: a row that was swiped away, which
-slides back while it closes instead of closing from where the finger left it;
-channels that change places inside a server's card; and, in a chat, the corners
-of a bubble whose first reaction arrives, the line that offers a failed
-reaction again, the mention list, and the upload and error lines of the message
-bar, none of which have a motion of their own. The table above is
-what each should become.
+last changed these were still open there: channels that change places inside a
+server's card; and, in a chat, the corners of a bubble whose first reaction
+arrives, the line that offers a failed reaction again, the mention list, and the
+upload and error lines of the message bar, none of which have a motion of their
+own. The table above is what each should become.
 
 These have private times, and are not in the tables above:
 

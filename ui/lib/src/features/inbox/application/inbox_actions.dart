@@ -67,10 +67,10 @@ class InboxActions extends _$InboxActions {
 
   /// Swipe, the chat menu and the chat header all flip this one flag: the
   /// contact's (or group's), shown in place on the row. No snackbar.
-  Future<void> _toggleGhost(Contact person) async {
+  Future<void> _toggleGhost(Contact person, {required bool felt}) async {
     final List<String> rooms = [for (final e in person.routes) e.roomId];
     final GhostController ghost = _ghost;
-    ref.read(preferencesProvider.notifier).tick();
+    if (!felt) ref.read(preferencesProvider.notifier).tick();
     if (!contactGhosted(ghost, person)) {
       return await ghost.setChat(person.id, ghostForever, rooms: rooms);
     }
@@ -82,13 +82,24 @@ class InboxActions extends _$InboxActions {
   }
 
   /// [on] sets the action's state outright, as a selection does for all
-  /// its chats at once; without it the action flips this chat's own.
-  Future<bool> apply(InboxEntry e, ChatAction action, {bool? on}) {
+  /// its chats at once; without it the action flips this chat's own. A swipe
+  /// has already been [felt], so nothing ticks again.
+  Future<bool> apply(
+    InboxEntry e,
+    ChatAction action, {
+    bool? on,
+    bool felt = false,
+  }) {
     state = null;
-    return _guard(e.id, () => _apply(e, action, on));
+    return _guard(e.id, () => _apply(e, action, on, felt: felt));
   }
 
-  Future<void> _apply(InboxEntry e, ChatAction action, bool? on) async {
+  Future<void> _apply(
+    InboxEntry e,
+    ChatAction action,
+    bool? on, {
+    required bool felt,
+  }) async {
     final InboxEntry(row: r, :person) = e;
     final AddressBook book = _book;
     final LoomSession session = _session;
@@ -107,7 +118,7 @@ class InboxActions extends _$InboxActions {
       case ChatAction.split:
         return await book.split(r.contact);
       case ChatAction.ghost:
-        return await _toggleGhost(person);
+        return await _toggleGhost(person, felt: felt);
       // Combining picks the other contact on a page of its own.
       case ChatAction.combine:
         return;
