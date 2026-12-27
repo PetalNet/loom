@@ -281,6 +281,9 @@ class Importer {
           _ => throw RejectedException("unreadable ledger entry $key"),
         },
     };
+    // Pushes whose build number was already used by an earlier push. They can
+    // never be published, so they are not downloaded again.
+    final superseded = <String, dynamic>{...?ledger["superseded"] as Json?};
     final Map<int, String> active = entries(_index);
     final int highest = active.keys.fold(0, max);
     if (highest < baseline) {
@@ -299,7 +302,7 @@ class Importer {
     for (final String key in runs.keys.toList()..sort(comparePushes)) {
       final (String workflow, Json run) = runs[key]!;
       // A rerun is not a new push.
-      if (published.containsKey(key)) continue;
+      if (published.containsKey(key) || superseded.containsKey(key)) continue;
       if ((run["head_repository"] as Json)["full_name"] != repository ||
           run["path"] != ".github/workflows/$workflow") {
         throw RejectedException("unexpected workflow provenance");
@@ -314,7 +317,7 @@ class Importer {
         }
         continue; // Reconsider if a later attempt succeeds.
       }
-      final Release release = await _importRun(
+      final Release? release = await _importRun(
         run,
         key,
         attempt,
@@ -322,8 +325,12 @@ class Importer {
         published,
         check: check,
       );
-      active[release.code] = release.sha;
-      published[key] = release;
+      if (release == null) {
+        superseded[key] = run["head_sha"];
+      } else {
+        active[release.code] = release.sha;
+        published[key] = release;
+      }
       if (!check) {
         File("${store.path}/.loom-ui-import.tmp")
           ..writeAsStringSync(
@@ -334,6 +341,7 @@ class Importer {
                     in published.entries)
                   key: [code, sha],
               },
+              if (superseded.isNotEmpty) "superseded": superseded,
             }),
             flush: true,
           )
@@ -361,7 +369,9 @@ class Importer {
     }
   }
 
-  Future<Release> _importRun(
+  /// Publishes [run]'s APK, or returns null when an earlier push already used
+  /// its build number: main was moved back, so this build must not replace it.
+  Future<Release?> _importRun(
     Json run,
     String key,
     int attempt,
@@ -410,7 +420,13 @@ class Importer {
         for (final MapEntry(key: other, :value) in published.entries)
           if (comparePushes(other, key) < 0) value.code,
       ];
-      if (code <= earlier.fold(baseline, max) ||
+      if (earlier.isNotEmpty && code <= earlier.reduce(max)) {
+        stdout.writeln(
+          "Skipping run $id (${run["head_sha"]}): version $code is not newer than ${earlier.reduce(max)}, published from an earlier push",
+        );
+        return null;
+      }
+      if (code <= baseline ||
           (later.isNotEmpty && code >= later.reduce(min)) ||
           (later.isEmpty && code < highest)) {
         throw RejectedException(

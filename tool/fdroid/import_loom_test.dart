@@ -129,9 +129,10 @@ void main() {
       case ["/tools/aapt", "dump", "badging", _]:
         if (downloads.isEmpty || downloads.last == 15) return badging;
         final int n = downloads.last + 18;
-        return badging
-            .replaceAll("2033", "${n + 2000}")
-            .replaceAll("0.1.33", "0.1.$n");
+        return badging.replaceFirst(
+          RegExp("versionCode='.*' versionName='.*'"),
+          "versionCode='${n + 2000}' versionName='0.1.$n'",
+        );
       default:
         fail("unexpected command $command");
     }
@@ -259,6 +260,26 @@ void main() {
     await pull();
     expect(downloads, [16, 15]);
     expect(loom.entries(index).keys, unorderedEquals([2032, 2033, 2034]));
+  });
+
+  test("skips rebuilds after main moves back, then resumes", () async {
+    // Pushes 11 and 12 rebuild versions that push 10 already passed.
+    badging = badging.replaceAll("2033", "2035").replaceAll("0.1.33", "0.1.35");
+    pages = [
+      [
+        {...run, "id": 18, "run_number": 13},
+        {...run, "id": 17, "run_number": 12},
+        {...run, "id": 16, "run_number": 11},
+        run,
+      ],
+    ];
+    await pull();
+    final String first = loom.entries(index)[2035]!;
+    await pull();
+    expect(downloads, [15, 16, 17, 18]);
+    expect(loom.entries(index).keys, unorderedEquals([2032, 2035, 2036]));
+    expect(loom.entries(index)[2035], first);
+    expect(updates, 2);
   });
 
   test("a failed rerun does not hide a successful attempt", () async {
