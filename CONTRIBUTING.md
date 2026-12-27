@@ -229,13 +229,13 @@ build that is no slower failed at most about 1 time in 5,000.
   commit, only the 14 days help.
 
 The runner has no account, so its loads end on the sign-in screen. To time a
-signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
-newer, and Chrome):
+signed-in inbox, or a deployed site, run the same tool yourself. It needs
+Chrome:
 
 ```bash
-node tool/load_report.mjs --site ui/build/web                     # a local build
-node tool/load_report.mjs --url https://loom.example/ --profile ~/loom-perf
-node tool/load_report.mjs --site ui/build/web --baseline ../before --launches 10   # two builds
+dart tool/load_report/load_report.dart --site ui/build/web                     # a local build
+dart tool/load_report/load_report.dart --url https://loom.example/ --profile ~/loom-perf
+dart tool/load_report/load_report.dart --site ui/build/web --baseline ../before --launches 10   # two builds
 ```
 
 `--profile` keeps Chrome's profile in that folder. Sign in once by opening
