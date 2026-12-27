@@ -86,6 +86,50 @@ void main() {
       (e.widget as Text).data ?? "",
   ];
 
+  testWidgets("the whole bar takes the mouse, above its row too", (t) async {
+    await open(t, "weekenders");
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    const body = "It should be dry by Saturday.";
+    await mouse.moveTo(
+      t.getCenter(
+        find.descendant(
+          of: find.byType(MessageText),
+          matching: find.text(body),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final Finder reply = find.byTooltip("Reply").hitTestable();
+    final Offset top = t.getRect(reply).topCenter + const Offset(0, 1);
+    await mouse.moveTo(top);
+    await t.pumpAndSettle();
+    check(reply).findsOne();
+    await t.tapAt(top, kind: PointerDeviceKind.mouse);
+    await t.pumpAndSettle();
+    check(bar(t).join(" ")).contains(body);
+  });
+
+  testWidgets("the bar stays under the header", (t) async {
+    await open(t, "weekenders", size: const Size(1000, 392));
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    final Finder top = find.descendant(
+      of: find.byType(MessageText),
+      matching: find.text("Anyone up for the river path?"),
+    );
+    await mouse.moveTo(t.getRect(top).bottomCenter - const Offset(0, 1));
+    await t.pumpAndSettle();
+    check(t.getRect(find.byTooltip("Reply").hitTestable()).top)
+        .isGreaterOrEqual(t.getRect(find.byType(CustomScrollView)).top);
+  });
+
   testWidgets("a message's actions show once the mouse rests on it", (t) async {
     await open(t, "weekenders");
     final TestGesture mouse = await t.createGesture(

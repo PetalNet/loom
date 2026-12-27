@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
@@ -59,6 +60,10 @@ class HoverActions extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
+    final OverlayPortalController portal = useMemoized(
+      () => OverlayPortalController()..show(),
+    );
+    final ObjectRef<bool> leaving = useRef(false);
     final ValueNotifier<bool> hover = useState(false);
     final ObjectRef<Timer?> resting = useRef(null);
     useEffect(
@@ -139,30 +144,55 @@ class HoverActions extends HookWidget {
       },
       child: bar,
     );
-    final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
-    // gchat-style: the bar sits over the bubble's top corner instead of
-    // beside it (#480-adjacent experiment, Eli 12-27). A narrow pane gets a
-    // tighter inset since there's less room to spare at the edge.
-    final bool ltr = Directionality.of(c) == TextDirection.ltr;
-    final double inset = narrow ? 4 : 8;
-    return MouseRegion(
-      onEnter: (_) => resting.value = Timer(_rest, () => hover.value = true),
-      onExit: (_) {
+    // The row and its bar are two regions. A move from one to the other
+    // leaves and enters in the same frame, so leaving waits for that.
+    void enter() {
+      leaving.value = false;
+      if (!hover.value && !(resting.value?.isActive ?? false)) {
+        resting.value = Timer(_rest, () => hover.value = true);
+      }
+    }
+
+    void exit() {
+      leaving.value = true;
+      scheduleMicrotask(() {
+        if (!leaving.value || !c.mounted) return;
+        leaving.value = false;
         resting.value?.cancel();
         hover.value = false;
         onLeave?.call();
-      },
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          bubble,
-          Positioned(
-            top: -14,
-            right: ltr ? inset : null,
-            left: ltr ? null : inset,
+      });
+    }
+
+    final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
+    final ltr = Directionality.of(c) == TextDirection.ltr;
+    // The bar sticks out of its row, where a row takes no clicks, so it is
+    // drawn and hit in the overlay.
+    return OverlayPortal.overlayChildLayoutBuilder(
+      controller: portal,
+      overlayChildBuilder: (_, info) => CustomSingleChildLayout(
+        delegate: _OnCorner(
+          bubble: MatrixUtils.transformRect(
+            info.childPaintTransform,
+            Offset.zero & info.childSize,
+          ),
+          right: own == ltr,
+          inset: narrow ? 4 : 8,
+        ),
+        // Hidden, it must not take clicks from the message under it.
+        child: IgnorePointer(
+          ignoring: !shown,
+          child: MouseRegion(
+            onEnter: (_) => enter(),
+            onExit: (_) => exit(),
             child: reachable,
           ),
-        ],
+        ),
+      ),
+      child: MouseRegion(
+        onEnter: (_) => enter(),
+        onExit: (_) => exit(),
+        child: bubble,
       ),
     );
   }
@@ -180,4 +210,35 @@ class HoverActions extends HookWidget {
       ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
   }
+}
+
+/// The bar's middle on the bubble's top edge, ending [inset] short of the
+/// bubble's far corner. Someone else's short message has no room for that
+/// before the pane's edge, so there the bar starts where the bubble does.
+class _OnCorner extends SingleChildLayoutDelegate {
+  const new({required this.bubble, required this.right, required this.inset});
+  final Rect bubble;
+
+  /// Whether the bubble sits against the right of the pane.
+  final bool right;
+  final double inset;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
+
+  @override
+  Offset getPositionForChild(Size size, Size child) => Offset(
+    right
+        ? bubble.right - inset - child.width
+        : math.max(bubble.right - inset - child.width, bubble.left),
+    // Held at the list's top while any of the bubble still shows.
+    bubble.bottom > 0
+        ? math.max(bubble.top - child.height / 2, 0)
+        : bubble.top - child.height / 2,
+  );
+
+  @override
+  bool shouldRelayout(_OnCorner old) =>
+      bubble != old.bubble || right != old.right || inset != old.inset;
 }
