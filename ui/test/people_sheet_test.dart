@@ -603,6 +603,34 @@ void main() {
     check(find.text("Teo Marsh")).findsOne();
   });
 
+  testWidgets("a reaction's pill grows to fit large text", (t) async {
+    for (final scale in [1.0, 2.0, 3.0]) {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+              child: Tapbacks(
+                entries: [_entry(mine: false)],
+                own: false,
+                label: (k) => k,
+                onToggle: null,
+                onInspect: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final Rect pill = t.getRect(find.byType(AnimatedContainer));
+      final Rect emoji = t.getRect(find.text("❤️"));
+      check(emoji.height).isGreaterThan(15 * scale);
+      check(emoji.top).isGreaterThan(pill.top);
+      check(emoji.bottom).isLessThan(pill.bottom);
+      if (scale == 1) check(pill.height).equals(28);
+    }
+  });
+
   testWidgets("a tap on a reaction toggles it; holding it lists who reacted", (
     t,
   ) async {

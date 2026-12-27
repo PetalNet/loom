@@ -361,21 +361,24 @@ class _ReactionPill extends StatelessWidget {
                 "$label ${entry.count}${mine ? ", yours, ${sending ? "not sent yet" : s ?? "sent"}" : ""}",
             child: AnimatedContainer(
               duration: c.withTheme(c.motion),
-              height: 28,
+              // Taller only for large text.
+              constraints: const BoxConstraints(minHeight: 28),
               // The emoji's glyph carries its own side bearing; a face is a
               // hard circle, so it sits concentric with the pill's round end,
               // and a trailing count gets the room a digit needs.
-              padding: EdgeInsetsDirectional.only(
-                start: 8,
-                end: entry.count > 1
+              padding: EdgeInsetsDirectional.fromSTEB(
+                8,
+                3,
+                entry.count > 1
                     ? 9
                     : faces.isEmpty
                     ? 8
                     : 4,
+                3,
               ),
               decoration: BoxDecoration(
                 color: fill,
-                borderRadius: BorderRadius.circular(14),
+                borderRadius: BorderRadius.circular(999),
                 // Always a 1 dp border, clear until the reaction is yours, so
                 // toggling tints the pill without resizing or shifting it.
                 border: Border.all(

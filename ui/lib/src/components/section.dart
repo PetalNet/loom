@@ -16,11 +16,9 @@ class Section extends StatelessWidget {
     padding: EdgeInsets.fromLTRB(inset, 20, inset, 10),
     child: Row(
       children: [
-        Text(label, style: type(13, FontWeight.w600, c.muted)),
-        const SizedBox(width: 12),
-        const Spacer(),
+        Expanded(child: Text(label, style: type(13, FontWeight.w600, c.muted))),
         if (detail != null) ...[
-          const SizedBox(width: 12),
+          const SizedBox(width: 24),
           Text(
             detail!,
             style: type(12, FontWeight.w400, c.muted).merge(figures),

@@ -104,6 +104,14 @@ void main() {
     ).findsOne();
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets("large text on a narrow phone overflows nothing", (t) async {
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    // The test font is about twice as wide as the app's, so 640 is about 320.
+    await channels(t, MockLoom(), size: const Size(640, 2400));
+    check(find.text("Servers & communities")).findsOne();
+  });
+
   testWidgets("the server strip filters to one server and back", (t) async {
     // 360 dp wide: nothing may overflow.
     await channels(t, MockLoom(), size: const Size(360, 2400));
