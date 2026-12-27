@@ -254,6 +254,7 @@ void main() {
       "Appearance",
       "Privacy",
       "Ignored people",
+      "Loom client discovery",
       "Security",
       "Device verification",
       "Swipe actions",

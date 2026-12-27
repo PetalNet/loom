@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -169,9 +171,9 @@ class SettingsPage extends HookConsumerWidget {
       (
         id: "privacy",
         title: "Privacy",
-        detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
+        detail: ghostAny ? "Ghost Mode active" : "Ghost Mode, receipts and discovery",
         icon: Symbols.lock_rounded,
-        aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
+        aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked loom client discovery badge encrypted",
       ),
       (
         id: "security",
@@ -186,7 +188,7 @@ class SettingsPage extends HookConsumerWidget {
             : "Verification and recovery",
         icon: Symbols.security_rounded,
         aliases:
-            "encryption encrypted e2ee verification verify verified keys key backup recovery trust${hasDevices ? " devices sessions signed in sign out revoke" : ""}",
+            "encryption encrypted e2ee verification verify verified keys key backup recovery trust loom client discovery${hasDevices ? " devices sessions signed in sign out revoke" : ""}",
       ),
       (
         id: "advanced",
@@ -234,6 +236,14 @@ class SettingsPage extends HookConsumerWidget {
           detail: "Privacy",
           icon: Symbols.block_rounded,
           aliases: "ignore block blocked hide mute matrix users",
+        ),
+        (
+          id: "discovery",
+          title: "Loom client discovery",
+          detail: "Privacy",
+          icon: Symbols.lock_rounded,
+          aliases:
+              "loom client discovery badge encrypted to-device negotiation matrix features privacy security",
         ),
         (
           id: "verification",
@@ -307,7 +317,8 @@ class SettingsPage extends HookConsumerWidget {
           colors.onErrorContainer,
         ),
         "privacy" ||
-        "security" => (colors.tertiaryContainer, colors.onTertiaryContainer),
+        "security" ||
+        "discovery" => (colors.tertiaryContainer, colors.onTertiaryContainer),
         _ => (colors.secondaryContainer, colors.onSecondaryContainer),
       };
       return Padding(
@@ -436,6 +447,37 @@ class SettingsPage extends HookConsumerWidget {
       "notifications" => const NotificationSettings(),
       "verification" => const VerificationPage(),
       "ignored" => const IgnoredPeople(),
+      "discovery" => section("Loom client discovery", [
+        SettingsGroup(null, [
+          for (final mode in LoomDiscovery.values)
+            SettingsRow(
+              mode.label,
+              detail: mode.detail,
+              selected: controls.loomDiscovery == mode,
+              trailing: Icon(
+                controls.loomDiscovery == mode
+                    ? Symbols.radio_button_checked_rounded
+                    : Symbols.radio_button_unchecked_rounded,
+                color: controls.loomDiscovery == mode
+                    ? colors.primary
+                    : colors.onSurfaceVariant,
+              ),
+              onTap: () => unawaited(
+                controls.set(loomDiscoveryKey, mode.name),
+              ),
+            ),
+        ]),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+          child: Text(
+            "Uses Olm-encrypted device-to-device messages — invisible to "
+            "homeservers and never stored in room state or chat history. "
+            "Never runs in public rooms, groups, bridged chats or unencrypted "
+            "chats. Unlocks Loom badges and future Loom-only features.",
+            style: type(13, FontWeight.w400, c.muted),
+          ),
+        ),
+      ]),
       "swipes" => const SwipeSettings(),
       "reactions" => const ReactionSettings(),
       "transcripts" when transcripts => const VoiceNoteSettings(),
@@ -530,6 +572,11 @@ class SettingsPage extends HookConsumerWidget {
             detail: "Clear your badge without a public Matrix receipt. Bridges may handle read status separately.",
             value: controls.value("privateReceipts", false),
             onChanged: (v) => controls.set("privateReceipts", v),
+          ),
+          SettingsRow(
+            "Loom client discovery",
+            detail: controls.loomDiscovery.label,
+            onTap: () => open("discovery"),
           ),
         ]),
         SettingsGroup(null, [

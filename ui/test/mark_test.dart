@@ -42,6 +42,22 @@ void main() {
     check(await badge(t, night: true)).equals("assets/badges/matrix-dark.svg");
   });
 
+  testWidgets("the Loom badge follows the theme", (t) async {
+    for (final (night, expected) in [
+      (false, "assets/badges/loom.svg"),
+      (true, "assets/badges/loom-dark.svg"),
+    ]) {
+      await t.pumpWidget(
+        _app(const Mark(Network.matrix, app: MatrixApp.loom), night: night),
+      );
+      await t.pumpAndSettle();
+      final BytesLoader loader = t
+          .widget<SvgPicture>(find.byType(SvgPicture))
+          .bytesLoader;
+      check((loader as SvgAssetLoader).assetName).equals(expected);
+    }
+  });
+
   // #99: one rounded square for every network, whatever its art file is.
   testWidgets("every network's mark is the same rounded square", (t) async {
     await t.pumpWidget(
@@ -79,7 +95,10 @@ void main() {
     ];
     final Set<String> used = {
       for (final Network n in Network.values) ...[n.badge, ?n.darkBadge],
-      for (final MatrixApp a in MatrixApp.values) a.asset.split("/").last,
+      for (final MatrixApp a in MatrixApp.values) ...[
+        a.asset.split("/").last,
+        ?a.darkAsset?.split("/").last,
+      ],
     };
     for (final file in art) {
       final String name = file.uri.pathSegments.last;
