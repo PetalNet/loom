@@ -1,5 +1,6 @@
 import "dart:js_interop";
 
+import "package:clock/clock.dart";
 // The generated FRB binding lives in the sibling package, as in
 // live_session.dart.
 // ignore: implementation_imports
@@ -22,7 +23,7 @@ Future<void> purgeStore(rust.SavedAs own) async {
     own: own,
     saved: saved,
     present: present,
-    now: DateTime.now(),
+    now: clock.now(),
   );
   if (saved != null && recordOwner(saved) == own) storage.removeItem(key);
   // Deletion waits for outstanding SDK handles. Reload after clearing local

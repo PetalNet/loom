@@ -1,5 +1,6 @@
 import "dart:math";
 
+import "package:clock/clock.dart";
 import "package:web/web.dart" as web;
 
 import "../../session/data/record_owner.dart";
@@ -40,7 +41,7 @@ class SignOuts {
     try {
       web.window.localStorage.setItem(
         _key(login),
-        "${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 32)}",
+        "${clock.now().millisecondsSinceEpoch}-${Random().nextInt(1 << 32)}",
       );
     } on Object {
       // Without storage there is no draft for another tab to write back.

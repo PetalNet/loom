@@ -7,6 +7,7 @@ import "dart:convert";
 import "dart:io";
 import "dart:ui";
 
+import "package:clock/clock.dart";
 import "package:crypto/crypto.dart" show sha256;
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart" show MethodChannel;
@@ -264,7 +265,7 @@ Future<void> _resumePending() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final int generation = await _generation();
-    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int now = clock.now().millisecondsSinceEpoch;
     for (final String key in prefs.getKeys().where(
       (k) => k.startsWith(_pendingPrefix),
     )) {
@@ -326,7 +327,7 @@ Future<void> _deliver(
         await prefs.remove(old);
       }
       await prefs.setStringList(key, [
-        "${DateTime.now().millisecondsSinceEpoch}",
+        "${clock.now().millisecondsSinceEpoch}",
         room,
         event,
       ]);
@@ -448,7 +449,7 @@ Future<void> postPushOnce(
         } on PathExistsException {
           if (i >= 100) throw StateError("Notification gate busy");
           if (i == 0 &&
-              DateTime.now().difference(lock.lastModifiedSync()) >
+              clock.now().difference(lock.lastModifiedSync()) >
                   const Duration(minutes: 1)) {
             await lock.delete();
           }
@@ -483,7 +484,7 @@ Future<void> commitPush(
   await post();
   if (await _generation() != generation) return;
   await prefs.setStringList(_seenKey, seen);
-  await prefs.setInt("push.received", DateTime.now().millisecondsSinceEpoch);
+  await prefs.setInt("push.received", clock.now().millisecondsSinceEpoch);
 }
 
 const _seenKey = "push.seen";
@@ -651,7 +652,7 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
     await prefs.remove(_stackKey(roomId));
     return;
   }
-  final int postedAt = DateTime.now().millisecondsSinceEpoch;
+  final int postedAt = clock.now().millisecondsSinceEpoch;
   await prefs.setString(
     _stackKey(roomId),
     jsonEncode([
@@ -911,7 +912,7 @@ Future<void> _showMessage(
   if (fetchedMedia && !(await active?.call() ?? true)) {
     throw StateError("Listener closed");
   }
-  final int nowMs = DateTime.now().millisecondsSinceEpoch;
+  final int nowMs = clock.now().millisecondsSinceEpoch;
   final bool rapidBurst =
       showing &&
       _lastRoomAlertMs[roomId] != null &&
@@ -999,7 +1000,7 @@ Future<void> notificationAction(NotificationResponse r) async {
     tappedNotice.value = _noticed(r.payload, generation);
     return;
   }
-  final int startedAtMs = DateTime.now().millisecondsSinceEpoch;
+  final int startedAtMs = clock.now().millisecondsSinceEpoch;
   await performNotificationAction(
     roomId: roomId,
     event: eventForNotice(r.payload, generation),
@@ -1158,7 +1159,7 @@ Future<void> _showRestricted(
   await prefs.setString(
     _stackKey(id),
     jsonEncode([
-      {"postedAt": DateTime.now().millisecondsSinceEpoch},
+      {"postedAt": clock.now().millisecondsSinceEpoch},
     ]),
   );
   if (await _generation() != generation) return;

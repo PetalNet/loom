@@ -11,7 +11,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
-import "../../../components/ago.dart" show clock;
+import "../../../components/ago.dart" show clockTime;
 import "bubble_style.dart";
 
 /// Smart copy (smartcopy2). Hold Copy selects text: short messages in place
@@ -422,7 +422,7 @@ class _SelectTextPageState extends State<SelectTextPage> {
           children: [
             Text("Select text", style: type(18, FontWeight.w500, s.onSurface)),
             Text(
-              "${widget.sender} · ${clock(widget.time)}",
+              "${widget.sender} · ${clockTime(widget.time)}",
               style: type(12, FontWeight.w400, s.onSurfaceVariant),
             ),
           ],

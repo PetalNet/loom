@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter/services.dart" show SystemChannels;
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_arrival.dart";
@@ -8,6 +9,8 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+import "fixed_clock.dart";
 
 /// #25: a message that comes in while the chat is open eases in, and what
 /// is above it moves up with it instead of jumping a whole row.
@@ -38,11 +41,7 @@ void main() {
   Future<(MockLoom, String)> open(WidgetTester t, {bool still = false}) async {
     await t.binding.setSurfaceSize(const Size(440, 700));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    // The preview's messages are from yesterday: today's are still to come
-    // until the morning, and a new one would not be the newest.
-    final session = MockLoom(
-      now: DateTime.now().subtract(const Duration(days: 1)),
-    );
+    final session = MockLoom();
     final Contact person = session.book.contacts.firstWhere(
       (p) => p.id == "ines",
     );
@@ -174,18 +173,18 @@ void main() {
     session.receive(
       room,
       "Sent while you were away",
-      DateTime.now().subtract(const Duration(hours: 1)),
+      clock.now().subtract(const Duration(hours: 1)),
     );
     await t.pumpAndSettle();
     check(ticks, because: "a message that is only now loaded").equals(0);
     session.receive(
       room,
       "Sent just before you opened this",
-      DateTime.now().subtract(const Duration(seconds: 30)),
+      clock.now().subtract(const Duration(seconds: 30)),
     );
     await t.pumpAndSettle();
     check(ticks, because: "it would double the tap's tick").equals(0);
-    session.receive(room, "I'm at the fountain", DateTime.now());
+    session.receive(room, "I'm at the fountain", clock.now());
     await t.pumpAndSettle();
     check(ticks).equals(1);
     await session.sendText(roomId: room, body: "On my way");

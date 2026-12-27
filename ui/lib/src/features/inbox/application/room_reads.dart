@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:ui";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -275,7 +276,7 @@ class RoomReads extends Notifier<Map<String, PendingRead>> {
       return null;
     }
     ref.read(controlProvider(_session)).record(id, "Pending");
-    final int at = DateTime.now().millisecondsSinceEpoch;
+    final int at = clock.now().millisecondsSinceEpoch;
     final RoomSummary? room = ref
         .read(unifiedRoomsProvider(_session))
         .value

@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -467,7 +468,7 @@ class BridgePage extends HookConsumerWidget {
     final ValueNotifier<DateTime?> waited = useState<DateTime?>(null);
     useEffect(() {
       if (asked == null) return null;
-      final Duration left = _patience - DateTime.now().difference(asked);
+      final Duration left = _patience - clock.now().difference(asked);
       final timer = Timer(
         left.isNegative ? Duration.zero : left,
         () => waited.value = asked,

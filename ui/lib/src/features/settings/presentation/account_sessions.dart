@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, IterableProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -33,6 +34,8 @@ Future<String?> askText(
 
   return showDialog<String>(
     context: context,
+    // It holds a field to fill in.
+    // ignore: loom_lints/shared_confirm
     builder: (c) => AlertDialog(
       title: Text(title),
       content: SingleChildScrollView(
@@ -346,7 +349,7 @@ class _Sessions extends ConsumerState<AccountSessions> {
     final seen = row["seen"] as int?;
     final active = seen == null
         ? "Last activity unknown"
-        : "Last active ${ago(DateTime.fromMillisecondsSinceEpoch(seen), DateTime.now()).$1}";
+        : "Last active ${ago(DateTime.fromMillisecondsSinceEpoch(seen), clock.now()).$1}";
     return SettingsRow(
       _name(row),
       detail: "${row["id"]} · $active",

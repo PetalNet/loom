@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
@@ -85,7 +86,7 @@ final class PrefsStorage extends Storage<String, String> {
 
   @override
   void deleteOutOfDate() {
-    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int now = clock.now().millisecondsSinceEpoch;
     for (final String key in prefs.getKeys().where(
       (k) => k.startsWith(_prefix),
     )) {
@@ -137,7 +138,7 @@ final class PrefsStorage extends Storage<String, String> {
         "d": data,
         "k": options.destroyKey,
         "x": switch (options.cacheTime.duration) {
-          final Duration d? => DateTime.now().add(d).millisecondsSinceEpoch,
+          final Duration d? => clock.now().add(d).millisecondsSinceEpoch,
           null => null,
         },
       }),

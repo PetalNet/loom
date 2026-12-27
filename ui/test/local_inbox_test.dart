@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
@@ -8,13 +9,14 @@ import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 
+import "fixed_clock.dart";
 import "imessage_fake.dart";
 
 void main() {
   testWidgets(
     "local and imported iMessages use the normal inbox preview in date order",
     (t) async {
-      final time = DateTime.now();
+      final DateTime time = clock.now();
       final session = DeviceLoom()
         ..list = [
           // Each network's chats are in order, as the core has them.

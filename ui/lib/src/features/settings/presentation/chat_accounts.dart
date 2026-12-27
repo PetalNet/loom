@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -269,7 +270,7 @@ class AssignChats extends HookConsumerWidget {
       String? account = picked.account;
       if (picked.name case final name?) {
         account =
-            "account:${network.name}:manual-${DateTime.now().microsecondsSinceEpoch}";
+            "account:${network.name}:manual-${clock.now().microsecondsSinceEpoch}";
         await p.set("name", name, scope: account);
       }
       for (final r in chosen) {
@@ -752,6 +753,8 @@ class _AssignDialog extends HookConsumerWidget {
                 ),
         );
 
+    // It holds the accounts to choose from.
+    // ignore: loom_lints/shared_confirm
     return AlertDialog(
       title: Text("Assign ${_count(count)} to"),
       // The options' own padding brings them in line with the title.
