@@ -7119,8 +7119,11 @@ async fn identity(
     let is_direct = match bridge.direct {
         Some(value) => value,
         None => {
-            room.is_direct().await.unwrap_or(false)
-                && !has_other_people(room, &bridge.excluded, roster).await
+            if room.is_direct().await.unwrap_or(false) {
+                !has_other_people(room, &bridge.excluded, roster).await
+            } else {
+                is_unlisted_direct(room, &bridge, roster).await
+            }
         }
     };
     // An emptied photo is no photo: the person's own one still applies.
@@ -7643,9 +7646,16 @@ async fn summarize_in(
         );
     }
     let is_channel = is_channel || topic;
+    let lone_member = if room.is_space() || local_bridge {
+        None
+    } else {
+        bridge_bots::lone_member(room, &roster, bridge.bot, bridge.portal).await
+    };
     let dm_user = is_direct
         .then(|| match &bridge.peer {
             Some(peer) => Some(peer.user_id.to_string()),
+            // One that m.direct doesn't list is with its only other member.
+            None if network == "matrix" && room.direct_targets().is_empty() => lone_member.clone(),
             // Only m.direct names a Matrix DM's partner without a roster.
             None if network == "matrix" => {
                 let mut others = room
@@ -7662,11 +7672,6 @@ async fn summarize_in(
         direct_member(room, &roster).await
     } else {
         None
-    };
-    let lone_member = if room.is_space() || local_bridge {
-        None
-    } else {
-        bridge_bots::lone_member(room, &roster, bridge.bot, bridge.portal).await
     };
     let dm_identifiers = if is_direct {
         bridge.identifiers
@@ -8001,6 +8006,26 @@ async fn has_other_people(
             && m["content"]["com.beeper.bridge.is_bridge_bot"] != true
     });
     people.take(2).count() == 2
+}
+
+/// Whether a room `m.direct` doesn't list is a direct chat all the same.
+/// The list is each account's own, and a client that made the room or took
+/// its invitation may never have added it. A private room with one other
+/// person that nobody gave a name is a chat with them. One with a name or an
+/// address is about something, and stays a room.
+async fn is_unlisted_direct(room: &matrix_sdk::Room, bridge: &Bridge, roster: &Roster) -> bool {
+    use matrix_sdk::ruma::events::room::join_rules::JoinRule;
+    room.state() == matrix_sdk::RoomState::Joined
+        && !room.is_space()
+        && !bridge.bot
+        && !bridge.portal
+        && local_bridge(room.room_id()).is_none()
+        && room.name().is_none_or(|name| name.trim().is_empty())
+        && room.canonical_alias().is_none()
+        && matches!(room.join_rule(), Some(JoinRule::Invite))
+        && bridge_bots::lone_member(room, roster, false, false)
+            .await
+            .is_some()
 }
 
 /// [`RoomSummary::direct_member`]: the one other member of a direct chat,
@@ -13515,6 +13540,113 @@ mod tests {
             assert_eq!(row.is_direct, id != "!three", "{id}");
             let shown = photo.map(|p| format!(r#"{{"url":"mxc://mx.test/{p}"}}"#));
             assert_eq!(row.avatar, shown, "{id}");
+        }
+    }
+
+    /// A private room of two that nobody named is a direct chat though
+    /// `m.direct` doesn't list it, and is with its one other member. Anything
+    /// that says the room is more than that leaves it a room.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn an_unnamed_private_room_of_two_is_direct_without_m_direct() {
+        use matrix_sdk::{ruma::RoomId, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let event = |kind: &str, key: &str, content: serde_json::Value| {
+            json!({"type": kind, "state_key": key, "sender": me, "event_id": format!("${kind}{key}"),
+                "origin_server_ts": 1, "content": content})
+        };
+        let person = |id: &str, membership: &str| {
+            event("m.room.member", id, json!({"membership": membership}))
+        };
+        let rule = |rule: &str| event("m.room.join_rules", "", json!({"join_rule": rule}));
+        const WREN: &str = "@wren:mx.test";
+        // (room, state besides this account and the join rule, join rule, direct)
+        let cases = [
+            ("pair", vec![person(WREN, "join")], "invite", true),
+            ("asked", vec![person(WREN, "invite")], "invite", true),
+            (
+                "unnamed-again",
+                vec![
+                    person(WREN, "join"),
+                    event("m.room.name", "", json!({"name": ""})),
+                ],
+                "invite",
+                true,
+            ),
+            (
+                "named",
+                vec![
+                    person(WREN, "join"),
+                    event("m.room.name", "", json!({"name": "Trip"})),
+                ],
+                "invite",
+                false,
+            ),
+            (
+                "addressed",
+                vec![
+                    person(WREN, "join"),
+                    event(
+                        "m.room.canonical_alias",
+                        "",
+                        json!({"alias": "#trip:mx.test"}),
+                    ),
+                ],
+                "invite",
+                false,
+            ),
+            ("public", vec![person(WREN, "join")], "public", false),
+            (
+                "third-asked",
+                vec![person(WREN, "join"), person("@ines:mx.test", "invite")],
+                "invite",
+                false,
+            ),
+            ("alone", vec![person(WREN, "leave")], "invite", false),
+            (
+                "bot",
+                vec![event(
+                    "m.room.member",
+                    WREN,
+                    json!({"membership": "join", "com.beeper.bridge.is_bridge_bot": true}),
+                )],
+                "invite",
+                false,
+            ),
+        ];
+        let mut joined = serde_json::Map::new();
+        for (name, extra, join_rule, _) in &cases {
+            let mut events = vec![person(&me, "join"), rule(join_rule)];
+            events.extend(extra.iter().cloned());
+            let count = |membership: &str| {
+                events
+                    .iter()
+                    .filter(|e| e["content"]["membership"] == membership)
+                    .count()
+            };
+            let summary = json!({"m.joined_member_count": count("join"),
+                "m.invited_member_count": count("invite")});
+            joined.insert(
+                format!("!{name}:mx.test"),
+                json!({"state": {"events": events}, "summary": summary}),
+            );
+        }
+        server
+            .mock_sync()
+            .respond_with_code_and_json(200, json!({"next_batch": "s1", "rooms": {"join": joined}}))
+            .mount()
+            .await;
+        client.sync_once(Default::default()).await.unwrap();
+        for (name, _, _, direct) in cases {
+            let id = RoomId::parse(format!("!{name}:mx.test")).unwrap();
+            let row = super::summarize(&client.get_room(&id).unwrap(), &json!(null)).await;
+            assert_eq!(row.is_direct, direct, "{name}");
+            assert_eq!(row.dm_user.as_deref(), direct.then_some(WREN), "{name}");
+            // Only this account's own list is evidence of who someone is.
+            assert_eq!(row.direct_member, None, "{name}");
         }
     }
 
