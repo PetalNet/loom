@@ -49,3 +49,6 @@ app.*.map.json
 
 # Rust core for web, built by tool/build_web_core.dart (README, Web)
 /web/pkg/
+
+# Written while tool/test_bundled.dart runs
+/test/bundle_*_test.dart
