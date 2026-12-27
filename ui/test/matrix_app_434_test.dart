@@ -25,6 +25,7 @@ RoomSummary _room(
   String name = "Wren",
   bool direct = true,
   bool bot = false,
+  bool loomPeer = false,
 }) => RoomSummary(
   id: id,
   name: name,
@@ -48,6 +49,7 @@ RoomSummary _room(
   lowPriority: false,
   muted: false,
   archived: false,
+  loomPeer: loomPeer,
 );
 
 void main() {
@@ -58,6 +60,30 @@ void main() {
     test("someone whose address is on beeper.com, in a Matrix direct chat", () {
       check(matrixAppOf(_room("!a:x", partner: "@wren:beeper.com")))
           .equals(MatrixApp.beeper);
+    });
+
+    test("a discovered Loom peer wins over Beeper and plain Matrix", () {
+      check(
+        matrixAppOf(
+          _room("!a:x", partner: "@wren:example.org", loomPeer: true),
+        ),
+      ).equals(MatrixApp.loom);
+      check(
+        matrixAppOf(
+          _room("!b:x", partner: "@wren:beeper.com", loomPeer: true),
+        ),
+      ).equals(MatrixApp.loom);
+      // Still requires a direct Matrix chat with a verified directMember.
+      check(
+        matrixAppOf(
+          _room("!c:x", partner: "@wren:example.org", member: null, loomPeer: true),
+        ),
+      ).isNull();
+      check(
+        matrixAppOf(
+          _room("!d:x", network: "signal", partner: "@wren:example.org", loomPeer: true),
+        ),
+      ).isNull();
     });
 
     test("only on the word of who is in the room, not who was listed", () {
@@ -238,4 +264,38 @@ void main() {
     check(find.bySemanticsLabel("Beeper")).findsOne();
     check(find.bySemanticsLabel("Matrix")).findsNothing();
   });
+
+  testWidgets("Loom's mark is named for a screen reader", (t) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Center(child: Mark(Network.matrix, app: MatrixApp.loom)),
+      ),
+    );
+    check(find.bySemanticsLabel("Loom")).findsOne();
+    check(find.bySemanticsLabel("Matrix")).findsNothing();
+  });
+
+  test("Loom client discovery pushes mode changes to the session", () async {
+    final session = _DiscoverySession();
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final control = Control(session.userId(), prefs, session: session);
+    addTearDown(control.dispose);
+    check(control.loomDiscovery).equals(LoomDiscovery.verified);
+    check(session.modes).deepEquals(["verified"]);
+    await control.set(loomDiscoveryKey, LoomDiscovery.off.name);
+    check(control.loomDiscovery).equals(LoomDiscovery.off);
+    check(session.modes).deepEquals(["verified", "off"]);
+    await control.set(loomDiscoveryKey, LoomDiscovery.direct.name);
+    check(control.loomDiscovery).equals(LoomDiscovery.direct);
+    check(session.modes).deepEquals(["verified", "off", "direct"]);
+  });
+}
+
+class _DiscoverySession extends MockLoom implements ClientDiscovery {
+  final List<String> modes = [];
+
+  @override
+  Future<void> setLoomDiscovery(String mode) async {
+    modes.add(mode);
+  }
 }

@@ -31,6 +31,40 @@ const mediaMark = "media:";
 /// Prefix of a [Control.mark] that is a [MatrixApp]'s own mark, by name.
 const appMark = "app:";
 
+/// Global setting key for Olm-encrypted Loom client discovery (#434).
+const loomDiscoveryKey = "loomDiscovery";
+
+/// Who this account negotiates Loom client discovery with.
+enum LoomDiscovery {
+  verified(
+    "Verified people",
+    "Encrypted direct chats with verified people.",
+    "Only negotiate in encrypted direct chats with people you’ve verified.",
+  ),
+  direct(
+    "Direct chats",
+    "Joined encrypted Matrix direct chats.",
+    "Automatically negotiate in joined encrypted Matrix direct chats. Never in public rooms, groups, or unencrypted chats.",
+  ),
+  off(
+    "Off",
+    "Never send or answer discovery messages.",
+    "Never send or answer Loom discovery messages. Matrix chats stay plain Matrix.",
+  );
+
+  const new(this.label, this.shortDetail, this.detail);
+
+  final String label;
+  final String shortDetail;
+  final String detail;
+
+  static LoomDiscovery parse(String? raw) => switch (raw) {
+    "off" => LoomDiscovery.off,
+    "direct" => LoomDiscovery.direct,
+    _ => LoomDiscovery.verified,
+  };
+}
+
 abstract interface class PresenceControl {
   Future<void> setGhostPresence({required bool offline});
 }
@@ -103,6 +137,7 @@ class Control extends ChangeNotifier {
     _readStore();
     if (session != null) {
       _live[session!] = this;
+      _syncDiscovery();
       if (store != null && !_invalid) unawaited(_carryForwardFlags(store!));
       if (kIsWeb && store != null) {
         _events = preferenceChanges(_prefix(user))
@@ -151,9 +186,25 @@ class Control extends ChangeNotifier {
       _invalid = true;
     }
     if (_disposed) return;
+    _syncDiscovery();
     appearanceRevision++;
     inboxRevision++;
     notifyListeners();
+  }
+
+  /// Who this account runs Loom client discovery with (#434).
+  LoomDiscovery get loomDiscovery => LoomDiscovery.parse(
+    value<String>(loomDiscoveryKey, LoomDiscovery.verified.name),
+  );
+
+  void _syncDiscovery() {
+    if (session case final ClientDiscovery discovery) {
+      unawaited(
+        discovery.setLoomDiscovery(loomDiscovery.name).catchError((Object _) {
+          // Keeps the core's last applied mode until the next change.
+        }),
+      );
+    }
   }
 
   final String user;
@@ -818,6 +869,7 @@ class Control extends ChangeNotifier {
     final Future<bool>? write = items.isEmpty
         ? store?.remove(_key(s))
         : store?.setString(_key(s), jsonEncode(items));
+    if (key == loomDiscoveryKey && scope == null) _syncDiscovery();
     if (!_disposed) notifyListeners();
     if (await write == false) {
       throw StateError("Could not save this device preference");
@@ -827,6 +879,7 @@ class Control extends ChangeNotifier {
   /// Forgets every setting of [scope].
   Future<void> clear(String scope) async {
     if (_values.remove(scope) == null) return;
+    if (scope == "global") _syncDiscovery();
     if (!_disposed) notifyListeners();
     if (await store?.remove(_key(scope)) == false) {
       throw StateError("Could not save this device preference");

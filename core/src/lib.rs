@@ -15,6 +15,7 @@ pub mod bridged;
 pub mod calls;
 mod contacts;
 pub mod current;
+pub mod discovery;
 mod drafts;
 pub mod edits;
 pub mod faults;
@@ -342,6 +343,11 @@ pub struct RoomSummary {
     pub poll_max_answers: u32,
     pub poll_answer_length: u32,
     pub poll_repeats: bool,
+    /// The other person in this encrypted Matrix DM was discovered running Loom
+    /// via Olm-encrypted to-device negotiation (#434).
+    pub loom_peer: bool,
+    /// Loom-only capabilities supported by both sides in this room (#402, #434).
+    pub loom_features: Vec<String>,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -1514,6 +1520,8 @@ pub struct LoomClient {
     fill: Arc<Mutex<FillState>>,
     /// See [`unread_heard`].
     unread: UnreadRooms,
+    /// Olm-encrypted to-device Loom client discovery state.
+    discovery: Arc<discovery::Discovery>,
     /// An OAuth session's record after its tokens were last renewed; None
     /// until then, and always for a session whose token never changes.
     pub(crate) tokens: signin::TokenKeeper,
@@ -2089,13 +2097,16 @@ impl LoomClient {
             });
         }
         let queue_updates = client.send_queue().subscribe();
+        let changes = tokio::sync::broadcast::channel(128).0;
+        let discovery = Arc::new(discovery::Discovery::new(&data_dir));
+        discovery.attach(&client, changes.clone());
         let loom = Self {
             #[cfg(not(target_family = "wasm"))]
             locals: Default::default(),
             client,
             data_dir,
             shared_store: None,
-            changes: tokio::sync::broadcast::channel(128).0,
+            changes,
             syncing: Default::default(),
             sync_state: tokio::sync::watch::channel("running".to_owned()).0,
             windows: windows::Windows::new(sync_presence.clone()),
@@ -2130,6 +2141,7 @@ impl LoomClient {
             history: Default::default(),
             fill: Default::default(),
             unread: Default::default(),
+            discovery,
             resent: Default::default(),
             started_chats: Default::default(),
             joining: Default::default(),
@@ -2143,6 +2155,26 @@ impl LoomClient {
         };
         loom.spawn(loom.outbox.clone().run(loom.client.clone(), queue_updates));
         loom
+    }
+
+    /// Sets the Loom client discovery privacy mode ("off", "verified", or "direct").
+    pub fn set_loom_discovery(&self, mode: &str) {
+        let parsed = discovery::DiscoveryMode::parse(mode);
+        if self.discovery.set_mode(parsed) {
+            let _ = self.changes.send(Stale {
+                all: true,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// Lazily probes newly seen devices of the DM partner in `room_id`.
+    pub async fn probe_loom_discovery(&self, room_id: &str) {
+        if let Ok(rid) = OwnedRoomId::try_from(room_id) {
+            self.discovery
+                .probe_room(&self.client, &rid, &self.changes)
+                .await;
+        }
     }
 
     pub(crate) fn notify_contacts_changed(&self) {
@@ -2785,6 +2817,7 @@ impl LoomClient {
         let mut hidden_changes = self.hidden.subscribe();
         let fill = self.fill.clone();
         let unread = self.unread.clone();
+        let discovery = self.discovery.clone();
         let sync_from = self.sync_from.clone();
         // Rooms whose row has just lost its preview: nobody else would ask
         // for one soon.
@@ -2943,6 +2976,7 @@ impl LoomClient {
                         losses.push(room);
                     }
                     row.preview_settled |= fill.lock().unwrap().tried(&id);
+                    discovery.apply(&mut row);
                     // An ignored person's invite asks for no answer (#252).
                     if row.inviter.as_ref().is_some_and(|by| muted.contains(by)) {
                         continue;
@@ -3248,6 +3282,15 @@ impl LoomClient {
         let root = self.thread_root(view).await?;
         let tl = self.timeline_at(view.room, root.clone()).await?;
         let room = self.room(view.room)?;
+        {
+            let disc = self.discovery.clone();
+            let client = self.client.clone();
+            let rid = room.room_id().to_owned();
+            let changes = self.changes.clone();
+            self.spawn(async move {
+                disc.probe_room(&client, &rid, &changes).await;
+            });
+        }
         let (mut items, stream) = tl.subscribe().await;
         // A thread also shows what only its room's timeline has of it.
         let chat = match &root {
@@ -7766,6 +7809,8 @@ async fn summarize_in(
         poll_max_answers: features.poll_max_answers,
         poll_answer_length: features.poll_answer_length,
         poll_repeats: features.poll_repeats,
+        loom_peer: false,
+        loom_features: Vec::new(),
     };
     if !row.invite {
         return (row, of);

@@ -48,7 +48,8 @@ class LiveSession
         RoomStarter,
         BridgeBots,
         RoomModerator,
-        Threads {
+        Threads,
+        ClientDiscovery {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -99,6 +100,10 @@ class LiveSession
     required String roomId,
     required String eventId,
   }) async => await (await ready).threadOf(roomId: roomId, eventId: eventId);
+
+  @override
+  Future<void> setLoomDiscovery(String mode) async =>
+      await (await ready).setLoomDiscovery(mode: mode);
 
   /// Replies in threads leave the chat for the thread's own view (#236).
   static void _foldThreads(rust.LoomSession session) => unawaited(

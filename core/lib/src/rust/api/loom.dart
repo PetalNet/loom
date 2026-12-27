@@ -4,7 +4,6 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
-
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
@@ -610,6 +609,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     required String rule,
     required List<String> spaces,
   });
+
+  /// Sets the Loom client discovery privacy mode: "off", "verified", or
+  /// "direct". Controls Olm-encrypted to-device Loom negotiation.
+  Future<void> setLoomDiscovery({required String mode});
 
   Future<void> setLowPriority({required String roomId, required bool on_});
 
@@ -2176,6 +2179,13 @@ class RoomSummary {
   final int pollAnswerLength;
   final bool pollRepeats;
 
+  /// The other person in this encrypted Matrix DM was discovered running Loom
+  /// via Olm-encrypted to-device negotiation (#434).
+  final bool loomPeer;
+
+  /// Loom-only capabilities negotiated with the other side (#402, #434).
+  final List<String> loomFeatures;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -2228,6 +2238,8 @@ class RoomSummary {
     this.pollMaxAnswers = 20,
     this.pollAnswerLength = 200,
     this.pollRepeats = true,
+    this.loomPeer = false,
+    this.loomFeatures = const [],
   });
 
   @override
@@ -2282,7 +2294,9 @@ class RoomSummary {
       hiddenPolls.hashCode ^
       pollMaxAnswers.hashCode ^
       pollAnswerLength.hashCode ^
-      pollRepeats.hashCode;
+      pollRepeats.hashCode ^
+      loomPeer.hashCode ^
+      loomFeatures.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2339,7 +2353,9 @@ class RoomSummary {
           hiddenPolls == other.hiddenPolls &&
           pollMaxAnswers == other.pollMaxAnswers &&
           pollAnswerLength == other.pollAnswerLength &&
-          pollRepeats == other.pollRepeats;
+          pollRepeats == other.pollRepeats &&
+          loomPeer == other.loomPeer &&
+          loomFeatures == other.loomFeatures;
 }
 
 class RoomTrust {

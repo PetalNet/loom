@@ -44,9 +44,9 @@ class _MarkState extends State<Mark> {
   Widget build(BuildContext c) {
     final Mark(:Network net, :double size, :MatrixApp? app) = widget;
     final bool dark = c.dark;
-    final String asset =
-        app?.asset ??
-        "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
+    final String asset = app != null
+        ? (dark ? app.darkAsset ?? app.asset : app.asset)
+        : "assets/badges/${dark ? net.darkBadge ?? net.badge : net.badge}";
     final int? tile = app != null ? null : net.tile;
     final double inner = tile == null ? size : size * (1 - 2 * net.inset);
     Widget art = asset.endsWith(".png")

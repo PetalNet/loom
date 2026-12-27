@@ -926,15 +926,25 @@ extension ChatPartner on RoomSummary {
 /// A Matrix app someone is known to use: their Matrix chat wears its mark and
 /// name in place of Matrix's (#434).
 enum MatrixApp {
+  loom("Loom", "assets/badges/loom.svg", darkAsset: "assets/badges/loom-dark.svg"),
   beeper("Beeper", "assets/badges/beeper.svg"),
 
   /// Drawn in the design preview only; nothing detects it.
   element("Element", "assets/element.svg");
 
-  new(this.label, this.asset);
+  new(this.label, this.asset, {this.darkAsset});
 
   final String label;
   final String asset;
+  final String? darkAsset;
+}
+
+/// Optional session capability for Olm-encrypted to-device Loom client
+/// discovery (#434).
+abstract interface class ClientDiscovery {
+  /// Updates the Loom client discovery privacy mode: `"off"`, `"verified"`, or
+  /// `"direct"`.
+  Future<void> setLoomDiscovery(String mode);
 }
 
 /// The app the other person in a Matrix direct chat uses, when their address
@@ -960,6 +970,7 @@ MatrixApp? matrixAppOf(RoomSummary r) {
   if (networkOf(r.network) != Network.matrix) return null;
   final String? user = r.directMember;
   if (user == null || !user.startsWith("@")) return null;
+  if (r.loomPeer) return MatrixApp.loom;
   final int colon = user.indexOf(":");
   if (colon < 0) return null;
   return user.substring(colon + 1) == "beeper.com" ? MatrixApp.beeper : null;

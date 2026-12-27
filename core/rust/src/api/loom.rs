@@ -160,6 +160,13 @@ pub struct RoomSummary {
     pub poll_answer_length: u32,
     #[frb(default = true)]
     pub poll_repeats: bool,
+    /// The other person in this encrypted Matrix DM was discovered running Loom
+    /// via Olm-encrypted to-device negotiation (#434).
+    #[frb(default = false)]
+    pub loom_peer: bool,
+    /// Loom-only capabilities negotiated with the other side (#402, #434).
+    #[frb(default = "const []")]
+    pub loom_features: Vec<String>,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -1161,6 +1168,8 @@ impl LoomSession {
                             poll_max_answers: r.poll_max_answers,
                             poll_answer_length: r.poll_answer_length,
                             poll_repeats: r.poll_repeats,
+                            loom_peer: r.loom_peer,
+                            loom_features: r.loom_features,
                         })
                         .collect(),
                 })
@@ -1310,6 +1319,12 @@ impl LoomSession {
     /// app that shows `TimelineEntry.thread` and opens threads may hide them.
     pub async fn set_thread_replies_hidden(&self, hidden: bool) {
         self.inner.set_thread_replies_hidden(hidden);
+    }
+
+    /// Sets the Loom client discovery privacy mode: "off", "verified", or
+    /// "direct". Controls Olm-encrypted to-device Loom negotiation.
+    pub async fn set_loom_discovery(&self, mode: String) {
+        self.inner.set_loom_discovery(&mode);
     }
 
     /// Marks a thread read, up to `up_to` or its newest message, with a

@@ -27,6 +27,8 @@ Loom's rounded square. `test/mark_test.dart` fails for a file with no row.
 | `kakaotalk.svg` | KakaoTalk | [Google Play](https://play.google.com/store/apps/details?id=com.kakao.talk) | Kept: the store shows the bubble without its square, and no free copy of that was found | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/kakaotalk.svg), CC0 1.0 |
 | `line.svg` | LINE | [Google Play](https://play.google.com/store/apps/details?id=jp.naver.line.android), [logo page](https://line.me/en/logo) | Current | Not known (1) |
 | `linkedin.svg` | LinkedIn | [Google Play](https://play.google.com/store/apps/details?id=com.linkedin.android) | Current | Not known (1) |
+| `loom.svg` | Loom | Loom's own knot (`ui/tool/render_icons.dart`) | Current; Loom's knot on a white tile | Loom (UPL-1.0) |
+| `loom-dark.svg` | Loom, dark theme | As `loom.svg` | Current; Loom's knot on a dark tile | Loom (UPL-1.0) |
 | `matrix.svg` | Matrix | [matrix.org](https://matrix.org) | Current | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/matrix.svg), CC0 1.0 |
 | `matrix-dark.svg` | Matrix, dark theme | As `matrix.svg` | Current; white mark on a dark tile | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/matrix.svg), CC0 1.0 |
 | `mattermost.svg` | Mattermost | [Google Play](https://play.google.com/store/apps/details?id=com.mattermost.rn) | Current | [Simple Icons](https://github.com/simple-icons/simple-icons/blob/16.41.0/icons/mattermost.svg), CC0 1.0 |

@@ -16,6 +16,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../app/wallpaper.dart";
+import "../../../components/network_mark.dart";
 import "../../../components/setup_page.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -45,7 +46,7 @@ class OnboardingGate extends ConsumerWidget {
   }
 }
 
-enum _Step { networks, swipes, look }
+enum _Step { networks, swipes, discovery, look }
 
 /// The choices worth making before the inbox opens (#446), each beside a
 /// sample chat that changes as it is made. They are the ones in Settings,
@@ -69,6 +70,7 @@ class OnboardingPage extends HookConsumerWidget {
     final List<_Step> steps = [
       _Step.networks,
       if (!c.canHover) _Step.swipes,
+      _Step.discovery,
       _Step.look,
     ];
     final ValueNotifier<int> at = useState(0);
@@ -80,6 +82,7 @@ class OnboardingPage extends HookConsumerWidget {
         ? ThemeMode.dark
         : ThemeMode.light;
     final bool combined = control.value("combined", true);
+    final LoomDiscovery discovery = control.loomDiscovery;
     SwipeChoice swipe(String side) =>
         swipeChoice(c, side, control.value<String>("swipe.$side", ""));
 
@@ -92,9 +95,14 @@ class OnboardingPage extends HookConsumerWidget {
       clipBehavior: Clip.antiAlias,
       child: AnimatedSwitcher(
         duration: c.motion,
-        child: step == _Step.swipes
-            ? SampleInbox(left: swipe("left"), right: swipe("right"))
-            : SampleChat(combined: combined),
+        child: switch (step) {
+          _Step.swipes => SampleInbox(
+            left: swipe("left"),
+            right: swipe("right"),
+          ),
+          _Step.discovery => _DiscoverySample(mode: discovery),
+          _ => SampleChat(combined: combined),
+        },
       ),
     );
 
@@ -147,6 +155,30 @@ class OnboardingPage extends HookConsumerWidget {
                 onPick: (choice) => control.set("swipe.$side", choice.name),
               ),
             ),
+        ],
+      ),
+      _Step.discovery => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SetupHeading(
+            title: "Loom client discovery",
+            line:
+                "Let Matrix contacts see you use Loom via encrypted "
+                "device-to-device messages — never public rooms or server "
+                "state.",
+          ),
+          const SizedBox(height: 16),
+          for (final (i, mode) in LoomDiscovery.values.indexed) ...[
+            if (i > 0) const SizedBox(height: 8),
+            _Choice(
+              title: mode.label,
+              detail: mode.shortDetail,
+              chosen: discovery == mode,
+              onTap: () => unawaited(
+                control.set(loomDiscoveryKey, mode.name),
+              ),
+            ),
+          ],
         ],
       ),
       _Step.look => Column(
@@ -383,6 +415,122 @@ class _OneLine extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(StringProperty("text", text));
+  }
+}
+
+/// Live sample for the Loom client discovery step: shows how a Matrix direct
+/// chat's badge switches between Loom and Matrix depending on [mode].
+class _DiscoverySample extends StatelessWidget {
+  const new({required this.mode});
+  final LoomDiscovery mode;
+
+  @override
+  Widget build(BuildContext c) {
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final enabled = mode != LoomDiscovery.off;
+    final MatrixApp? app = enabled ? MatrixApp.loom : null;
+    final badgeLabel = enabled ? "Loom" : "Matrix";
+    final caption = switch (mode) {
+      LoomDiscovery.verified =>
+        "Encrypted device-to-device · verified Matrix contacts only",
+      LoomDiscovery.direct =>
+        "Encrypted device-to-device · joined Matrix direct chats",
+      LoomDiscovery.off =>
+        "No discovery messages sent or answered",
+    };
+    return LayoutBuilder(
+      builder: (c, box) => Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      const SampleFace("Wren", size: 44),
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: MarkWrap(
+                          size: 16,
+                          ring: 1.5,
+                          child: Mark(Network.matrix, size: 16, app: app),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          "Wren",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(16, FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          "Encrypted direct chat · $badgeLabel",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(13, FontWeight.w400, c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (box.maxHeight >= 150) ...[
+                const SizedBox(height: 12),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          enabled
+                              ? Symbols.lock_rounded
+                              : Symbols.visibility_off_rounded,
+                          size: 16,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            caption,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: type(12, FontWeight.w400, c.muted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(EnumProperty<LoomDiscovery>("mode", mode));
   }
 }
 

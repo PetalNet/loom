@@ -152,11 +152,30 @@ void main() {
     check(shows("Pick what this swipe does below")).isTrue();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets("Loom client discovery choice is saved during onboarding", (
+    t,
+  ) async {
+    begin();
+    await open(t);
+    await tap(t, "Next");
+    await tap(t, "Next");
+    check(shows("Loom client discovery")).isTrue();
+    check(container.read(controlProvider(session)).loomDiscovery)
+        .equals(LoomDiscovery.verified);
+    await tap(t, "Off");
+    check(container.read(controlProvider(session)).loomDiscovery)
+        .equals(LoomDiscovery.off);
+    await tap(t, "Direct chats");
+    check(container.read(controlProvider(session)).loomDiscovery)
+        .equals(LoomDiscovery.direct);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets(
     "the look applies at once, Back steps back, and the end is the inbox",
     (t) async {
       begin();
       await open(t);
+      await tap(t, "Next");
       await tap(t, "Next");
       await tap(t, "Next");
       await tap(t, "Light");
@@ -165,7 +184,11 @@ void main() {
       check(container.read(preferencesProvider).system).isTrue();
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
+      check(shows("Loom client discovery")).isTrue();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
       check(shows("Swipe your inbox")).isTrue();
+      await tap(t, "Next");
       await tap(t, "Next");
       await tap(t, "Open inbox");
       check(shows("inbox")).isTrue();
@@ -176,6 +199,7 @@ void main() {
   testWidgets("every step fits large text", (t) async {
     begin();
     await open(t, text: 2);
+    await tap(t, "Next");
     await tap(t, "Next");
     await tap(t, "Next");
     check(shows("Open inbox")).isTrue();
@@ -214,6 +238,9 @@ void main() {
       await t.tap(find.text("Next"));
       await t.pumpAndSettle();
       ["Swipe right", "Swipe left", "Skip"].forEach(whole);
+      await t.tap(find.text("Next"));
+      await t.pumpAndSettle();
+      ["Verified people", "Direct chats", "Off", "Skip"].forEach(whole);
       await t.tap(find.text("Next"));
       await t.pumpAndSettle();
       ["Light", "Dark", "Device", "Open inbox"].forEach(whole);

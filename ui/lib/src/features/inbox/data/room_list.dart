@@ -118,6 +118,8 @@ Map<String, Object?> _room(RoomSummary r) => {
   "pollMax": r.pollMaxAnswers,
   "pollLen": r.pollAnswerLength,
   "pollRep": r.pollRepeats,
+  "lp": r.loomPeer,
+  "lf": r.loomFeatures,
   "av": r.avatar,
   "faces": [
     for (final f in r.faces) {"u": f.userId, "n": f.name, "a": f.avatar},
@@ -185,6 +187,8 @@ RoomSummary _roomFrom(Map<String, Object?> m) => RoomSummary(
   pollMaxAnswers: m["pollMax"] as int? ?? 20,
   pollAnswerLength: m["pollLen"] as int? ?? 200,
   pollRepeats: m["pollRep"] as bool? ?? _plain(m),
+  loomPeer: m["lp"] == true,
+  loomFeatures: [...?(m["lf"] as List?)?.cast<String>()],
   avatar: m["av"] as String?,
   faces: [
     for (final f
