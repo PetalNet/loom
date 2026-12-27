@@ -209,10 +209,35 @@ void main() {
         TextScaler.linear(scale),
         around: around,
       ).single.size;
-      check(t.getSize(find.byType(MentionPill))).equals(measured);
-      check(measured.height).equals(21 * scale);
+      // As drawn, so with the span's own scaling.
+      final Size drawn = t.getRect(find.byType(MentionPill)).size;
+      check(drawn.width).isCloseTo(measured.width, 0.01);
+      check(drawn.height).isCloseTo(measured.height, 0.01);
+      check(measured.height).isCloseTo(23 * scale, 0.01);
       check(t.takeException()).isNull();
     }
+  });
+
+  testWidgets("a name is as large as the text around it", (t) async {
+    final List<BodyBlock> blocks = htmlBlocks(
+      '<a href="https://matrix.to/#/@noor:x">Noor</a>',
+      _style,
+      link: _link,
+      mentioned: (id) => Typer(userId: id, name: "Noor Vale"),
+    )!;
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(home: Scaffold(body: BodyBlocks(blocks))),
+      ),
+    );
+    final Text name = t.widget<Text>(
+      find.descendant(
+        of: find.byType(MentionPill),
+        matching: find.text("Noor Vale"),
+      ),
+    );
+    check(name.style?.fontSize).equals(_style.fontSize);
   });
 
   testWidgets("a long name is cut short, never wrapped or overflowed", (
