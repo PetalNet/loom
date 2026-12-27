@@ -6,6 +6,7 @@ import "package:freezed_annotation/freezed_annotation.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 import "package:record/record.dart";
 
+import "../../../shared/serial_queue.dart";
 import "voice_source_io.dart"
     if (dart.library.js_interop) "voice_source_web.dart"
     as source;
@@ -65,17 +66,11 @@ class VoiceRecorder {
   final levels = VoiceLevels();
   StreamSubscription<Amplitude>? _heard;
   AudioRecorder? _recorder;
-  Future<void> _tail = Future.value();
+  final _queue = SerialQueue();
   String? _path;
   bool _closed = false;
 
-  Future<T> _run<T>(Future<T> Function() action) {
-    final Future<T> result = _tail.then((_) => action());
-    _tail = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
-  }
-
-  Future<bool> start() => _run(() async {
+  Future<bool> start() => _queue.run(() async {
     if (_closed || _path != null) return false;
     final AudioRecorder mic = _recorder ??= AudioRecorder();
     if (!await mic.hasPermission() || _closed) return false;
@@ -97,7 +92,7 @@ class VoiceRecorder {
     }
   });
 
-  Future<VoiceDraft> stop() => _run(() async {
+  Future<VoiceDraft> stop() => _queue.run(() async {
     if (_closed || _path == null) throw StateError("No recording");
     _timer.stop();
     final int duration = _timer.elapsedMilliseconds;
@@ -126,7 +121,7 @@ class VoiceRecorder {
     }
   });
 
-  Future<void> cancel() => _run(_cancel);
+  Future<void> cancel() => _queue.run(_cancel);
 
   Future<void> _deafen() async {
     await _heard?.cancel();
@@ -148,7 +143,7 @@ class VoiceRecorder {
 
   Future<void> dispose() {
     _closed = true;
-    return _run(() async {
+    return _queue.run(() async {
       try {
         await _cancel();
       } finally {

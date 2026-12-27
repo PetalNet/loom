@@ -1,6 +1,7 @@
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 
+import "../../../shared/serial_queue.dart";
 import "backup.dart";
 
 /// Device-local Android history. No fallback to shared preferences, files,
@@ -14,25 +15,19 @@ class HistoryStore {
 
   // Serialize across instances, including time spent encoding in an isolate.
   // Clearing during a large import must not let that save finish after clear.
-  static Future<void> _tail = Future.value();
+  static var _queue = SerialQueue();
 
   /// For widget tests, which each run on a clock of their own.
   @visibleForTesting
-  static void reset() => _tail = Future.value();
+  static void reset() => _queue = SerialQueue();
 
-  Future<T> _run<T>(Future<T> Function() action) {
-    final Future<T> result = _tail.then((_) => action());
-    _tail = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
-  }
-
-  Future<Backup?> load() => _run(() async {
+  Future<Backup?> load() => _queue.run(() async {
     final Uint8List? bytes = await _channel.invokeMethod<Uint8List>("load");
     if (bytes == null) return null;
     return await compute(_decode, bytes);
   });
 
-  Future<void> save(Backup? value) => _run(() async {
+  Future<void> save(Backup? value) => _queue.run(() async {
     if (value == null) {
       await _channel.invokeMethod<void>("clear");
       return;

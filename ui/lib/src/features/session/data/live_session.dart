@@ -13,6 +13,7 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../shared/console.dart";
 import "../../../shared/error_reports.dart";
+import "../../../shared/serial_queue.dart";
 import "../../auth/data/browser_trip.dart"
     if (dart.library.js_interop) "../../auth/data/browser_trip_web.dart";
 import "../../ghost/ghost_store.dart";
@@ -627,8 +628,8 @@ class LiveSession
   @override
   Future<void> fillPreviews() => ready.then((h) => h.fillPreviews());
 
-  /// The last message each room was asked to send.
-  Map<String, Future<void>> _sending = {};
+  /// The messages each room was asked to send.
+  Map<String, SerialQueue> _sending = {};
 
   /// Runs [send] once every message sent to the room before it is queued, or
   /// has failed. The core prepares each message before queueing it, so two
@@ -636,13 +637,9 @@ class LiveSession
   Future<void> _inTurn(
     String roomId,
     Future<void> Function(rust.LoomSession) send,
-  ) {
-    final Future<void> turn = (_sending[roomId] ?? Future.value()).then(
-      (_) async => await send(await ready),
-    );
-    _sending[roomId] = turn.then((_) {}, onError: (_) {});
-    return turn;
-  }
+  ) => _sending
+      .putIfAbsent(roomId, SerialQueue.new)
+      .run(() async => await send(await ready));
 
   @override
   Future<void> sendText({required String roomId, required String body}) =>

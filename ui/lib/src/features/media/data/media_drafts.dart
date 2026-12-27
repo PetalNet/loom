@@ -3,6 +3,7 @@ import "dart:convert";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 
+import "../../../shared/serial_queue.dart";
 import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "damaged_draft.dart";
 import "media_drafts_native.dart"
@@ -130,21 +131,14 @@ List<DraftItem> _named(String scope, List<DraftItem> items) => [
 /// A failed update leaves the previous committed snapshot intact.
 final class MediaDrafts {
   new _();
-  static final _queue = MediaDrafts._();
-  Future<void> _tail = Future.value();
-
-  Future<T> _run<T>(Future<T> Function() action) {
-    final Future<T> result = _tail.then((_) => action());
-    _tail = result.then<void>((_) {}, onError: (Object _) {});
-    return result;
-  }
+  static var _queue = SerialQueue();
 
   /// For widget tests, which each run on a clock of their own: an operation
   /// queued behind one from an earlier test would wait on that test's clock,
   /// which never moves again.
   @visibleForTesting
   static void reset() {
-    _queue._tail = Future.value();
+    _queue = SerialQueue();
     _appleErased = false;
     _damaged.clear();
   }
@@ -161,7 +155,7 @@ final class MediaDrafts {
   /// goes; those saves come after this one in the queue and are dropped, so
   /// nothing of that login is written back. A failed [erase] changes nothing.
   static Future<void> eraseApple(Future<void> Function() erase) =>
-      _queue._run(() async {
+      _queue.run(() async {
         await erase();
         _appleErased = true;
         _damaged.clear();
@@ -170,8 +164,8 @@ final class MediaDrafts {
   /// An iMessage login is on this phone again, so its drafts are kept.
   static void keepApple() => _appleErased = false;
 
-  static Future<int> count() => _queue._run(storage.countDrafts);
-  static Future<void> discardAll() => _queue._run(() async {
+  static Future<int> count() => _queue.run(storage.countDrafts);
+  static Future<void> discardAll() => _queue.run(() async {
     await storage.discardDrafts();
     _damaged.clear();
   });
@@ -179,7 +173,7 @@ final class MediaDrafts {
   /// Several reads and writes with no other draft operation between them. The
   /// place in the queue is taken as this is called.
   static Future<T> together<T>(Future<T> Function(DraftAccess drafts) action) =>
-      _queue._run(() => action(const DraftAccess._()));
+      _queue.run(() => action(const DraftAccess._()));
 
   static Future<List<DraftItem>> load(String user, String room) =>
       together((drafts) => drafts.load(user, room));

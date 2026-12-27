@@ -6,6 +6,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 
 import "../../../shared/console.dart";
+import "../../../shared/serial_queue.dart";
 import "../../composer/application/room_drafts.dart";
 import "../../media/data/media_drafts.dart";
 import "../../session/application/account.dart";
@@ -58,7 +59,7 @@ class ImessageRooms implements AppleChats {
   final Control _prefs;
 
   /// One thing at a time, in the order it was said.
-  Future<void> _tail = Future.value();
+  final _queue = SerialQueue();
   bool _open = false;
   bool _closed = false;
   bool _missed = false;
@@ -73,17 +74,11 @@ class ImessageRooms implements AppleChats {
   /// The login all of whose messages were told of in this run.
   String? _whole;
 
-  Future<T> _next<T>(Future<T> Function() work) {
-    final Future<T> done = _tail.then((_) => work());
-    _tail = done.then<void>((_) {}, onError: (_) {});
-    return done;
-  }
-
   Future<void> start() async {
     _network.addListener(_archives);
     // What was kept by an earlier run can be read without a connection.
     if (await _network.hasSavedData() && !_closed) {
-      unawaited(_next(_ready).catchError(_failed));
+      unawaited(_queue.run(_ready).catchError(_failed));
     }
     if (_closed) return;
     await _network.attach(this);
@@ -121,7 +116,7 @@ class ImessageRooms implements AppleChats {
   }
 
   @override
-  void heard(Wire state) => unawaited(_next(() => _heard(state)));
+  void heard(Wire state) => unawaited(_queue.run(() => _heard(state)));
 
   Future<void> _heard(Wire state) async {
     final scope = state["historyScope"] as String?;
@@ -289,7 +284,7 @@ class ImessageRooms implements AppleChats {
     final Backup? backup = _network.backup;
     if (!_network.historyRead || identical(backup, _archived)) return;
     _archived = backup;
-    unawaited(_next(() => _tellArchives(backup)).catchError(_failed));
+    unawaited(_queue.run(() => _tellArchives(backup)).catchError(_failed));
   }
 
   Future<void> _tellArchives(Backup? backup) async {
@@ -343,7 +338,7 @@ class ImessageRooms implements AppleChats {
       return null;
     }
     try {
-      final String room = await _next(() async {
+      final String room = await _queue.run(() async {
         if (_network.signingOut || _network.historyScope != scope) {
           throw StateError("Signed out");
         }
@@ -367,34 +362,39 @@ class ImessageRooms implements AppleChats {
     _begun.remove(room);
     // Its page may close with the session, which is no reason to keep it.
     if (_closed) return;
-    await _next(() async {
-      if (_drafts.read(room).text.isNotEmpty) return;
-      // Files picked, or still being sent.
-      final String user = _session.userId();
-      if ((await MediaDrafts.load(user, room)).isNotEmpty) return;
-      await _chats.dropUnusedImessageChat(room);
-    }).catchError(_failed);
+    await _queue
+        .run(() async {
+          if (_drafts.read(room).text.isNotEmpty) return;
+          // Files picked, or still being sent.
+          final String user = _session.userId();
+          if ((await MediaDrafts.load(user, room)).isNotEmpty) return;
+          await _chats.dropUnusedImessageChat(room);
+        })
+        .catchError(_failed);
   }
 
   @override
   void cleared() => unawaited(
-    _next(() async {
-      // The chats go, but one that comes back is still muted.
-      for (final String hash in _prefs.mutedAppleRooms ?? const <String>[]) {
-        await _prefs.set(
-          "muted",
-          true,
-          scope: roomScope("!$hash:imessage.loom.localhost"),
-        );
-      }
-      await _erase();
-      _archived = null;
-      _archives();
-    }).catchError(_failed),
+    _queue
+        .run(() async {
+          // The chats go, but one that comes back is still muted.
+          for (final String hash
+              in _prefs.mutedAppleRooms ?? const <String>[]) {
+            await _prefs.set(
+              "muted",
+              true,
+              scope: roomScope("!$hash:imessage.loom.localhost"),
+            );
+          }
+          await _erase();
+          _archived = null;
+          _archives();
+        })
+        .catchError(_failed),
   );
 
   @override
-  Future<void> erase() => _next(_erase);
+  Future<void> erase() => _queue.run(_erase);
 
   Future<void> _erase() async {
     // First, since a failure halfway leaves it closed.

@@ -6,6 +6,7 @@ import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 
 import "../../../components/small_image.dart";
+import "../../../shared/serial_queue.dart";
 import "../../../shared/storage.dart";
 import "../../session/domain/session.dart";
 import "media_thumbnail.dart" show ThumbnailRenderer;
@@ -52,7 +53,7 @@ class LinkPreviewCache {
   Map<String, ({int id, int size})>? _entries;
 
   /// Changes to the list wait for each other.
-  Future<void> _tail = Future.value();
+  final _queue = SerialQueue();
 
   static String _link(String url, String? shown) => jsonEncode([url, shown]);
 
@@ -111,11 +112,7 @@ class LinkPreviewCache {
   Future<void> write(String url, String? shown, LinkPreview? preview) async {
     try {
       final String? kept = preview == null ? null : await _encode(preview);
-      final Future<void> change = _tail.then(
-        (_) => _replace(_link(url, shown), kept),
-      );
-      _tail = change.catchError((Object _) {});
-      await change;
+      await _queue.run(() => _replace(_link(url, shown), kept));
     } on Object {
       // Fetched again next time.
     }
