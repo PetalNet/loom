@@ -71,23 +71,17 @@ class SelectBubble extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ColorScheme s = Theme.of(c).colorScheme;
-    final TextStyle style = (emoji ? emojiText : bubbleText)(
-      own ? s.onPrimaryContainer : s.onSurface,
+    // The bubble's whole style, or the field fills in the theme's own letter
+    // spacing and wraps the text elsewhere.
+    final TextStyle style = DefaultTextStyle.of(c).style.merge(
+      (emoji ? emojiText : bubbleText)(
+        own ? s.onPrimaryContainer : s.onSurface,
+      ),
     );
-    final EdgeInsets padding = emoji ? EdgeInsets.zero : bubblePadding;
-    final double cap =
-        math.min<double>(480, MediaQuery.sizeOf(c).width - 32) -
-        padding.horizontal;
-    final double width =
-        (TextPainter(
-          text: TextSpan(text: text.text, style: style),
-          textDirection: TextDirection.ltr,
-          textScaler: MediaQuery.textScalerOf(c),
-        )..layout(maxWidth: cap)).width.ceilToDouble() +
-        2;
     return Container(
-      width: width + padding.horizontal,
-      padding: padding,
+      constraints: BoxConstraints(
+        maxWidth: math.min(480, MediaQuery.sizeOf(c).width - 32),
+      ),
       decoration: BoxDecoration(
         color: emoji
             ? null
@@ -96,7 +90,13 @@ class SelectBubble extends StatelessWidget {
             : s.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(20),
       ),
-      child: _Selectable(text, style: style),
+      child: IntrinsicWidth(
+        child: _Selectable(
+          text,
+          style: style,
+          padding: emoji ? EdgeInsets.zero : bubblePadding,
+        ),
+      ),
     );
   }
 
@@ -111,9 +111,12 @@ class SelectBubble extends StatelessWidget {
 }
 
 class _Selectable extends StatelessWidget {
-  const new(this.text, {required this.style});
+  const new(this.text, {required this.style, this.padding});
   final TextEditingController text;
   final TextStyle style;
+
+  /// Around the text, in place of the theme's padding for a field.
+  final EdgeInsets? padding;
 
   @override
   Widget build(BuildContext c) => TextField(
@@ -125,8 +128,9 @@ class _Selectable extends StatelessWidget {
     style: style,
     // Our own pill replaces the stock selection toolbar.
     contextMenuBuilder: (_, _) => const SizedBox.shrink(),
-    decoration: const InputDecoration(
+    decoration: InputDecoration(
       isCollapsed: true,
+      contentPadding: padding,
       filled: false,
       border: InputBorder.none,
       enabledBorder: InputBorder.none,
@@ -139,7 +143,8 @@ class _Selectable extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<TextEditingController>("text", text))
-      ..add(DiagnosticsProperty<TextStyle>("style", style));
+      ..add(DiagnosticsProperty<TextStyle>("style", style))
+      ..add(DiagnosticsProperty<EdgeInsets?>("padding", padding));
   }
 }
 
