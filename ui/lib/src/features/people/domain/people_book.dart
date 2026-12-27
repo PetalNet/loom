@@ -69,13 +69,14 @@ String invitedTo(RoomSummary invite) {
 }
 
 /// Whether Loom put [room] in Channels by itself and may be wrong about it: a
-/// Matrix space's room or a Telegram broadcast channel (#42). Discord and
-/// Slack say outright that a room is a server's channel.
+/// Matrix space's room, a Telegram broadcast channel (#42), or a GroupMe group
+/// with topics, which is matched to them by name. Discord and Slack say
+/// outright that a room is a server's channel.
 bool placedByLoom(RoomSummary? room) =>
     room != null &&
     room.isChannel &&
     switch (networkOf(room.network)) {
-      Network.matrix || Network.telegram => true,
+      Network.matrix || Network.telegram || Network.groupme => true,
       _ => false,
     };
 

@@ -9,6 +9,7 @@ its design references. Written for #42, #248 and #436, December 2026.
   Channels on their own:
   - a Discord server's and a Slack workspace's channels, because those
     networks say plainly that a room is a channel;
+  - a GroupMe group with topics, and each of its topics (below);
   - the rooms of a Matrix space you have joined, when the space has a name,
     other people are in it, and the room is plainly the space's (below);
   - a Telegram broadcast channel, where only its owners post.
@@ -17,12 +18,13 @@ its design references. Written for #42, #248 and #436, December 2026.
   and Telegram broadcasts stayed in Chats until sent over by hand.
 - **Nothing ambiguous is moved for you.** Every other group moves only by
   hand: a group in a community on any other bridged network (a WhatsApp
-  community, an IRC network), a Telegram group of any kind, a Matrix room in
-  no space. Direct chats, group DMs and invites are never channels, even when
+  community, an IRC network), a Telegram group of any kind, a GroupMe group
+  without topics, a Matrix room in no space. Direct chats, group DMs and invites are never channels, even when
   a space lists them. Whatever Loom does not recognise is a chat.
 - **Your own choice always wins.** Press and hold a chat, open More, pick
   Move to Channels. A chat you sent there offers Move back to Chats, and so
-  does a Matrix space's room or a Telegram channel that Loom placed. A Discord
+  does a Matrix space's room, a Telegram channel or a GroupMe room that Loom
+  placed. A Discord
   server's and a Slack workspace's own channels offer neither. The choice is
   stored with the contact (`channel/<id>`), so every verified device agrees,
   and nothing Loom works out later changes it. When a room is upgraded and
@@ -113,6 +115,25 @@ by hand, as do those of any other Telegram bridge that gives other levels.
 
 A broadcast channel sits under its community when the bridge names one, and
 otherwise in Communities.
+
+## GroupMe topics
+
+A GroupMe group with topics is a server: a tile and a card with the group's
+name, holding the group's own room and one channel for each topic. A group
+without topics is a chat, and becomes a server when its first topic arrives.
+
+The GroupMe bridge (beeper/groupme) does not say which group a topic is in.
+Two things tell, checked against its source on 27 December 2026:
+
+- a topic's `com.beeper.room_features` has an `id` ending in `.subgroup`;
+- a topic's room is named "group / topic".
+
+So the core looks for the group of that name on the same account, and takes
+the longest name that fits, since either may hold a " / " itself. When two
+groups share the name, both stay in Chats and only the topic is a channel.
+When there is no such group, the topic's server is what comes before the first
+" / ". If the bridge changes the first of the two, new topics stay in Chats; if
+it changes the second, a group is no longer found by its topics' names.
 
 ## Compared with the design references
 

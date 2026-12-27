@@ -2109,12 +2109,12 @@ class RoomSummary {
   final bool isSpace;
 
   /// In the Channels tab unless the user has chosen otherwise: a Discord
-  /// guild's or Slack workspace's channel, a Matrix space's room or a
-  /// Telegram broadcast channel.
+  /// guild's or Slack workspace's channel, a GroupMe group with topics or
+  /// one of its topics, a Matrix space's room or a Telegram broadcast channel.
   final bool isChannel;
 
-  /// The Discord server or Slack workspace of a channel, or the Matrix
-  /// space of a Matrix room. Also the community of another network's
+  /// The Discord server, Slack workspace or GroupMe group of a channel, or
+  /// the Matrix space of a Matrix room. Also the community of another network's
   /// group, which stays a chat until sent to Channels by hand.
   final String? server;
 

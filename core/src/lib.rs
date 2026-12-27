@@ -282,14 +282,16 @@ pub struct RoomSummary {
     /// per-account bridge spaces; not a chat.
     pub is_space: bool,
     /// Listed in Channels, not Chats, unless the user has chosen otherwise
-    /// for it: a Discord guild's or Slack workspace's channel, a Matrix room
-    /// in a named space, or a Telegram broadcast channel (#42). Anything not
-    /// certainly one of these is a chat.
+    /// for it: a Discord guild's or Slack workspace's channel, a GroupMe
+    /// group with topics and each of its topics, a Matrix room in a named
+    /// space, or a Telegram broadcast channel (#42). Anything not certainly
+    /// one of these is a chat.
     pub is_channel: bool,
-    /// The Discord server or Slack workspace a channel belongs to, or the
-    /// Matrix space a Matrix room sits in (#436, #248). On any other network,
-    /// the community a group sits in: that alone makes it no channel, and
-    /// says where it is listed once it is sent to Channels by hand.
+    /// The Discord server, Slack workspace or GroupMe group a channel belongs
+    /// to, or the Matrix space a Matrix room sits in (#436, #248). On any
+    /// other network, the community a group sits in: that alone makes it no
+    /// channel, and says where it is listed once it is sent to Channels by
+    /// hand.
     pub server: Option<String>,
     /// A bridge bot's management chat (Beeper's "Instagram bridge bot").
     pub is_bridge_bot: bool,
@@ -2955,6 +2957,7 @@ impl LoomClient {
                     .flatten()
                     .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok());
                 apply_favourites_order(&mut out, favourites.as_ref());
+                gather_groupme_servers(&mut out);
                 // Newest message first, by the time each row shows. Ranking
                 // by homeserver sequence put rows out of time order wherever
                 // a room's sequence and timestamp disagreed (backfilled or
@@ -6235,6 +6238,63 @@ async fn is_broadcast(room: &matrix_sdk::Room, bot: &str, id: &str) -> bool {
         })
 }
 
+/// What the GroupMe bridge puts between a group's name and its topic's.
+const TOPIC_MARK: &str = " / ";
+
+/// Whether a GroupMe portal is a topic of a group. Its bridge event does not
+/// say so, but its capabilities have an ID of their own (beeper/groupme
+/// `pkg/connector/capabilities.go`).
+async fn is_groupme_topic(room: &matrix_sdk::Room) -> bool {
+    raw_state(room, "com.beeper.room_features")
+        .await
+        .iter()
+        .any(|e| {
+            e["content"]["id"]
+                .as_str()
+                .is_some_and(|id| id.ends_with(".subgroup"))
+        })
+}
+
+/// Makes a GroupMe group with topics a server: its own room becomes a channel
+/// beside its topics. The bridge names no parent, only calls a topic
+/// "<group> / <topic>", so the group is the one of that name on the same
+/// account. Either name may hold the mark itself: the longest group name that
+/// fits wins. Of two groups with one name neither moves, since which of them
+/// has the topic is not known.
+fn gather_groupme_servers(rows: &mut [RoomSummary]) {
+    let mut groups = HashMap::<_, Vec<usize>>::new();
+    // Known before any group is made a channel too.
+    let mut topics = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        if row.network != "groupme" {
+            continue;
+        }
+        if row.is_channel {
+            topics.push(i);
+        } else if !row.is_direct && !row.is_bridge_bot {
+            let key = (row.bridge_account.clone(), row.name.clone());
+            groups.entry(key).or_default().push(i);
+        }
+    }
+    for i in topics {
+        let topic = &rows[i];
+        // A topic without a name has its group's.
+        let found = topic
+            .name
+            .rmatch_indices(TOPIC_MARK)
+            .map(|(at, _)| &topic.name[..at])
+            .chain([&*topic.name])
+            .find_map(|name| groups.get(&(topic.bridge_account.clone(), name.to_owned())));
+        let Some(found) = found else { continue };
+        let server = clean_name(&rows[found[0]].name);
+        if let [group] = found[..] {
+            rows[group].is_channel = true;
+            rows[group].server = server.clone();
+        }
+        rows[i].server = server;
+    }
+}
+
 /// The bridges in this account's `com.beeper.bridge_state` whose bot is
 /// `bot`, each with the name it has there: Beeper names a bridge's bot
 /// `@<bridge name>bot`, and an on-device `local-<network>` bridge's
@@ -7554,7 +7614,7 @@ async fn summarize_in(
             && room.direct_targets().is_empty()
             && spaces.shares(room.room_id())
             && belongs_to_its_space(room, count);
-    let server = bridge.server.clone().or(space);
+    let mut server = bridge.server.clone().or(space);
     // The room ID names an on-device bridge, and before room version 12
     // whoever makes a room picks the text after the colon. So the ID alone
     // earns nothing the lock rests on (#414). The network and who runs the
@@ -7573,6 +7633,16 @@ async fn summarize_in(
         Some(local) if bridge.host.is_none() => local.to_owned(),
         _ => bridge.network,
     };
+    let topic = network == "groupme" && !is_direct && is_groupme_topic(room).await;
+    if topic {
+        // The group's own room, which has the last word on where its name
+        // ends, is found in `gather_groupme_servers`.
+        server = clean_name(
+            name.split_once(TOPIC_MARK)
+                .map_or(&*name, |(group, _)| group),
+        );
+    }
+    let is_channel = is_channel || topic;
     let dm_user = is_direct
         .then(|| match &bridge.peer {
             Some(peer) => Some(peer.user_id.to_string()),
@@ -9799,6 +9869,143 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// A GroupMe group is a server once it has a topic, and a chat until then
+    /// and again after. The bridge marks a topic only by its capabilities, and
+    /// ties it to its group only by name.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_groupme_group_with_topics_is_a_server() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::{collections::BTreeMap, time::Duration};
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let room = |name: &str, kind: &str| {
+            let bot = "@groupmebot:loom.test";
+            let state = |event: &str, key: &str, content: serde_json::Value| {
+                json!({"type": event, "state_key": key, "sender": bot,
+                    "event_id": format!("${event}"), "origin_server_ts": 1, "content": content})
+            };
+            let mut bridge = json!({"protocol": {"id": "groupme"}, "bridgebot": bot,
+                "channel": {"id": format!("group:{name}")}, "com.beeper.room_type.v2": kind});
+            if kind == "dm" {
+                bridge["com.beeper.room_type"] = json!("dm");
+            }
+            let suffix = match kind {
+                "topic" => {
+                    bridge["com.beeper.room_type.v2"] = json!("");
+                    ".subgroup"
+                }
+                "dm" => ".dm",
+                _ => "",
+            };
+            let id = format!("fi.mau.groupme.capabilities.2026_12_25.1{suffix}");
+            json!({"state": {"events": [
+                {"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
+                    "origin_server_ts": 1, "content": {"membership": "join"}},
+                state("m.room.name", "", json!({"name": name})),
+                state("m.bridge", "groupme", bridge),
+                state("com.beeper.room_features", "groupme", json!({"id": id})),
+            ]}})
+        };
+        let sync = async |next: &str, rooms: serde_json::Value| {
+            let _mock = server
+                .mock_sync()
+                .respond_with_code_and_json(200, json!({"next_batch": next, "rooms": rooms}))
+                .mount_as_scoped()
+                .await;
+            client.sync_once(Default::default()).await.unwrap()
+        };
+        sync(
+            "s1",
+            json!({"join": {
+                "!rowing:loom.test": room("Rowing Club", ""),
+                "!plain:loom.test": room("Book Swap", ""),
+                "!dm:loom.test": room("Wren", "dm"),
+                // One group's name begins another's, mark and all.
+                "!north:loom.test": room("North", ""),
+                "!north-south:loom.test": room("North / South", ""),
+                "!ferry:loom.test": room("North / South / Ferry", "topic"),
+                // Two groups of one name, one of which has the topic.
+                "!twin-a:loom.test": room("Twins", ""),
+                "!twin-b:loom.test": room("Twins", ""),
+                "!twin-topic:loom.test": room("Twins / Prams", "topic"),
+                // A topic whose group is not here.
+                "!orphan:loom.test": room("Gone / Notes / May", "topic"),
+            }}),
+        )
+        .await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(
+                rooms
+                    .into_iter()
+                    .map(|r| {
+                        assert_eq!(r.is_channel, r.server.is_some(), "{}", r.id);
+                        (r.id, r.server)
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+            );
+        })
+        .await
+        .unwrap();
+        let mut until = async |want: &[(&str, Option<&str>)]| {
+            let want: BTreeMap<_, _> = want
+                .iter()
+                .map(|(id, s)| (format!("!{id}:loom.test"), s.map(str::to_owned)))
+                .collect();
+            let mut last = BTreeMap::new();
+            let seen = tokio::time::timeout(Duration::from_secs(5), async {
+                while last != want {
+                    last = rx.recv().await.unwrap();
+                }
+            })
+            .await;
+            assert!(seen.is_ok(), "{last:#?}");
+        };
+        let mut want = vec![
+            ("rowing", None),
+            ("plain", None),
+            ("dm", None),
+            ("north", None),
+            ("north-south", Some("North / South")),
+            ("ferry", Some("North / South")),
+            ("twin-a", None),
+            ("twin-b", None),
+            ("twin-topic", Some("Twins")),
+            ("orphan", Some("Gone")),
+        ];
+        until(&want).await;
+        // Only the topic's room is in the sync; the group moves with it.
+        let changed = |response: matrix_sdk::sync::SyncResponse| {
+            let rooms = response.rooms;
+            let _ = loom.changes.send(super::Stale {
+                rooms: rooms
+                    .joined
+                    .into_keys()
+                    .chain(rooms.left.into_keys())
+                    .collect(),
+                ..Default::default()
+            });
+        };
+        let topic = json!({"!regatta:loom.test": room("Rowing Club / Regatta", "topic")});
+        changed(sync("s2", json!({"join": topic})).await);
+        want[0].1 = Some("Rowing Club");
+        want.push(("regatta", Some("Rowing Club")));
+        until(&want).await;
+        // Its last topic gone, it is a chat again.
+        let left = json!({"!regatta:loom.test": {"timeline": {"events": [
+            {"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$left",
+                "origin_server_ts": 2, "content": {"membership": "leave"}}]}}});
+        changed(sync("s3", json!({"leave": left})).await);
+        want[0].1 = None;
+        want.pop();
+        until(&want).await;
+        loom.stop().await;
     }
 
     /// A Matrix room in a named space is a channel of that space (#42, #248).

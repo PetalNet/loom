@@ -10,8 +10,8 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
 
 /// #426: a chat goes to Channels and comes back by hand. #42: a Matrix
-/// space's room and a Telegram broadcast channel start there, and come back
-/// the same way.
+/// space's room, a GroupMe group with topics and a Telegram broadcast channel
+/// start there, and come back the same way.
 void main() {
   const remy = "!remy-chat:example.org";
 
@@ -173,6 +173,28 @@ void main() {
     await t.tap(find.text(toChats));
     await t.pumpAndSettle();
     check(find.text(name)).findsNothing();
+    await window(t, "Chats");
+    check(find.text(name)).findsOne();
+  });
+
+  testWidgets("a GroupMe server's channel can go back to Chats", (t) async {
+    await open(
+      t,
+      MockLoom(
+        spaces: const {remy: "Rowing Club"},
+        placed: const {remy: Network.groupme},
+      ),
+    );
+    const name = "Remy Diaz";
+    check(find.text(name)).findsNothing();
+    await window(t, "Channels");
+    await t.tap(find.byTooltip("Rowing Club"));
+    await t.pumpAndSettle();
+    check(find.text("1 channel · GroupMe")).findsOne();
+    await hold(t, name);
+    check(find.text(toChannels)).findsNothing();
+    await t.tap(find.text(toChats));
+    await t.pumpAndSettle();
     await window(t, "Chats");
     check(find.text(name)).findsOne();
   });
