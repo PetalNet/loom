@@ -175,11 +175,12 @@ void main() {
       // Not a chat yet: Recent does not list it.
       check(find.text("@juno:else.example")).findsNothing();
       check(find.byTooltip("1 invite")).findsOne();
-      // The envelope sits beside Recent in the header, not on a row below it.
+      // The count badge attaches to the upper-right of Recent ⌄ without
+      // pushing into the thread's horizontal space.
       final Rect switcher = t.getRect(find.byType(InboxViewSwitcher));
-      final Rect envelope = t.getRect(find.byType(InviteCount));
-      check(envelope.left).isGreaterOrEqual(switcher.right);
-      check((envelope.center.dy - switcher.center.dy).abs()).isLessThan(4);
+      final Rect badge = t.getRect(find.byType(InviteCount));
+      check(badge.right).isLessOrEqual(switcher.right + 8);
+      check(badge.top).isLessThan(switcher.center.dy);
 
       await t.tap(find.byType(InviteCount));
       await t.pumpAndSettle();

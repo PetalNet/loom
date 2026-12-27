@@ -516,12 +516,11 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
         builder: (c, _) {
           final double width = box.maxWidth;
           final _Head name = head(widget.label());
-          // The word keeps off the view's name, any waiting-invites button
-          // beside Recent, and the account picture.
-          final double titleEnd = showInvites ? name.right + 42 : name.right;
+          // The word keeps off the view's name and the account picture; the
+          // invite badge tucks over the chevron so it adds no width.
           final double beside = name.text.width > widest
-              ? titleEnd
-              : math.max(widest, titleEnd);
+              ? name.right
+              : math.max(widest, name.right);
           final double room =
               2 *
               [94.0, width / 2 - beside - 8, width / 2 - 92].reduce(math.min);
@@ -554,22 +553,6 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                   height: _barHeight,
                   child: _touch(saying, beside),
                 ),
-              if (showInvites && now.at < .38)
-                Positioned(
-                  top: inset + name.top + name.text.height / 2 - 20,
-                  left: name.right + 2 + place.shift,
-                  child: IgnorePointer(
-                    ignoring: now.at > 0 || place.shown < 1,
-                    child: Opacity(
-                      opacity: (place.shown * (1 - threadBend(0, .38, now.at)))
-                          .clamp(0.0, 1.0),
-                      child: InviteCount(
-                        count: invites,
-                        onTap: () => widget.onView(ChatsView.invites),
-                      ),
-                    ),
-                  ),
-                ),
               Positioned(
                 top: inset + 10,
                 right: 12,
@@ -600,6 +583,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                         inset: inset,
                         page: widget.page(),
                         empty: empty,
+                        arrowDrop: showInvites ? 3.5 : 0,
                         ground: headerSurface(
                           c,
                           widget.stuck.value,
@@ -610,6 +594,30 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                   ),
                 ),
               ),
+              if (showInvites && now.at < .38)
+                Positioned(
+                  // Centered directly above the lowered chevron on Recent ⌄ so
+                  // the badge and chevron form one balanced stack with zero
+                  // overlap and zero extra horizontal width.
+                  top: inset + 20,
+                  left: name.mark - 22 + place.shift,
+                  width: 44,
+                  child: Center(
+                    child: IgnorePointer(
+                      ignoring: now.at > 0 || place.shown < 1,
+                      child: Opacity(
+                        opacity:
+                            (place.shown * (1 - threadBend(0, .38, now.at)))
+                                .clamp(0.0, 1.0),
+                        child: InviteCount(
+                          count: invites,
+                          compact: true,
+                          onTap: () => widget.onView(ChatsView.invites),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -732,8 +740,15 @@ class _Head {
     if (opacity < 1) canvas.restore();
   }
 
-  /// The chevron, [m] of the way to being the arrow.
-  void paintArrow(Canvas canvas, ColorScheme cs, double m, double opacity) {
+  /// The chevron, [m] of the way to being the arrow. [drop] shifts it down
+  /// slightly when an invite pill sits directly above it.
+  void paintArrow(
+    Canvas canvas,
+    ColorScheme cs,
+    double m,
+    double opacity, {
+    double drop = 0,
+  }) {
     double mix(double a, double b) => a + (b - a) * m;
     final double k = mix(1, 6.5 / 4.5);
     final double shaft = 14.5 * threadBend(.45, 1, m) / k;
@@ -748,7 +763,7 @@ class _Head {
     }
     canvas
       ..save()
-      ..translate(mix(mark, _back), mix(38.25, 34))
+      ..translate(mix(mark, _back), mix(38.25 + drop, 34))
       ..rotate(m * math.pi / 2)
       ..scale(k)
       ..drawPath(
@@ -780,6 +795,7 @@ class ThreadPainter extends CustomPainter {
     required this._page,
     required this._empty,
     required this._ground,
+    this._arrowDrop = 0,
   });
   final _ThreadBarState _bar;
   final _Pulled _now;
@@ -789,6 +805,7 @@ class ThreadPainter extends CustomPainter {
   final _PagePlace _page;
   final Color _ground;
   final bool _empty;
+  final double _arrowDrop;
 
   /// The lines of the last frame, and what they were worked out from.
   @visibleForTesting
@@ -915,6 +932,7 @@ class ThreadPainter extends CustomPainter {
       _cs,
       m,
       _head.opens ? shown : threadBend(0, .4, m),
+      drop: _arrowDrop,
     );
     canvas.restore();
   }
@@ -1170,21 +1188,24 @@ class ThreadPainter extends CustomPainter {
 /// Paints the view's name in its button while the button's list is open. On
 /// the page itself the bar does, which moves it.
 class _NamePainter extends CustomPainter {
-  new(this.head, this.cs);
+  new(this.head, this.cs, {this.arrowDrop = 0});
   final _Head head;
   final ColorScheme cs;
+  final double arrowDrop;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.translate(-16, -head.buttonTop);
     head
       ..paintName(canvas)
-      ..paintArrow(canvas, cs, 0, 1);
+      ..paintArrow(canvas, cs, 0, 1, drop: arrowDrop);
   }
 
   @override
   bool shouldRepaint(_NamePainter oldDelegate) =>
-      oldDelegate.head.name != head.name || oldDelegate.cs != cs;
+      oldDelegate.head.name != head.name ||
+      oldDelegate.cs != cs ||
+      oldDelegate.arrowDrop != arrowDrop;
 }
 
 /// The thread bar's place in the page: what is under it scrolls away there,
@@ -1227,7 +1248,15 @@ class _ThreadSpace extends ConsumerWidget {
                   painted: SizedBox(
                     width: head.right - 16,
                     height: HoldPicker.labelHeight,
-                    child: CustomPaint(painter: _NamePainter(head, cs)),
+                    child: CustomPaint(
+                      painter: _NamePainter(
+                        head,
+                        cs,
+                        arrowDrop: view == ChatsView.recent && invites > 0
+                            ? 3.5
+                            : 0,
+                      ),
+                    ),
                   ),
                 ),
               ),

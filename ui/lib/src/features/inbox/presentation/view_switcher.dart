@@ -59,7 +59,7 @@ class InboxViewSwitcher extends StatelessWidget {
               current: v == view,
               state: state,
               trailing: v == ChatsView.invites && invites > 0
-                  ? Badge(label: Text("$invites"))
+                  ? _ThemedPill(invites)
                   : null,
             ),
           ),
@@ -92,25 +92,37 @@ class InboxViewSwitcher extends StatelessWidget {
   }
 }
 
-/// Invites are waiting: an envelope with their count, beside the switcher
-/// while it shows Recent. It jumps to the Invites view.
+/// Subtle theme-colored count pill attached as a superscript badge on
+/// `Recent ⌄` when invites are waiting. Tapping it opens the Invites view.
 class InviteCount extends StatelessWidget {
-  const new({required this.count, required this.onTap, super.key});
+  const new({
+    required this.count,
+    required this.onTap,
+    this.compact = false,
+    super.key,
+  });
   final int count;
   final VoidCallback onTap;
 
+  /// Compact superscript styling used when attached directly onto `Recent ⌄`.
+  final bool compact;
+
   @override
-  Widget build(BuildContext c) => IconButton(
-    tooltip: count == 1 ? "1 invite" : "$count invites",
-    onPressed: onTap,
-    constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-    padding: EdgeInsets.zero,
-    style: IconButton.styleFrom(
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    ),
-    icon: Badge(
-      label: Text("$count"),
-      child: Icon(Symbols.mail_rounded, size: 20, color: c.muted),
+  Widget build(BuildContext c) => Tooltip(
+    message: count == 1 ? "1 invite" : "$count invites",
+    child: Semantics(
+      button: true,
+      label: count == 1 ? "1 invite" : "$count invites",
+      child: InkResponse(
+        onTap: onTap,
+        radius: compact ? 14 : 18,
+        child: Padding(
+          padding: compact
+              ? const EdgeInsets.all(2)
+              : const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: _ThemedPill(count, compact: compact),
+        ),
+      ),
     ),
   );
 
@@ -119,6 +131,52 @@ class InviteCount extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IntProperty("count", count))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
+  }
+}
+
+class _ThemedPill extends StatelessWidget {
+  const new(this.count, {this.compact = false});
+  final int count;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext c) {
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    final size = compact ? 14.0 : 18.0;
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: cs.primary,
+        shape: const StadiumBorder(),
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: size, minHeight: size),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: compact ? 3.5 : 5),
+            child: Text(
+              "$count",
+              style: figures.copyWith(
+                fontSize: compact ? 9.5 : 11,
+                fontWeight: FontWeight.w700,
+                color: cs.onPrimary,
+                height: 1.05,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IntProperty("count", count))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"));
   }
 }
