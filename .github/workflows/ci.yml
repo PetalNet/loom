@@ -5,7 +5,7 @@ name: CI
 #   analyze  the Dart analyzer with the riverpod and hooks plugins
 #   test     the UI's tests, the F-Droid importer's, the service worker's, and
 #            those of the saved attachments on the web and on Android
-#   rust     clippy for every crate, and the core's tests
+#   rust     formatting, clippy for every crate, and the core's tests, with Six
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
 #            run's build only once web, analyze and test passed and the
@@ -23,7 +23,8 @@ name: CI
 #   sign     on main, signs the arm64 APK on the self-hosted builder for the
 #            F-Droid importer (tool/fdroid)
 #
-# Rust caches come in two kinds, so they fit GitHub's 10 GB for a repository:
+# The web and Android jobs' Rust caches come in two kinds, so they fit GitHub's
+# 10 GB for a repository:
 #   *-deps   cargo's whole target directory, hundreds of MB, keyed on what the
 #            dependencies are built from and saved once for each set of them.
 #            Cargo rebuilds a path dependency whose files are newer than its
@@ -212,61 +213,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The checks are in plan.roc, and Six keeps each result in GitHub's cache. A
+  # pull request can change the plan, and so what this runs, so give the job no
+  # secrets.
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      CARGO_BUILD_JOBS: 4
-      CARGO_TARGET_DIR: ${{ github.workspace }}/.rust-target
-      # These cut the cache to about a third. Backtraces keep line numbers.
-      CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      - name: Prepare Rust
-        run: |
-          # The bridge's pinned toolchain, with clippy and rustfmt, for every
-          # crate.
-          toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' core/rust/rust-toolchain.toml)
-          rustup toolchain install "$toolchain" --profile minimal --component clippy --component rustfmt
-          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
-          curl -fsSL https://get.nexte.st/0.9.154/linux | tar -xz -C ~/.cargo/bin
-
-      - uses: actions/cache@v4
-        id: deps
+      - uses: PetalNet/setup-six@v0.0.1
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            .rust-target
-          key: rust-deps-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**', 'core/Cargo.toml', 'core/rust/*.toml', 'preview/Cargo.toml') }}
-          restore-keys: rust-deps-
+          infer: ${{ github.event_name != 'workflow_dispatch' }}
 
-      - name: Date vendor/ back
-        if: steps.deps.outputs.cache-hit == 'true'
-        run: find vendor -type f -exec touch -d 2000-01-01 {} +
-
-      # The workspace leaves out the vendored crates under vendor/, so they
-      # are never checked.
-      - name: Check formatting
-        run: |
-          (cd core && cargo fmt --check)
-          (cd core/rust && cargo fmt --check)
-
-      # One run for every crate, so the core is checked once. Clippy exits 0 on
-      # warnings unless they are denied.
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-
-      # Most tests wait on timeouts rather than the CPU, so more run at once than
-      # the runner has cores.
-      - name: Test the core
-        working-directory: core
-        run: cargo nextest run --locked --test-threads 8
+      # A plan has no trigger for a run that is started by hand.
+      - name: Check a run started by hand
+        if: github.event_name == 'workflow_dispatch'
+        run: six ci pull_request
 
   web:
     runs-on: ubuntu-latest
