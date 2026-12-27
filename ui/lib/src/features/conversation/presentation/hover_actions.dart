@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
@@ -7,18 +6,16 @@ import "package:flutter/foundation.dart"
         DiagnosticsProperty,
         ObjectFlagProperty,
         StringProperty;
-import "package:flutter/rendering.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 
-/// Desktop: hovering a bubble, or tabbing to it, shows React, Reply and More beside it, since
-/// a mouse has no long-press. Touch never hovers, so phones are unchanged.
-///
-/// Where the pane is too [narrow] to keep room for them they float, over the
-/// bubble if it leaves no space beside it.
+/// Desktop: hovering a bubble, or tabbing to it, shows React, Reply and More
+/// in a pill over its top corner, gchat-style, since a mouse has no
+/// long-press. Touch never hovers, so phones are unchanged. [narrow] only
+/// tightens the pill's inset from the edge.
 class HoverActions extends HookWidget {
   const new({
     super.key,
@@ -117,13 +114,12 @@ class HoverActions extends HookWidget {
       duration: c.motion,
       child: IgnorePointer(
         ignoring: !shown,
-        child: narrow
-            ? Material(
-                color: cs.surfaceContainerHighest,
-                shape: const StadiumBorder(),
-                child: buttons,
-              )
-            : buttons,
+        child: Material(
+          color: cs.surfaceContainerHighest,
+          shape: const StadiumBorder(),
+          elevation: 2,
+          child: buttons,
+        ),
       ),
     );
     // Tab reaches the buttons too, so they show while one has the focus.
@@ -144,6 +140,11 @@ class HoverActions extends HookWidget {
       child: bar,
     );
     final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
+    // gchat-style: the bar sits over the bubble's top corner instead of
+    // beside it (#480-adjacent experiment, Eli 12-27). A narrow pane gets a
+    // tighter inset since there's less room to spare at the edge.
+    final bool ltr = Directionality.of(c) == TextDirection.ltr;
+    final double inset = narrow ? 4 : 8;
     return MouseRegion(
       onEnter: (_) => resting.value = Timer(_rest, () => hover.value = true),
       onExit: (_) {
@@ -151,19 +152,18 @@ class HoverActions extends HookWidget {
         hover.value = false;
         onLeave?.call();
       },
-      child: narrow
-          ? _Floating(
-              barLeft: own == (Directionality.of(c) == TextDirection.ltr),
-              children: [bubble, reachable],
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (own) reachable,
-                Flexible(child: bubble),
-                if (!own) reachable,
-              ],
-            ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          bubble,
+          Positioned(
+            top: -14,
+            right: ltr ? inset : null,
+            left: ltr ? null : inset,
+            child: reachable,
+          ),
+        ],
+      ),
     );
   }
 
@@ -179,96 +179,5 @@ class HoverActions extends HookWidget {
       ..add(ObjectFlagProperty<VoidCallback?>.has("onThread", onThread))
       ..add(ObjectFlagProperty<ValueChanged<Rect>>.has("onMore", onMore))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onLeave", onLeave));
-  }
-}
-
-/// A bubble, then its bar: beside it while both fit, else the bar covers as
-/// much of the bubble's far end as it must. The bubble's width is its own
-/// either way.
-class _Floating extends MultiChildRenderObjectWidget {
-  const new({required this.barLeft, required super.children});
-  final bool barLeft;
-
-  @override
-  RenderObject createRenderObject(BuildContext c) => _RenderFloating(barLeft);
-
-  @override
-  void updateRenderObject(BuildContext c, _RenderFloating box) =>
-      box.barLeft = barLeft;
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<bool>("barLeft", barLeft));
-  }
-}
-
-class _FloatingData extends ContainerBoxParentData<RenderBox>;
-
-class _RenderFloating extends RenderBox
-    with
-        ContainerRenderObjectMixin<RenderBox, _FloatingData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _FloatingData> {
-  new(this._barLeft);
-
-  bool _barLeft;
-  bool get barLeft => _barLeft;
-  set barLeft(bool value) {
-    if (_barLeft == value) return;
-    _barLeft = value;
-    markNeedsLayout();
-  }
-
-  @override
-  void setupParentData(RenderBox child) {
-    if (child.parentData is! _FloatingData) child.parentData = _FloatingData();
-  }
-
-  Size _fit(BoxConstraints constraints, Size bubble, Size bar) =>
-      constraints.constrain(
-        Size(bubble.width + bar.width, math.max(bubble.height, bar.height)),
-      );
-
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    final BoxConstraints loose = constraints.loosen();
-    return _fit(
-      constraints,
-      firstChild!.getDryLayout(loose),
-      lastChild!.getDryLayout(loose),
-    );
-  }
-
-  @override
-  void performLayout() {
-    final BoxConstraints loose = constraints.loosen();
-    final RenderBox bubble = firstChild!..layout(loose, parentUsesSize: true);
-    final RenderBox bar = lastChild!..layout(loose, parentUsesSize: true);
-    size = _fit(constraints, bubble.size, bar.size);
-    final double bubbleRoom = size.width - bubble.size.width;
-    final double barRoom = size.width - bar.size.width;
-    (bubble.parentData! as _FloatingData).offset = Offset(
-      _barLeft ? bubbleRoom : 0,
-      (size.height - bubble.size.height) / 2,
-    );
-    (bar.parentData! as _FloatingData).offset = Offset(
-      _barLeft ? 0 : barRoom,
-      // In the middle of one line, at the top of more.
-      math.min((size.height - bar.size.height) / 2, 4),
-    );
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<bool>("barLeft", barLeft));
   }
 }
