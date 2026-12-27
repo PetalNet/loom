@@ -7,7 +7,10 @@ String flatText(String s) => s.replaceAll(RegExp(r"\s+"), " ").trim();
 /// A match deep in a long message starts the preview just before it.
 String searchSnippet(String text, String q) {
   final int i = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
-  return i > 24 ? "…${text.substring(i - 16)}" : text;
+  if (i <= 24) return text;
+  // Never from inside an emoji: half of one can't be drawn.
+  final int start = CharacterRange.at(text, i - 16).stringBeforeLength;
+  return "…${text.substring(start)}";
 }
 
 /// [text] with every case-insensitive match of [q] in bold, so it is
