@@ -34,7 +34,7 @@ bool _joins(int c) =>
 /// names carry one. Cut to [max] characters, so that what follows it stays
 /// on screen. Empty when nothing is left to show.
 ///
-/// The core's `clean_name` does the same, and `core/src/shown_text.json`
+/// The core's `clean_name` does the same, and `core/testdata/shown_text.json`
 /// holds the two to it.
 String plainName(String name, {int max = 60}) {
   final words = <String>[];

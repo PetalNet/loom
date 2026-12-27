@@ -8,8 +8,10 @@ import "package:flutter/painting.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/components/knot/knot_weight.dart";
 
-import "../tool/render_icons.dart" as icons;
+import "render_icons.dart" as icons;
 
+// flutter test tool/check_icons.dart
+//
 // The icons as committed, against the numbers their generator uses: a change
 // to the thread or the generator needs the icons rendered again.
 

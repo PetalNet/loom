@@ -7,7 +7,7 @@ not the trademark.
 
 Each was compared on 25 December 2026 with the source named: the owner's
 brand page or its app's store listing. "Current" means the same mark, on
-Loom's rounded square. `test/mark_test.dart` fails for a file with no row.
+Loom's rounded square. `tool/check_assets.dart` fails for a file with no row.
 
 ## `badges/`
 

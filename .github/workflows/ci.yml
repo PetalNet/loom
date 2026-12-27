@@ -2,10 +2,14 @@ name: CI
 
 # One workflow for every push and pull request (Eli 2026-12-09): each check
 # runs once, in parallel jobs.
-#   analyze  the Dart analyzer with the riverpod and hooks plugins
-#   test     the UI's tests, the F-Droid importer's, the service worker's, and
-#            those of the saved attachments on the web and on Android
-#   rust     formatting, clippy for every crate, and the core's tests, with Six
+#   analyze  the Dart analyzer with the riverpod, hooks and Loom's own plugins,
+#            and the rules on the repository's other files
+#   test     the UI's tests, the F-Droid importer's, the macOS exporter's,
+#            the load report's, Loom's lints', the iMessage worker's, the
+#            service worker's, and those of the saved attachments on the web
+#            and on Android
+#   rust     formatting, clippy for every crate, and the tests of the core and
+#            the link preview server, with Six
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
 #            run's build only once web, analyze and test passed and the
@@ -123,12 +127,19 @@ jobs:
         run: dart tool/rust_licenses.dart --check
 
       # One pub workspace (root pubspec.yaml): one lock and one analysis for
-      # core/, ui/ and ui/packages, with riverpod_lint and the hooks lints.
+      # every member, with riverpod_lint, the hooks lints and tool/loom_lints.
       - name: Analyze
         run: |
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
           flutter analyze
+
+      # What a unit test can't say: rules on the assets, the documents and this
+      # workflow. Those on Dart source are tool/loom_lints, in the analyzer.
+      - name: Check the assets, the documents and the workflow
+        run: |
+          (cd ui && dart tool/check_assets.dart)
+          dart tool/check_load_workflow.dart
 
       # Generated Dart is committed. Fail when its source changed and it was
       # not made again.
@@ -165,7 +176,7 @@ jobs:
 
       # The parts of the Android shell that need no phone, with the runner's
       # own Kotlin. org.json is a stub in the SDK, so the real one goes first.
-      - name: Test Android's drafts and what sign-out erases
+      - name: Test Android's drafts, iMessage history and what sign-out erases
         run: |
           json="$RUNNER_TEMP/json.jar"
           [ -f "$json" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$json" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
@@ -181,6 +192,9 @@ jobs:
             "${shared[@]}" "$tests"/{AtomicFileStub,ChatKeyTest,SignOutEraseTest}.kt
           java -cp "$RUNNER_TEMP/erase.jar:$json:$sdk" dev.petalnet.loom_ui_shell.SignOutEraseTestKt
           java -cp "$RUNNER_TEMP/erase.jar:$json:$sdk" dev.petalnet.loom_ui_shell.ChatKeyTestKt
+          kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/history.jar" \
+            "${shared[@]}" "$tests"/{AtomicFileStub,LiveHistoryTest}.kt
+          java -cp "$RUNNER_TEMP/history.jar:$json:$sdk" dev.petalnet.loom_ui_shell.LiveHistoryTestKt
 
       - uses: actions/cache@v4
         with:
@@ -193,15 +207,27 @@ jobs:
           curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" | tar -xJ -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
 
-      - name: Test the F-Droid importer and the load report
+      - name: Test the F-Droid importer, the macOS exporter, the load report and Loom's lints
         run: |
           flutter config --no-analytics
           flutter pub get --enforce-lockfile
-          dart test tool/fdroid tool/load_report
+          dart test tool/fdroid tool/macos_history tool/load_report tool/loom_lints
+
+      # A package of its own, outside the workspace.
+      - name: Test the iMessage worker
+        working-directory: tool/openbubbles_private
+        run: |
+          flutter pub get
+          flutter test
 
       - name: Test the UI
         working-directory: ui
         run: flutter test
+
+      # Decodes the committed icons, which takes Flutter's engine.
+      - name: Check the icons are current
+        working-directory: ui
+        run: flutter test tool/check_icons.dart
 
       # Goldens render differently on macOS, so a changed golden is taken from
       # this Linux run's failure images rather than regenerated locally.

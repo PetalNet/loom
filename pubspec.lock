@@ -41,6 +41,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.14.21"
+  analyzer_testing:
+    dependency: transitive
+    description:
+      name: analyzer_testing
+      sha256: "12ac1c17311fdb327441eb0571b3df73ee0c12d5ab6649b7a9b6ed689b49e372"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.4.6"
   android_file_picker:
     dependency: transitive
     description:
@@ -1479,6 +1487,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.6.20"
+  test_reflective_loader:
+    dependency: transitive
+    description:
+      name: test_reflective_loader
+      sha256: "9c4327839510a742171b9d37b37464d0d215ebee4d7701a272db337dbde3e17b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.6.0"
   timezone:
     dependency: transitive
     description:
@@ -1792,7 +1808,7 @@ packages:
     source: hosted
     version: "7.2.0"
   yaml:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: yaml
       sha256: f67cdd8e07d3c6329146aaef1ba043542b3134c12489f553ca9a7435d1068aea

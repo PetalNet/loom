@@ -129,12 +129,8 @@ mod tests {
 
     #[test]
     fn private_hosts_are_refused_at_connect() {
-        for host in [
-            "http://127.0.0.1/",
-            "http://localhost/",
-            "http://10.0.0.14/",
-            "http://[::1]/",
-        ] {
+        // Addresses, so that no test asks the machine's resolver.
+        for host in ["http://127.0.0.1/", "http://10.0.0.14/", "http://[::1]/"] {
             let err = follow(checked_url(host).unwrap(), 1024, true)
                 .err()
                 .unwrap();

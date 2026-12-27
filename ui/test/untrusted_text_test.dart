@@ -10,7 +10,7 @@ import "package:loom_ui_shell/src/shared/untrusted_text.dart";
 // the core's tests in `pins.rs` read the same table.
 void main() {
   final table = jsonDecode(
-    File("../core/src/shown_text.json").readAsStringSync(),
+    File("../core/testdata/shown_text.json").readAsStringSync(),
   ) as Map<String, Object?>;
   List<List<String>> pairs(Object? rows) => [
     for (final Object? row in rows! as List<Object?>)

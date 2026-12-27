@@ -74,7 +74,7 @@ pub struct RoomPins {
 /// a direction mark or a soft hyphen, and a gap would show them broken in
 /// two. Nobody gains by it, since the name without the mark could as well
 /// have been typed. The app's `plainName` does the same, and
-/// `shown_text.json` holds the two to it.
+/// `testdata/shown_text.json` holds the two to it.
 pub fn clean_line(raw: &str, limit: usize) -> String {
     let kept: String = drawable(raw)
         .filter(|c| c.is_whitespace() || !c.is_control())
@@ -351,7 +351,7 @@ mod line_tests {
     #[test]
     fn names_and_ids_are_shown_as_the_table_shared_with_the_app_says() {
         let table: serde_json::Value =
-            serde_json::from_str(include_str!("shown_text.json")).unwrap();
+            serde_json::from_str(include_str!("../testdata/shown_text.json")).unwrap();
         let pairs = |key: &str| {
             let rows = table[key].as_array().unwrap().iter();
             rows.map(|r| (r[0].as_str().unwrap(), r[1].as_str().unwrap()))
