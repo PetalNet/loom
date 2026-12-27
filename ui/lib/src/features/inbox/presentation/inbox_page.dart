@@ -475,7 +475,11 @@ class _InboxPage extends HookConsumerWidget {
                           Expanded(
                             child: _PullBody(
                               pull: pull,
-                              child: _InboxList(scroll: scroll, onView: show),
+                              child: _InboxList(
+                                scroll: scroll,
+                                stuck: stuck,
+                                onView: show,
+                              ),
                             ),
                           ),
                         ],

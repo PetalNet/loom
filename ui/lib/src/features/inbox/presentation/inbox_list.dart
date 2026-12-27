@@ -445,8 +445,11 @@ class _FolderChips extends StatelessWidget {
 /// The page of the inbox's current tab.
 @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 class _InboxList extends HookConsumerWidget {
-  const new({required this.scroll, required this.onView});
+  const new({required this.scroll, required this.stuck, required this.onView});
   final ScrollController scroll;
+
+  /// How far the list has gone under what is above it, from 0 to 1.
+  final ValueListenable<double> stuck;
 
   /// Shows another view of Chats.
   final ValueChanged<ChatsView> onView;
@@ -556,14 +559,10 @@ class _InboxList extends HookConsumerWidget {
               ),
             ],
           ),
-          if (!searching) ...[
-            // Rows dim toward both edges as they slide away, under the thread
-            // bar or the panel's controls, and under the floating toolbar and
-            // FAB, which keep their elevation (M3 FAB and floating toolbar
-            // guidelines; Eli 12-05, #155).
-            const ScrollEdgeFade(extent: 16),
-            const ScrollEdgeFade(extent: 48, bottom: true),
-          ],
+          // Rows slide into the shadow of the thread bar or the panel's
+          // controls. The floating toolbar and FAB cast their own at the
+          // bottom.
+          if (!searching) HeaderShadow(behind: stuck),
         ],
       ),
     );
@@ -573,6 +572,7 @@ class _InboxList extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DiagnosticsProperty<ValueListenable<double>>("stuck", stuck))
       ..add(DiagnosticsProperty<ScrollController>("scroll", scroll))
       ..add(ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView));
   }

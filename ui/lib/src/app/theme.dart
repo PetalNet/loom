@@ -112,6 +112,25 @@ extension LoomContext on BuildContext {
   Color get muted => Theme.of(this).colorScheme.onSurfaceVariant;
   Color get plate => Theme.of(this).colorScheme.surfaceContainer;
 
+  /// Material 3's shadow at elevation [level], 1 or 2: its key and its ambient
+  /// light, as in Material Web.
+  List<BoxShadow> elevation(int level) {
+    final Color shadow = Theme.of(this).colorScheme.shadow;
+    return [
+      BoxShadow(
+        color: shadow.withValues(alpha: .3),
+        offset: const Offset(0, 1),
+        blurRadius: 2,
+      ),
+      BoxShadow(
+        color: shadow.withValues(alpha: .15),
+        offset: Offset(0, level.toDouble()),
+        blurRadius: 3.0 * level,
+        spreadRadius: level.toDouble(),
+      ),
+    ];
+  }
+
   /// A computer, with a pointer that hovers and a keyboard, at any window
   /// size: not a phone or tablet (on the web, defaultTargetPlatform is the
   /// browser's OS).

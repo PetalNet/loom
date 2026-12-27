@@ -97,7 +97,7 @@ class Avatar extends ConsumerWidget {
         .reversed
         .toList();
     // Mock geometry: a 16 dp badge on 40 dp avatars, 20 dp on 64 dp pins,
-    // cut out of the avatar by a soft 2 dp fade of the surface ([MarkWrap]). The ring sits inside
+    // lifted off the avatar by a shadow ([MarkWrap]). The ring sits inside
     // the avatar's square bounds so nothing pokes past its lower-right
     // edge (review 12-03); more networks fan out to the left.
     // Small avatars take a 14 dp mark and a 1.5 dp ring, inside the
@@ -273,7 +273,7 @@ class Avatar extends ConsumerWidget {
                       : mark + 2 * ring + (shown.length - 1) * step + chip,
                   height: mark + 2 * ring,
                   child: Stack(
-                    // The soft cut-out fades out past the marks' own box.
+                    // The shadow reaches past the marks' own box.
                     clipBehavior: Clip.none,
                     children: [
                       // The +N chip tucks behind the last mark, with its

@@ -415,7 +415,7 @@ class ChatMessages extends HookConsumerWidget {
                     ),
                   ),
                   if (s.hasValue && !s.hasError) ...[
-                    const ScrollEdgeFade(extent: 20),
+                    HeaderShadow(behind: behind),
                     // History fades through the message bar (#392): the
                     // ramp starts where messages meet the bar and ends
                     // partway down it, and the bar's own glass thins to
@@ -434,7 +434,6 @@ class ChatMessages extends HookConsumerWidget {
                         under - (barOnTop ? barFadeDepth : 12),
                       ),
                       overhang: under,
-                      bottom: true,
                     ),
                   ],
                   // Jump up (jumpdown2, P2): a tonal pill under the header that

@@ -32,84 +32,82 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  Finder fadesAt(Alignment edge) => find.descendant(
+  final Finder top = find.byType(HeaderShadow);
+  final Finder bottom = find.descendant(
     of: find.byType(ScrollEdgeFade),
     matching: find.byWidgetPredicate((w) {
       if (w is! DecoratedBox || w.decoration is! BoxDecoration) return false;
       final Gradient? gradient = (w.decoration as BoxDecoration).gradient;
       return gradient is LinearGradient &&
-          gradient.begin == edge &&
+          gradient.begin == Alignment.bottomCenter &&
           gradient.colors.first.a > 0 &&
           gradient.colors.last.a == 0;
     }),
   );
 
-  final Finder top = fadesAt(Alignment.topCenter);
-  final Finder bottom = fadesAt(Alignment.bottomCenter);
-
-  testWidgets("the sidebar fades both edges behind its controls", (t) async {
+  testWidgets("the sidebar's list is in its header's shadow", (t) async {
     final session = MockLoom();
     await show(t, session, const Inbox());
     final Rect viewport = t.getRect(find.byType(CustomScrollView));
-    check(t.getRect(top).top).isLessThan(viewport.top);
-    check(t.getRect(bottom).bottom).isGreaterThan(viewport.bottom);
+    check(t.getRect(top).top).equals(viewport.top);
     await t.tap(find.byTooltip("Search"));
     await t.pumpAndSettle();
-    check(find.byType(ScrollEdgeFade)).findsNothing();
+    check(top).findsNothing();
   });
 
-  testWidgets("history fades below the header and above the composer", (
-    t,
-  ) async {
-    final session = MockLoom();
-    final Contact person = session.book.contacts.firstWhere(
-      (p) => p.id == "ines",
-    );
-    await show(
-      t,
-      session,
-      Conversation(person: person, initialRoom: person.routes.first.roomId),
-    );
-    final Finder list = find.byWidgetPredicate(
-      (w) => w is CustomScrollView && w.reverse,
-    );
-    check(t.getRect(top).top).isLessThan(t.getRect(list).top);
+  testWidgets(
+    "history is in the header's shadow, and fades above the composer",
+    (t) async {
+      final session = MockLoom();
+      final Contact person = session.book.contacts.firstWhere(
+        (p) => p.id == "ines",
+      );
+      await show(
+        t,
+        session,
+        Conversation(person: person, initialRoom: person.routes.first.roomId),
+      );
+      final Finder list = find.byWidgetPredicate(
+        (w) => w is CustomScrollView && w.reverse,
+      );
+      check(t.getRect(top).top).equals(t.getRect(list).top);
 
-    // History runs on under the composer (Eli 12-05, #155), and the fade is
-    // there at rest, not only once scrolled up: nothing pops in.
-    final Rect composer = t.getRect(find.byType(TextField));
-    check(t.getRect(list).bottom).isGreaterThan(composer.bottom);
-    final Rect rest = t.getRect(bottom);
-    check(rest.bottom).isGreaterThan(t.getRect(list).bottom);
-    // At rest the newest message sits clear of the fade.
-    final double newest = find
-        .descendant(of: list, matching: find.byType(RichText))
-        .evaluate()
-        .map((e) => t.getRect(find.byWidget(e.widget)).bottom)
-        .where((y) => y < composer.top)
-        .reduce((a, b) => a > b ? a : b);
-    check(newest).isLessOrEqual(rest.top);
-    // An eased ramp, not a linear two-stop fade that ends in a hard edge.
-    final fade =
-        (t.widget<DecoratedBox>(bottom).decoration as BoxDecoration).gradient!
-            as LinearGradient;
-    check(fade.colors.length).isGreaterThan(2);
-    check(fade.colors.last.a).equals(0);
+      // History runs on under the composer (Eli 12-05, #155), and the fade is
+      // there at rest, not only once scrolled up: nothing pops in.
+      final Rect composer = t.getRect(find.byType(TextField));
+      check(t.getRect(list).bottom).isGreaterThan(composer.bottom);
+      final Rect rest = t.getRect(bottom);
+      check(rest.bottom).isGreaterThan(t.getRect(list).bottom);
+      // At rest the newest message sits clear of the fade.
+      final double newest = find
+          .descendant(of: list, matching: find.byType(RichText))
+          .evaluate()
+          .map((e) => t.getRect(find.byWidget(e.widget)).bottom)
+          .where((y) => y < composer.top)
+          .reduce((a, b) => a > b ? a : b);
+      check(newest).isLessOrEqual(rest.top);
+      // An eased ramp, not a linear two-stop fade that ends in a hard edge.
+      final fade =
+          (t.widget<DecoratedBox>(bottom).decoration as BoxDecoration).gradient!
+              as LinearGradient;
+      check(fade.colors.length).isGreaterThan(2);
+      check(fade.colors.last.a).equals(0);
 
-    final ScrollController scroll = t
-        .widget<CustomScrollView>(list)
-        .controller!;
-    check(scroll.position.maxScrollExtent).isGreaterThan(260);
-    scroll.jumpTo(260);
-    await t.pumpAndSettle();
-    check(t.getRect(bottom)).equals(rest);
-    check(top).findsOne();
+      final ScrollController scroll = t
+          .widget<CustomScrollView>(list)
+          .controller!;
+      check(scroll.position.maxScrollExtent).isGreaterThan(260);
+      scroll.jumpTo(260);
+      await t.pumpAndSettle();
+      check(t.getRect(bottom)).equals(rest);
+      check(top).findsOne();
 
-    scroll.jumpTo(0);
-    await t.pumpAndSettle();
-    check(top).findsOne();
-    check(t.getRect(bottom)).equals(rest);
-  });
+      scroll.jumpTo(0);
+      await t.pumpAndSettle();
+      check(top).findsOne();
+      check(t.getRect(bottom)).equals(rest);
+    },
+  );
 
   testWidgets("the chat header is lighter only while messages are under it", (
     t,
@@ -276,8 +274,8 @@ void main() {
     });
   }
 
-  // A fade's edge rarely lands on a whole device pixel. The list's clip fills
-  // the pixel it lands in, so a fade that only partly covers it leaves a line
+  // A list's edge rarely lands on a whole device pixel. The list's clip fills
+  // the pixel it lands in, so a shadow or fade that only partly covers it leaves a line
   // that comes and goes as messages scroll under it.
   for (final bottom in [false, true]) {
     testWidgets("no line shows at a fractional ${bottom ? "bottom" : "top"} "
@@ -306,7 +304,10 @@ void main() {
                         ),
                       ],
                     ),
-                    ScrollEdgeFade(extent: 20, bottom: bottom),
+                    if (bottom)
+                      const ScrollEdgeFade(extent: 20)
+                    else
+                      HeaderShadow(behind: ValueNotifier(1)),
                   ],
                 ),
               ),
@@ -361,10 +362,10 @@ void main() {
     ).findsOne();
   });
 
-  testWidgets("the scrollbar paints over the fades and stops at the composer", (
+  testWidgets("the scrollbar paints over the edges and stops at the composer", (
     t,
   ) async {
-    // One scrollbar per list, with the list's fades inside it.
+    // One scrollbar per list, with the header's shadow inside it.
     Finder barOver(Finder list) {
       final Finder bar = find.ancestor(
         of: list,
@@ -372,7 +373,6 @@ void main() {
       );
       check(bar).findsOne();
       check(find.descendant(of: bar, matching: top)).findsOne();
-      check(find.descendant(of: bar, matching: bottom)).findsOne();
       return bar;
     }
 
@@ -392,6 +392,7 @@ void main() {
       (w) => w is CustomScrollView && w.reverse,
     );
     final Finder bar = barOver(list);
+    check(find.descendant(of: bar, matching: bottom)).findsOne();
     check(t.getRect(bar).bottom).isLessThan(t.getRect(list).bottom);
 
     // At rest the thumb sits at the bottom of its track. Dragging it from

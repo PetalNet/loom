@@ -109,9 +109,8 @@ class _MarkState extends State<Mark> {
   }
 }
 
-/// The soft cut-out a mark sits in on a photo (#396): the page's own colour
-/// right around the mark, fading out over [ring] instead of ending in a hard
-/// ring, so the photo seems to wrap it. Takes [ring] of room on every side.
+/// Lifts a mark off the photo it sits on (#396) with a shadow, Material 3's
+/// elevation level 1. Takes [ring] of room on every side.
 class MarkWrap extends StatelessWidget {
   const new({
     required this.size,
@@ -128,13 +127,7 @@ class MarkWrap extends StatelessWidget {
     child: DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(markRadius(size)),
-        boxShadow: [
-          BoxShadow(
-            color: Theme.of(c).scaffoldBackgroundColor,
-            blurRadius: ring,
-            spreadRadius: ring * .75,
-          ),
-        ],
+        boxShadow: c.elevation(1),
       ),
       child: child,
     ),

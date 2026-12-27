@@ -314,36 +314,40 @@ void main() {
     check(t.hasRunningAnimations).isFalse();
   });
 
-  // #396: a soft cut-out, not a hard ring.
-  testWidgets("a mark on a photo sits in a soft cut-out of the page", (
+  // #396: no hard ring.
+  testWidgets("a mark on a photo casts a shadow on it, light or dark", (
     t,
   ) async {
-    await t.pumpWidget(
-      _app(
-        const MarkWrap(
-          size: 14,
-          ring: 1.5,
-          child: Mark(Network.matrix, size: 14),
+    for (final night in [true, false]) {
+      await t.pumpWidget(
+        _app(
+          const MarkWrap(
+            size: 14,
+            ring: 1.5,
+            child: Mark(Network.matrix, size: 14),
+          ),
+          night: night,
         ),
-        night: true,
-      ),
-    );
-    check(t.getSize(find.byType(MarkWrap))).equals(const Size.square(17));
-    final DecoratedBox wrap = t.widget<DecoratedBox>(
-      find.descendant(
-        of: find.byType(MarkWrap),
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w is DecoratedBox && w.position == DecorationPosition.background,
+      );
+      check(t.getSize(find.byType(MarkWrap))).equals(const Size.square(17));
+      final DecoratedBox wrap = t.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byType(MarkWrap),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.position == DecorationPosition.background,
+          ),
         ),
-      ),
-    );
-    final decoration = wrap.decoration as BoxDecoration;
-    // No fill and no border: only the page's colour, fading out.
-    check(decoration.color).isNull();
-    check(decoration.border).isNull();
-    final BoxShadow fade = decoration.boxShadow!.single;
-    check(fade.color).equals(theme(night: true).scaffoldBackgroundColor);
-    check(fade.blurRadius).isGreaterThan(0);
+      );
+      final decoration = wrap.decoration as BoxDecoration;
+      // No fill and no border: only a dark shadow, never the page's colour.
+      check(decoration.color).isNull();
+      check(decoration.border).isNull();
+      for (final BoxShadow shadow in decoration.boxShadow!) {
+        check(shadow.color.withValues(alpha: 1)).equals(Colors.black);
+        check(shadow.blurRadius).isGreaterThan(0);
+      }
+    }
   });
 }
