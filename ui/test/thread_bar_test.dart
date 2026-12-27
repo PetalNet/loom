@@ -30,7 +30,7 @@ typedef _Seen = ({double at, double run, double depth, double hint});
 const _frame = Duration(milliseconds: 8);
 const _inset = 36.0;
 
-@Dependencies([InboxFilters])
+@Dependencies([inboxView, InboxFilters])
 void main() {
   late MockLoom loom;
 
@@ -73,7 +73,7 @@ void main() {
   );
   setUp(() => loom = MockLoom());
 
-  @Dependencies([InboxFilters])
+  @Dependencies([inboxView, InboxFilters])
   ThreadPainter thread(WidgetTester t) => t
       .widgetList<CustomPaint>(find.byType(CustomPaint))
       .map((p) => p.painter)
@@ -90,7 +90,7 @@ void main() {
   }
 
   /// Every strand on screen is one unbroken line.
-  @Dependencies([InboxFilters])
+  @Dependencies([inboxView, InboxFilters])
   void whole(WidgetTester t, String why) {
     final List<List<Offset>> drawn = thread(t).drawn;
     expect(drawn, isNotEmpty, reason: "$why: the thread is gone");
@@ -106,7 +106,7 @@ void main() {
     }
   }
 
-  @Dependencies([InboxFilters])
+  @Dependencies([inboxView, InboxFilters])
   Future<List<_Seen>> watch(WidgetTester t, String why, {int n = 170}) async {
     final all = <_Seen>[thread(t).seen];
     for (var i = 0; i < n; i++) {
@@ -144,7 +144,7 @@ void main() {
   }
 
   /// A pull of [by] dp over [ms], still held.
-  @Dependencies([InboxFilters])
+  @Dependencies([inboxView, InboxFilters])
   Future<TestGesture> pull(WidgetTester t, double by, {int ms = 400}) async {
     final TestGesture g = await t.startGesture(const Offset(200, 420));
     final int n = ms ~/ 8;
@@ -329,7 +329,7 @@ void main() {
 
   /// Follows what the thread does by itself until it is at rest: it moves by
   /// at least [least], never far in a frame, and ends where it began.
-  @Dependencies([InboxFilters])
+  @Dependencies([inboxView, InboxFilters])
   Future<void> plays(WidgetTester t, String why, double least) async {
     List<Offset> last = [...thread(t).drawn.single];
     final rest = last;

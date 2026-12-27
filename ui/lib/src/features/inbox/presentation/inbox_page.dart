@@ -505,6 +505,7 @@ class _InboxPage extends HookConsumerWidget {
                             : f.tab;
                       },
                       stuck: stuck,
+                      onView: show,
                     ),
                   ),
                 // The toolbar stays put while the page under it changes, so

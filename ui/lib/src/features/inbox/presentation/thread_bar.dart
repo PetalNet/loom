@@ -85,7 +85,7 @@ typedef _Play = ({Act act, double start, double length, double x, double size});
 ///
 /// It lies over the page and stays while the page under it changes. The page
 /// keeps its place with a [_ThreadSpace]. docs/motion.md has how it moves.
-@Dependencies([InboxFilters])
+@Dependencies([inboxView, InboxFilters])
 class _ThreadBar extends ConsumerStatefulWidget {
   const new({
     required this.pull,
@@ -94,6 +94,7 @@ class _ThreadBar extends ConsumerStatefulWidget {
     required this.fade,
     required this.label,
     required this.stuck,
+    required this.onView,
   });
   final _SearchPull pull;
 
@@ -111,6 +112,9 @@ class _ThreadBar extends ConsumerStatefulWidget {
   /// How far the page has gone under the bar, from 0 to 1.
   final ValueListenable<double> stuck;
 
+  /// Shows another view of Chats.
+  final ValueChanged<ChatsView> onView;
+
   @override
   ConsumerState<_ThreadBar> createState() => _ThreadBarState();
 
@@ -123,11 +127,12 @@ class _ThreadBar extends ConsumerStatefulWidget {
       ..add(ObjectFlagProperty<_PagePlace Function()>.has("page", page))
       ..add(DiagnosticsProperty<Listenable>("fade", fade))
       ..add(ObjectFlagProperty<String Function()>.has("label", label))
-      ..add(DiagnosticsProperty<ValueListenable<double>>("stuck", stuck));
+      ..add(DiagnosticsProperty<ValueListenable<double>>("stuck", stuck))
+      ..add(ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView));
   }
 }
 
-@Dependencies([InboxFilters])
+@Dependencies([inboxView, InboxFilters])
 class _ThreadBarState extends ConsumerState<_ThreadBar>
     with TickerProviderStateMixin {
   /// Runs one word out and the next one in.
@@ -474,9 +479,18 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
       inboxRowsProvider(session),
     );
     if (rows.hasValue) _recolor(rows.requireValue, cs, c.motion);
-    final bool empty = ref.watch(
-      inboxFiltersProvider.select((f) => f.query.isEmpty),
+    final (:bool chats, :ChatsView view, :bool empty) = ref.watch(
+      inboxFiltersProvider.select(
+        (f) => (chats: f.chats, view: f.view, empty: f.query.isEmpty),
+      ),
     );
+    final (:bool loaded, :int invites) = ref.watch(
+      inboxViewProvider.select(
+        (v) => (loaded: v.rooms.hasValue, invites: v.invites),
+      ),
+    );
+    final bool showInvites =
+        chats && loaded && view == ChatsView.recent && invites > 0;
     final heads = <String, _Head>{};
     _Head head(String name) => heads[name] ??= _Head.of(c, name);
     // One room for every name, so the word stays put between them. Low
@@ -502,10 +516,12 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
         builder: (c, _) {
           final double width = box.maxWidth;
           final _Head name = head(widget.label());
-          // The word keeps off the view's name and the picture.
+          // The word keeps off the view's name, any waiting-invites button
+          // beside Recent, and the account picture.
+          final double titleEnd = showInvites ? name.right + 42 : name.right;
           final double beside = name.text.width > widest
-              ? name.right
-              : math.max(widest, name.right);
+              ? titleEnd
+              : math.max(widest, titleEnd);
           final double room =
               2 *
               [94.0, width / 2 - beside - 8, width / 2 - 92].reduce(math.min);
@@ -525,6 +541,9 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
             ));
           }
           final now = _Pulled.of(widget.pull, widget.position.value);
+          final _PagePlace place = now.at == 0
+              ? widget.page()
+              : (shown: 1, shift: 0);
           return Stack(
             children: [
               if (saying != null && now.at == 0)
@@ -534,6 +553,22 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                   right: 64,
                   height: _barHeight,
                   child: _touch(saying, beside),
+                ),
+              if (showInvites && now.at < .38)
+                Positioned(
+                  top: inset + name.top + name.text.height / 2 - 20,
+                  left: name.right + 2 + place.shift,
+                  child: IgnorePointer(
+                    ignoring: now.at > 0 || place.shown < 1,
+                    child: Opacity(
+                      opacity: (place.shown * (1 - threadBend(0, .38, now.at)))
+                          .clamp(0.0, 1.0),
+                      child: InviteCount(
+                        count: invites,
+                        onTap: () => widget.onView(ChatsView.invites),
+                      ),
+                    ),
+                  ),
                 ),
               Positioned(
                 top: inset + 10,
@@ -730,7 +765,7 @@ class _Head {
 }
 
 /// Paints the thread, the view's name beside it and what a pull says.
-@Dependencies([InboxFilters])
+@Dependencies([inboxView, InboxFilters])
 class ThreadPainter extends CustomPainter {
   new _({
     required this._bar,
