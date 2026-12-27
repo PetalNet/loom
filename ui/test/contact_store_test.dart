@@ -425,7 +425,7 @@ void main() {
       await deviceA.pin(aliceId, true);
       await deviceA.sync();
       // Let Device B's stream-triggered sync run to completion.
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await pumpEventQueue();
 
       check(deviceA.pinIds).deepEquals([aliceId]);
       check(deviceB.pinIds).deepEquals([aliceId]);
@@ -565,7 +565,7 @@ void main() {
     await deviceA.pin(id, true);
     await deviceA.setChannel(id, on: true);
     await deviceA.sync();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
     check(cloud.data).isNotNull().contains("channel/$id");
     check(kind(deviceB, alice)).equals(Kind.channels);
     check(kind(deviceB, bob)).equals(Kind.chats);
@@ -581,7 +581,7 @@ void main() {
     // Moving it back on the second device undoes it everywhere.
     await deviceB.setChannel(id, on: false);
     await deviceB.sync();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
     check(kind(deviceA, alice)).equals(Kind.chats);
     check(kind(restarted, alice)).equals(Kind.chats);
     check(deviceA.pinIds).deepEquals([id]);

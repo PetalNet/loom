@@ -22,7 +22,7 @@ void main() {
     (p) => p.id == "ines",
   );
   final String room = person.routes.first.roomId;
-  final Contact group = session.book.contacts.firstWhere(
+  final Contact groupChat = session.book.contacts.firstWhere(
     (p) => p.id == "weekenders",
   );
   Event event(
@@ -98,99 +98,15 @@ void main() {
 
   for (final (kind, who, x) in [
     ("1:1 chat", person, 18.0),
-    ("group", group, 14.0),
+    ("group", groupChat, 14.0),
   ]) {
-    testWidgets("a reply in a $kind shows its line, or a quote", (t) async {
+    group("in a $kind", () {
       final String inRoom = who.routes.first.roomId;
       Event said(String id, {bool own = false}) =>
           event(id, own: own, inRoom: inRoom);
       Event answer({required bool own}) =>
           event("reply", own: own, inRoom: inRoom, reply: reply.reply);
-      final inGroup = who == group;
-      for (final (original, own) in [
-        (true, false),
-        (true, true),
-        (false, true),
-        (false, false),
-      ]) {
-        await show(t, [
-          said("original", own: original),
-          answer(own: own),
-        ], who: who);
-        await t.pumpAndSettle();
-        check(find.text("quoted text")).findsNothing();
-        // A 1:1 chat has it at the end, unless both bubbles are there.
-        final bool atEnd = !inGroup && !(original && own);
-        // Bubbles across from it are turned in to, from the row they are in.
-        for (final (id, mine) in [("original", original), ("reply", own)]) {
-          if (mine == atEnd) continue;
-          final Rect drawn = line(t, id);
-          check(atEnd ? rowWidth(t, id) - drawn.right : drawn.left).equals(x);
-          check(drawn.width).isGreaterThan(0);
-        }
-        // Between two of theirs in a group it runs straight, down the face
-        // column.
-        if (inGroup && !original && !own) {
-          check(line(t, "reply"))
-            ..has((r) => r.left, "left").equals(x)
-            ..has((r) => r.width, "width").equals(0)
-            ..has((r) => r.height, "height").isGreaterThan(0);
-        }
-      }
-      // Further up, the quote is there and starts the line to your reply.
-      await show(t, [
-        said("original"),
-        said("between"),
-        answer(own: true),
-      ], who: who);
-      await t.pumpAndSettle();
-      check(find.text("quoted text")).findsOne();
-      final Rect hook = line(t, "reply");
-      check(hook.left).equals(x);
-      check(hook.width).isGreaterThan(0);
-      check(hook.top).isGreaterThan(0);
-
-      // A divider between the two starts clear of the line.
-      await show(t, [
-        said("original", own: true),
-        answer(own: false).copyWith(time: DateTime(2026, 1, 2)),
-      ], who: who);
-      await t.pumpAndSettle();
-      final Finder rule = find.descendant(
-        of: find.ancestor(
-          of: find.text("reply", findRichText: true),
-          matching: find.byType(ThreadLine),
-        ),
-        matching: find.byType(Divider),
-      );
-      final double edge = t
-          .getTopLeft(
-            find.ancestor(of: rule.first, matching: find.byType(ThreadLine)),
-          )
-          .dx;
-      if (inGroup) {
-        check(
-          t.getTopLeft(rule.first).dx + t.widget<Divider>(rule.first).indent!,
-        ).isGreaterThan(edge + x + 4);
-      } else {
-        check(
-          t.getTopRight(rule.last).dx - t.widget<Divider>(rule.last).endIndent!,
-        ).isLessThan(edge + rowWidth(t, "reply") - x - 4);
-      }
-
-      // So does a long reason your message failed, above a reply to it.
-      await show(t, [
-        said(
-          "original",
-          own: true,
-        ).copyWith(delivery: Delivery.failed, rejected: "Too old. " * 60),
-        answer(own: true),
-      ], who: who);
-      await t.pumpAndSettle();
-      final Finder failed = find.byIcon(Symbols.error_rounded);
-      check(t.getTopLeft(failed).dx).isGreaterThan(edge + x + 4);
-
-      // Replies in a row to one message share its quote and one line.
+      final inGroup = who == groupChat;
       Event also(String id, {required bool own, String to = "original"}) =>
           event(
             id,
@@ -198,71 +114,191 @@ void main() {
             inRoom: inRoom,
             reply: ReplyQuote(eventId: to, body: "quoted $to"),
           );
-      await show(t, [
-        said("original", own: true),
-        said("between"),
-        also("first", own: false),
-        also("second", own: false),
-        also("third", own: true),
-        also("other", own: true, to: "between"),
-      ], who: who);
-      await t.pumpAndSettle();
-      check(find.text("quoted original")).findsOne();
-      check(find.text("quoted between")).findsOne();
-      // It carries on past the first two on one side, to the third.
-      for (final id in ["first", "second"]) {
-        final Rect drawn = line(t, id);
-        check(inGroup ? drawn.left : rowWidth(t, id) - drawn.right).equals(x);
-        // In a group the second has the run's face at its foot, which the line
-        // stops above.
-        if (inGroup && id == "second") {
-          check(drawn.height).isGreaterThan(0);
+
+      /// Where the reply's row starts.
+      double edge(WidgetTester t) => t
+          .getTopLeft(
+            find.ancestor(
+              of: find.text("reply", findRichText: true),
+              matching: find.byType(ThreadLine),
+            ),
+          )
+          .dx;
+
+      testWidgets("a reply right under its original has a line and no quote", (
+        t,
+      ) async {
+        for (final (original, own) in [
+          (true, false),
+          (true, true),
+          (false, true),
+          (false, false),
+        ]) {
+          await show(t, [
+            said("original", own: original),
+            answer(own: own),
+          ], who: who);
+          await t.pumpAndSettle();
+          check(find.text("quoted text")).findsNothing();
+          // A 1:1 chat has it at the end, unless both bubbles are there.
+          final bool atEnd = !inGroup && !(original && own);
+          // Bubbles across from it are turned in to, from the row they are in.
+          for (final (id, mine) in [("original", original), ("reply", own)]) {
+            if (mine == atEnd) continue;
+            final Rect drawn = line(t, id);
+            check(atEnd ? rowWidth(t, id) - drawn.right : drawn.left).equals(x);
+            check(drawn.width).isGreaterThan(0);
+          }
+          // Between two of theirs in a group it runs straight, down the face
+          // column.
+          if (inGroup && !original && !own) {
+            check(line(t, "reply"))
+              ..has((r) => r.left, "left").equals(x)
+              ..has((r) => r.width, "width").equals(0)
+              ..has((r) => r.height, "height").isGreaterThan(0);
+          }
+        }
+      });
+
+      testWidgets(
+        "a reply further down has the quote, and the line starts there",
+        (t) async {
+          // The quote starts the line to your reply.
+          await show(t, [
+            said("original"),
+            said("between"),
+            answer(own: true),
+          ], who: who);
+          await t.pumpAndSettle();
+          check(find.text("quoted text")).findsOne();
+          final Rect hook = line(t, "reply");
+          check(hook.left).equals(x);
+          check(hook.width).isGreaterThan(0);
+          check(hook.top).isGreaterThan(0);
+        },
+      );
+
+      testWidgets("a divider starts clear of the line", (t) async {
+        await show(t, [
+          said("original", own: true),
+          answer(own: false).copyWith(time: DateTime(2026, 1, 2)),
+        ], who: who);
+        await t.pumpAndSettle();
+        final Finder rule = find.descendant(
+          of: find.ancestor(
+            of: find.text("reply", findRichText: true),
+            matching: find.byType(ThreadLine),
+          ),
+          matching: find.byType(Divider),
+        );
+        if (inGroup) {
+          check(
+            t.getTopLeft(rule.first).dx + t.widget<Divider>(rule.first).indent!,
+          ).isGreaterThan(edge(t) + x + 4);
         } else {
+          check(
+            t.getTopRight(rule.last).dx -
+                t.widget<Divider>(rule.last).endIndent!,
+          ).isLessThan(edge(t) + rowWidth(t, "reply") - x - 4);
+        }
+      });
+
+      testWidgets("a failed message's reason starts clear of the line", (
+        t,
+      ) async {
+        // The reason is long.
+        await show(t, [
+          said(
+            "original",
+            own: true,
+          ).copyWith(delivery: Delivery.failed, rejected: "Too old. " * 60),
+          answer(own: true),
+        ], who: who);
+        await t.pumpAndSettle();
+        final Finder failed = find.byIcon(Symbols.error_rounded);
+        check(t.getTopLeft(failed).dx).isGreaterThan(edge(t) + x + 4);
+      });
+
+      testWidgets(
+        "replies in a row to one message share its quote and one line",
+        (t) async {
+          await show(t, [
+            said("original", own: true),
+            said("between"),
+            also("first", own: false),
+            also("second", own: false),
+            also("third", own: true),
+            also("other", own: true, to: "between"),
+          ], who: who);
+          await t.pumpAndSettle();
+          check(find.text("quoted original")).findsOne();
+          check(find.text("quoted between")).findsOne();
+          // It carries on past the first two on one side, to the third.
+          for (final id in ["first", "second"]) {
+            final Rect drawn = line(t, id);
+            check(inGroup ? drawn.left : rowWidth(t, id) - drawn.right)
+                .equals(x);
+            // In a group the second has the run's face at its foot, which the
+            // line stops above.
+            if (inGroup && id == "second") {
+              check(drawn.height).isGreaterThan(0);
+            } else {
+              check(drawn.bottom).isGreaterThan(rowHeight(t, id));
+            }
+          }
+        },
+      );
+
+      testWidgets("two answers in a row share one line from their original", (
+        t,
+      ) async {
+        // Two answers of yours in a row leave room only at the start, so the
+        // whole line is there.
+        await show(t, [
+          said("original"),
+          also("first", own: true),
+          also("second", own: true),
+          also("third", own: false),
+        ], who: who);
+        await t.pumpAndSettle();
+        check(find.text("quoted original")).findsNothing();
+        for (final id in ["first", "second"]) {
+          final Rect drawn = line(t, id);
+          check(drawn.left).equals(x);
+          // It loops only at the last of yours, before theirs.
+          check(drawn.width).has((w) => w > 0, "loops").equals(id == "second");
           check(drawn.bottom).isGreaterThan(rowHeight(t, id));
         }
-      }
+      });
 
-      // Two answers of yours in a row leave room only at the start, so the
-      // whole line is there.
-      await show(t, [
-        said("original"),
-        also("first", own: true),
-        also("second", own: true),
-        also("third", own: false),
-      ], who: who);
-      await t.pumpAndSettle();
-      check(find.text("quoted original")).findsNothing();
-      for (final id in ["first", "second"]) {
-        final Rect drawn = line(t, id);
-        check(drawn.left).equals(x);
-        // It loops only at the last of yours, before theirs.
-        check(drawn.width).has((w) => w > 0, "loops").equals(id == "second");
-        check(drawn.bottom).isGreaterThan(rowHeight(t, id));
-      }
+      testWidgets("a chain of replies has a line for each", (t) async {
+        // A group's line runs across from yours, a 1:1 chat's from theirs.
+        await show(t, [
+          said("original", own: !inGroup),
+          also("first", own: inGroup),
+          also("second", own: inGroup, to: "first"),
+          also("third", own: !inGroup, to: "second"),
+          also("fourth", own: inGroup, to: "third"),
+        ], who: who);
+        await t.pumpAndSettle();
+        check(line(t, "first").width).equals(0);
+        check(line(t, "second").width).isGreaterThan(0);
+      });
 
-      // The same goes for a chain. A group's line runs across from yours, a
-      // 1:1 chat's across from theirs.
-      await show(t, [
-        said("original", own: !inGroup),
-        also("first", own: inGroup),
-        also("second", own: inGroup, to: "first"),
-        also("third", own: !inGroup, to: "second"),
-        also("fourth", own: inGroup, to: "third"),
-      ], who: who);
-      await t.pumpAndSettle();
-      check(line(t, "first").width).equals(0);
-      check(line(t, "second").width).isGreaterThan(0);
-
-      // And for a line that starts at a quote.
-      await show(t, [
-        said("original", own: true),
-        said("between"),
-        also("late", own: false),
-        also("later", own: true),
-      ], who: who);
-      await t.pumpAndSettle();
-      check(find.text("quoted original")).findsOne();
-      if (!inGroup) check(line(t, "late").width).isGreaterThan(0);
+      testWidgets(
+        "a line that starts at a quote runs across to the next reply",
+        (t) async {
+          await show(t, [
+            said("original", own: true),
+            said("between"),
+            also("late", own: false),
+            also("later", own: true),
+          ], who: who);
+          await t.pumpAndSettle();
+          check(find.text("quoted original")).findsOne();
+          if (!inGroup) check(line(t, "late").width).isGreaterThan(0);
+        },
+      );
     });
   }
 

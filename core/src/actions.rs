@@ -5389,6 +5389,12 @@ mod person_verification_tests {
         assert_eq!(loom.sas_state(&flow).await.unwrap().0, "done");
         enc.request_user_identity(dev_id).await.unwrap();
         assert!(loom.user_trust("@dev:loom.test").await.unwrap().verified);
+
+        // With the trust in the store, the server is not asked for it.
+        let requests = async || server.server().received_requests().await.unwrap().len();
+        let before = requests().await;
+        assert_eq!(loom.sas_state(&flow).await.unwrap().0, "done");
+        assert_eq!(requests().await, before);
     }
 
     #[tokio::test]

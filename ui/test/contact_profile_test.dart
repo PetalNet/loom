@@ -3,17 +3,20 @@ import "dart:convert";
 import "dart:typed_data";
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter/gestures.dart"
     show PointerDeviceKind, kSecondaryMouseButton;
 import "package:flutter/services.dart" show LogicalKeyboardKey;
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_ui.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/people/presentation/call_menu.dart";
@@ -22,11 +25,15 @@ import "package:loom_ui_shell/src/features/people/presentation/contact_edit_page
 import "package:loom_ui_shell/src/features/people/presentation/contact_link_page.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_media_viewer.dart";
 import "package:loom_ui_shell/src/features/people/presentation/contact_profile.dart";
+import "package:loom_ui_shell/src/features/people/presentation/start_chat_card.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/route_settings_page.dart";
 import "package:material_ui/material_ui.dart";
+
+import "fixed_clock.dart";
 
 // Minimal valid 1x1 PNG for banner & avatar persistence tests.
 final Uint8List _tinyPng = base64Decode(
@@ -117,6 +124,15 @@ class _PhotoAt86 extends _FixtureSession {
   }
 }
 
+/// Offers [target] to everyone.
+class _Offering extends NetworkRegistry {
+  new(super.registered, this.target);
+  final NewChatTarget target;
+
+  @override
+  Iterable<NewChatTarget> destinations(List<String> handles) => [target];
+}
+
 void main() {
   test(
     "banner and avatar overrides round-trip through ContactStore merge",
@@ -148,13 +164,13 @@ void main() {
     },
   );
 
-  testWidgets(
-    "contact page deduplicates phone channels, toggles Ghost without snackbar, and confirms unlink",
-    (t) async {
+  group("a contact with two networks on one number", () {
+    /// Maya's page, opened from a button.
+    Future<void> open(WidgetTester t) async {
       await t.binding.setSurfaceSize(const Size(420, 860));
       addTearDown(() => t.binding.setSurfaceSize(null));
 
-      final int now = DateTime.now().millisecondsSinceEpoch;
+      final int now = clock.now().millisecondsSinceEpoch;
       final session = _FixtureSession([
         _room(
           "!imsg",
@@ -230,7 +246,10 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
+    }
 
+    testWidgets("is one number with both networks under it", (t) async {
+      await open(t);
       // Hero & Action dock. Chat is the dock button only; the settings tile
       // of the same name is gone (#406).
       check(find.text("Maya Linden")).findsOne();
@@ -242,13 +261,21 @@ void main() {
       check(find.text("+15552348910")).findsOne();
       check(find.text("iMessage")).findsOne();
       check(find.text("Google Messages")).findsOne();
+    });
 
+    testWidgets("copies the number in place, with no snackbar", (t) async {
+      await open(t);
       // Tapping handle copies inline with "Copied" subtitle (no snackbar).
       await t.tap(find.text("+15552348910"));
       await t.pump();
       check(find.text("Copied")).findsOne();
       check(find.byType(SnackBar)).findsNothing();
+    });
 
+    testWidgets("lists the groups in common, and no media card without media", (
+      t,
+    ) async {
+      await open(t);
       // Real group in common is shown.
       check(find.text("Groups in common")).findsOne();
       check(find.text("Weekend Plans")).findsOne();
@@ -258,26 +285,35 @@ void main() {
       // No shared media, so no media card.
       check(find.text("Media")).findsNothing();
       check(find.text("No media yet")).findsNothing();
+    });
 
-      // #406: Chat settings is a gear in the top bar, level with Back and
-      // the menu, and it is the page's only way in: the tile is gone.
-      check(find.text("Alerts & mute")).findsNothing();
-      final Finder gear = find.byTooltip("Chat settings");
-      check(gear).findsOne();
-      check(t.getCenter(gear).dy)
-          .equals(t.getCenter(find.byTooltip("Back")).dy);
-      check(t.getCenter(gear).dy)
-          .equals(t.getCenter(find.byTooltip("More options")).dy);
-      check(t.getCenter(gear).dx)
-          .isLessThan(t.getCenter(find.byTooltip("More options")).dx);
-      await t.tap(gear);
-      await t.pumpAndSettle();
-      check(find.byType(RouteSettingsPage)).findsOne();
-      // Ghost Mode has one control for a contact, and it is not in here.
-      check(find.textContaining("Ghost Mode for")).findsNothing();
-      await t.pageBack();
-      await t.pumpAndSettle();
+    testWidgets(
+      "opens Chat settings from the gear beside the menu, and nowhere else",
+      (t) async {
+        await open(t);
+        // #406: Chat settings is a gear in the top bar, level with Back and
+        // the menu, and it is the page's only way in: the tile is gone.
+        check(find.text("Alerts & mute")).findsNothing();
+        final Finder gear = find.byTooltip("Chat settings");
+        check(gear).findsOne();
+        check(t.getCenter(gear).dy)
+            .equals(t.getCenter(find.byTooltip("Back")).dy);
+        check(t.getCenter(gear).dy)
+            .equals(t.getCenter(find.byTooltip("More options")).dy);
+        check(t.getCenter(gear).dx)
+            .isLessThan(t.getCenter(find.byTooltip("More options")).dx);
+        await t.tap(gear);
+        await t.pumpAndSettle();
+        check(find.byType(RouteSettingsPage)).findsOne();
+        // Ghost Mode has one control for a contact, and it is not in here.
+        check(find.textContaining("Ghost Mode for")).findsNothing();
+        await t.pageBack();
+        await t.pumpAndSettle();
+      },
+    );
 
+    testWidgets("turns Ghost Mode on in its tile, with no snackbar", (t) async {
+      await open(t);
       // Ghost bento tile toggles in-place with zero snackbar.
       check(find.text("Ghost")).findsOne();
       check(find.text("Off")).findsOne();
@@ -285,27 +321,36 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("On")).findsOne();
       check(find.byType(SnackBar)).findsNothing();
+    });
 
-      // A mouse right-clicks for Ghost Mode's timers; holding does nothing.
-      final TestGesture hold = await t.startGesture(
-        t.getCenter(find.text("Ghost")),
-        kind: PointerDeviceKind.mouse,
-      );
-      await t.pump(const Duration(seconds: 1));
-      check(find.byType(ChoiceChip)).findsNothing();
-      await hold.cancel();
-      await hold.removePointer();
-      await t.pumpAndSettle();
-      await t.tap(
-        find.text("Ghost"),
-        kind: PointerDeviceKind.mouse,
-        buttons: kSecondaryMouseButton,
-      );
-      await t.pumpAndSettle();
-      check(find.byType(ChoiceChip)).findsAtLeast(1);
-      await t.tapAt(const Offset(4, 4));
-      await t.pumpAndSettle();
+    testWidgets(
+      "opens Ghost Mode's timers on a right click, not a held mouse",
+      (t) async {
+        await open(t);
+        // A mouse right-clicks for Ghost Mode's timers; holding does nothing.
+        final TestGesture hold = await t.startGesture(
+          t.getCenter(find.text("Ghost")),
+          kind: PointerDeviceKind.mouse,
+        );
+        await t.pump(const Duration(seconds: 1));
+        check(find.byType(ChoiceChip)).findsNothing();
+        await hold.cancel();
+        await hold.removePointer();
+        await t.pumpAndSettle();
+        await t.tap(
+          find.text("Ghost"),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await t.pumpAndSettle();
+        check(find.byType(ChoiceChip)).findsAtLeast(1);
+        await t.tapAt(const Offset(4, 4));
+        await t.pumpAndSettle();
+      },
+    );
 
+    testWidgets("has a network's own menu on a right click", (t) async {
+      await open(t);
       // A right-click on a network chip opens a plain context menu.
       await t.tap(
         find.text("Google Messages"),
@@ -313,17 +358,20 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await t.pumpAndSettle();
-      final Finder open = find.widgetWithText(
+      final Finder item = find.widgetWithText(
         MenuItemButton,
         "Open Google Messages",
       );
-      check(open).findsOne();
+      check(item).findsOne();
       check(find.widgetWithText(MenuItemButton, "Unlink Google Messages"))
           .findsOne();
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
-      check(open).findsNothing();
+      check(item).findsNothing();
+    });
 
+    testWidgets("unlinks a network only after a yes", (t) async {
+      await open(t);
       // Long-pressing a network chip opens anchored menu -> Unlink confirmation.
       await t.longPress(find.text("Google Messages"));
       await t.pumpAndSettle();
@@ -344,8 +392,8 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Google Messages")).findsNothing();
       check(find.text("iMessage")).findsOne();
-    },
-  );
+    });
+  });
 
   // #405: the choices sit under the picture, a swipe moves between them,
   // and each one is saved as it is landed on.
@@ -526,9 +574,9 @@ void main() {
     check(find.text("Custom photo")).findsNothing();
   });
 
-  testWidgets(
-    "top-right menu opens Apple-calm Edit Details, Avatar/Banner viewer, and full-screen Linking page",
-    (t) async {
+  group("a contact with another chat to link", () {
+    /// Maya's page, opened from a button.
+    Future<void> open(WidgetTester t) async {
       await t.binding.setSurfaceSize(const Size(420, 860));
       addTearDown(() => t.binding.setSurfaceSize(null));
 
@@ -572,7 +620,12 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
+    }
 
+    testWidgets("shows the picture full screen, with its choices under it", (
+      t,
+    ) async {
+      await open(t);
       // Tap Avatar -> fullscreen viewer with the choices already under the
       // picture: no Edit photo step, nothing to confirm, one X to close.
       await t.tap(find.byType(Avatar).first);
@@ -593,9 +646,19 @@ void main() {
             )
             .dx,
       ).equals(210);
+      // It is only the picture, with no network's mark on it.
+      check(
+        find.descendant(
+          of: find.byKey(ContactMediaViewer.pagerKey),
+          matching: find.byType(Mark),
+        ),
+      ).findsNothing();
       await t.tap(find.byTooltip("Close"));
       await t.pumpAndSettle();
+    });
 
+    testWidgets("adds an email from Edit details in the menu", (t) async {
+      await open(t);
       // Top-right ⋮ menu -> Edit details -> Apple-calm full-page editor.
       await t.tap(find.byTooltip("More options"));
       await t.pumpAndSettle();
@@ -621,7 +684,10 @@ void main() {
       await t.tap(find.text("Done"));
       await t.pumpAndSettle();
       check(find.text("maya@example.com")).findsOne();
+    });
 
+    testWidgets("links the suggested chat from Link", (t) async {
+      await open(t);
       // + Link opens full-screen Networks / Linking page with Suggested + floating dock.
       await t.tap(find.text("Link"));
       await t.pumpAndSettle();
@@ -637,8 +703,8 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("@maya")).findsOne();
       check(find.text("Instagram")).findsAtLeast(1);
-    },
-  );
+    });
+  });
 
   /// Opens a page from inside the app's own scope.
   Future<void> show(
@@ -727,6 +793,75 @@ void main() {
     );
     check(find.textContaining("2 people")).findsOne();
     check(find.textContaining("1 people")).findsNothing();
+  });
+
+  testWidgets("a new chat whose room never shows up is let go", (t) async {
+    await t.binding.setSurfaceSize(const Size(420, 1600));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final session = _FixtureSession([
+      _room(
+        "!sig",
+        "Maya Linden",
+        network: "signal",
+        handles: ["+15552348910"],
+      ),
+    ]);
+    var released = 0;
+    final NewChatTarget target = (
+      service: Network.imessage,
+      sender: "+15552340000",
+      recipient: "+15552348910",
+      begin: () async => "!never",
+      release: () => released++,
+    );
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...previewOverrides(session),
+          networkRegistryProvider(session).overrideWith(
+            (ref) => _Offering([
+              MatrixAdapter(session, ref.read(controlProvider(session))),
+            ], target),
+          ),
+        ],
+        child: MaterialApp(
+          home: Consumer(
+            builder: (context, ref, _) {
+              final Contact? maya = ref
+                  .watch(addressBookProvider(session))
+                  .cards
+                  .where((c) => c.name == "Maya Linden")
+                  .firstOrNull;
+              return TextButton(
+                onPressed: maya == null
+                    ? null
+                    : () => openContactProfile(context, maya),
+                child: const Text("Open profile"),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text("Open profile"));
+    await t.pumpAndSettle();
+    await t.tap(
+      find.descendant(
+        of: find.byType(StartChatCard),
+        matching: find.text("iMessage"),
+      ),
+    );
+    // The room list has a while to name the room.
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    check(released).equals(0);
+    for (var i = 0; i < 40; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    check(released).equals(1);
+    check(find.byType(Conversation)).findsNothing();
   });
 
   testWidgets("a namesake is suggested in any script", (t) async {

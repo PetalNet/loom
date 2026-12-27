@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:io";
 
 import "package:checks/checks.dart";
 import "package:flutter/rendering.dart";
@@ -80,6 +81,14 @@ Future<void> _report(WidgetTester t) async {
   await t.pump();
 }
 
+/// The player's files go to [getSystemTempDirectory], the test's own.
+final class _Temp extends IOOverrides {
+  final Directory _folder = Directory.systemTemp.createTempSync("loom-voice");
+
+  @override
+  Directory getSystemTempDirectory() => _folder;
+}
+
 const _note = "The voice note";
 
 /// Turns the message saying [_note] into one.
@@ -130,6 +139,14 @@ class Quiet extends MockLoom {
 }
 
 void main() {
+  setUp(() {
+    final temp = _Temp();
+    IOOverrides.global = temp;
+    addTearDown(() {
+      IOOverrides.global = null;
+      temp.getSystemTempDirectory().deleteSync(recursive: true);
+    });
+  });
   test("bars fit any width and keep the loudest", () {
     check(barsFromHex("0f")).isNotNull().deepEquals([0, 1]);
     check(barsFromHex("")).isNull();

@@ -433,6 +433,12 @@ mod tests {
             step(&plain.with_receipts(receipt("$gone")), None).step,
             "seen"
         );
+        // A reaction outside the cache has no place or time to compare.
+        let empty = Bridged::new(ME, &HashSet::new(), &[]);
+        assert_eq!(
+            step(&empty.with_receipts(receipt("$later")), None).step,
+            "delivered"
+        );
     }
 
     #[test]
