@@ -122,7 +122,8 @@ void main() {
         .isFalse();
     check(visible("Me! Be ready at eight")).isTrue();
     check(shows("Up past the old mill")).isFalse();
-    await tap(t, "Instagram");
+    await t.tap(find.bySemanticsLabel("Instagram"));
+    await t.pumpAndSettle();
     check(visible("Up past the old mill")).isTrue();
     check(shows("Me! Be ready at eight")).isFalse();
     // The send button answers on the network that is showing.

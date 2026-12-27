@@ -45,6 +45,7 @@ import "composer_bar.dart";
 import "invite_view.dart";
 import "message_dialogs.dart";
 import "moved_banner.dart";
+import "network_chips.dart";
 import "open_chat.dart" show followLeaving;
 import "panel_slot.dart";
 import "pinned_banner.dart";
@@ -269,6 +270,9 @@ class ChatPage extends HookConsumerWidget {
       networkRegistryProvider(session),
     );
     final String? shown = ref.watch(shownRoomProvider);
+    // The networks float over the messages, unless the header has them.
+    final bool floating =
+        thread == null && person.routes.length > 1 && !ChatNetworks.inHeader(c);
     final EdgeInsets around = MediaQuery.viewPaddingOf(c);
     final double below = math.max(
       around.bottom,
@@ -311,12 +315,8 @@ class ChatPage extends HookConsumerWidget {
                                 .forRoom(r.roomId)
                                 .chat
                                 .visibility(r.roomId),
-                        if (person.routes.length > 1 &&
-                            !ChatNetworks.inHeader(c))
-                          const ChatNetworks()
-                        else
-                          gap,
                         SaveSenderSuggestion(person: person),
+                        gap,
                       ],
                     ),
             ),
@@ -325,7 +325,28 @@ class ChatPage extends HookConsumerWidget {
                 builder: (_, room) => Column(
                   children: [
                     Expanded(
-                      child: ChatMessages(behind: behind, keyboard: keyboard),
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: ChatMessages(
+                              behind: behind,
+                              keyboard: keyboard,
+                              over: floating ? NetworkChips.room : 0,
+                            ),
+                          ),
+                          // Messages pass behind it, on both sides.
+                          if (floating)
+                            const Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              child: Center(
+                                heightFactor: 1,
+                                child: ChatNetworks(),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                     ConstrainedBox(
                       constraints: BoxConstraints(maxHeight: room.maxHeight),

@@ -246,7 +246,9 @@ void main() {
       }
       check(container.read(chipOrderProvider(session, person.id)).length)
           .equals(2);
-      await t.tap(find.text(person.routes.last.network.label).first);
+      await t.tap(
+        find.bySemanticsLabel(person.routes.last.network.label).first,
+      );
       await t.pumpAndSettle();
       check(find.text("first account text").evaluate().isEmpty).isTrue();
       check(find.text("second account text").evaluate().length).equals(1);

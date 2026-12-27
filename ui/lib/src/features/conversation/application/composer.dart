@@ -1443,11 +1443,11 @@ class Composer extends _$Composer {
     _activate(next ?? routes.first);
   }
 
-  void pickRoute(Endpoint r) {
+  void pickRoute(Endpoint r, {bool tick = true}) {
     _touched++;
     if (r == _route || _now.editing != null || _now.busy) return;
     _typing.stop();
-    _tick();
+    if (tick) _tick();
     _activate(r);
     _controls.go(r);
   }

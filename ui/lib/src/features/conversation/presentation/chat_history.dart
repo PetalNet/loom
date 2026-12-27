@@ -570,8 +570,9 @@ class ChatHistory extends _$ChatHistory {
       state = state.copyWith(unreadBelow: false);
       return;
     }
-    final double top = box.localToGlobal(Offset.zero).dy;
-    final double bottom = top + box.size.height - state.under;
+    final double start = box.localToGlobal(Offset.zero).dy;
+    final double top = start + _controls.over;
+    final double bottom = start + box.size.height - state.under;
     final double rowTop = row.localToGlobal(Offset.zero).dy;
     if (rowTop + row.size.height > top && rowTop < bottom) {
       _unread = 0;
@@ -625,9 +626,14 @@ class ChatHistory extends _$ChatHistory {
     }
     final BuildContext? target = _firstUnread?.currentContext;
     if (target != null && target.mounted) {
+      // Near the top, and clear of what floats over it.
+      final double free =
+          _scroll.position.viewportDimension - (target.size?.height ?? 0);
       await Scrollable.ensureVisible(
         target,
-        alignment: .9,
+        alignment: free <= 0
+            ? .9
+            : math.min(.9, 1 - (_controls.over + 8) / free).clamp(0, 1),
         duration: target.motion,
       );
     }

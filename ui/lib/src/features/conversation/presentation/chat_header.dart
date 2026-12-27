@@ -310,8 +310,7 @@ class ChatNetworks extends ConsumerWidget {
     );
     return NetworkChips(
       compact: compact,
-      // Two names fit beside the person's from about here on.
-      icons: compact && (chips.length > 2 || MediaQuery.sizeOf(c).width < 672),
+      floating: !compact,
       names: ref.watch(networkNamesProvider).unlockView,
       routes: chips,
       typing: watchTyping(
@@ -325,7 +324,9 @@ class ChatNetworks extends ConsumerWidget {
           if (!reads.contains(r.roomId) && unread.contains(r.roomId)) r.roomId,
       },
       current: ref.watch(chatRouteProvider),
-      onPick: ref.read(composerProvider.notifier).pickRoute,
+      // The switcher is felt by itself.
+      onPick: (r) =>
+          ref.read(composerProvider.notifier).pickRoute(r, tick: false),
     );
   }
 

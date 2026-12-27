@@ -11,6 +11,7 @@ import "package:loom_ui_shell/src/components/scroll_edge_fade.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/bar_glass.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/code_view.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/network_chips.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -170,7 +171,8 @@ void main() {
       await t.pumpAndSettle();
     }
     isAll(flat);
-    scroll.jumpTo(scroll.position.maxScrollExtent - 16);
+    // The oldest message rests below the networks that float over it.
+    scroll.jumpTo(scroll.position.maxScrollExtent - NetworkChips.room - 16);
     await t.pumpAndSettle();
     isAll(Color.lerp(flat, lit, .5)!);
 

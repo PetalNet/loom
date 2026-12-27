@@ -55,7 +55,12 @@ const _edge = 8.0;
   Receipts,
 ])
 class ChatMessages extends HookConsumerWidget {
-  const new({required this.behind, this.keyboard = 0, super.key});
+  const new({
+    required this.behind,
+    this.keyboard = 0,
+    this.over = 0,
+    super.key,
+  });
 
   /// Set to how far messages have gone under the header: 0 with none there, 1
   /// from 16 dp.
@@ -64,12 +69,17 @@ class ChatMessages extends HookConsumerWidget {
   /// How far the keyboard reaches up under the message bar.
   final double keyboard;
 
+  /// How much of the top is under what floats over it. Messages pass behind
+  /// that, and the oldest one rests below it.
+  final double over;
+
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<ValueNotifier<double>>("behind", behind))
-      ..add(DoubleProperty("keyboard", keyboard));
+      ..add(DoubleProperty("keyboard", keyboard))
+      ..add(DoubleProperty("over", over));
   }
 
   @override
@@ -119,7 +129,7 @@ class ChatMessages extends HookConsumerWidget {
     final int replies = ref.watch(
       receiptsProvider.select((r) => r.threads.length),
     );
-    final ChatControls controls = ref.watch(chatControlsProvider);
+    final ChatControls controls = ref.watch(chatControlsProvider)..over = over;
     final ScrollController scroll = controls.scroll;
     final ObjectRef<({double keyboard, double panel})> laid = useRef((
       keyboard: keyboard,
@@ -400,7 +410,7 @@ class ChatMessages extends HookConsumerWidget {
                                           ),
                                           SliverToBoxAdapter(
                                             key: oldest,
-                                            child: const SizedBox(height: 8),
+                                            child: SizedBox(height: 8 + over),
                                           ),
                                         ],
                                       ),
@@ -441,7 +451,7 @@ class ChatMessages extends HookConsumerWidget {
                   // Under it, what is new in a thread whose summary is out of
                   // sight (#236).
                   Positioned(
-                    top: 8,
+                    top: 8 + over,
                     left: 16,
                     right: 16,
                     child: Column(

@@ -39,6 +39,9 @@ class ChatControls {
   final attachMenu = MenuController();
   final attachFocus = FocusNode(debugLabel: "attach popover");
 
+  /// How much of the timeline's top is under what floats over it.
+  double over = 0;
+
   /// How tall the message bar and all with it is, and the panel in it alone:
   /// as of this frame's layout, so that the timeline laid out after them moves
   /// on the same frame.

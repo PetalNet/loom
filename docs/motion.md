@@ -98,6 +98,7 @@ curve.
 | **Chat header** | How far messages have gone under it | From the page's colour to `surfaceContainer` over the first 16 dp, with what sits between it and the messages | The same: it follows the scroll |
 | **The thread's word** | One value, 0 to 1 | The old word runs out to the right and the new one follows it from the left, on one smooth curve over 1.3 to 2.8 s by its length. [Below](#the-thread) | At once |
 | **What a word does**, and a pluck | One clock | 2 to 3.4 s, once. Starts and ends exactly where the thread lies | Nothing |
+| **The network switcher** | The marker's position, and how far it is taken up | The marker holds on to its network and gives up to 0.3 of the way to the next; past 0.64 of the finger's 54 dp it leaps there on a spring, and once let go it springs home with the finger's speed, a touch past its place. The name opens and the pill's width follow the marker. In hand, the marks near it grow by up to a fifth. Past the last network it stretches | A finger still moves the marker; the rest is at once |
 | **A network's knot** | One value, 0 to 1 | Pulls tight, or comes loose, over 700 ms, `Curves.easeInOut` | At once |
 | **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
 
