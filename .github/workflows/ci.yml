@@ -176,7 +176,7 @@ jobs:
 
       # The parts of the Android shell that need no phone, with the runner's
       # own Kotlin. org.json is a stub in the SDK, so the real one goes first.
-      - name: Test Android's drafts, iMessage history and what sign-out erases
+      - name: Test Android's drafts, iMessage history, background delivery and what sign-out erases
         run: |
           json="$RUNNER_TEMP/json.jar"
           [ -f "$json" ] || curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$json" https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
@@ -195,6 +195,10 @@ jobs:
           kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/history.jar" \
             "${shared[@]}" "$tests"/{AtomicFileStub,LiveHistoryTest}.kt
           java -cp "$RUNNER_TEMP/history.jar:$json:$sdk" dev.petalnet.loom_ui_shell.LiveHistoryTestKt
+          kotlinc -nowarn -include-runtime -cp "$sdk" -d "$RUNNER_TEMP/delivery.jar" \
+            "$main"/petalnet/loom_ui_shell/{MatrixDeliveryPreference,BackgroundDeliveryGate}.kt \
+            "$tests/AtomicFileStub.kt" tool/matrix_delivery/test/MatrixDeliveryPreferenceTest.kt
+          java -cp "$RUNNER_TEMP/delivery.jar:$sdk" dev.petalnet.loom_ui_shell.MatrixDeliveryPreferenceTestKt
 
       - uses: actions/cache@v4
         with:
