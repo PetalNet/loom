@@ -4,20 +4,24 @@ import "package:flutter/semantics.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/leave_swipe.dart";
+import "../../../app/loom_theme.dart";
 import "../../../app/theme.dart";
 import "bar_glass.dart";
 import "bubble_style.dart";
+import "chat_background.dart";
 
 const _messageWidth = 480.0;
 
-/// Radius 20 with tucked corners on the sender's side inside a run.
+/// Radius 20 with tucked corners on the sender's side inside a run, or the
+/// active [LoomChatStyle] geometry when [spec] is supplied.
 BorderRadius bubbleCorners({
   required bool own,
   required bool first,
   required bool last,
+  BubbleShapeSpec spec = BubbleShapeSpec.defaults,
 }) {
-  const r = Radius.circular(20);
-  const t = Radius.circular(6);
+  final r = Radius.circular(spec.radius);
+  final t = Radius.circular(spec.groupedRadius);
   return own
       ? BorderRadius.only(
           topLeft: r,
@@ -33,6 +37,19 @@ BorderRadius bubbleCorners({
         );
 }
 
+/// [bubbleCorners] resolved from the active theme's [LoomChatStyle].
+BorderRadius bubbleCornersFor(
+  BuildContext c, {
+  required bool own,
+  required bool first,
+  required bool last,
+}) => bubbleCorners(
+  own: own,
+  first: first,
+  last: last,
+  spec: LoomChatStyle.of(c).bubbles,
+);
+
 /// The composer's text and hint: 15 px on the same evenly split 18 px line
 /// as its strut, so the glyphs sit centred in the line box (#37).
 TextStyle _composerText(Color color) => type(
@@ -43,11 +60,15 @@ TextStyle _composerText(Color color) => type(
 
 /// The surface of a bar over a list: the page's own while nothing is under it,
 /// and lighter as the list goes [behind].
-Color headerSurface(BuildContext c, double behind) => Color.lerp(
-  Theme.of(c).scaffoldBackgroundColor,
-  Theme.of(c).colorScheme.surfaceContainer,
-  behind,
-)!;
+Color headerSurface(BuildContext c, double behind, {bool home = false}) {
+  final LoomChatStyle style = LoomChatStyle.of(c);
+  final Color scrolled =
+      (home
+          ? style.homeScrolledHeaderSurface
+          : style.chatScrolledHeaderSurface) ??
+      Theme.of(c).colorScheme.surfaceContainer;
+  return Color.lerp(Theme.of(c).scaffoldBackgroundColor, scrolled, behind)!;
+}
 
 /// A bubble's widest: 60% of the pane on a wide window, as Beeper's
 /// (Eli 12-09: fewer lines), and never less than 480 dp or 70% of a
@@ -83,24 +104,58 @@ Widget messageBubble(
   bool flush = false,
   bool failed = false,
   bool mention = false,
+  bool last = false,
+  bool first = true,
 }) {
   final ColorScheme colors = Theme.of(c).colorScheme;
-  return ClipRRect(
+  final BubbleShapeSpec spec = LoomChatStyle.of(c).bubbles;
+  final EdgeInsets basePad = bubblePaddingOf(c);
+  final Color? fill = failed || tile
+      ? null
+      : own
+      ? colors.primaryContainer
+      : mention
+      ? mentionFill(colors)
+      : colors.surfaceContainerHigh;
+  final bool tailed =
+      spec.style == BubbleStyleKind.tailed && last && !tile && !flush;
+  const tailWidth = 6.0;
+  if (tailed) {
+    final shape = TailedBubbleBorder(
+      own: own,
+      radius: spec.radius,
+      topCorner: first ? spec.radius : spec.groupedRadius,
+      side: failed
+          ? BorderSide(color: colors.error, width: 1.5)
+          : BorderSide.none,
+    );
+    final tailPad = own
+        ? const EdgeInsets.only(right: tailWidth)
+        : const EdgeInsets.only(left: tailWidth);
+    return ClipPath(
+      key: key,
+      clipper: ShapeBorderClipper(shape: shape),
+      child: Container(
+        constraints: BoxConstraints(maxWidth: maxWidth + tailWidth),
+        padding: basePad + tailPad,
+        decoration: ShapeDecoration(color: fill, shape: shape),
+        child: child,
+      ),
+    );
+  }
+  final EdgeInsetsGeometry? tailBodyInset =
+      spec.style == BubbleStyleKind.tailed && !tile
+      ? (own
+            ? const EdgeInsets.only(right: tailWidth)
+            : const EdgeInsets.only(left: tailWidth))
+      : null;
+  final bubble = ClipRRect(
     key: key,
     borderRadius: corners,
     child: Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: tile || flush ? EdgeInsets.zero : bubblePadding,
-      decoration: BoxDecoration(
-        color: failed || tile
-            ? null
-            : own
-            ? colors.primaryContainer
-            : mention
-            ? mentionFill(colors)
-            : colors.surfaceContainerHigh,
-        borderRadius: corners,
-      ),
+      padding: tile || flush ? EdgeInsets.zero : basePad,
+      decoration: BoxDecoration(color: fill, borderRadius: corners),
       // Over the child, which may be a photo that fills the bubble.
       foregroundDecoration: failed
           ? BoxDecoration(
@@ -111,6 +166,9 @@ Widget messageBubble(
       child: child,
     ),
   );
+  return tailBodyInset == null
+      ? bubble
+      : Padding(padding: tailBodyInset, child: bubble);
 }
 
 /// The message bar: one Material 3 surfaceContainer pill with [button] beside

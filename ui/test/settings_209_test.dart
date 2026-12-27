@@ -530,11 +530,11 @@ void main() {
     await t.pageBack();
     await t.pumpAndSettle();
     await t.scrollUntilVisible(
-      find.textContaining("System · Haptics"),
+      find.textContaining("System · "),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    check(find.textContaining("System · Haptics").evaluate()).isNotEmpty();
+    check(find.textContaining("System · ").evaluate()).isNotEmpty();
   });
 
   testWidgets("Dark appearance slides shut with the rows below it", (t) async {

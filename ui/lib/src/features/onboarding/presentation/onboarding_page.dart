@@ -1,5 +1,3 @@
-import "dart:async";
-
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -15,13 +13,13 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
-import "../../../app/wallpaper.dart";
 import "../../../components/setup_page.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/chat_preferences.dart";
+import "../../settings/presentation/theme_picker.dart";
 import "../application/first_run.dart";
 import "sample_chat.dart";
 import "sample_inbox.dart";
@@ -62,9 +60,6 @@ class OnboardingPage extends HookConsumerWidget {
     final ({bool haptics, bool night, bool system, bool wallpaper}) prefs = ref
         .watch(preferencesProvider);
     final Preferences look = ref.read(preferencesProvider.notifier);
-    final bool hasWallpaper = ref.watch(
-      wallpaperProvider.select((palette) => palette != null),
-    );
     // A computer has buttons in place of swipes, already set.
     final List<_Step> steps = [
       _Step.networks,
@@ -187,19 +182,8 @@ class OnboardingPage extends HookConsumerWidget {
               }
             },
           ),
-          // Only where the phone has a palette to give, as in Settings.
-          if (hasWallpaper) ...[
-            const SizedBox(height: 12),
-            SwitchListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              title: const Text("Use wallpaper colors"),
-              subtitle: const Text(
-                "Match the colors your phone takes from its wallpaper",
-              ),
-              value: prefs.wallpaper,
-              onChanged: (on) => unawaited(look.wallpaperColors(on: on)),
-            ),
-          ],
+          const SizedBox(height: 16),
+          const OnboardingThemeStrip(),
         ],
       ),
     };

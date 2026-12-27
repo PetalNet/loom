@@ -12,6 +12,7 @@ import "../../../app/theme.dart";
 import "../../../components/identity.dart";
 import "../../../components/unfold.dart";
 import "../../conversation/presentation/bubble_style.dart";
+import "../../conversation/presentation/chat_background.dart";
 import "../../conversation/presentation/chat_visuals.dart";
 import "../../conversation/presentation/network_chips.dart";
 import "../../conversation/presentation/timeline_divider.dart";
@@ -82,6 +83,13 @@ class SampleChat extends HookWidget {
     for (final (i, l) in lines.indexed) {
       final _Line? next = i + 1 < lines.length ? lines[i + 1] : null;
       final bool first = above?.on != l.on || above?.own != l.own;
+      final bool last = next?.on != l.on || next?.own != l.own;
+      final BorderRadius corners = bubbleCornersFor(
+        c,
+        own: l.own,
+        first: first,
+        last: last,
+      );
       rows.add(
         _Arriving(
           key: ValueKey(i),
@@ -106,27 +114,17 @@ class SampleChat extends HookWidget {
                 ),
                 Padding(
                   padding: EdgeInsets.only(top: first ? 6 : 2),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 260),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: l.own ? sentFill(c) : receivedFill(c),
-                        borderRadius: bubbleCorners(
-                          own: l.own,
-                          first: first,
-                          last: next?.on != l.on || next?.own != l.own,
-                        ),
-                      ),
-                      child: Padding(
-                        padding: bubblePadding,
-                        child: Text(
-                          l.text,
-                          style: bubbleText(
-                            l.own
-                                ? colors.onPrimaryContainer
-                                : colors.onSurface,
-                          ),
-                        ),
+                  child: messageBubble(
+                    c,
+                    corners: corners,
+                    maxWidth: 260,
+                    own: l.own,
+                    first: first,
+                    last: last,
+                    child: Text(
+                      l.text,
+                      style: bubbleText(
+                        l.own ? colors.onPrimaryContainer : receivedInk(c),
                       ),
                     ),
                   ),
@@ -142,92 +140,110 @@ class SampleChat extends HookWidget {
     final String network = current.value.network.label;
     // Where the sample is short, the messages are what stays: they are what
     // the choice changes.
-    return LayoutBuilder(
-      builder: (c, box) => Column(
-        children: [
-          if (box.maxHeight < 230)
-            const SizedBox(height: 8)
-          else
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Row(
-                children: [
-                  SampleFace(samplePerson.name, size: 36),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      samplePerson.name,
-                      style: type(17, FontWeight.w600),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            // All of them show, a little smaller where they would not fit.
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerStart,
-              child: NetworkChips(
-                names: const {},
-                routes: samplePerson.routes,
-                current: current.value,
-                typing: const [],
-                unread: const {},
-                onPick: (r) => current.value = r,
-              ),
-            ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              reverse: true,
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: rows,
-              ),
-            ),
-          ),
-          if (box.maxHeight >= 190)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainer,
-                  borderRadius: BorderRadius.circular(26),
-                ),
+    return ChatBackground(
+      child: LayoutBuilder(
+        builder: (c, box) => Column(
+          children: [
+            if (box.maxHeight < 230)
+              const SizedBox(height: 8)
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Row(
                   children: [
-                    const SizedBox(width: 16),
-                    routeMark(c, current.value, 20),
-                    const SizedBox(width: 10),
+                    SampleFace(samplePerson.name, size: 36),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        "Message on $network",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(15, FontWeight.w400, c.muted),
+                        samplePerson.name,
+                        style: type(17, FontWeight.w600),
                       ),
-                    ),
-                    IconButton(
-                      tooltip: "Send a sample on $network",
-                      color: colors.primary,
-                      onPressed: () => sent.value = [
-                        ...sent.value,
-                        (
-                          on: current.value,
-                          own: true,
-                          text: _replies[sent.value.length % _replies.length],
-                        ),
-                      ],
-                      icon: const Icon(Symbols.send_rounded, fill: 1),
                     ),
                   ],
                 ),
               ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              // All of them show, a little smaller where they would not fit.
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: NetworkChips(
+                  names: const {},
+                  routes: samplePerson.routes,
+                  current: current.value,
+                  typing: const [],
+                  unread: const {},
+                  onPick: (r) => current.value = r,
+                ),
+              ),
             ),
-        ],
+            Expanded(
+              child: SingleChildScrollView(
+                reverse: true,
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: rows,
+                ),
+              ),
+            ),
+            if (box.maxHeight >= 190)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Container(
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainer,
+                          borderRadius: BorderRadius.circular(24),
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 14),
+                            routeMark(c, current.value, 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                "Message on $network",
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(15, FontWeight.w400, c.muted),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                          ],
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton.filledTonal(
+                        tooltip: "Send a sample on $network",
+                        style: IconButton.styleFrom(
+                          backgroundColor: colors.primaryContainer,
+                          foregroundColor: colors.onPrimaryContainer,
+                        ),
+                        onPressed: () => sent.value = [
+                          ...sent.value,
+                          (
+                            on: current.value,
+                            own: true,
+                            text: _replies[sent.value.length % _replies.length],
+                          ),
+                        ],
+                        icon: const Icon(Symbols.send_rounded, fill: 1),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

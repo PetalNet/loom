@@ -35,6 +35,7 @@ import "../application/composer.dart";
 import "../application/message_actions.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
+import "chat_background.dart";
 import "chat_controls.dart";
 import "chat_header.dart";
 import "chat_history.dart";
@@ -321,46 +322,48 @@ class ChatPage extends HookConsumerWidget {
                     ),
             ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (_, room) => Column(
-                  children: [
-                    Expanded(
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: ChatMessages(
-                              behind: behind,
-                              keyboard: keyboard,
-                              over: floating ? NetworkChips.room : 0,
-                            ),
-                          ),
-                          // Messages pass behind it, on both sides.
-                          if (floating)
-                            const Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: Center(
-                                heightFactor: 1,
-                                child: ChatNetworks(),
+              child: ChatBackground(
+                child: LayoutBuilder(
+                  builder: (_, room) => Column(
+                    children: [
+                      Expanded(
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: ChatMessages(
+                                behind: behind,
+                                keyboard: keyboard,
+                                over: floating ? NetworkChips.room : 0,
                               ),
                             ),
-                        ],
-                      ),
-                    ),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: room.maxHeight),
-                      child: LaidOutHeight(
-                        onHeight: (height) => controls.under = height,
-                        child: ComposerBar(
-                          padding: below,
-                          keyboard: keyboard,
-                          onReact: (e, emoji) =>
-                              unawaited(actions.react(e, emoji)),
+                            // Messages pass behind it, on both sides.
+                            if (floating)
+                              const Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: Center(
+                                  heightFactor: 1,
+                                  child: ChatNetworks(),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxHeight: room.maxHeight),
+                        child: LaidOutHeight(
+                          onHeight: (height) => controls.under = height,
+                          child: ComposerBar(
+                            padding: below,
+                            keyboard: keyboard,
+                            onReact: (e, emoji) =>
+                                unawaited(actions.react(e, emoji)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -5,6 +5,7 @@ import "package:flutter/physics.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../features/session/domain/session.dart";
+import "loom_theme.dart";
 import "wallpaper.dart";
 
 const blue = Color(0xff2d6cf6);
@@ -272,14 +273,27 @@ const _night = ColorScheme(
   inversePrimary: Color(0xff415f91),
 );
 
-/// With [wallpaper], the same theme in the phone's own colours.
-ThemeData theme({required bool night, WallpaperPalette? wallpaper}) {
-  final ColorScheme scheme = switch (wallpaper) {
-    final palette? => night ? palette.dark : palette.light,
-    null => night ? _night : ColorScheme.fromSeed(seedColor: _seed),
+/// With [wallpaper], the same theme in the phone's own colours. With [custom],
+/// a curated or user-crafted [LoomTheme].
+ThemeData theme({
+  required bool night,
+  WallpaperPalette? wallpaper,
+  LoomTheme? custom,
+}) {
+  final ColorScheme scheme = switch ((wallpaper, custom)) {
+    (final WallpaperPalette palette, null) =>
+      night ? palette.dark : palette.light,
+    (_, final LoomTheme t) when t.id != defaultThemeId => t.colorScheme(
+      night: night,
+    ),
+    _ => night ? _night : ColorScheme.fromSeed(seedColor: _seed),
   };
+  final LoomChatStyle chatStyle = custom != null && custom.id != defaultThemeId
+      ? custom.chatStyle(night: night)
+      : LoomChatStyle(night: night);
   return ThemeData(
     colorScheme: scheme,
+    extensions: [chatStyle],
     fontFamily: textFamily,
     fontFamilyFallback: const [emojiFamily],
     scaffoldBackgroundColor: scheme.surface,

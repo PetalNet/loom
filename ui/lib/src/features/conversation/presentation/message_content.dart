@@ -125,7 +125,7 @@ class MessageContent extends ConsumerWidget {
         ? scheme.error
         : own
         ? scheme.onPrimaryContainer
-        : scheme.onSurface;
+        : receivedInk(c);
     // An emote is an action, in italics; a notice is a bot talking, quieter
     // than a person (#233).
     final TextStyle bodyStyle = switch (e.kind) {

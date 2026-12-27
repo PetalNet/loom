@@ -223,19 +223,22 @@ class _MessageRow extends ConsumerWidget {
             )
         ? null
         : sentStatus(e, r.read);
-    final BorderRadius corners = bubbleCorners(
+    final bool isFirstBubble =
+        above == null ||
+        above.delivery ||
+        above.retry != null ||
+        (prev != null && (prev.reactions.isNotEmpty || prev.thread != null));
+    final bool isLastBubble =
+        !joinsNext ||
+        below.delivery ||
+        below.retry != null ||
+        taps.isNotEmpty ||
+        e.thread != null;
+    final BorderRadius corners = bubbleCornersFor(
+      c,
       own: own,
-      first:
-          above == null ||
-          above.delivery ||
-          above.retry != null ||
-          (prev != null && (prev.reactions.isNotEmpty || prev.thread != null)),
-      last:
-          !joinsNext ||
-          below.delivery ||
-          below.retry != null ||
-          taps.isNotEmpty ||
-          e.thread != null,
+      first: isFirstBubble,
+      last: isLastBubble,
     );
     // The quote is left out only when a line joins this row to the one right
     // above: the original, or another reply to it.
@@ -346,6 +349,8 @@ class _MessageRow extends ConsumerWidget {
                               corners: corners,
                               maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
                               own: own,
+                              first: isFirstBubble,
+                              last: isLastBubble,
                               tile: isTile(e) && !captioned,
                               flush: links.isNotEmpty || isAttachment(e),
                               failed: e.delivery == Delivery.failed,

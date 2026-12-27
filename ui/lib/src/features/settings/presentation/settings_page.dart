@@ -7,6 +7,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/build_info.dart";
 import "../../../app/theme.dart";
+import "../../../app/theme_store.dart";
 import "../../../app/wallpaper.dart";
 import "../../../components/collapsing_title.dart";
 import "../../../components/photo.dart";
@@ -35,6 +36,7 @@ import "chat_accounts.dart";
 import "chat_preferences.dart";
 import "ignored_people.dart";
 import "security_page.dart";
+import "theme_picker.dart";
 
 export "bridge_down_page.dart";
 
@@ -67,8 +69,12 @@ class SettingsPage extends HookConsumerWidget {
     final ValueNotifier<String> query = useState("");
     final ({bool haptics, bool night, bool system, bool wallpaper}) prefs = ref
         .watch(preferencesProvider);
-    final bool hasWallpaper = ref.watch(
-      wallpaperProvider.select((palette) => palette != null),
+    final WallpaperPalette? wallpaper = ref.watch(wallpaperProvider);
+    final ThemeLibraryState themes = ref.watch(themeStoreProvider);
+    final hasWallpaper = wallpaper != null;
+    final String activeThemeLabel = themes.activeLabel(
+      wallpaperPref: prefs.wallpaper,
+      wallpaper: wallpaper,
     );
     final bool autoCopyCodes = ref.watch(autoCopyCodesProvider);
     final ErrorReporter reporter = ref.watch(errorReporterProvider);
@@ -161,10 +167,10 @@ class SettingsPage extends HookConsumerWidget {
                 ? "System"
                 : prefs.night
                 ? "Dark"
-                : "Light"} · Haptics ${prefs.haptics ? "on" : "off"}",
+                : "Light"} · $activeThemeLabel",
         icon: Symbols.palette_rounded,
         aliases:
-            "theme dark light system colors haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
+            "theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
       ),
       (
         id: "privacy",
@@ -241,6 +247,14 @@ class SettingsPage extends HookConsumerWidget {
           detail: "Security",
           icon: Symbols.verified_user_rounded,
           aliases: "encryption keys backup trust recovery",
+        ),
+        (
+          id: "themes",
+          title: "Themes",
+          detail: "Appearance · $activeThemeLabel",
+          icon: Symbols.palette_rounded,
+          aliases:
+              "theme custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
         ),
       ],
     ];
@@ -566,15 +580,6 @@ class SettingsPage extends HookConsumerWidget {
                   ref.read(preferencesProvider.notifier).themeMode(night: v),
             ),
           ),
-          // Only where the phone has a palette to give (Android 12 and later).
-          if (hasWallpaper)
-            SettingsRow(
-              "Use wallpaper colors",
-              detail: "Match the colors your phone takes from its wallpaper",
-              value: prefs.wallpaper,
-              onChanged: (v) =>
-                  ref.read(preferencesProvider.notifier).wallpaperColors(on: v),
-            ),
           SettingsRow(
             "Haptic feedback",
             value: prefs.haptics,
@@ -582,6 +587,12 @@ class SettingsPage extends HookConsumerWidget {
               await ref.read(preferencesProvider.notifier).tactile(haptics: v);
               if (c.mounted) ref.read(preferencesProvider.notifier).tick();
             },
+          ),
+          SettingsRow(
+            "Theme",
+            detail: activeThemeLabel,
+            trailing: const ActiveThemeDots(),
+            onTap: () => open("themes"),
           ),
         ]),
         // Only settings that change how Loom looks (#419).
@@ -609,6 +620,7 @@ class SettingsPage extends HookConsumerWidget {
           ),
         ]),
       ]),
+      "themes" => section("Themes", const [ThemeGallery()]),
       // Sync status has one home, the indicator on Account & devices (#418).
       _ => section("About", [
         SettingsGroup(null, [

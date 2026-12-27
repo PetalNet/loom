@@ -7,7 +7,6 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/app/wallpaper.dart";
 import "package:loom_ui_shell/src/components/deferred.dart";
-import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/chat_trust.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/trust_lock.dart";
@@ -17,6 +16,7 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/settings/application/preferences.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
+import "package:loom_ui_shell/src/features/settings/presentation/theme_picker.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_color_utilities/hct/cam16.dart";
 import "package:material_ui/material_ui.dart";
@@ -301,9 +301,7 @@ void main() {
             ...previewOverrides(session),
             launchWallpaperProvider.overrideWithValue(launch),
           ],
-          child: const MaterialApp(
-            home: SettingsPage(initialPage: "appearance"),
-          ),
+          child: const MaterialApp(home: SettingsPage(initialPage: "themes")),
         ),
       );
       await t.pumpAndSettle();
@@ -311,17 +309,23 @@ void main() {
 
     testWidgets("is not there without a palette", (t) async {
       await open(t, null);
-      check(find.text("Haptic feedback")).findsOne();
+      check(find.byKey(const ValueKey("theme-card-loom"))).findsOne();
+      check(find.byKey(const ValueKey("theme-card-wallpaper"))).findsNothing();
       check(find.text(_setting)).findsNothing();
     });
 
-    testWidgets("is there, and on, with one", (t) async {
+    testWidgets("is there, and selected, with one", (t) async {
       await open(t, palette("green"));
-      final Finder row = find.widgetWithText(SettingsRow, _setting);
-      check(t.widget<SettingsRow>(row).value).equals(true);
-      await t.tap(row);
+      final Finder wallpaperCard = find.byKey(
+        const ValueKey("theme-card-wallpaper"),
+      );
+      final Finder loomCard = find.byKey(const ValueKey("theme-card-loom"));
+      check(t.widget<ThemeSwatchCard>(wallpaperCard).selected).isTrue();
+      check(t.widget<ThemeSwatchCard>(loomCard).selected).isFalse();
+      await t.tap(loomCard);
       await t.pumpAndSettle();
-      check(t.widget<SettingsRow>(row).value).equals(false);
+      check(t.widget<ThemeSwatchCard>(wallpaperCard).selected).isFalse();
+      check(t.widget<ThemeSwatchCard>(loomCard).selected).isTrue();
     });
 
     testWidgets("asks only Android for a palette", (t) async {

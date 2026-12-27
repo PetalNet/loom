@@ -600,7 +600,11 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                         inset: inset,
                         page: widget.page(),
                         empty: empty,
-                        ground: headerSurface(c, widget.stuck.value),
+                        ground: headerSurface(
+                          c,
+                          widget.stuck.value,
+                          home: true,
+                        ),
                       ),
                     ),
                   ),
@@ -1207,7 +1211,7 @@ class _ThreadSpace extends ConsumerWidget {
     return ValueListenableBuilder(
       valueListenable: stuck,
       builder: (c, t, child) =>
-          ColoredBox(color: headerSurface(c, t), child: child),
+          ColoredBox(color: headerSurface(c, t, home: true), child: child),
       child: SizedBox(
         height: inset + _barHeight,
         child: Stack(

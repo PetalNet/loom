@@ -34,6 +34,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/build_info.dart";
+import "../../../app/loom_theme.dart";
 import "../../../app/screens.dart";
 import "../../../app/shell.dart";
 import "../../../app/theme.dart";
@@ -1381,7 +1382,8 @@ class _SelectionSwap extends HookWidget {
                   ],
                 ),
                 child: Material(
-                  color: cs.surfaceContainerHigh,
+                  color:
+                      LoomChatStyle.of(c).barSurface ?? cs.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(26),
                   clipBehavior: Clip.antiAlias,
                   child: Padding(
@@ -1542,7 +1544,8 @@ class _Toolbar extends StatelessWidget {
                   boxShadow: shadow,
                 ),
                 child: Material(
-                  color: cs.surfaceContainerHigh,
+                  color:
+                      LoomChatStyle.of(c).barSurface ?? cs.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(26),
                   clipBehavior: Clip.antiAlias,
                   child: GestureDetector(
