@@ -52,7 +52,7 @@ enum LoomDiscovery {
     "Never send or answer Loom discovery messages. Matrix chats stay plain Matrix.",
   );
 
-  const new(this.label, this.shortDetail, this.detail);
+  new(this.label, this.shortDetail, this.detail);
 
   final String label;
   final String shortDetail;

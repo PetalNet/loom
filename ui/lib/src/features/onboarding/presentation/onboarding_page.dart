@@ -163,22 +163,35 @@ class OnboardingPage extends HookConsumerWidget {
           const SetupHeading(
             title: "Loom client discovery",
             line:
-                "Let Matrix contacts see you use Loom via encrypted "
-                "device-to-device messages — never public rooms or server "
-                "state.",
+                "Encrypted device-to-device only — never public rooms or "
+                "server state.",
           ),
           const SizedBox(height: 16),
-          for (final (i, mode) in LoomDiscovery.values.indexed) ...[
-            if (i > 0) const SizedBox(height: 8),
-            _Choice(
-              title: mode.label,
-              detail: mode.shortDetail,
-              chosen: discovery == mode,
-              onTap: () => unawaited(
-                control.set(loomDiscoveryKey, mode.name),
+          SegmentedButton<LoomDiscovery>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(
+                value: LoomDiscovery.verified,
+                label: _OneLine("Verified people"),
               ),
-            ),
-          ],
+              ButtonSegment(
+                value: LoomDiscovery.direct,
+                label: _OneLine("Direct chats"),
+              ),
+              ButtonSegment(
+                value: LoomDiscovery.off,
+                label: _OneLine("Off"),
+              ),
+            ],
+            selected: {discovery},
+            onSelectionChanged: (picked) =>
+                unawaited(control.set(loomDiscoveryKey, picked.single.name)),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            discovery.detail,
+            style: type(14, FontWeight.w400, c.muted),
+          ),
         ],
       ),
       _Step.look => Column(
@@ -430,7 +443,7 @@ class _DiscoverySample extends StatelessWidget {
     final enabled = mode != LoomDiscovery.off;
     final MatrixApp? app = enabled ? MatrixApp.loom : null;
     final badgeLabel = enabled ? "Loom" : "Matrix";
-    final caption = switch (mode) {
+    final String caption = switch (mode) {
       LoomDiscovery.verified =>
         "Encrypted device-to-device · verified Matrix contacts only",
       LoomDiscovery.direct =>
