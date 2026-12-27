@@ -489,7 +489,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
         (v) => (loaded: v.rooms.hasValue, invites: v.invites),
       ),
     );
-    final showInvites =
+    final bool showInvites =
         chats && loaded && view == ChatsView.recent && invites > 0;
     final heads = <String, _Head>{};
     _Head head(String name) => heads[name] ??= _Head.of(c, name);
@@ -765,7 +765,7 @@ class _Head {
 }
 
 /// Paints the thread, the view's name beside it and what a pull says.
-@Dependencies([InboxFilters])
+@Dependencies([inboxView, InboxFilters])
 class ThreadPainter extends CustomPainter {
   new _({
     required this._bar,

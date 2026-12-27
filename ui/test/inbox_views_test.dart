@@ -178,7 +178,7 @@ void main() {
       // The envelope sits beside Recent in the header, not on a row below it.
       final Rect switcher = t.getRect(find.byType(InboxViewSwitcher));
       final Rect envelope = t.getRect(find.byType(InviteCount));
-      check(envelope.left).isGreaterThanOrEqual(switcher.right);
+      check(envelope.left).isGreaterOrEqual(switcher.right);
       check((envelope.center.dy - switcher.center.dy).abs()).isLessThan(4);
 
       await t.tap(find.byType(InviteCount));
