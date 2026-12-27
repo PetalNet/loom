@@ -39,6 +39,30 @@ void main() {
     check(t.getRect(button).bottom).isLessThan(891 - 421);
   });
 
+  // On its side, unfolded and a tablet: the page once took its height from the
+  // screen's whole width, which put both buttons below the screen.
+  for (final size in const [
+    Size(360, 640),
+    Size(832, 384),
+    Size(673, 841),
+    Size(1280, 800),
+  ]) {
+    testWidgets("both ways to sign in show at $size", (t) async {
+      t.view.physicalSize = size;
+      await t.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: LoginPage())),
+      );
+      await t.pumpAndSettle();
+      for (final way in ["Beeper", "Matrix"]) {
+        final Finder button = find.widgetWithText(
+          FilledButton,
+          "Continue with $way",
+        );
+        check(t.getRect(button).bottom).isLessOrEqual(size.height);
+      }
+    });
+  }
+
   testWidgets("an error shows on the field it is about", (t) async {
     await t.pumpWidget(
       const ProviderScope(child: MaterialApp(home: LoginPage())),

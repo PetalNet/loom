@@ -10,6 +10,19 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 import "unfold.dart";
 
+/// How the setup steps suit the display. The keyboard changes neither.
+extension SetupRoom on BuildContext {
+  /// Too short for a step's mark and large title beside what it asks.
+  bool get setupShort => MediaQuery.sizeOf(this).height < 700;
+
+  /// Wide and short, as a phone on its side: a step's two halves then go
+  /// beside each other, where one under the other neither would fit.
+  bool get setupBeside {
+    final Size size = MediaQuery.sizeOf(this);
+    return size.width >= 600 && size.height < 560;
+  }
+}
+
 /// What every step between opening Loom signed out and the inbox opens with:
 /// a mark, what the step is, and one line about it.
 class SetupHeading extends StatelessWidget {
@@ -36,7 +49,7 @@ class SetupHeading extends StatelessWidget {
       children: [
         if (mark case final mark?)
           Unfold(
-            open: !typing,
+            open: !typing && !c.setupShort,
             child: Padding(
               padding: const EdgeInsets.only(bottom: 24),
               child: SizedBox.square(
@@ -59,7 +72,10 @@ class SetupHeading extends StatelessWidget {
           ),
         Semantics(
           header: true,
-          child: Text(title, style: type(32, FontWeight.w600)),
+          child: Text(
+            title,
+            style: type(c.setupShort ? 28 : 32, FontWeight.w600),
+          ),
         ),
         const SizedBox(height: 8),
         Text(line, style: type(16, FontWeight.w400, c.muted)),
@@ -155,6 +171,9 @@ class SetupNote extends StatelessWidget {
 /// A step's buttons: the full width, and taller than those inside the app.
 final ButtonStyle setupButton = ButtonStyle(
   minimumSize: const WidgetStatePropertyAll(Size(0, 56)),
+  padding: const WidgetStatePropertyAll(
+    EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+  ),
   shape: const WidgetStatePropertyAll(StadiumBorder()),
   textStyle: WidgetStatePropertyAll(
     type(16, FontWeight.w600).copyWith(fontFamily: textFamily),

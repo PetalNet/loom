@@ -140,82 +140,95 @@ class SampleChat extends HookWidget {
     }
 
     final String network = current.value.network.label;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              SampleFace(samplePerson.name, size: 36),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  samplePerson.name,
-                  style: type(17, FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-        ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: NetworkChips(
-            names: const {},
-            routes: samplePerson.routes,
-            current: current.value,
-            typing: const [],
-            unread: const {},
-            onPick: (r) => current.value = r,
-          ),
-        ),
-        Expanded(
-          child: SingleChildScrollView(
-            reverse: true,
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: rows,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainer,
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: Row(
-              children: [
-                const SizedBox(width: 16),
-                routeMark(c, current.value, 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    "Message on $network",
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: type(15, FontWeight.w400, c.muted),
+    // Where the sample is short, the messages are what stays: they are what
+    // the choice changes.
+    return LayoutBuilder(
+      builder: (c, box) => Column(
+        children: [
+          if (box.maxHeight < 230)
+            const SizedBox(height: 8)
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Row(
+                children: [
+                  SampleFace(samplePerson.name, size: 36),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      samplePerson.name,
+                      style: type(17, FontWeight.w600),
+                    ),
                   ),
+                ],
+              ),
+            ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            // All of them show, a little smaller where they would not fit.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: NetworkChips(
+                names: const {},
+                routes: samplePerson.routes,
+                current: current.value,
+                typing: const [],
+                unread: const {},
+                onPick: (r) => current.value = r,
+              ),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              reverse: true,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rows,
+              ),
+            ),
+          ),
+          if (box.maxHeight >= 190)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainer,
+                  borderRadius: BorderRadius.circular(26),
                 ),
-                IconButton(
-                  tooltip: "Send a sample on $network",
-                  color: colors.primary,
-                  onPressed: () => sent.value = [
-                    ...sent.value,
-                    (
-                      on: current.value,
-                      own: true,
-                      text: _replies[sent.value.length % _replies.length],
+                child: Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    routeMark(c, current.value, 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        "Message on $network",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(15, FontWeight.w400, c.muted),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: "Send a sample on $network",
+                      color: colors.primary,
+                      onPressed: () => sent.value = [
+                        ...sent.value,
+                        (
+                          on: current.value,
+                          own: true,
+                          text: _replies[sent.value.length % _replies.length],
+                        ),
+                      ],
+                      icon: const Icon(Symbols.send_rounded, fill: 1),
                     ),
                   ],
-                  icon: const Icon(Symbols.send_rounded, fill: 1),
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

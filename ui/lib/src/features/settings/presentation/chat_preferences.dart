@@ -49,6 +49,38 @@ SwipeChoice swipeChoice(BuildContext c, String side, String value) =>
         ? SwipeChoice.archive
         : SwipeChoice.read);
 
+extension PickSwipe on BuildContext {
+  /// Asks what the swipe called [name] does, now [choice].
+  Future<SwipeChoice?> pickSwipe(String name, SwipeChoice choice) =>
+      showDialog<SwipeChoice>(
+        context: this,
+        builder: (c) {
+          final ColorScheme colors = Theme.of(c).colorScheme;
+          return SimpleDialog(
+            title: Text(name),
+            contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+            children: [
+              for (final action in SwipeChoice.values.skip(1))
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  selectedTileColor: colors.secondaryContainer,
+                  selectedColor: colors.onSecondaryContainer,
+                  selected: choice == action,
+                  leading: Icon(action.icon),
+                  title: Text(action.label),
+                  trailing: choice == action
+                      ? const Icon(Symbols.check_rounded)
+                      : null,
+                  onTap: () => Navigator.pop(c, action),
+                ),
+            ],
+          );
+        },
+      );
+}
+
 Widget _settingsList(List<Widget> children) => SafeArea(
   top: false,
   child: Align(
@@ -105,30 +137,7 @@ class SwipeSettings extends ConsumerWidget {
                 onPressed: () => prefs.set(key, null),
               ),
         onTap: () async {
-          final SwipeChoice? result = await showDialog<SwipeChoice>(
-            context: c,
-            builder: (context) => SimpleDialog(
-              title: Text(name),
-              contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-              children: [
-                for (final action in SwipeChoice.values.skip(1))
-                  ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    selectedTileColor: colors.secondaryContainer,
-                    selectedColor: colors.onSecondaryContainer,
-                    selected: choice == action,
-                    leading: Icon(action.icon),
-                    title: Text(action.label),
-                    trailing: choice == action
-                        ? const Icon(Symbols.check_rounded)
-                        : null,
-                    onTap: () => Navigator.pop(context, action),
-                  ),
-              ],
-            ),
-          );
+          final SwipeChoice? result = await c.pickSwipe(name, choice);
           if (result != null && c.mounted) await prefs.set(key, result.name);
         },
       );

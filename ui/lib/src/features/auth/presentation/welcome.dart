@@ -1,3 +1,5 @@
+import "dart:math" as math;
+
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -35,66 +37,91 @@ class Welcome extends StatelessWidget {
         Flexible(child: Text(text)),
       ],
     );
+    final bool beside = c.setupBeside;
+    final name = <Widget>[
+      const _Formation(),
+      SizedBox(height: beside ? 16 : 32),
+      Semantics(
+        header: true,
+        child: Text(
+          "Loom",
+          textAlign: TextAlign.center,
+          style: type(48, FontWeight.w700).copyWith(letterSpacing: -1),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        "All your chats, in one place.",
+        textAlign: TextAlign.center,
+        style: type(18, FontWeight.w400, c.muted),
+      ),
+    ];
+    final ways = <Widget>[
+      FilledButton(
+        onPressed: onBeeper,
+        style: setupButton,
+        child: label(
+          SvgPicture.asset("assets/badges/beeper.svg", width: 24),
+          "Continue with Beeper",
+        ),
+      ),
+      const SizedBox(height: 12),
+      FilledButton.tonal(
+        onPressed: onMatrix,
+        style: setupButton,
+        child: label(
+          const Mark(Network.matrix, size: 24),
+          "Continue with Matrix",
+        ),
+      ),
+      ...notes,
+    ];
+    Widget half(List<Widget> children) => Expanded(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
     // Fills the screen, and scrolls once large text no longer fits it.
-    return CustomScrollView(
-      slivers: [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Spacer(flex: 2),
-                    const _Formation(),
-                    const SizedBox(height: 32),
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        "Loom",
-                        textAlign: TextAlign.center,
-                        style: type(
-                          48,
-                          FontWeight.w700,
-                        ).copyWith(letterSpacing: -1),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      "All your chats, in one place.",
-                      textAlign: TextAlign.center,
-                      style: type(18, FontWeight.w400, c.muted),
-                    ),
-                    const Spacer(flex: 3),
-                    const SizedBox(height: 32),
-                    FilledButton(
-                      onPressed: onBeeper,
-                      style: setupButton,
-                      child: label(
-                        SvgPicture.asset("assets/badges/beeper.svg", width: 24),
-                        "Continue with Beeper",
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.tonal(
-                      onPressed: onMatrix,
-                      style: setupButton,
-                      child: label(
-                        const Mark(Network.matrix, size: 24),
-                        "Continue with Matrix",
-                      ),
-                    ),
-                    ...notes,
-                  ],
-                ),
+    return LayoutBuilder(
+      builder: (c, box) => CustomScrollView(
+        slivers: [
+          SliverPadding(
+            // The page is measured at the width it is drawn at. Narrowed
+            // inside the sliver instead, it would be as tall as its picture
+            // is at the screen's full width, with the buttons out of sight.
+            padding: EdgeInsets.symmetric(
+              vertical: 24,
+              horizontal: math.max(
+                24,
+                (box.maxWidth - (beside ? 840 : 392)) / 2,
               ),
             ),
+            sliver: SliverFillRemaining(
+              hasScrollBody: false,
+              child: beside
+                  ? Row(
+                      children: [
+                        half(name),
+                        const SizedBox(width: 48),
+                        half(ways),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Spacer(flex: 2),
+                        ...name,
+                        const Spacer(flex: 3),
+                        const SizedBox(height: 32),
+                        ...ways,
+                      ],
+                    ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -127,9 +154,10 @@ class _Formation extends HookWidget {
       return null;
     }, [still]);
     return ExcludeSemantics(
-      // The height follows from the width, so the page can measure it.
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
+      // A height of its own, so the page can measure it, and no more of a
+      // short screen than leaves room for the buttons.
+      child: SizedBox(
+        height: math.min(220, MediaQuery.sizeOf(c).height * .28),
         child: FittedBox(
           child: SizedBox.fromSize(
             size: formationSize,

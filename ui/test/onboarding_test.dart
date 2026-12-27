@@ -1,6 +1,8 @@
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/components/unfold.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/onboarding/application/first_run.dart";
@@ -30,13 +32,22 @@ void main() {
     addTearDown(container.dispose);
   });
 
-  Future<void> open(WidgetTester t, {double text = 1}) async {
-    await t.binding.setSurfaceSize(const Size(384, 832));
-    addTearDown(() => t.binding.setSurfaceSize(null));
+  Future<void> open(
+    WidgetTester t, {
+    double text = 1,
+    Size size = const Size(384, 832),
+  }) async {
+    // The view itself, so the page is told this size too, and its bars.
+    t.view
+      ..devicePixelRatio = 1
+      ..physicalSize = size
+      ..padding = const FakeViewPadding(top: 32, bottom: 24);
+    addTearDown(t.view.reset);
     await t.pumpWidget(
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
+          theme: theme(night: true),
           builder: (c, child) => MediaQuery(
             data: MediaQuery.of(c)
                 .copyWith(textScaler: TextScaler.linear(text)),
@@ -124,12 +135,10 @@ void main() {
     begin();
     await open(t);
     await tap(t, "Next");
-    // Swipe right is the first of the two.
-    final Finder pin = find.widgetWithText(ChoiceChip, "Pin").first;
-    await t.ensureVisible(pin);
-    await t.pumpAndSettle();
-    await t.tap(pin);
-    await t.pumpAndSettle();
+    await tap(t, "Swipe right");
+    // Every action is on the screen to pick.
+    check(shows("None")).isTrue();
+    await tap(t, "Pin");
     check(container.read(controlProvider(session)).value("swipe.right", ""))
         .equals("pin");
     await t.drag(find.byType(SwipeRow), const Offset(120, 0));
@@ -171,4 +180,43 @@ void main() {
     await tap(t, "Next");
     check(shows("Open inbox")).isTrue();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  // Short, tall, on its side, unfolded and a tablet.
+  for (final size in const [
+    Size(360, 640),
+    Size(384, 832),
+    Size(832, 384),
+    Size(673, 841),
+    Size(1280, 800),
+  ]) {
+    testWidgets("every choice shows at $size", (t) async {
+      // The test font is far wider than Loom's own.
+      await t.runAsync(
+        () =>
+            (FontLoader(textFamily)..addFont(
+                  rootBundle.load("assets/SchibstedGrotesk-Regular.ttf"),
+                ))
+                .load(),
+      );
+      begin();
+      await open(t, size: size);
+      final Rect screen = Offset.zero & size;
+      void whole(String label) {
+        final Finder f = find.text(label);
+        final Rect at = t.getRect(f);
+        check(because: label, screen.contains(at.topLeft)).isTrue();
+        check(because: label, screen.contains(at.bottomRight)).isTrue();
+        // Nothing covers it or cuts it off.
+        check(because: label, f.hitTestable().evaluate()).isNotEmpty();
+      }
+
+      ["Combined", "Split", "Skip"].forEach(whole);
+      await t.tap(find.text("Next"));
+      await t.pumpAndSettle();
+      ["Swipe right", "Swipe left", "Skip"].forEach(whole);
+      await t.tap(find.text("Next"));
+      await t.pumpAndSettle();
+      ["Light", "Dark", "Device", "Open inbox"].forEach(whole);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
 }

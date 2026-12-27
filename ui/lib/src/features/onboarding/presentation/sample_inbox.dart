@@ -70,97 +70,101 @@ class SampleInbox extends HookConsumerWidget {
     }
 
     final bool unread = !on.value.contains(SwipeChoice.read);
-    // Where the sample is short, its middle is what stays in view.
-    return Center(
-      child: SingleChildScrollView(
-        physics: const NeverScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const _Neighbour("Juno", "The print came out great"),
-            Unfold(
-              open: !away.value,
-              child: SwipeRow(
-                left: left,
-                right: right,
-                run: run,
-                haptics: () => ref.read(preferencesProvider).haptics,
-                radius: 20,
-                backdrop: ColoredBox(color: colors.surfaceContainer),
-                // Between the texts too, the row takes the finger.
-                child: ColoredBox(
-                  color: Colors.transparent,
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        SampleFace(samplePerson.name, size: 48),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                samplePerson.name,
-                                style: type(
-                                  16,
-                                  unread ? FontWeight.w700 : FontWeight.w500,
+    // Where the sample is short, the chat to try is what stays.
+    return LayoutBuilder(
+      builder: (c, box) => Center(
+        child: SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (box.maxHeight >= 260)
+                const _Neighbour("Juno", "The print came out great"),
+              Unfold(
+                open: !away.value,
+                child: SwipeRow(
+                  left: left,
+                  right: right,
+                  run: run,
+                  haptics: () => ref.read(preferencesProvider).haptics,
+                  radius: 20,
+                  backdrop: ColoredBox(color: colors.surfaceContainer),
+                  // Between the texts too, the row takes the finger.
+                  child: ColoredBox(
+                    color: Colors.transparent,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          SampleFace(samplePerson.name, size: 48),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  samplePerson.name,
+                                  style: type(
+                                    16,
+                                    unread ? FontWeight.w700 : FontWeight.w500,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                sampleLast,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type(
-                                  14,
-                                  unread ? FontWeight.w600 : FontWeight.w400,
-                                  unread ? colors.onSurface : c.muted,
+                                const SizedBox(height: 2),
+                                Text(
+                                  sampleLast,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type(
+                                    14,
+                                    unread ? FontWeight.w600 : FontWeight.w400,
+                                    unread ? colors.onSurface : c.muted,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        for (final a in const [
-                          SwipeChoice.ghost,
-                          SwipeChoice.mute,
-                          SwipeChoice.pin,
-                        ])
-                          if (on.value.contains(a))
+                          for (final a in const [
+                            SwipeChoice.ghost,
+                            SwipeChoice.mute,
+                            SwipeChoice.pin,
+                          ])
+                            if (on.value.contains(a))
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 8,
+                                ),
+                                child: Icon(a.icon, size: 18, color: c.muted),
+                              ),
+                          if (unread)
                             Padding(
                               padding: const EdgeInsetsDirectional.only(
-                                start: 8,
+                                start: 10,
                               ),
-                              child: Icon(a.icon, size: 18, color: c.muted),
+                              child: Badge(
+                                smallSize: 10,
+                                backgroundColor: colors.primary,
+                              ),
                             ),
-                        if (unread)
-                          Padding(
-                            padding: const EdgeInsetsDirectional.only(
-                              start: 10,
-                            ),
-                            child: Badge(
-                              smallSize: 10,
-                              backgroundColor: colors.primary,
-                            ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-            const _Neighbour("Book club", "Tamsin: chapter nine!!"),
-            const SizedBox(height: 10),
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                said.value ?? "Swipe it either way to try",
-                textAlign: TextAlign.center,
-                style: type(14, FontWeight.w500, c.muted),
+              if (box.maxHeight >= 260)
+                const _Neighbour("Book club", "Tamsin: chapter nine!!"),
+              const SizedBox(height: 10),
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  said.value ?? "Swipe it either way to try",
+                  textAlign: TextAlign.center,
+                  style: type(14, FontWeight.w500, c.muted),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

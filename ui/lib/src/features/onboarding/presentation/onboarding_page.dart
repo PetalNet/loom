@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show
@@ -132,18 +131,21 @@ class OnboardingPage extends HookConsumerWidget {
         children: [
           const SetupHeading(
             title: "Swipe your inbox",
-            line: "Give each direction a job, then try it on the chat above.",
+            line: "Give each direction a job, then try it on the sample chat.",
           ),
           const SizedBox(height: 20),
           for (final (side, icon) in const [
             ("right", Symbols.arrow_forward_rounded),
             ("left", Symbols.arrow_back_rounded),
           ])
-            _SwipeSide(
-              side: side,
-              icon: icon,
-              choice: swipe(side),
-              onPick: (choice) => control.set("swipe.$side", choice.name),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _SwipeSide(
+                side: side,
+                icon: icon,
+                choice: swipe(side),
+                onPick: (choice) => control.set("swipe.$side", choice.name),
+              ),
             ),
         ],
       ),
@@ -163,17 +165,17 @@ class OnboardingPage extends HookConsumerWidget {
               ButtonSegment(
                 value: ThemeMode.light,
                 icon: Icon(Symbols.light_mode_rounded),
-                label: Text("Light"),
+                label: _OneLine("Light"),
               ),
               ButtonSegment(
                 value: ThemeMode.dark,
                 icon: Icon(Symbols.dark_mode_rounded),
-                label: Text("Dark"),
+                label: _OneLine("Dark"),
               ),
               ButtonSegment(
                 value: ThemeMode.system,
                 icon: Icon(Symbols.brightness_auto_rounded),
-                label: Text("Device"),
+                label: _OneLine("Device"),
               ),
             ],
             selected: {mode},
@@ -202,6 +204,18 @@ class OnboardingPage extends HookConsumerWidget {
       ),
     };
 
+    final bool beside = c.setupBeside;
+    final asked = AnimatedSwitcher(
+      duration: c.motion,
+      layoutBuilder: (now, before) =>
+          Stack(alignment: Alignment.topCenter, children: [...before, ?now]),
+      child: KeyedSubtree(key: ValueKey(step), child: choices),
+    );
+    final VoidCallback go = step == steps.last ? onDone : () => at.value++;
+    final goLabel = step == steps.last ? "Open inbox" : "Next";
+    // The room at each end of the top row, the same so the dots are centered.
+    final double side = beside ? 240 : 72;
+
     return PopScope(
       canPop: at.value == 0,
       onPopInvokedWithResult: (left, _) {
@@ -211,7 +225,7 @@ class OnboardingPage extends HookConsumerWidget {
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
+              constraints: BoxConstraints(maxWidth: beside ? 960 : 480),
               child: Column(
                 children: [
                   SizedBox(
@@ -219,7 +233,7 @@ class OnboardingPage extends HookConsumerWidget {
                     child: Row(
                       children: [
                         SizedBox(
-                          width: 72,
+                          width: side,
                           child: at.value == 0
                               ? null
                               : Align(
@@ -233,66 +247,111 @@ class OnboardingPage extends HookConsumerWidget {
                           child: _Progress(at: at.value, of: steps.length),
                         ),
                         SizedBox(
-                          width: 72,
-                          child: step == steps.last
-                              ? null
-                              : TextButton(
-                                  onPressed: onDone,
-                                  child: const Text("Skip"),
+                          width: side,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              if (step != steps.last)
+                                Flexible(
+                                  child: TextButton(
+                                    onPressed: onDone,
+                                    child: const _OneLine("Skip"),
+                                  ),
                                 ),
+                              if (beside) ...[
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: FilledButton(
+                                    onPressed: go,
+                                    child: _OneLine(goLabel),
+                                  ),
+                                ),
+                                const SizedBox(width: 24),
+                              ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (c, box) => Column(
-                        children: [
-                          // The sample stays put, and the choices scroll under
-                          // it where they need more room than is left.
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                            child: SizedBox(
-                              height: math.min(
-                                (box.maxHeight - 344).clamp(260, 440),
-                                box.maxHeight * .5,
-                              ),
-                              child: sample,
-                            ),
-                          ),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-                              child: AnimatedSwitcher(
-                                duration: c.motion,
-                                layoutBuilder: (now, before) => Stack(
-                                  alignment: Alignment.topCenter,
-                                  children: [...before, ?now],
-                                ),
-                                child: KeyedSubtree(
-                                  key: ValueKey(step),
-                                  child: choices,
-                                ),
+                  if (beside)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 24,
+                          children: [
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: sample,
                               ),
                             ),
-                          ),
-                        ],
+                            Expanded(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.only(bottom: 16),
+                                child: asked,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  else ...[
+                    Expanded(
+                      child: LayoutBuilder(
+                        builder: (c, box) => CustomScrollView(
+                          slivers: [
+                            SliverPadding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                              sliver: SliverFillRemaining(
+                                hasScrollBody: false,
+                                child: Column(
+                                  children: [
+                                    // The choices take the height they need
+                                    // and the sample what is left, down to
+                                    // its least. Then the page scrolls.
+                                    Flexible(
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          maxHeight: (box.maxHeight - 344)
+                                              .clamp(260, 440),
+                                        ),
+                                        child: Stack(
+                                          fit: StackFit.expand,
+                                          children: [
+                                            const SizedBox(height: 150),
+                                            Positioned.fill(child: sample),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(height: c.setupShort ? 16 : 24),
+                                    asked,
+                                    const SizedBox(height: 8),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: setupButton,
-                        onPressed: step == steps.last
-                            ? onDone
-                            : () => at.value++,
-                        child: Text(step == steps.last ? "Open inbox" : "Next"),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(
+                          style: setupButton,
+                          onPressed: go,
+                          child: Text(goLabel),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -306,6 +365,24 @@ class OnboardingPage extends HookConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(ObjectFlagProperty<VoidCallback>.has("onDone", onDone));
+  }
+}
+
+/// A short label that shrinks rather than break where there is no room.
+class _OneLine extends StatelessWidget {
+  const new(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext c) => FittedBox(
+    fit: BoxFit.scaleDown,
+    child: Text(text, maxLines: 1, softWrap: false),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(StringProperty("text", text));
   }
 }
 
@@ -388,7 +465,7 @@ class _Choice extends StatelessWidget {
   }
 }
 
-/// What a swipe to one side does, picked from a row of its actions.
+/// What a swipe to one side does, and the way to change it.
 class _SwipeSide extends StatelessWidget {
   const new({
     required this.side,
@@ -402,41 +479,51 @@ class _SwipeSide extends StatelessWidget {
   final ValueChanged<SwipeChoice> onPick;
 
   @override
-  Widget build(BuildContext c) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 20, color: c.muted),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text("Swipe $side", style: type(14, FontWeight.w600)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 4),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          clipBehavior: Clip.none,
+  Widget build(BuildContext c) {
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    return Material(
+      color: colors.surfaceContainer,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () async {
+          final SwipeChoice? picked = await c.pickSwipe("Swipe $side", choice);
+          if (picked != null && c.mounted) onPick(picked);
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 16, 12),
           child: Row(
-            spacing: 8,
             children: [
-              for (final action in SwipeChoice.values.skip(1))
-                ChoiceChip(
-                  avatar: Icon(action.icon, size: 18),
-                  label: Text(action.label),
-                  showCheckmark: false,
-                  selected: choice == action,
-                  onSelected: (_) => onPick(action),
+              Icon(icon, size: 20, color: colors.onSurfaceVariant),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text("Swipe $side", style: type(16, FontWeight.w600)),
+                    const SizedBox(height: 2),
+                    Text(
+                      choice == SwipeChoice.setup
+                          ? "Pick an action"
+                          : choice.label,
+                      style: type(14, FontWeight.w400, colors.onSurfaceVariant),
+                    ),
+                  ],
                 ),
+              ),
+              const SizedBox(width: 12),
+              Icon(
+                choice == SwipeChoice.setup
+                    ? Symbols.expand_more_rounded
+                    : choice.icon,
+                color: colors.onSurfaceVariant,
+              ),
             ],
           ),
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
