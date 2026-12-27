@@ -111,12 +111,12 @@ class SelectBubble extends StatelessWidget {
 }
 
 class _Selectable extends StatelessWidget {
-  const new(this.text, {required this.style, this.padding});
+  const new(this.text, {required this.style, this.padding = EdgeInsets.zero});
   final TextEditingController text;
   final TextStyle style;
 
   /// Around the text, in place of the theme's padding for a field.
-  final EdgeInsets? padding;
+  final EdgeInsets padding;
 
   @override
   Widget build(BuildContext c) => TextField(
@@ -124,6 +124,7 @@ class _Selectable extends StatelessWidget {
     readOnly: true,
     autofocus: true,
     showCursor: false,
+    cursorWidth: 0,
     maxLines: null,
     style: style,
     // Our own pill replaces the stock selection toolbar.
@@ -144,7 +145,7 @@ class _Selectable extends StatelessWidget {
     properties
       ..add(DiagnosticsProperty<TextEditingController>("text", text))
       ..add(DiagnosticsProperty<TextStyle>("style", style))
-      ..add(DiagnosticsProperty<EdgeInsets?>("padding", padding));
+      ..add(DiagnosticsProperty<EdgeInsets>("padding", padding));
   }
 }
 
