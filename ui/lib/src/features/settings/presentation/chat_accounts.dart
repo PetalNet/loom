@@ -803,7 +803,10 @@ class _AssignDialog extends HookConsumerWidget {
                   ),
                 if (removable) option(_none, "No account", null),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   child: Text(
                     "This only changes settings on this device. Messages "
                     "still go where they went before.",

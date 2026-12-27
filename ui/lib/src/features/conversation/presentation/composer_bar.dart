@@ -766,7 +766,7 @@ class _ErrorLine extends StatelessWidget {
             ? () => unawaited(Geolocator.openAppSettings())
             : null,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             spacing: 6,

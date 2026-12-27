@@ -289,7 +289,7 @@ class SaveSenderSuggestion extends HookConsumerWidget {
       child: shown == null
           ? const SizedBox.shrink()
           : Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               child: Material(
                 color: cs.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(20),

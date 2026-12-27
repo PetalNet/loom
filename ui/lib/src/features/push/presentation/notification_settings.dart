@@ -991,7 +991,7 @@ class _AccountAlertState extends State<AccountAlertControls> {
             onChanged: (level) => _level(false, level),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1096,7 +1096,7 @@ class _LevelRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,

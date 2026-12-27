@@ -215,7 +215,7 @@ Widget _composerField(
       hintStyle: _composerText(c.muted),
       filled: false,
       isDense: true,
-      contentPadding: const EdgeInsets.fromLTRB(4, 15, 4, 15),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 15),
       // The buttons keep their 48 px targets
       // without making the field taller.
       prefixIconConstraints: const BoxConstraints(minHeight: 48, maxHeight: 48),
