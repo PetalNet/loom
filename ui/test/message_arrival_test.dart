@@ -38,7 +38,11 @@ void main() {
   Future<(MockLoom, String)> open(WidgetTester t, {bool still = false}) async {
     await t.binding.setSurfaceSize(const Size(440, 700));
     addTearDown(() => t.binding.setSurfaceSize(null));
-    final session = MockLoom();
+    // The preview's messages are from yesterday: today's are still to come
+    // until the morning, and a new one would not be the newest.
+    final session = MockLoom(
+      now: DateTime.now().subtract(const Duration(days: 1)),
+    );
     final Contact person = session.book.contacts.firstWhere(
       (p) => p.id == "ines",
     );
