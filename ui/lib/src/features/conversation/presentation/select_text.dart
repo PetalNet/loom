@@ -1,8 +1,11 @@
 import "dart:async";
-import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        DoubleProperty,
+        ObjectFlagProperty;
 import "package:flutter/services.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -61,9 +64,18 @@ Future<void> _copySelection(TextEditingController t) {
 
 /// The bubble, selectable in place, sized to its text like a bubble.
 class SelectBubble extends StatelessWidget {
-  const new(this.text, {required this.own, this.emoji = false, super.key});
+  const new(
+    this.text, {
+    required this.own,
+    required this.maxWidth,
+    this.emoji = false,
+    super.key,
+  });
   final TextEditingController text;
   final bool own;
+
+  /// The widest the bubble may be in the chat.
+  final double maxWidth;
 
   /// Only emoji, so large and without the bubble.
   final bool emoji;
@@ -79,9 +91,8 @@ class SelectBubble extends StatelessWidget {
       ),
     );
     return Container(
-      constraints: BoxConstraints(
-        maxWidth: math.min(480, MediaQuery.sizeOf(c).width - 32),
-      ),
+      // The field keeps a pixel past its text, even with no cursor.
+      constraints: BoxConstraints(maxWidth: maxWidth + 1),
       decoration: BoxDecoration(
         color: emoji
             ? null
@@ -94,7 +105,7 @@ class SelectBubble extends StatelessWidget {
         child: _Selectable(
           text,
           style: style,
-          padding: emoji ? EdgeInsets.zero : bubblePadding,
+          padding: emoji ? EdgeInsets.zero : bubblePaddingOf(c),
         ),
       ),
     );
@@ -106,6 +117,7 @@ class SelectBubble extends StatelessWidget {
     properties
       ..add(DiagnosticsProperty<TextEditingController>("text", text))
       ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(DoubleProperty("maxWidth", maxWidth))
       ..add(DiagnosticsProperty<bool>("emoji", emoji));
   }
 }

@@ -134,8 +134,7 @@ class PlainBubble extends ConsumerWidget {
     }
 
     return Container(
-      constraints: const BoxConstraints(maxWidth: 480),
-      padding: emoji ? EdgeInsets.zero : bubblePadding,
+      padding: emoji ? EdgeInsets.zero : bubblePaddingOf(c),
       decoration: BoxDecoration(
         color: emoji ? null : fill,
         borderRadius: BorderRadius.circular(20),
@@ -499,12 +498,19 @@ class _MessageMenuState extends State<_MessageMenu> {
         ],
       ),
     );
+    // No wider than in the chat, so its lines break in the same places.
+    final double widest = math.max(widget.from.width, 120);
     if (select case final sel?) {
       return _HeldMenu(
         from: widget.from,
         end: own,
         bar: SelectPill(sel, onDone: () => Navigator.pop(c)),
-        item: SelectBubble(sel, own: own, emoji: isEmojiOnly(widget.event)),
+        item: SelectBubble(
+          sel,
+          own: own,
+          maxWidth: widest,
+          emoji: isEmojiOnly(widget.event),
+        ),
         menu: Chips(widget.event.body, onDone: () => Navigator.pop(c)),
       );
     }
@@ -513,7 +519,7 @@ class _MessageMenuState extends State<_MessageMenu> {
       end: own,
       bar: widget.reactions ? reactions : null,
       item: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: math.max(widget.from.width, 120)),
+        constraints: BoxConstraints(maxWidth: widest),
         child: PlainBubble(
           widget.event.body,
           own: own,
