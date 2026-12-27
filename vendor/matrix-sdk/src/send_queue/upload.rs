@@ -333,44 +333,50 @@ impl RoomSendQueue {
 
         let created_at = MilliSecondsSinceUnixEpoch::now();
 
+        // Loom: the local echo is made here and announced from within
+        // `push_media`; see `QueueStorage::push`.
+        let send_handle = SendHandle {
+            room: self.clone(),
+            transaction_id: send_event_txn.clone().into(),
+            media_handles: vec![MediaHandles {
+                upload_thumbnail_txn,
+                upload_file_txn: upload_file_txn.clone(),
+            }],
+            created_at,
+        };
+
+        let local_echo = LocalEcho {
+            transaction_id: send_event_txn.clone().into(),
+            content: LocalEchoContent::Event {
+                serialized_event: merge_extra_content(
+                    SerializableEventContent::new(&event_content.clone().into())
+                        .map_err(RoomSendQueueStorageError::JsonSerialization)?,
+                    extra_content.clone(),
+                )?,
+                send_handle: send_handle.clone(),
+                send_error: None,
+            },
+        };
+
         // Save requests in the queue storage.
         self.inner
             .queue
             .push_media(
-                event_content.clone(),
+                event_content,
                 content_type,
-                send_event_txn.clone().into(),
+                send_event_txn.into(),
                 created_at,
-                upload_file_txn.clone(),
+                upload_file_txn,
                 file_media_request,
                 queue_thumbnail_info,
-                extra_content.clone(),
+                extra_content,
+                || self.send_update(RoomSendQueueUpdate::NewLocalEvent(local_echo)),
             )
             .await?;
 
         trace!("manager sends a media to the background task");
 
         self.inner.notifier.notify_one();
-
-        let send_handle = SendHandle {
-            room: self.clone(),
-            transaction_id: send_event_txn.clone().into(),
-            media_handles: vec![MediaHandles { upload_thumbnail_txn, upload_file_txn }],
-            created_at,
-        };
-
-        self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
-            transaction_id: send_event_txn.clone().into(),
-            content: LocalEchoContent::Event {
-                serialized_event: merge_extra_content(
-                    SerializableEventContent::new(&event_content.into())
-                        .map_err(RoomSendQueueStorageError::JsonSerialization)?,
-                    extra_content,
-                )?,
-                send_handle: send_handle.clone(),
-                send_error: None,
-            },
-        }));
 
         Ok(send_handle)
     }
@@ -476,21 +482,8 @@ impl RoomSendQueue {
         let item_extra_content: Vec<_> =
             item_queue_infos.iter().map(|item| item.extra_content.clone()).collect();
 
-        self.inner
-            .queue
-            .push_gallery(
-                event_content.clone(),
-                send_event_txn.clone().into(),
-                created_at,
-                item_queue_infos,
-                extra_content.clone(),
-            )
-            .await?;
-
-        trace!("manager sends a gallery to the background task");
-
-        self.inner.notifier.notify_one();
-
+        // Loom: the local echo is made here and announced from within
+        // `push_gallery`; see `QueueStorage::push`.
         let send_handle = SendHandle {
             room: self.clone(),
             transaction_id: send_event_txn.clone().into(),
@@ -498,19 +491,35 @@ impl RoomSendQueue {
             created_at,
         };
 
-        self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
+        let local_echo = LocalEcho {
             transaction_id: send_event_txn.clone().into(),
             content: LocalEchoContent::Event {
                 serialized_event: merge_gallery_extra_content(
-                    SerializableEventContent::new(&event_content.into())
+                    SerializableEventContent::new(&event_content.clone().into())
                         .map_err(RoomSendQueueStorageError::JsonSerialization)?,
-                    extra_content,
+                    extra_content.clone(),
                     item_extra_content,
                 )?,
                 send_handle: send_handle.clone(),
                 send_error: None,
             },
-        }));
+        };
+
+        self.inner
+            .queue
+            .push_gallery(
+                event_content,
+                send_event_txn.into(),
+                created_at,
+                item_queue_infos,
+                extra_content,
+                || self.send_update(RoomSendQueueUpdate::NewLocalEvent(local_echo)),
+            )
+            .await?;
+
+        trace!("manager sends a gallery to the background task");
+
+        self.inner.notifier.notify_one();
 
         Ok(send_handle)
     }

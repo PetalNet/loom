@@ -37,6 +37,9 @@ ruma-html = { path = "vendor/ruma-html" }
 # vendor/matrix-sdk-indexeddb/src.
 matrix-sdk-indexeddb = { path = "vendor/matrix-sdk-indexeddb" }
 # Rooms of a network that runs on this device (iMessage): a way to hand the SDK
-# their updates, and to answer the requests about them here. The edits are
-# marked "Loom:"; see vendor/matrix-sdk/src/http_client/local.rs.
+# their updates, and to answer the requests about them here; see
+# vendor/matrix-sdk/src/http_client/local.rs. And a send queue that announces a
+# local echo before anything else is said about its request; see
+# `QueueStorage::push` in vendor/matrix-sdk/src/send_queue/mod.rs. The edits
+# are marked "Loom:".
 matrix-sdk = { path = "vendor/matrix-sdk" }
