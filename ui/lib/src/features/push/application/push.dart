@@ -676,15 +676,14 @@ Future<void> _saveStack(String roomId, List<Stacked> messages) async {
 Future<({String? path, bool fetched})> _cache(
   LiveSession session,
   String? source, {
-  int? size,
+  required int size,
   Uint8List? Function(String field)? photoField,
 }) async {
   if (source == null) return (path: null, fetched: false);
   try {
     final dir = Directory("${(await getTemporaryDirectory()).path}/notify");
     if (!dir.existsSync()) await dir.create(recursive: true);
-    final name =
-        "${sha256.convert(utf8.encode(source))}${size == null ? "" : "_$size"}";
+    final name = "${sha256.convert(utf8.encode(source))}_$size";
     final file = File("${dir.path}/$name");
     var fetched = false;
     if (!file.existsSync()) {

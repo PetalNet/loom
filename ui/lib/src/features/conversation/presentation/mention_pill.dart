@@ -154,7 +154,7 @@ class MentionSpan extends WidgetSpan {
   new({
     required this.label,
     required this.line,
-    this.userId,
+    required this.userId,
     String? avatar,
     this.me = false,
     this.reserve,
@@ -170,7 +170,7 @@ class MentionSpan extends WidgetSpan {
        );
 
   final String label;
-  final String? userId;
+  final String userId;
   final bool me;
 
   /// The height of the lines around it at text scale 1.

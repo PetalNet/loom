@@ -32,16 +32,16 @@ class VoiceNoteSettings extends ConsumerWidget {
             ? const SizedBox.shrink()
             : ListenableBuilder(
                 listenable: t,
-                builder: (c, _) => ListView(
+                builder: (_, _) => ListView(
                   padding: const EdgeInsets.only(bottom: 32),
-                  children: _rows(c, t),
+                  children: _rows(t),
                 ),
               ),
       ),
     );
   }
 
-  List<Widget> _rows(BuildContext c, Transcripts t) {
+  List<Widget> _rows(Transcripts t) {
     final String size = _mb(t.modelBytes);
     return [
       SettingsGroup(null, [

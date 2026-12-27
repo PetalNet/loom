@@ -352,7 +352,6 @@ class ComposerBar extends HookConsumerWidget {
                     ? KeyEventResult.handled
                     : KeyEventResult.ignored,
                 child: composerSurface(
-                  c,
                   leave: () => !wideSwipe && controls.swipe.idle.value,
                   button: ListenableBuilder(
                     // While an edit is on its way, Send is for other words

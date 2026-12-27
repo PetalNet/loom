@@ -17,8 +17,7 @@ class HistoryProgress extends ConsumerWidget {
         .watch(historyProgressProvider(session))
         .value;
     if (history == null || history.length != 2) return const SizedBox.shrink();
-    final int done = history[0];
-    final int total = history[1];
+    final [int done, int total] = history;
     final label = "Decrypting history… $done of $total chats";
     if (total == 0 || done >= total) return const SizedBox.shrink();
     final ColorScheme cs = Theme.of(c).colorScheme;

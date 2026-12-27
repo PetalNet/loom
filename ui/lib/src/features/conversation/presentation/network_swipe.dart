@@ -402,7 +402,7 @@ class NetworkSwipeArea extends StatelessWidget {
     super.key,
   });
 
-  final NetworkSwipe? swipe;
+  final NetworkSwipe swipe;
   final bool enabled;
   final EdgeInsets padding;
   final Widget child;
@@ -413,14 +413,13 @@ class NetworkSwipeArea extends StatelessWidget {
     children: [
       Padding(padding: padding, child: child),
       Positioned.fill(
-        child: switch (swipe) {
-          final NetworkSwipe swipe? when enabled => ValueListenableBuilder(
-            valueListenable: swipe.idle,
-            builder: (c, idle, _) =>
-                idle ? _Catcher(swipe) : const SizedBox.shrink(),
-          ),
-          _ => const SizedBox.shrink(),
-        },
+        child: enabled
+            ? ValueListenableBuilder(
+                valueListenable: swipe.idle,
+                builder: (c, idle, _) =>
+                    idle ? _Catcher(swipe) : const SizedBox.shrink(),
+              )
+            : const SizedBox.shrink(),
       ),
     ],
   );
@@ -429,7 +428,7 @@ class NetworkSwipeArea extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<NetworkSwipe?>("swipe", swipe))
+      ..add(DiagnosticsProperty<NetworkSwipe>("swipe", swipe))
       ..add(DiagnosticsProperty<EdgeInsets>("padding", padding))
       ..add(DiagnosticsProperty<bool>("enabled", enabled));
   }

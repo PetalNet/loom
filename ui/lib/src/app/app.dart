@@ -322,33 +322,34 @@ class _AccountHome extends HookConsumerWidget {
       }
       return null;
     }, [session]);
-    return account.isLoading
-        ? const Splash()
-        : session == null
-        ? LoginPage(
-            initialError: account.hasError
-                ? "Couldn't open your saved session. Close and reopen Loom to "
-                      "try again.\n\nSigning in here instead sets this up as "
-                      "a new device and discards the encryption keys of the "
-                      "old one. Encrypted messages whose keys are not in your "
-                      "key backup or on another device can't be read again."
-                : null,
-            onSession: actions.replace,
-            onPreview: kDebugMode
-                ? () => preview.value = MockLoom(
-                    typingDemo: true,
-                    longMessages: true,
-                    invites: previewInvites,
-                  )
-                : null,
-            onReplyLines: kDebugMode
-                ? () => preview.value = MockLoom(replyLines: true)
-                : null,
-          )
-        // The reply-line comparison (#350) is a preview session of its own.
-        : kDebugMode && session is MockLoom && session.replyLines
-        ? ReplyLineLab(onClose: () => preview.value = null)
-        : settings
+    if (account.isLoading) return const Splash();
+    if (session == null) {
+      return LoginPage(
+        initialError: account.hasError
+            ? "Couldn't open your saved session. Close and reopen Loom to "
+                  "try again.\n\nSigning in here instead sets this up as "
+                  "a new device and discards the encryption keys of the "
+                  "old one. Encrypted messages whose keys are not in your "
+                  "key backup or on another device can't be read again."
+            : null,
+        onSession: actions.replace,
+        onPreview: kDebugMode
+            ? () => preview.value = MockLoom(
+                typingDemo: true,
+                longMessages: true,
+                invites: previewInvites,
+              )
+            : null,
+        onReplyLines: kDebugMode
+            ? () => preview.value = MockLoom(replyLines: true)
+            : null,
+      );
+    }
+    // The reply-line comparison (#350) is a preview session of its own.
+    if (kDebugMode && session is MockLoom && session.replyLines) {
+      return ReplyLineLab(onClose: () => preview.value = null);
+    }
+    return settings
         ? settingsPage()
         : _Started(key: ObjectKey(session), room: room);
   }

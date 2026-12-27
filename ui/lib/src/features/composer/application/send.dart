@@ -48,13 +48,14 @@ Future<bool> submitEdit(
   LoomSession session,
   Event e,
   String body, {
-  RoomMessages? to,
+  required RoomMessages to,
 }) async {
   try {
-    await editMessage((session, e.roomId, e.id)).run(
-      target,
-      (_) => (to ?? session).edit(roomId: e.roomId, itemId: e.id, body: body),
-    );
+    await editMessage((
+      session,
+      e.roomId,
+      e.id,
+    )).run(target, (_) => to.edit(roomId: e.roomId, itemId: e.id, body: body));
     return true;
   } on Object {
     return false;

@@ -50,7 +50,6 @@ void main() {
           child: Align(
             alignment: Alignment.bottomCenter,
             child: composerSurface(
-              c,
               button: const SizedBox.square(dimension: 48),
               child: Builder(
                 builder: (c) => composerField(

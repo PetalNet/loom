@@ -117,8 +117,7 @@ Widget messageBubble(
 /// it, level with its bottom however tall it grows (#457). History fades
 /// through the pill's top edge (#392), so its fill is [BarGlass], not a flat
 /// colour. Where [leave] says so, a channel's leave drag may start on it (#466).
-Widget composerSurface(
-  BuildContext c, {
+Widget composerSurface({
   required Widget child,
   required Widget button,
   bool Function()? leave,

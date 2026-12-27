@@ -362,7 +362,7 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
           ? to[i].shape
           : BorderRadius.lerp(from[i].shape, to[i].shape, t)!;
       final hidden = i == to.length - 1 ? more : 0;
-      Widget framed(BuildContext cell, double marked) => ClipRRect(
+      Widget framed(double marked) => ClipRRect(
         borderRadius: shape,
         // The same hairline as a lone tile, on each photo's own shape;
         // heavier and in the accent on the photo the mouse means.
@@ -441,13 +441,13 @@ class _PhotoStackState extends ConsumerState<PhotoStack>
                       },
                       onLongPress: () => widget.onMenu(photo, cell, null),
                       child: aim == null
-                          ? framed(cell, 0)
+                          ? framed(0)
                           : ListenableBuilder(
                               listenable: aim,
                               builder: (_, _) => TweenAnimationBuilder<double>(
                                 tween: Tween(end: aim.hovered == photo ? 1 : 0),
                                 duration: c.motion,
-                                builder: (_, marked, _) => framed(cell, marked),
+                                builder: (_, marked, _) => framed(marked),
                               ),
                             ),
                     ),

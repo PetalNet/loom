@@ -95,9 +95,6 @@ Widget _settingsList(List<Widget> children) => SafeArea(
   ),
 );
 
-Widget _note(BuildContext context, IconData icon, String text) =>
-    SettingsNote(icon, text);
-
 /// What [SwipeSettings] is called here.
 String swipeTitle(BuildContext c) =>
     c.canHover ? "Quick actions" : "Swipe actions";
@@ -151,8 +148,7 @@ class SwipeSettings extends ConsumerWidget {
           direction("left", Symbols.arrow_back_rounded),
           if (!mouse) direction("right", Symbols.arrow_forward_rounded),
         ]),
-        _note(
-          c,
+        SettingsNote(
           Symbols.settings_rounded,
           mouse
               ? "Point at a chat in the list to see its buttons. Choose None to leave one out. On a touchscreen, swiping a chat does the same."
@@ -162,19 +158,16 @@ class SwipeSettings extends ConsumerWidget {
           "left",
           "right",
         ].any((side) => prefs.value<String>("swipe.$side", "") == "ghost"))
-          _note(
-            c,
+          const SettingsNote(
             Symbols.visibility_off_rounded,
             "Ghost Mode covers a chat on every linked network. Do it again to turn it off.",
           ),
-        _note(
-          c,
+        const SettingsNote(
           Symbols.sync_rounded,
           "Read, archive, pin, mute and priority changes can sync across devices.",
         ),
         if (mouse)
-          _note(
-            c,
+          const SettingsNote(
             Symbols.keyboard_rounded,
             "With a chat focused, Alt + → is the first button and Alt + ← the second.",
           ),
@@ -399,8 +392,7 @@ class ReactionSettings extends ConsumerWidget {
           null => null,
           final String target => followNote(target),
         },
-        _note(
-          c,
+        SettingsNote(
           Symbols.group_rounded,
           "${c.tap} a reaction to add or remove yours. ${c.hold} it to see who reacted.",
         ),

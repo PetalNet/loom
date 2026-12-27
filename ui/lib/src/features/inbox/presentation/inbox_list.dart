@@ -24,86 +24,76 @@ class _SearchBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        10 + MediaQuery.paddingOf(c).top,
-        12,
-        10,
+    return Container(
+      margin: EdgeInsets.fromLTRB(12, 10 + MediaQuery.paddingOf(c).top, 12, 10),
+      height: 48,
+      decoration: BoxDecoration(
+        color: Theme.of(c).colorScheme.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(24),
       ),
-      child: Container(
-        height: 48,
-        decoration: BoxDecoration(
-          color: Theme.of(c).colorScheme.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Row(
-          children: [
-            if (onBack == null)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                child: Icon(Symbols.search_rounded, size: 22, color: c.muted),
-              )
-            else
-              IconButton(
-                tooltip: "Back",
-                onPressed: onBack,
-                icon: const SizedBox.square(dimension: 22),
+      child: Row(
+        children: [
+          if (onBack == null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              child: Icon(Symbols.search_rounded, size: 22, color: c.muted),
+            )
+          else
+            IconButton(
+              tooltip: "Back",
+              onPressed: onBack,
+              icon: const SizedBox.square(dimension: 22),
+            ),
+          Expanded(
+            child: TextField(
+              focusNode: focus,
+              autofocus: autofocus,
+              onChanged: (v) => onQuery(v.trim()),
+              // Enter opens the best match, as it does in any finder.
+              onSubmitted: !c.canHover
+                  ? null
+                  : (_) {
+                      final InboxView view = ref.read(inboxViewProvider);
+                      if (ref.read(inboxFiltersProvider).query.isEmpty ||
+                          view.visible.isEmpty) {
+                        focus.requestFocus();
+                      } else {
+                        _open(c, ref, view.entries[view.visible.first]!);
+                      }
+                    },
+              style: type(
+                16,
+                FontWeight.w400,
+                Theme.of(c).colorScheme.onSurface,
               ),
-            Expanded(
-              child: TextField(
-                focusNode: focus,
-                autofocus: autofocus,
-                onChanged: (v) => onQuery(v.trim()),
-                // Enter opens the best match, as it does in any finder.
-                onSubmitted: !c.canHover
+              decoration: InputDecoration(
+                hintText: _searchHint,
+                // Still there to be read out.
+                hintStyle: onBack == null
                     ? null
-                    : (_) {
-                        final InboxView view = ref.read(inboxViewProvider);
-                        if (ref.read(inboxFiltersProvider).query.isEmpty ||
-                            view.visible.isEmpty) {
-                          focus.requestFocus();
-                        } else {
-                          _open(c, ref, view.entries[view.visible.first]!);
-                        }
-                      },
-                style: type(
-                  16,
-                  FontWeight.w400,
-                  Theme.of(c).colorScheme.onSurface,
-                ),
-                decoration: InputDecoration(
-                  hintText: _searchHint,
-                  // Still there to be read out.
-                  hintStyle: onBack == null
-                      ? null
-                      : const TextStyle(color: Color(0x00000000)),
-                  hintMaxLines: 1,
-                  filled: false,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                ),
+                    : const TextStyle(color: Color(0x00000000)),
+                hintMaxLines: 1,
+                filled: false,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
               ),
             ),
-            if (onBack != null) ...[
-              IconButton(
-                tooltip: "Contacts",
-                constraints: const BoxConstraints.tightFor(
-                  width: 48,
-                  height: 48,
-                ),
-                onPressed: () => unawaited(c.openPage<void>(_contacts)),
-                icon: const Icon(Symbols.contacts_rounded, size: 22),
-              ),
-              // The account button's place.
-              const SizedBox(width: 48),
-            ] else
-              const SizedBox(width: 12),
-          ],
-        ),
+          ),
+          if (onBack != null) ...[
+            IconButton(
+              tooltip: "Contacts",
+              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+              onPressed: () => unawaited(c.openPage<void>(_contacts)),
+              icon: const Icon(Symbols.contacts_rounded, size: 22),
+            ),
+            // The account button's place.
+            const SizedBox(width: 48),
+          ] else
+            const SizedBox(width: 12),
+        ],
       ),
     );
   }
@@ -644,48 +634,49 @@ class _EmptyInbox extends ConsumerWidget {
       inboxViewProvider.select((v) => v.rooms),
     );
     final InboxFilter filter = ref.watch(inboxFiltersProvider);
-    return !rooms.hasValue
-        ? ChatsPending(rooms)
-        : filter.query.isNotEmpty
-        ? const EmptyState(
-            Symbols.search_off_rounded,
-            "No matches",
-            "Try a name, a number or words from a message.",
-          )
-        : filter.chats
-        ? switch (filter.view) {
-            ChatsView.recent => const EmptyState(
-              Symbols.chat_rounded,
-              "No chats yet",
-              "Start one with +, or connect a network in Settings.",
-            ),
-            ChatsView.unread => const EmptyState(
-              Symbols.done_all_rounded,
-              "All caught up",
-              "Chats with unread messages show up here.",
-            ),
-            ChatsView.invites => const EmptyState(
-              Symbols.mail_rounded,
-              "No invites",
-              "When someone invites you to a chat, it waits here until you accept or decline.",
-            ),
-            ChatsView.codes => const EmptyState(
-              Symbols.password_rounded,
-              "No codes",
-              "Chats that end on a sign-in code are listed here. After a day they leave Recent and wait here; Loom never deletes them.",
-            ),
-            ChatsView.archive => EmptyState(
-              Symbols.archive_rounded,
-              "Nothing archived",
-              "${c.hold} a chat and pick Archive to tuck it here. New messages bring it back.",
-            ),
-            ChatsView.low => EmptyState(
-              Symbols.low_priority_rounded,
-              "Nothing in Low priority",
-              "${c.hold} a chat and pick Move to Low to keep it out of the way.",
-            ),
-          }
-        : filter.channels
+    if (!rooms.hasValue) return ChatsPending(rooms);
+    if (filter.query.isNotEmpty) {
+      return const EmptyState(
+        Symbols.search_off_rounded,
+        "No matches",
+        "Try a name, a number or words from a message.",
+      );
+    }
+    if (filter.chats) {
+      return switch (filter.view) {
+        ChatsView.recent => const EmptyState(
+          Symbols.chat_rounded,
+          "No chats yet",
+          "Start one with +, or connect a network in Settings.",
+        ),
+        ChatsView.unread => const EmptyState(
+          Symbols.done_all_rounded,
+          "All caught up",
+          "Chats with unread messages show up here.",
+        ),
+        ChatsView.invites => const EmptyState(
+          Symbols.mail_rounded,
+          "No invites",
+          "When someone invites you to a chat, it waits here until you accept or decline.",
+        ),
+        ChatsView.codes => const EmptyState(
+          Symbols.password_rounded,
+          "No codes",
+          "Chats that end on a sign-in code are listed here. After a day they leave Recent and wait here; Loom never deletes them.",
+        ),
+        ChatsView.archive => EmptyState(
+          Symbols.archive_rounded,
+          "Nothing archived",
+          "${c.hold} a chat and pick Archive to tuck it here. New messages bring it back.",
+        ),
+        ChatsView.low => EmptyState(
+          Symbols.low_priority_rounded,
+          "Nothing in Low priority",
+          "${c.hold} a chat and pick Move to Low to keep it out of the way.",
+        ),
+      };
+    }
+    return filter.channels
         ? EmptyState(
             Symbols.tag_rounded,
             "No channels yet",

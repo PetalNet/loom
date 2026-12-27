@@ -340,7 +340,9 @@ BridgeMenu? helpMenu(String body, [List<BridgeLogin>? all]) {
             : "In the chat it can also be typed with "
                   "${parameters.map((p) => p.name).join(" and ")}.",
       );
-    } else if (title != null && parameters.length == 1 && parameters[0].login) {
+    } else if (title != null &&
+        parameters.length == 1 &&
+        parameters.single.login) {
       if (logins == null) {
         waiting.add(
           _action(command, described: described, parameters: parameters),

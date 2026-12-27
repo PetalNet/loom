@@ -580,31 +580,29 @@ class _Chain extends StatelessWidget {
               ),
             ],
           ),
-          if (i < trust.links.length)
+          if (trust.links.elementAtOrNull(i) case final link?)
             Row(
               spacing: 8,
               children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 5),
-                  child: Container(
-                    width: 2,
-                    height: 30,
-                    color: trust.links[i].sealed ? cs.onSurfaceVariant : open,
-                  ),
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 5),
+                  width: 2,
+                  height: 30,
+                  color: link.sealed ? cs.onSurfaceVariant : open,
                 ),
                 Icon(
-                  trust.links[i].sealed
+                  link.sealed
                       ? Symbols.lock_rounded
                       : Symbols.lock_open_rounded,
                   size: 16,
-                  fill: trust.links[i].sealed ? 1 : 0,
-                  color: trust.links[i].sealed ? cs.onSurfaceVariant : open,
+                  fill: link.sealed ? 1 : 0,
+                  color: link.sealed ? cs.onSurfaceVariant : open,
                 ),
                 Expanded(
                   child: Text(
-                    trust.links[i].label,
+                    link.label,
                     style: theme.textTheme.labelMedium?.copyWith(
-                      color: trust.links[i].sealed ? cs.onSurfaceVariant : open,
+                      color: link.sealed ? cs.onSurfaceVariant : open,
                     ),
                   ),
                 ),

@@ -90,5 +90,5 @@ final FutureProviderFamily<bool, (LoomSession, String)> roomMentionProvider =
           .forRoom(roomId)
           .canMentionRoom(roomId)
           .timeout(const Duration(seconds: 4), onTimeout: () => false)
-          .then((can) => can, onError: (Object _) => false);
+          .catchError((Object _) => false);
     });

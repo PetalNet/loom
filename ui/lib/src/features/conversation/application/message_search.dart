@@ -35,17 +35,7 @@ bool _searchable(Event e) =>
 List<FoundMessage> searchLoaded(Iterable<Event> loaded, String term) {
   final String needle = term.trim().toLowerCase();
   if (needle.isEmpty) return const [];
-  final List<
-    ({
-      String body,
-      String? eventId,
-      String id,
-      String roomId,
-      String? sender,
-      DateTime time,
-    })
-  >
-  found = [
+  return [
     for (final e in loaded)
       if (_searchable(e) && e.body.toLowerCase().contains(needle))
         (
@@ -57,7 +47,6 @@ List<FoundMessage> searchLoaded(Iterable<Event> loaded, String term) {
           sender: e.delivery == Delivery.received ? eventSenderLabel(e) : null,
         ),
   ]..sort((a, b) => b.time.compareTo(a.time));
-  return found;
 }
 
 /// The latest time a [DateTime] holds, in milliseconds. A server can date a
@@ -140,12 +129,11 @@ String? searchLimits({
   final int others = open + unsure;
   final unread = encrypted == 0
       ? "The server did not answer the search."
+      : others == 0 && encrypted == 1
+      ? "This chat is end-to-end encrypted, so the server cannot search it."
       : others == 0
-      ? encrypted == 1
-            ? "This chat is end-to-end encrypted, so the server cannot "
-                  "search it."
-            : "These chats are end-to-end encrypted, so the server cannot "
-                  "search them."
+      ? "These chats are end-to-end encrypted, so the server cannot search "
+            "them."
       : serverFailed
       ? "The server did not answer the search, and it cannot search "
             "end-to-end encrypted chats at all."

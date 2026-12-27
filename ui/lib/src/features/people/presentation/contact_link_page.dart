@@ -150,7 +150,6 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   }
 
   bool _isSuggested(
-    Contact target,
     Set<String> targetTokens,
     Set<String> targetMergeKeys,
     Contact candidate,
@@ -183,7 +182,6 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
 
   Future<void> _commit(
     AddressBook book,
-    Contact p,
     String id,
     List<Contact> candidates,
   ) async {
@@ -348,7 +346,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     // Saved contacts nobody has messaged yet, such as phone contacts.
     final contacts = <Contact>[];
     for (final c in availFiltered) {
-      if (_isSuggested(p, targetTokens, targetMergeKeys, c, book)) {
+      if (_isSuggested(targetTokens, targetMergeKeys, c, book)) {
         suggested.add(c);
       } else if (c.routes.isEmpty) {
         contacts.add(c);
@@ -756,7 +754,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               onPressed: _saving
                                   ? null
                                   : () => unawaited(
-                                      _commit(book, p, id, candidates),
+                                      _commit(book, id, candidates),
                                     ),
                               child: Text(dockLabel),
                             ),

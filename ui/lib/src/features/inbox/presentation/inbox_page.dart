@@ -1044,6 +1044,12 @@ class _RowText extends ConsumerWidget {
         ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
     final ColorScheme cs = Theme.of(c).colorScheme;
     final bool bold = unread > 0;
+    final Color ink = bold ? cs.onSurface : cs.onSurfaceVariant;
+    final TextStyle words = type(
+      14,
+      FontWeight.w400,
+      ink,
+    ).copyWith(letterSpacing: .25);
     final bool own =
         delivery != Delivery.received && delivery != Delivery.system;
     final String text = preview.value ?? "";
@@ -1151,19 +1157,11 @@ class _RowText extends ConsumerWidget {
                 QuoteThumb(
                   media: media!,
                   size: 18,
-                  fallback: Icon(
-                    QuoteThumb.icon(media!),
-                    size: 15,
-                    color: bold ? cs.onSurface : cs.onSurfaceVariant,
-                  ),
+                  fallback: Icon(QuoteThumb.icon(media!), size: 15, color: ink),
                 ),
                 const SizedBox(width: 4),
               ] else if (!preview.isLoading && parsed.icon != null) ...[
-                Icon(
-                  parsed.icon,
-                  size: 15,
-                  color: bold ? cs.onSurface : cs.onSurfaceVariant,
-                ),
+                Icon(parsed.icon, size: 15, color: ink),
                 const SizedBox(width: 4),
               ],
               if (code != null) ...[
@@ -1188,26 +1186,14 @@ class _RowText extends ConsumerWidget {
                       )
                     : Text.rich(
                         query.isEmpty && !invite
-                            ? bodySpan(
-                                flatText(shown),
-                                type(
-                                  14,
-                                  FontWeight.w400,
-                                  bold ? cs.onSurface : cs.onSurfaceVariant,
-                                ).copyWith(letterSpacing: .25),
-                                link: bold ? cs.onSurface : cs.onSurfaceVariant,
-                              )
+                            ? bodySpan(flatText(shown), words, link: ink)
                             : searchHits(
                                 searchSnippet(
                                   flatText(previewOf(shown)),
                                   query,
                                 ),
                                 query,
-                                type(
-                                  14,
-                                  FontWeight.w400,
-                                  bold ? cs.onSurface : cs.onSurfaceVariant,
-                                ).copyWith(letterSpacing: .25),
+                                words,
                                 cs.primary,
                               ),
                         maxLines: 1,

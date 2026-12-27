@@ -143,7 +143,7 @@ class _Strip extends StatelessWidget {
           child: SizedBox(
             height: PinnedBanner.height,
             child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16, end: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Row(
                 children: [
                   _Ticks(at: at, count: count),

@@ -538,10 +538,10 @@ class _MessageMenuState extends State<_MessageMenu> {
 }
 
 class _Cell extends StatelessWidget {
-  const new({required this.label, required this.child, this.onTap});
+  const new({required this.label, required this.child, required this.onTap});
   final String label;
   final Widget child;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext c) => Tooltip(

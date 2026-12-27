@@ -208,10 +208,10 @@ void useIMessageAlerts(Control control, {required bool local}) {
   }, [control, local]);
 }
 
-void useVisibleIMessage(BuildContext context, String sender, String? peer) {
+void useVisibleIMessage(BuildContext context, String sender, String peer) {
   final current = ModalRoute.isCurrentOf(context) == true;
   useEffect(() {
-    if (!pushSupported || !current || peer == null) return null;
+    if (!pushSupported || !current) return null;
     final owner = Object();
     _visibility
       ..owner = owner
