@@ -110,8 +110,8 @@ class _SearchBar extends ConsumerWidget {
 }
 
 /// The first row of Chats and Channels, which scrolls with the rest. The panel
-/// beside the rail has the view switcher here (#242). Everywhere else the
-/// [_ThreadSpace] above the list does, and this has the invites that wait.
+/// beside the rail has the view switcher and invite count here (#242).
+/// Everywhere else [_ThreadBar] / [_ThreadSpace] above the list owns both.
 @Dependencies([inboxView, InboxFilters])
 class _ListHeader extends ConsumerWidget {
   const new({required this.onView});
@@ -121,36 +121,18 @@ class _ListHeader extends ConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:bool chats, :bool panel, :ChatsView view) = ref.watch(
-      inboxFiltersProvider.select(
-        (f) => (chats: f.chats, panel: f.panel, view: f.view),
-      ),
+    final (:bool chats, :bool panel) = ref.watch(
+      inboxFiltersProvider.select((f) => (chats: f.chats, panel: f.panel)),
     );
-    final (:bool loaded, :int invites) = ref.watch(
-      inboxViewProvider.select(
-        (v) => (loaded: v.rooms.hasValue, invites: v.invites),
-      ),
+    if (!panel) return const SizedBox.shrink();
+    final bool loaded = ref.watch(
+      inboxViewProvider.select((v) => v.rooms.hasValue),
     );
-    if (panel) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(_gutter, 6, _gutter, 0),
-        child: chats && loaded
-            ? _ViewHeading(onView: onView)
-            : const SizedBox.shrink(),
-      );
-    }
-    return Unfold(
-      open: chats && loaded && view == ChatsView.recent && invites > 0,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(_gutter, 4, _gutter, 0),
-        child: Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: InviteCount(
-            count: math.max(1, invites),
-            onTap: () => onView(ChatsView.invites),
-          ),
-        ),
-      ),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(_gutter, 6, _gutter, 0),
+      child: chats && loaded
+          ? _ViewHeading(onView: onView)
+          : const SizedBox.shrink(),
     );
   }
 
