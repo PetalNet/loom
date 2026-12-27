@@ -13,3 +13,7 @@ Future<bool> reducesJpegs() async => true;
 /// Web only: elsewhere the engine's decoder is given the size.
 Future<ui.Image> reducedJpeg(Uint8List bytes, int width, int height) =>
     throw UnsupportedError("the decoder is asked instead");
+
+/// Web only: elsewhere there is no second decoder to ask.
+Future<ui.Image> browserImage(Uint8List bytes, {int? width, int? height}) =>
+    throw UnsupportedError("the decoder is asked instead");

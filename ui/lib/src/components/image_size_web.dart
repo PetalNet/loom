@@ -104,3 +104,19 @@ Future<ui.Image> reducedJpeg(Uint8List bytes, int width, int height) async {
     frame.close();
   }
 }
+
+/// The picture in [bytes] decoded by the browser, for Flutter to paint. With a
+/// [width] or a [height] it is scaled to that, in proportion.
+Future<ui.Image> browserImage(
+  Uint8List bytes, {
+  int? width,
+  int? height,
+}) async {
+  final options = web.ImageBitmapOptions(resizeQuality: "high");
+  if (width != null) options.resizeWidth = width;
+  if (height != null) options.resizeHeight = height;
+  final web.ImageBitmap bitmap = await web.window
+      .createImageBitmap(web.Blob([bytes.toJS].toJS), options)
+      .toDart;
+  return await ui_web.createImageFromImageBitmap(bitmap);
+}

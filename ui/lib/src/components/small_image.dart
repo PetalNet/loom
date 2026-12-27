@@ -272,12 +272,20 @@ Future<ui.Codec> _decode(
       ),
     );
   }
-  return await ui.instantiateImageCodecFromBuffer(
-    await ui.ImmutableBuffer.fromUint8List(bytes),
-    targetWidth: size.width,
-    targetHeight: size.height,
-    allowUpscaling: false,
-  );
+  try {
+    return await ui.instantiateImageCodecFromBuffer(
+      await ui.ImmutableBuffer.fromUint8List(bytes),
+      targetWidth: size.width,
+      targetHeight: size.height,
+      allowUpscaling: false,
+    );
+  } on Object {
+    // Flutter's web engine knows fewer formats than the browser that gave the
+    // size: no .ico, which a site's icon often is.
+    return _Still(
+      await browserImage(bytes, width: size.width, height: size.height),
+    );
+  }
 }
 
 /// A picture that is decoded already.
