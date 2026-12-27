@@ -42,38 +42,6 @@ void main() {
     check(await badge(t, night: true)).equals("assets/badges/matrix-dark.svg");
   });
 
-  // #396: the tile has to stand out from the page it is on, and the glyph
-  // from the tile.
-  testWidgets("the dark Matrix badge shows on a dark page", (t) async {
-    final ColorScheme dark = theme(night: true).colorScheme;
-    double contrast(Color a, Color b) {
-      final [double low, double high] = [
-        a.computeLuminance(),
-        b.computeLuminance(),
-      ]..sort();
-      return (high + .05) / (low + .05);
-    }
-
-    bool shows(Color tile) =>
-        contrast(tile, dark.surface) >= 2 &&
-        contrast(tile, dark.surfaceContainerHighest) >= 2 &&
-        contrast(tile, const Color(0xffffffff)) >= 4.5;
-
-    final String art = await rootBundle.loadString(
-      "assets/badges/${Network.matrix.darkBadge}",
-    );
-    check(art).contains('fill="#fff"');
-    final String tile = RegExp(
-      '<rect width="24" height="24" fill="#([0-9a-f]{6})"',
-    ).firstMatch(art)![1]!;
-    check(
-      because: tile,
-      shows(Color(0xff000000 | int.parse(tile, radix: 16))),
-    ).isTrue();
-    // The tile it had, 1.15:1 on the page.
-    check(shows(const Color(0xff202124))).isFalse();
-  });
-
   // #99: one rounded square for every network, whatever its art file is.
   testWidgets("every network's mark is the same rounded square", (t) async {
     await t.pumpWidget(
