@@ -29,6 +29,7 @@ import "../features/conversation/application/message_search.dart"
 import "../features/conversation/application/offline.dart";
 import "../features/conversation/presentation/open_chat.dart"
     show leavePagesAboveChats;
+import "../features/inbox/application/inbox_rows.dart" show anyUnreadProvider;
 import "../features/networks/registry.dart"
     show
         NetworkAdapter,
@@ -54,6 +55,7 @@ import "../features/session/presentation/sign_in_again_prompt.dart";
 import "../features/settings/application/preferences.dart";
 import "../features/verification/presentation/onboarding.dart";
 import "../shared/debug.dart";
+import "../shared/tab_icon.dart";
 import "channel_history.dart";
 import "leave_swipe.dart";
 import "loom_theme.dart";
@@ -176,6 +178,21 @@ class LoomApp extends HookConsumerWidget {
         unawaited(sub.cancel());
       };
     }, [session]);
+    // The tab's icon says whether something waits to be read. Listened to, not
+    // watched, so that a message rebuilds nothing here.
+    final TabIcon? tabIcon = ref.watch(tabIconProvider);
+    useEffect(() {
+      if (tabIcon == null || session == null) return null;
+      final ProviderSubscription<bool> sub = ref.listenManual(
+        anyUnreadProvider(session),
+        (_, unread) => tabIcon(unread: unread),
+        fireImmediately: true,
+      );
+      return () {
+        sub.close();
+        tabIcon(unread: false);
+      };
+    }, [tabIcon, session]);
     final bool notify = ref.watch(webNotificationsProvider);
     useEffect(() {
       final s = session;
