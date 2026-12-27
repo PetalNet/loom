@@ -307,7 +307,7 @@ void main() {
     t,
   ) async {
     final session = MockLoom();
-    await session.setFavourite(roomId: room(session, "edits"), on: true);
+    session.book.pins.add("edits");
     SharedPreferences.setMockInitialValues({});
     t.view.physicalSize = const Size(420, 2400);
     t.view.devicePixelRatio = 1;

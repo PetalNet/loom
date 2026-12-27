@@ -943,8 +943,8 @@ mod tests {
         answer_with_photo(&loom, "dropped", &entry(&loom, "kept").await.id, true).await;
         home.reconnect(&loom).await;
         assert!(home.accepted(1).await.is_empty());
-        act(&loom, "dropped", ItemAction::Cancel).await;
-        act(&loom, "refused", ItemAction::Cancel).await;
+        act(&loom, "dropped", ItemAction::Redact { reason: None }).await;
+        act(&loom, "refused", ItemAction::Redact { reason: None }).await;
         let sent = home.accepted(1).await;
         assert_eq!(bodies(&sent), ["kept"]);
         assert!(sent[0].get("m.relates_to").is_none());
@@ -1264,7 +1264,7 @@ mod tests {
             entry(&loom, "refused").await.delivery.as_deref(),
             Some("failed")
         );
-        act(&loom, "refused", ItemAction::Cancel).await;
+        act(&loom, "refused", ItemAction::Redact { reason: None }).await;
         let sent = home.accepted(1).await;
         assert_eq!(bodies(&sent), ["reply"]);
         assert!(sent[0].get("m.relates_to").is_none());
@@ -1354,7 +1354,7 @@ mod tests {
         .await
         .unwrap();
         loom.send_text(thread, "never mind").await.unwrap();
-        act(&loom, "never mind", ItemAction::Cancel).await;
+        act(&loom, "never mind", ItemAction::Redact { reason: None }).await;
         loom.send_text(thread, "refused").await.unwrap();
 
         let loom = home.reopen(loom).await;

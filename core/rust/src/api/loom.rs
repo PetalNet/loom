@@ -1736,7 +1736,6 @@ impl LoomSession {
             TimelineAction::EndPoll => A::EndPoll,
             TimelineAction::Read { private } => A::Read { private },
             TimelineAction::Retry => A::Retry,
-            TimelineAction::Cancel => A::Cancel,
             TimelineAction::RetryReaction { key } => A::RetryReaction(key),
             TimelineAction::RetryEdit => A::RetryEdit,
             TimelineAction::RetryRedaction => A::RetryRedaction,
@@ -1778,13 +1777,6 @@ impl LoomSession {
             Ok(())
         })
         .await
-    }
-
-    /// Pin (`m.favourite`), Low (`m.lowpriority`), Mute and Mark unread
-    /// from the chat-row long-press.
-    pub async fn set_favourite(&self, room_id: String, on: bool) -> Result<()> {
-        let c = self.inner.clone();
-        on_rt(async move { c.set_favourite(&room_id, on).await }).await
     }
 
     /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings it back.
@@ -1882,6 +1874,8 @@ impl LoomSession {
         on_rt(async move { c.hidden_invite(&room_id).await }).await
     }
 
+    /// Low (`m.lowpriority`), Mute and Mark unread from the chat-row
+    /// long-press.
     pub async fn set_low_priority(&self, room_id: String, on: bool) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_low_priority(&room_id, on).await }).await
@@ -2769,8 +2763,6 @@ pub enum TimelineAction {
     },
     /// Re-sends a failed message with its original transaction ID.
     Retry,
-    /// Drops a message that has not been sent.
-    Cancel,
     /// Re-sends this account's failed reaction (same transaction ID).
     RetryReaction {
         key: String,
@@ -2778,6 +2770,7 @@ pub enum TimelineAction {
     /// Re-sends this account's failed edit or redaction of the item.
     RetryEdit,
     RetryRedaction,
+    /// Deletes a message, or drops one that has not been sent.
     Redact {
         reason: Option<String>,
     },

@@ -1026,9 +1026,6 @@ class LiveSession
   }
 
   @override
-  Future<void> setFavourite({required String roomId, required bool on}) =>
-      ready.then((h) => h.setFavourite(roomId: roomId, on_: on));
-  @override
   Future<void> setLowPriority({required String roomId, required bool on}) =>
       ready.then((h) => h.setLowPriority(roomId: roomId, on_: on));
   @override
@@ -1361,9 +1358,6 @@ class LiveSession
     required String itemId,
     required String key,
   }) => _act(roomId, itemId, rust.TimelineAction.retryReaction(key: key));
-  @override
-  Future<void> cancel({required String roomId, required String itemId}) =>
-      _act(roomId, itemId, const rust.TimelineAction.cancel());
   @override
   Future<void> sendMedia({
     required String roomId,

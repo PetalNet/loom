@@ -53,13 +53,6 @@ class WeavePainter extends CustomPainter {
   double get travel =>
       Curves.easeInOutSine.transform(phase(progress, .25, .96));
 
-  Offset position(double u, int lane, Size size) {
-    final _ThreadGuide guide = _guide(size);
-    return guide.point(
-      guide.entry * travel + guide.length * (lane + u) / colors.length,
-    );
-  }
-
   @override
   void paint(Canvas canvas, Size size) {
     if (colors.isEmpty) return;
@@ -246,6 +239,4 @@ class _ThreadGuide {
       span == 0 ? 0 : (d - cumulative[low]) / span,
     );
   }
-
-  Offset point(double distance) => spacePoint(distance).xy;
 }

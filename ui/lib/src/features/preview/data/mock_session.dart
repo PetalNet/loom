@@ -1138,13 +1138,6 @@ echo "$sheets sheets written to $out"''';
   String _person(String roomId) =>
       _people.firstWhere((p) => p.routes.any((r) => r.roomId == roomId)).id;
   @override
-  Future<void> setFavourite({required String roomId, required bool on}) async {
-    final String id = _person(roomId);
-    on ? _pins.add(id) : _pins.remove(id);
-    _updates.add(null);
-  }
-
-  @override
   Future<void> setLowPriority({
     required String roomId,
     required bool on,
@@ -2017,8 +2010,6 @@ echo "$sheets sheets written to $out"''';
     required String key,
   }) async {}
   @override
-  Future<void> cancel({required String roomId, required String itemId}) async {}
-  @override
   Future<void> sendMedia({
     required String roomId,
     required List<int> bytes,
@@ -2265,8 +2256,4 @@ class MockThread implements RoomMessages {
     required String itemId,
     required String key,
   }) => loom.retryReaction(roomId: roomId, itemId: itemId, key: key);
-
-  @override
-  Future<void> cancel({required String roomId, required String itemId}) =>
-      loom.cancel(roomId: roomId, itemId: itemId);
 }

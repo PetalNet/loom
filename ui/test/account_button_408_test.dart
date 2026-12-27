@@ -97,7 +97,7 @@ void main() {
             )
             .take(6)
             .toList()) {
-      await session.setFavourite(roomId: p.routes.first.roomId, on: true);
+      session.book.pins.add(p.id);
     }
     // Short enough for the list to scroll.
     await inbox(t, session: session, size: const Size(384, 500));

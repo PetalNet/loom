@@ -721,9 +721,7 @@ void main() {
     /// Two pins past the six that show.
     Future<MockLoom> pinned(WidgetTester t, {bool still = false}) async {
       final session = MockLoom();
-      for (final id in ["remy", "lev"]) {
-        await session.setFavourite(roomId: room(session, id), on: true);
-      }
+      session.book.pins.addAll(["remy", "lev"]);
       await app(t, session: session, still: still, size: const Size(420, 1400));
       return session;
     }

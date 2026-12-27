@@ -128,8 +128,7 @@ pub enum ItemAction {
     RetryReaction(String),
     RetryEdit,
     RetryRedaction,
-    /// Drops a local echo that has not gone out.
-    Cancel,
+    /// Deletes a message, or drops a local echo that has not gone out.
     Redact {
         reason: Option<String>,
     },
@@ -447,7 +446,6 @@ impl LoomClient {
                 // bridge never sees it: a bridge failure here is final.
                 anyhow::bail!("the network still has this message; the bridge did not delete it")
             }
-            ItemAction::Cancel => Ok(tl.abort_send(&id, SendTarget::Event).await.sdk()?),
             ItemAction::Redact { reason } => {
                 // A moderator deletes other people's messages only where
                 // the room's power levels say so (#245).
@@ -594,14 +592,6 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Chat-row actions (stock1, 4): Pin is the `m.favourite` tag, Low is
-    /// `m.lowpriority`, and Mute is the room's notification mode, so all
-    /// three follow the account to other clients.
-    pub async fn set_favourite(&self, room_id: &str, on: bool) -> Result<()> {
-        self.room(room_id)?.set_is_favourite(on, None).await.sdk()?;
-        Ok(())
-    }
-
     /// Beeper's Archive. On Beeper this is the server's inbox_state call
     /// (what mautrix bridges use), which stores `com.beeper.inbox.done`
     /// room account data with the `com.beeper.hs.order` it was archived at;
@@ -684,6 +674,9 @@ impl LoomClient {
         self.withdraw(&room).await
     }
 
+    /// Chat-row actions (stock1, 4): Low is the `m.lowpriority` tag and Mute
+    /// is the room's notification mode, so both follow the account to other
+    /// clients.
     pub async fn set_low_priority(&self, room_id: &str, on: bool) -> Result<()> {
         self.room(room_id)?
             .set_is_low_priority(on, None)

@@ -94,8 +94,7 @@ class WordBuilder {
 
 /// Works out how loud each tenth of a second is while the audio goes by.
 class LevelMeter {
-  new(this.fromMs) : _next = fromMs ~/ 100;
-  final int fromMs;
+  new(int fromMs) : _next = fromMs ~/ 100;
   int _next;
   double _sum = 0;
   int _count = 0;

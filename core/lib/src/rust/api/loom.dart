@@ -587,10 +587,6 @@ abstract class LoomSession implements RustOpaqueInterface {
     required AlertLevel level,
   });
 
-  /// Pin (`m.favourite`), Low (`m.lowpriority`), Mute and Mark unread
-  /// from the chat-row long-press.
-  Future<void> setFavourite({required String roomId, required bool on_});
-
   /// Sets who may read history: "shared", "invited", "joined" or
   /// "world_readable".
   Future<void> setHistoryVisibility({
@@ -611,6 +607,8 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<String> spaces,
   });
 
+  /// Low (`m.lowpriority`), Mute and Mark unread from the chat-row
+  /// long-press.
   Future<void> setLowPriority({required String roomId, required bool on_});
 
   Future<void> setMentionsOnly({required String roomId, required bool on_});
@@ -2607,9 +2605,6 @@ sealed class TimelineAction with _$TimelineAction {
   /// Re-sends a failed message with its original transaction ID.
   const factory TimelineAction.retry() = TimelineAction_Retry;
 
-  /// Drops a message that has not been sent.
-  const factory TimelineAction.cancel() = TimelineAction_Cancel;
-
   /// Re-sends this account's failed reaction (same transaction ID).
   const factory TimelineAction.retryReaction({required String key}) =
       TimelineAction_RetryReaction;
@@ -2617,6 +2612,8 @@ sealed class TimelineAction with _$TimelineAction {
   /// Re-sends this account's failed edit or redaction of the item.
   const factory TimelineAction.retryEdit() = TimelineAction_RetryEdit;
   const factory TimelineAction.retryRedaction() = TimelineAction_RetryRedaction;
+
+  /// Deletes a message, or drops one that has not been sent.
   const factory TimelineAction.redact({String? reason}) = TimelineAction_Redact;
 }
 

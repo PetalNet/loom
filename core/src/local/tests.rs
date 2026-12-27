@@ -650,16 +650,13 @@ async fn reading_tells_the_sender_only_when_asked_to() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_chat_is_muted_and_pinned_on_the_device() {
+async fn a_chat_is_muted_and_archived_on_the_device() {
     let phone = Phone::new().await;
     phone.hear(json!([row(1, false, "tea?", json!({}))]));
     phone.rows(|r| r.len() == 1).await;
     phone.loom.set_muted(&room(), true).await.unwrap();
-    phone.loom.set_favourite(&room(), true).await.unwrap();
     phone.loom.mark_unread(&room()).await.unwrap();
-    phone
-        .rows(|r| r[0].muted && r[0].favourite && r[0].marked_unread)
-        .await;
+    phone.rows(|r| r[0].muted && r[0].marked_unread).await;
     phone.loom.set_archived(&room(), true).await.unwrap();
     phone.rows(|r| r[0].archived).await;
     phone.kept_to_itself().await;

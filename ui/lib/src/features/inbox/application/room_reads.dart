@@ -30,9 +30,6 @@ roomReadsProvider = NotifierProvider.autoDispose
 Future<void> markRoomRead(WidgetRef ref, LoomSession session, String id) =>
     ref.read(roomReadsProvider(session).notifier).mark(id);
 
-void forgetRoomRead(WidgetRef ref, LoomSession session, String id) =>
-    ref.read(roomReadsProvider(session).notifier).forget(id);
-
 /// The parts of a room's summary that tell whether it changed since it was
 /// read.
 typedef _Seen = ({

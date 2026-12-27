@@ -512,7 +512,7 @@ pub struct TimelineEntry {
     /// or "call" (the events do not say which).
     pub kind: String,
     /// None for remote events; "sending", "failed" or "sent" for local echoes.
-    /// "failed" is final until `Retry` (same transaction ID) or `Cancel`.
+    /// "failed" is final until `Retry` (same transaction ID) or `Redact`.
     pub send_state: Option<String>,
     pub event_id: Option<String>,
     pub reply_to: Option<String>,

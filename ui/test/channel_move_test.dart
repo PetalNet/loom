@@ -23,7 +23,7 @@ void main() {
     // A pinned channel leads the tab as a tile; these tests hold its row.
     for (final Contact p in session.book.contacts) {
       if (p.kind == Kind.channels) {
-        await session.setFavourite(roomId: p.routes.first.roomId, on: false);
+        session.book.pins.remove(p.id);
       }
     }
     await t.pumpWidget(

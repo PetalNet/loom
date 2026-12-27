@@ -8,8 +8,6 @@ import "../features/session/domain/session.dart";
 import "wallpaper.dart";
 
 const blue = Color(0xff2d6cf6);
-const chipIdle = Color(0xff1d1d1f);
-const chipPaper = Color(0xfff2f2f2);
 const chipInk = Color(0xff111111);
 const textFamily = "Schibsted Grotesk";
 // Bundled Noto Color Emoji subset for quick reactions; other emoji use the
@@ -110,7 +108,6 @@ final _screens = Expando<List<(Route<Object?>, Screen)>>();
 extension LoomContext on BuildContext {
   bool get dark => Theme.of(this).brightness == Brightness.dark;
   Color get muted => Theme.of(this).colorScheme.onSurfaceVariant;
-  Color get plate => Theme.of(this).colorScheme.surfaceContainer;
 
   /// Material 3's shadow at elevation [level], 1 or 2: its key and its ambient
   /// light, as in Material Web.

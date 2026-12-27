@@ -379,8 +379,6 @@ abstract interface class RoomMessages {
     required String key,
   });
 
-  /// Drops a failed or queued message that has not gone out.
-  Future<void> cancel({required String roomId, required String itemId});
   Future<void> sendMedia({
     required String roomId,
     required List<int> bytes,
@@ -496,10 +494,9 @@ abstract interface class LoomSession implements RoomMessages {
   /// Starts or stops this account's typing notice in the room (#249).
   Future<void> sendTyping({required String roomId, required bool typing});
 
-  /// Chat-row long-press (stock1, 4). Pin is the `m.favourite` tag, Low is
-  /// `m.lowpriority`, Mute is the room's push rule, and Mark unread sets
-  /// `m.marked_unread`, so each follows the account to other clients.
-  Future<void> setFavourite({required String roomId, required bool on});
+  /// Chat-row long-press (stock1, 4). Low is `m.lowpriority`, Mute is the
+  /// room's push rule, and Mark unread sets `m.marked_unread`, so each follows
+  /// the account to other clients.
   Future<void> setLowPriority({required String roomId, required bool on});
 
   /// Beeper's Archive (`com.beeper.inbox.done`); new activity brings the
