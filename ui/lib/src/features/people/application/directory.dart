@@ -9,20 +9,21 @@ import "address_book.dart";
 typedef DirectoryPeople = ({List<Contact> contacts, List<Contact> fromChats});
 
 /// New chat's people. They come from the address book: everyone in it whose
-/// chats are all direct, split by whether they are saved.
+/// chats are with one person, split by whether they are saved.
 final ProviderFamily<DirectoryPeople, LoomSession> directoryProvider = Provider
     .autoDispose
     .family<DirectoryPeople, LoomSession>((ref, session) {
       final AddressBook book = ref.watch(addressBookProvider(session));
-      final Set<String> direct = {
+      final Set<String> invites = {
         for (final r in book.rooms)
-          if (r.isDirect && !r.invite) r.id,
+          if (r.invite) r.id,
       };
       final saved = <Contact>[];
       final fromChats = <Contact>[];
       for (final Contact p in book.cards) {
         if (p.kind != Kind.chats) continue;
-        if (p.routes.any((r) => !direct.contains(r.roomId))) continue;
+        if (p.routes.any((r) => invites.contains(r.roomId))) continue;
+        if (!book.isPerson(p)) continue;
         (book.store.saved(p.id) ? saved : fromChats).add(p);
       }
       return (contacts: saved, fromChats: fromChats);

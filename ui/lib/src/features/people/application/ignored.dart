@@ -20,9 +20,7 @@ String? matrixUserOf(Contact contact, Map<String, RoomSummary> rooms) {
   for (final Endpoint route in contact.routes) {
     if (route.network != Network.matrix) continue;
     final RoomSummary? room = rooms[route.roomId];
-    if (room != null && room.isDirect && room.dmUser != null) {
-      return room.dmUser;
-    }
+    if (room?.partner case final user?) return user;
   }
   return null;
 }

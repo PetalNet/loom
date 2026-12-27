@@ -13,6 +13,8 @@ import "package:loom_ui_shell/src/features/conversation/application/members.dart
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
+import "package:loom_ui_shell/src/features/people/application/directory.dart";
+import "package:loom_ui_shell/src/features/people/application/new_chat.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/people/domain/app_profile.dart";
 import "package:loom_ui_shell/src/features/people/domain/group_people.dart";
@@ -38,6 +40,7 @@ RoomSummary _room(
   bool isSpace = false,
   bool isBridgeBot = false,
   String? dmUser,
+  String? loneMember,
   int? members,
   List<String> handles = const [],
 }) => RoomSummary(
@@ -52,6 +55,7 @@ RoomSummary _room(
   network: "matrix",
   dmIdentifiers: handles,
   dmUser: dmUser,
+  loneMember: loneMember,
   memberCount: members,
   isDirect: isDirect,
   markedUnread: false,
@@ -806,6 +810,62 @@ void main() {
     await t.tap(find.text("Unlink (1)"));
     await t.pumpAndSettle();
     check(book.profiles[_sam]).isNull();
+  });
+
+  testWidgets("a Matrix room of two that isn't marked direct can be combined", (
+    t,
+  ) async {
+    _view(t);
+    final s = _Session([
+      _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x"),
+      _room("!pair:x", "Sam Ortiz", loneMember: _sam, members: 2),
+      _room("!bot:x", "Helper", loneMember: "@bot:x", isBridgeBot: true),
+      _group,
+    ]);
+    addTearDown(s.typers.close);
+    final c = ProviderContainer.test(overrides: previewOverrides(s));
+    final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
+    Contact card(String room) =>
+        book.cards.firstWhere((p) => p.routes.any((r) => r.roomId == room));
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    await t.pumpAndSettle();
+    // On its own it is a room, whose name is nobody's.
+    check(book.profiles[_sam]).isNull();
+    check(c.read(matrixContactsProvider(s)).map((p) => p.userId))
+        .deepEquals(["@ines:x"]);
+    check(c.read(directoryProvider(s)).fromChats.map((p) => p.name))
+        .deepEquals(["Inés"]);
+
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(home: ContactLinkPage(contact: card("!ines:x"))),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text("Helper")).findsNothing();
+    check(find.text("Climbing")).findsNothing();
+    await t.tap(find.text("Sam Ortiz"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Link (1)"));
+    await t.pumpAndSettle();
+
+    final Contact both = card("!pair:x");
+    check(both.name).equals("Inés");
+    check(both.routes.map((r) => r.roomId)).deepEquals(["!ines:x", "!pair:x"]);
+    check(book.profiles[_sam]?.name).equals("Inés");
+    check(c.read(directoryProvider(s)).contacts.map((p) => p.id))
+        .deepEquals([both.id]);
+
+    check(c.read(matrixContactsProvider(s)).map((p) => (p.userId, p.name)))
+        .deepEquals([("@ines:x", "Inés")]);
+
+    await book.split(both);
+    check(card("!pair:x").routes.length).equals(1);
+    check(card("!pair:x").name).equals("Sam Ortiz");
+    check(card("!ines:x").name).equals("Inés");
   });
 
   testWidgets("the link page says when it could not look in a group", (

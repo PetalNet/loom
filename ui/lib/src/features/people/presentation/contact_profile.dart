@@ -715,12 +715,7 @@ class _ProfileState extends ConsumerState<_Profile> {
         .destinations(handles)
         .toList();
 
-    final Set<String> direct = book.rooms
-        .where((r) => r.isDirect)
-        .map((r) => r.id)
-        .toSet();
-    final bool person =
-        p.routes.isEmpty || p.routes.every((r) => direct.contains(r.roomId));
+    final bool person = book.isPerson(p);
     final bool canUnlink = person && (book.members[id]?.length ?? 0) >= 2;
     // Only someone on Matrix itself has keys to compare, and only their own
     // Matrix account can go on the ignore list; a bridged person's account
@@ -868,7 +863,7 @@ class _ProfileState extends ConsumerState<_Profile> {
               .where(
                 (r) =>
                     r.network == Network.matrix &&
-                    (rooms[r.roomId]?.isDirect ?? false),
+                    (rooms[r.roomId]?.oneToOne ?? false),
               )
               .firstOrNull;
     final Object live = session;
@@ -1139,7 +1134,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                               style: type(13.5, FontWeight.w600, cs.primary),
                             ),
                           ),
-                          if (person && !bare)
+                          if (!bare && (person || book.canCombine(p)))
                             Material(
                               color: cs.secondaryContainer,
                               borderRadius: BorderRadius.circular(99),

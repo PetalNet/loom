@@ -82,7 +82,8 @@ extension ChatMenu on BuildContext {
           "Combine with…",
           ChatAction.combine,
         ),
-      if (canCombine && row.contact.routes.length > 1)
+      // Also once someone else has joined one of the chats.
+      if (row.contact.routes.length > 1)
         const MenuEntry(Symbols.call_split_rounded, "Split", ChatAction.split),
     ];
     if (pointer != null) {

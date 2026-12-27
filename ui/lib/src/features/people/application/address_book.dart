@@ -174,6 +174,10 @@ class AddressBook extends ChangeNotifier {
   List<Contact> cards = [];
   Map<String, String> names = {};
   List<RoomSummary> rooms = [];
+
+  /// The [rooms] that are direct, and those that are with one person.
+  Set<String> _direct = {};
+  Set<String> _oneToOne = {};
   final sources = <String, String>{};
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
@@ -318,8 +322,9 @@ class AddressBook extends ChangeNotifier {
     for (final p in people) {
       final List<RoomSummary> linked = groups[p.id] ?? const <RoomSummary>[];
       // A group is no one, and a card without a name has none to give.
-      if (linked.any((r) => !r.isDirect || r.isBridgeBot) ||
-          p.name == unnamed) {
+      if (p.name == unnamed ||
+          linked.any((r) => r.isBridgeBot) ||
+          !isPerson(p)) {
         continue;
       }
       // A chat titled with a bare number or user ID is worse than any name
@@ -335,7 +340,7 @@ class AddressBook extends ChangeNotifier {
         avatar: _profileAvatar(p.id, linked),
       );
       for (final r in linked) {
-        if (r.dmUser case final user? when user != me) {
+        if (r.partner case final user? when user != me) {
           next.putIfAbsent(user, () => profile);
         }
       }
@@ -363,6 +368,17 @@ class AddressBook extends ChangeNotifier {
       );
     }
   }
+
+  /// Whether [p] can be combined with someone: every chat of theirs is with
+  /// one person.
+  bool canCombine(Contact p) =>
+      p.routes.every((r) => _oneToOne.contains(r.roomId));
+
+  /// Whether [p] is a person and not a group. A room of two that isn't marked
+  /// direct may be about anything, so it is a person only once combined.
+  bool isPerson(Contact p) =>
+      p.routes.every((r) => _direct.contains(r.roomId)) ||
+      (members[p.id]?.length ?? 0) >= 2 && canCombine(p);
 
   /// Whether the user set any explicit avatar override (uploaded image or
   /// picked linked-account source) for [id].
@@ -671,6 +687,14 @@ class AddressBook extends ChangeNotifier {
   void update(List<RoomSummary> next, {bool notify = true}) {
     final int before = store.revision;
     rooms = next;
+    _direct = {
+      for (final r in rooms)
+        if (r.isDirect) r.id,
+    };
+    _oneToOne = {
+      for (final r in rooms)
+        if (r.oneToOne) r.id,
+    };
     sources.clear();
     final groups = <String, List<RoomSummary>>{};
     final byHandle = <String, Set<String>>{};
@@ -1005,6 +1029,13 @@ class AddressBook extends ChangeNotifier {
     final String into = store.root(main);
     final String from = store.root(child);
     if (into == from) return;
+    // A room that isn't marked direct has no entry of its own yet, and
+    // [members] and [split] go by those.
+    for (final Contact p in cards) {
+      if ((p.id == into || p.id == from) && !store.has("profile/${p.id}")) {
+        store.put("profile/${p.id}", p.name);
+      }
+    }
     if (store.get("edited/$into") != null ||
         store.get("edited/$from") != null) {
       final reach = <String, String>{};

@@ -909,6 +909,20 @@ String? managedBot(RoomSummary r, {String? added, Set<String> own = const {}}) {
   return ownBridgeBot(r) || bot == added || own.contains(bot) ? bot : null;
 }
 
+/// Who a chat is with, for combining chats into one person.
+extension ChatPartner on RoomSummary {
+  /// Whether this is a chat with one person: a direct chat, or a Matrix room
+  /// of two that nobody marked direct.
+  bool get oneToOne => isDirect || !isBridgeBot && loneMember != null;
+
+  /// The Matrix ID of that one person, when it is known.
+  String? get partner => isDirect
+      ? dmUser
+      : oneToOne
+      ? loneMember
+      : null;
+}
+
 /// A Matrix app someone is known to use: their Matrix chat wears its mark and
 /// name in place of Matrix's (#434).
 enum MatrixApp {

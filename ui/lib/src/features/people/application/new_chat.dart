@@ -63,7 +63,7 @@ final ProviderFamily<IList<Typer>, LoomSession> matrixContactsProvider =
               const IListConst<Contact>([])) {
         if (p.kind != Kind.chats) continue;
         final Set<String> ids = {
-          ?matrixUserOf(p, rooms),
+          if (book.isPerson(p)) ?matrixUserOf(p, rooms),
           ...book.handles(p.id).map(matrixId).nonNulls,
         };
         for (final id in ids) {
@@ -71,7 +71,7 @@ final ProviderFamily<IList<Typer>, LoomSession> matrixContactsProvider =
           final RoomSummary? room = p.routes
               .map((r) => rooms[r.roomId])
               .nonNulls
-              .where((r) => r.dmUser == id)
+              .where((r) => r.partner == id)
               .firstOrNull;
           people[id] ??= Typer(userId: id, name: p.name, avatar: room?.avatar);
         }

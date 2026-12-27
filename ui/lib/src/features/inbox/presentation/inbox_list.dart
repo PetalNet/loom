@@ -722,9 +722,8 @@ Future<void> _openMenu(
   final GhostController ghost = ref.read(ghostProvider(session));
   final Map<String, RoomSummary> rooms =
       ref.read(roomMapProvider(session)).value ?? const {};
-  final IMap<String, bool> moves = ref
-      .read(addressBookProvider(session))
-      .channelMoves;
+  final AddressBook book = ref.read(addressBookProvider(session));
+  final IMap<String, bool> moves = book.channelMoves;
   final InboxEntry(row: r, :person) = entry;
   // The page, which outlives a row that moves or leaves while its menu is up.
   final BuildContext page = Scaffold.of(at).context;
@@ -748,9 +747,7 @@ Future<void> _openMenu(
     canRead: r.contact.routes.any((e) => !ghost.isRoomProtected(e.roomId)),
     ghosted: contactGhosted(ghost, person),
     // People can be combined by hand; group chats cannot.
-    canCombine: r.contact.routes.every(
-      (e) => rooms[e.roomId]?.isDirect ?? false,
-    ),
+    canCombine: book.canCombine(r.contact),
     // What the user sent to Channels, or Loom put there itself, can come
     // back (#42). A Discord or Slack server's own channels stay (#426).
     toChannels: switch (person.kind) {
@@ -1061,11 +1058,7 @@ class _PinTile extends HookConsumerWidget {
       inboxActionsProvider.select((bad) => bad == id),
     );
     final bool direct = ref.watch(
-      roomMapProvider(session).select(
-        (rooms) => person.routes.every(
-          (e) => rooms.value?[e.roomId]?.isDirect ?? false,
-        ),
-      ),
+      addressBookProvider(session).select((book) => book.isPerson(person)),
     );
     @Dependencies([InboxActions])
     void menu(BuildContext pin, Offset? pointer) {

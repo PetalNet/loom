@@ -237,16 +237,17 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     );
     final Contact p =
         book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
-    final Set<String> directRooms = book.rooms
-        .where((r) => r.isDirect && !r.invite)
-        .map((r) => r.id)
-        .toSet();
+    final Set<String> invites = {
+      for (final r in book.rooms)
+        if (r.invite) r.id,
+    };
 
     final List<Contact> candidates = [
       for (final c in book.cards)
         if (c.id != id &&
             c.kind == Kind.chats &&
-            c.routes.every((r) => directRooms.contains(r.roomId)))
+            !c.routes.any((r) => invites.contains(r.roomId)) &&
+            book.canCombine(c))
           c,
     ];
 
@@ -260,6 +261,9 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
         session.userId(),
         for (final r in book.rooms)
           if (r.isDirect) ?r.dmUser,
+        for (final c in book.cards)
+          if (book.isPerson(c))
+            for (final r in c.routes) ?rooms[r.roomId]?.partner,
         for (final all in book.accounts.values)
           for (final a in all) a.userId,
       },
