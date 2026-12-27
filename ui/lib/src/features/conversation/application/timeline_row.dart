@@ -4,6 +4,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart" show roomMapProvider;
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
 import "../domain/photo_stack.dart";
@@ -116,29 +117,31 @@ IMap<RowKey, TimelineRow> timelineRows(
   final IMap<RowKey, RowReply> replies = ref.watch(
     replyLinesProvider(session, personId, room: room, thread: thread),
   );
-  // Only the person's rooms' kind and reaction support, so another room's
+  // Only the person's rooms' reaction support, so another room's
   // update (a message elsewhere, its unread count) keeps every row.
   final Set<String> ids = {
     for (final r in routes) r.roomId,
     for (final e in list) e.roomId,
   };
-  final IMap<String, ({bool isDirect, bool reactions})> rooms = ref.watch(
+  final IMap<String, bool> reactions = ref.watch(
     roomMapProvider(session).select(
       (all) => IMap({
         for (final id in ids)
-          if (all.value?[id] case final room?)
-            id: (isDirect: room.isDirect, reactions: room.reactions),
+          if (all.value?[id] case final room?) id: room.reactions,
       }),
     ),
   );
-  final bool group = routes.any((r) => rooms[r.roomId]?.isDirect == false);
+  final ISet<String> groups = ref.watch(
+    addressBookProvider(session).select((book) => book.groupRooms),
+  );
+  final bool group = routes.any((r) => groups.contains(r.roomId));
   final EventAnnotations? annotations = session is EventAnnotations
       ? session as EventAnnotations
       : null;
   RowFooter footer(Event e) {
     final (String, String) key = (e.roomId, e.id);
     final bool read = readers.at[key]?.isNotEmpty ?? false;
-    final isGroupRoom = rooms[e.roomId]?.isDirect == false;
+    final bool isGroupRoom = groups.contains(e.roomId);
     final bool delivery =
         (e.delivery != Delivery.received &&
             (e.delivery == Delivery.queued ||
@@ -240,8 +243,8 @@ IMap<RowKey, TimelineRow> timelineRows(
               ? newLine
               : null,
           group: group,
-          groupRoom: rooms[e.roomId]?.isDirect == false,
-          reactions: rooms[e.roomId]?.reactions,
+          groupRoom: groups.contains(e.roomId),
+          reactions: reactions[e.roomId],
           merged: room == null && routes.length > 1,
           network: routes
               .firstWhere(

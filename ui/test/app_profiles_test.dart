@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/components/photo.dart";
 import "package:loom_ui_shell/src/features/conversation/application/members.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/mention_pill.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/sender_face.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/directory.dart";
 import "package:loom_ui_shell/src/features/people/application/new_chat.dart";
@@ -162,7 +163,9 @@ class _Session extends MockLoom {
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
-      Stream.value(roomId == "!group:x" ? entries : const []);
+      Stream.value(
+        roomId == "!group:x" || roomId == "!pair:x" ? entries : const [],
+      );
 
   @override
   Stream<List<Typer>> typing({required String roomId}) =>
@@ -816,12 +819,15 @@ void main() {
     t,
   ) async {
     _view(t);
-    final s = _Session([
-      _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x"),
-      _room("!pair:x", "Sam Ortiz", loneMember: _sam, members: 2),
-      _room("!bot:x", "Helper", loneMember: "@bot:x", isBridgeBot: true),
-      _group,
-    ]);
+    final s = _Session(
+      [
+        _room("!ines:x", "Inés", isDirect: true, dmUser: "@ines:x"),
+        _room("!pair:x", "Sam Ortiz", loneMember: _sam, members: 2),
+        _room("!bot:x", "Helper", loneMember: "@bot:x", isBridgeBot: true),
+        _group,
+      ],
+      entries: [_entry("m1", sender: _sam, body: "from Sam")],
+    );
     addTearDown(s.typers.close);
     final c = ProviderContainer.test(overrides: previewOverrides(s));
     final AddressBook book = c.listen(addressBookProvider(s), (_, _) {}).read();
@@ -837,6 +843,8 @@ void main() {
         .deepEquals(["@ines:x"]);
     check(c.read(directoryProvider(s)).fromChats.map((p) => p.name))
         .deepEquals(["Inés"]);
+
+    check(book.groupRooms.unlock).deepEquals({"!pair:x", "!bot:x", "!group:x"});
 
     await t.pumpWidget(
       UncontrolledProviderScope(
@@ -862,7 +870,28 @@ void main() {
     check(c.read(matrixContactsProvider(s)).map((p) => (p.userId, p.name)))
         .deepEquals([("@ines:x", "Inés")]);
 
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+    // The combined chat is with one person, so no message is under a name.
+    await t.pumpWidget(
+      UncontrolledProviderScope(
+        container: c,
+        child: MaterialApp(
+          home: Conversation(person: both, initialRoom: "!pair:x"),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.textContaining("from Sam", findRichText: true)).findsOne();
+    check(find.byType(SenderName)).findsNothing();
+    check(book.groupRooms.unlock).deepEquals({"!bot:x", "!group:x"});
+    await t.pumpWidget(
+      UncontrolledProviderScope(container: c, child: const SizedBox()),
+    );
+
     await book.split(both);
+    check(book.groupRooms.contains("!pair:x")).isTrue();
     check(card("!pair:x").routes.length).equals(1);
     check(card("!pair:x").name).equals("Sam Ortiz");
     check(card("!ines:x").name).equals("Inés");

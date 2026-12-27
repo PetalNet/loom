@@ -22,6 +22,7 @@ import "../../conversation/application/timeline.dart";
 import "../../conversation/domain/sender_label.dart";
 import "../../conversation/presentation/message_parts.dart";
 import "../../networks/registry.dart" show unifiedRoomsProvider;
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/presentation/contact_backdrop.dart";
 import "../../session/application/account.dart";
@@ -71,9 +72,10 @@ class SharedMediaPage extends ConsumerWidget {
         .read(unifiedRoomsProvider(session))
         .value
         ?.unlock;
-    final bool group = person.routes.any(
-      (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
-    );
+    final ISet<String> groups = ref
+        .read(addressBookProvider(session))
+        .groupRooms;
+    final bool group = person.routes.any((r) => groups.contains(r.roomId));
     String name(Event e) => group ? eventSenderLabel(e) : person.name;
     return openLightbox(
       c,

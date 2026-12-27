@@ -19,6 +19,7 @@ import "../../media/application/viewable.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/reaction_catalog.dart" show tapbacks;
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../people/application/ignored.dart";
 import "../../people/application/room_admin.dart";
 import "../../session/application/account.dart";
@@ -305,14 +306,15 @@ class MessageDialogs extends _$MessageDialogs {
       for (final e in ref.read(shownTimelineProvider).events)
         if (e.kind != "sticker" && isViewable(e)) e,
     ];
-    // Groups name and show the actual sender, as their bubbles do.
     final List<RoomSummary>? rooms = ref
         .read(unifiedRoomsProvider(session))
         .value
         ?.unlock;
-    final bool group = p.routes.any(
-      (r) => rooms?.any((x) => x.id == r.roomId && !x.isDirect) ?? false,
-    );
+    // Groups name and show the actual sender, as their bubbles do.
+    final ISet<String> groups = ref
+        .read(addressBookProvider(session))
+        .groupRooms;
+    final bool group = p.routes.any((r) => groups.contains(r.roomId));
     await screens.openLightbox(
       context,
       items: photos.isEmpty ? [at] : photos,

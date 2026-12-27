@@ -182,6 +182,10 @@ class AddressBook extends ChangeNotifier {
   Map<String, List<String>> members = {};
   List<String> pinIds = [];
 
+  /// The [rooms] a chat shows as groups, by ID, each message under its
+  /// sender: all that aren't direct, but for those of a person ([isPerson]).
+  ISet<String> groupRooms = const ISetConst({});
+
   /// The user's own choice of Channels (true) or Chats, by contact (#426).
   /// It wins over where a chat's rooms would put it.
   /// Stored as `channel/<id>` in [store], so every verified device agrees.
@@ -883,6 +887,15 @@ class AddressBook extends ChangeNotifier {
         if (store.get("channel/$id") case final bool on) id: on,
     });
     if (moves != channelMoves) channelMoves = moves;
+    groupRooms =
+        ISet({
+          for (final r in rooms)
+            if (!r.isDirect) r.id,
+        }).removeAll({
+          for (final p in cards)
+            if (isPerson(p))
+              for (final r in p.routes) r.roomId,
+        });
     _indexProfiles(groups);
     // Beeper's pins come over once the first sync has delivered the Matrix
     // rooms and their tags. Contact sync may still be locked: the import

@@ -5,6 +5,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -156,6 +157,9 @@ ChatRooms chatRooms(Ref ref) {
     ])
       r.roomId,
   };
+  final ISet<String> groups = ref.watch(
+    addressBookProvider(session).select((book) => book.groupRooms),
+  );
   return ref.watch(
     roomMapProvider(session).select(
       (all) => (
@@ -164,9 +168,13 @@ ChatRooms chatRooms(Ref ref) {
           _ => null,
         },
         readOnly: all.value?[room]?.readOnly ?? false,
-        group: routes.any((r) => all.value?[r.roomId]?.isDirect == false),
-        direct: routes.every((r) => all.value?[r.roomId]?.isDirect == true),
-        inGroup: all.value?[room]?.isDirect == false,
+        group: routes.any((r) => groups.contains(r.roomId)),
+        direct: routes.every(
+          (r) =>
+              (all.value?.containsKey(r.roomId) ?? false) &&
+              !groups.contains(r.roomId),
+        ),
+        inGroup: groups.contains(room),
         threads: all.value?[room]?.threads ?? true,
         unread: ISet({
           for (final id in mine)

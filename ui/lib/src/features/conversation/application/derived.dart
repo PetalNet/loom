@@ -3,7 +3,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
-import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
@@ -98,17 +97,15 @@ TimelineReaders timelineReaders(
         timelineListProvider(session, personId, room: room, thread: thread),
       )
       .unlockView;
-  // Only whether each route is a DM or group, not every room's update.
-  final ISet<String> groupRooms = ref.watch(
-    roomMapProvider(session).select(
-      (rooms) => ISet({
-        for (final r in person?.routes ?? const <Endpoint>[])
-          if ((thread == null || r.roomId == thread.room) &&
-              rooms.value?[r.roomId]?.isDirect == false)
-            r.roomId,
-      }),
-    ),
+  final ISet<String> groups = ref.watch(
+    addressBookProvider(session).select((book) => book.groupRooms),
   );
+  final groupRooms = ISet<String>({
+    for (final r in person?.routes ?? const <Endpoint>[])
+      if ((thread == null || r.roomId == thread.room) &&
+          groups.contains(r.roomId))
+        r.roomId,
+  });
   final bool direct = person != null && groupRooms.isEmpty;
   // Readers' names and photos come from the room's members (#34), in DMs
   // too: bridge bots and service accounts send receipts, and a DM would
@@ -182,15 +179,8 @@ IMap<RowKey, RowReply> replyLines(
         timelineListProvider(session, personId, room: room, thread: thread),
       )
       .unlockView;
-  // Only which of the timeline's rooms are groups, not every room's update.
-  final Set<String> ids = {for (final e in list) e.roomId};
   final ISet<String> groups = ref.watch(
-    roomMapProvider(session).select(
-      (rooms) => ISet({
-        for (final id in ids)
-          if (rooms.value?[id]?.isDirect == false) id,
-      }),
-    ),
+    addressBookProvider(session).select((book) => book.groupRooms),
   );
   final Map<(String, String?), int> originals = {
     for (final (i, e) in list.indexed)
