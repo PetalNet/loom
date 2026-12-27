@@ -139,7 +139,9 @@ class _Down extends HookConsumerWidget {
         : network.label;
     final ThemeData theme = Theme.of(c);
     final ColorScheme cs = theme.colorScheme;
-    final DateTime? since = switch (bridge.since) {
+    // A BigInt on the web.
+    // ignore: noop_primitive_operations
+    final DateTime? since = switch (bridge.since?.toInt()) {
       final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
       null => null,
     };
