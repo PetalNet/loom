@@ -189,6 +189,12 @@ class _MessageRow extends ConsumerWidget {
     // An earlier photo of a stack: the stack's last row draws it (#399).
     if (r.folded) return SizedBox.shrink(key: anchors.rows[key]);
     final IList<Event>? stack = r.stack;
+    // A stack's caption and reply are its first photo's, and so is what acts
+    // on the caption.
+    final Event head = stack?.first ?? e;
+    final bool captioned =
+        stack != null && (head.media?.caption?.trim().isNotEmpty ?? false);
+    final whole = captioned ? head : e;
     // What acts on the whole row goes to the photo the pointer means.
     final StackAim? aim = stack == null
         ? null
@@ -231,49 +237,41 @@ class _MessageRow extends ConsumerWidget {
           taps.isNotEmpty ||
           e.thread != null,
     );
+    // The quote is left out only when a line joins this row to the one right
+    // above: the original, or another reply to it.
+    final ReplyQuote? quote = r.line.into == null ? head.reply : null;
+    // What is under a bubble stays clear of a line going on down past it.
+    double beside(LineSide side, [double otherwise = 15]) =>
+        r.line.onward == side
+        ? ThreadLine.clear(gutter: r.groupRoom)
+        : otherwise;
+    final double ownStart = beside(LineSide.start);
+    final double theirEnd = beside(LineSide.end);
+    // Runs sit 2 dp apart, runs 8 dp.
+    final double gap = prev == null
+        ? 0
+        : firstInRun || divider != null
+        ? 8
+        : 2;
     return Padding(
       key: anchors.rows[key],
-      // Runs sit 2 dp apart, runs 8 dp.
-      padding: EdgeInsets.only(
-        top: prev == null
-            ? 0
-            : firstInRun || divider != null
-            ? 8
-            : 2,
-      ),
+      padding: EdgeInsets.only(top: gap),
       child: ThreadLine(
-        into: r.line.into,
-        onward: r.line.onward,
-        hook: r.line.hook,
-        ring: own,
-        loop: r.loop,
-        // Your reply's pill face starts the line (threadsend1).
-        from:
-            own &&
-                !r.line.into &&
-                (r.line.onward || e.reply != null && r.groupRoom)
-            ? anchors.faces[key] ??= GlobalKey()
-            : null,
-        x: 14,
-        reach: 16,
-        gap: prev == null
-            ? 0
-            : firstInRun || divider != null
-            ? 8
-            : 2,
-        buildRow: (bubbleKey) => Column(
+        line: r.line,
+        own: own,
+        quotesOwn:
+            quote != null && _quotesMe(quote, r.original, session.userId()),
+        quote: quote == null ? null : anchors.quotes[key] ??= GlobalKey(),
+        gutter: r.groupRoom,
+        gap: gap,
+        buildRow: (bubbleKey, faceKey) => Column(
           crossAxisAlignment: own
               ? CrossAxisAlignment.end
               : CrossAxisAlignment.start,
           children: [
             ?divider,
-            // A preview repeats the target only when it isn't right above.
-            if (e.reply case final q? when !r.originalAbove)
-              _QuotePill(
-                q,
-                r,
-                face: r.groupRoom ? anchors.faces[key] ??= GlobalKey() : null,
-              ),
+            if (quote != null)
+              _QuotePill(quote, r, start: anchors.quotes[key] ??= GlobalKey()),
             // A 1:1 header already says who it is.
             if (face && firstInRun) SenderName(e),
             // A lit bubble's highlight gets room of its own, or it would run
@@ -287,13 +285,14 @@ class _MessageRow extends ConsumerWidget {
                 status: status,
                 own: own,
                 face: face,
+                faceKey: faceKey,
                 shown: !joinsNext,
                 e: e,
                 child: SwipeToReply(
                   own: own,
                   channel: channel,
                   onReply: carries(e.roomId, (r) => r.replies)
-                      ? () => composer.startReply(aim?.photo ?? e)
+                      ? () => composer.startReply(aim?.photo ?? whole)
                       : null,
                   child: Builder(
                     builder: (bubble) => HoverActions(
@@ -304,15 +303,16 @@ class _MessageRow extends ConsumerWidget {
                           : "${writtenClock(e)} · $status",
                       onReact: r.reactions == false
                           ? null
-                          : (at) => dialogs.openEmoji(aim?.photo ?? e, at: at),
+                          : (at) =>
+                                dialogs.openEmoji(aim?.photo ?? whole, at: at),
                       onReply: carries(e.roomId, (r) => r.replies)
-                          ? () => composer.startReply(aim?.photo ?? e)
+                          ? () => composer.startReply(aim?.photo ?? whole)
                           : null,
                       onThread: actions.threads(e)
-                          ? () => history.openThreadOf(aim?.photo ?? e)
+                          ? () => history.openThreadOf(aim?.photo ?? whole)
                           : null,
                       onMore: (at) => dialogs.openMenu(
-                        aim?.photo ?? e,
+                        aim?.photo ?? whole,
                         from: _onScreen(aim?.cell ?? bubble),
                         at: at,
                       ),
@@ -327,13 +327,13 @@ class _MessageRow extends ConsumerWidget {
                           PointerDeviceKind.unknown,
                         },
                         onLongPress: () =>
-                            dialogs.openMenu(e, from: _onScreen(bubble)),
+                            dialogs.openMenu(whole, from: _onScreen(bubble)),
                         child: GestureDetector(
-                          onTap: () => dialogs.tap(e),
+                          onTap: () => dialogs.tap(whole),
                           // Loom's menu, not the browser's too.
                           onSecondaryTapDown: (_) => skipBrowserMenu(),
                           onSecondaryTapUp: (d) => dialogs.openMenu(
-                            e,
+                            whole,
                             from: _onScreen(bubble),
                             at: d.globalPosition & Size.zero,
                           ),
@@ -346,40 +346,45 @@ class _MessageRow extends ConsumerWidget {
                               corners: corners,
                               maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
                               own: own,
-                              tile: isTile(e),
+                              tile: isTile(e) && !captioned,
                               flush: links.isNotEmpty || isAttachment(e),
                               failed: e.delivery == Delivery.failed,
                               mention: e.mentionsMe,
-                              child: stack == null
-                                  ? MessageContent(
-                                      e,
-                                      links: links,
-                                      corners: corners,
-                                      onMenu: (p) => dialogs.openMenu(
-                                        e,
-                                        from: _onScreen(bubble),
-                                        at: p & Size.zero,
-                                      ),
-                                    )
-                                  : PhotoStack(
-                                      photos: stack.unlockView,
-                                      corners: corners,
-                                      arrival: anchors.joins[key],
-                                      aim: aim,
-                                      onOpen: (photo) => unawaited(
-                                        dialogs.openLightbox(photo),
-                                      ),
-                                      onMenu: (photo, cell, pointer) =>
-                                          unawaited(
-                                            dialogs.openMenu(
-                                              photo,
-                                              from: _onScreen(cell),
-                                              at: pointer == null
-                                                  ? null
-                                                  : pointer & Size.zero,
+                              child: MessageContent(
+                                head,
+                                links: links,
+                                corners: corners,
+                                onMenu: (p) => dialogs.openMenu(
+                                  head,
+                                  from: _onScreen(bubble),
+                                  at: p & Size.zero,
+                                ),
+                                stack: stack == null
+                                    ? null
+                                    : PhotoStack(
+                                        photos: stack.unlockView,
+                                        // A captioned bubble rounds what is
+                                        // in it.
+                                        corners: captioned
+                                            ? BorderRadius.zero
+                                            : corners,
+                                        arrival: anchors.joins[key],
+                                        aim: aim,
+                                        onOpen: (photo) => unawaited(
+                                          dialogs.openLightbox(photo),
+                                        ),
+                                        onMenu: (photo, cell, pointer) =>
+                                            unawaited(
+                                              dialogs.openMenu(
+                                                photo,
+                                                from: _onScreen(cell),
+                                                at: pointer == null
+                                                    ? null
+                                                    : pointer & Size.zero,
+                                              ),
                                             ),
-                                          ),
-                                    ),
+                                      ),
+                              ),
                             ),
                           ),
                         ),
@@ -395,8 +400,8 @@ class _MessageRow extends ConsumerWidget {
                 key: ValueKey(("reactions", m.id)),
                 // Each pill has its own gaps, the one beside it included.
                 padding: EdgeInsetsDirectional.only(
-                  start: own ? 15 - Tapbacks.beside : (face ? 51 : 15),
-                  end: own ? 4 : 15 - Tapbacks.beside,
+                  start: own ? ownStart - Tapbacks.beside : (face ? 51 : 15),
+                  end: own ? 4 : theirEnd - Tapbacks.beside,
                 ),
                 roomId: m.roomId,
                 personId: personId,
@@ -413,7 +418,7 @@ class _MessageRow extends ConsumerWidget {
                 bad: reaction,
                 onRetry: (k) => unawaited(actions.retry(on, reaction: k)),
               ),
-            if (e.edited)
+            if (whole.edited)
               Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
                   face ? 51 : 15,
@@ -430,7 +435,10 @@ class _MessageRow extends ConsumerWidget {
             for (final m in stack ?? [e])
               Padding(
                 key: ValueKey(("thread", m.id)),
-                padding: EdgeInsetsDirectional.only(start: face ? 36 : 0),
+                padding: EdgeInsetsDirectional.only(
+                  start: own ? beside(LineSide.start, 0) : (face ? 36 : 0),
+                  end: own ? 0 : beside(LineSide.end, 0),
+                ),
                 child: ThreadSummaryPill(
                   key: history.anchors.summaries[(m.roomId, m.id)] ??=
                       GlobalKey(),
@@ -444,9 +452,9 @@ class _MessageRow extends ConsumerWidget {
             if (below.delivery)
               Padding(
                 padding: EdgeInsetsDirectional.fromSTEB(
-                  own ? 15 : (face ? 47 : 11),
+                  own ? ownStart : (face ? 47 : 11),
                   0,
-                  own ? 0 : 15,
+                  own ? 0 : theirEnd,
                   0,
                 ),
                 child: DeliveryLine(
@@ -537,6 +545,7 @@ class _RowDivider extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final Control? controls = currentControls(c);
+    final double clear = ThreadLine.clear(gutter: row.groupRoom);
     return TimelineDivider(
       start: gap.start,
       network: gap.network
@@ -551,6 +560,8 @@ class _RowDivider extends ConsumerWidget {
           ? dayLabel(row.event.time, ref.watch(nowProvider(Tick.day)))
           : null,
       fresh: gap.fresh,
+      indent: row.line.into == LineSide.start ? clear : 0,
+      endIndent: row.line.into == LineSide.end ? clear : 0,
     );
   }
 
@@ -678,17 +689,22 @@ class _Lit extends StatelessWidget {
   }
 }
 
+/// Whether [quote] is of a message of yours ([me]).
+bool _quotesMe(ReplyQuote quote, Event? original, String me) =>
+    quote.sender == me || (quote.sender == null && original?.sender == me);
+
 /// The original a reply answers, above it on the original's side: yours
 /// at the end, theirs at the start beside the face column, as wide as a
 /// bubble may be. Tapping it jumps to the original when it is loaded.
 @Dependencies([currentChat, ChatHistory])
 class _QuotePill extends ConsumerWidget {
-  const new(this.quote, this.row, {this.face});
+  const new(this.quote, this.row, {required this.start});
   final ReplyQuote quote;
   final TimelineRow row;
 
-  /// Anchors the original's face, where the thread line starts.
-  final GlobalKey? face;
+  /// Anchors where the reply line starts: the original's face in the face
+  /// column, else this pill.
+  final GlobalKey start;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -698,8 +714,7 @@ class _QuotePill extends ConsumerWidget {
     );
     final Event? original = row.original;
     final String me = session.userId();
-    final bool mine =
-        quote.sender == me || (quote.sender == null && original?.sender == me);
+    final bool mine = _quotesMe(quote, original, me);
     final String? name = replyQuoteSenderName(
       quote,
       me: me,
@@ -710,6 +725,7 @@ class _QuotePill extends ConsumerWidget {
     final pill = Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: ConstrainedBox(
+        key: mine || !row.groupRoom ? start : null,
         constraints: BoxConstraints(
           maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
         ),
@@ -737,11 +753,11 @@ class _QuotePill extends ConsumerWidget {
     if (mine) {
       return Align(alignment: AlignmentDirectional.centerEnd, child: pill);
     }
-    if (face == null) {
+    if (!row.groupRoom) {
       return Align(alignment: AlignmentDirectional.centerStart, child: pill);
     }
     // In a group the original's small face stands in the face column
-    // beside the pill, where the thread line starts (threads4, Beeper).
+    // beside the pill, where the line starts (threads4, Beeper).
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -751,11 +767,13 @@ class _QuotePill extends ConsumerWidget {
             padding: const EdgeInsetsDirectional.only(start: 5, bottom: 13),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: SenderFace(
-                key: face,
-                name: name ?? "",
-                avatar: original?.senderAvatar,
-                size: 18,
+              child: SizedBox(
+                key: start,
+                child: SenderFace(
+                  name: name ?? "",
+                  avatar: original?.senderAvatar,
+                  size: 18,
+                ),
               ),
             ),
           ),
@@ -770,7 +788,7 @@ class _QuotePill extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<ReplyQuote>("quote", quote))
-      ..add(DiagnosticsProperty<GlobalKey?>("face", face))
+      ..add(DiagnosticsProperty<GlobalKey>("start", start))
       ..add(DiagnosticsProperty<TimelineRow>("row", row));
   }
 }

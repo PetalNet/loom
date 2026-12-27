@@ -5,9 +5,8 @@ import "../../session/domain/session.dart";
 /// two photos an hour apart stay two messages even with nothing between.
 const stackWindow = Duration(seconds: 60);
 
-/// A photo or video that can sit in a stack: nothing of its own to show
-/// beside the picture, so no caption, no reply and no failed send. A sticker
-/// is a cut-out drawn on its own (#238), never a photo of a stack.
+/// A photo or video that can sit in a stack: not a failed send, nor a
+/// sticker, which is a cut-out drawn on its own (#238).
 bool _stackable(Event e) {
   final MediaInfo? media = e.media;
   if (media == null || e.kind == "sticker") return false;
@@ -15,13 +14,13 @@ bool _stackable(Event e) {
   return (mime.startsWith("image/") || mime.startsWith("video/")) &&
       e.kind != "audio" &&
       e.delivery != Delivery.failed &&
-      e.delivery != Delivery.system &&
-      e.reply == null &&
-      (media.caption?.trim().isEmpty ?? true);
+      e.delivery != Delivery.system;
 }
 
 /// Whether [b], the message right after [a], joins [a]'s stack: the same
-/// person in the same room, on the same day, sent close together.
+/// person in the same room, on the same day, sent close together. Photos sent
+/// as one message carry its caption and its reply on the first, so a caption
+/// or another reply on [b] starts a message of its own.
 bool stacksWith(Event a, Event b) =>
     _stackable(a) &&
     _stackable(b) &&
@@ -31,7 +30,9 @@ bool stacksWith(Event a, Event b) =>
     a.time.year == b.time.year &&
     a.time.month == b.time.month &&
     a.time.day == b.time.day &&
-    b.time.difference(a.time).abs() < stackWindow;
+    b.time.difference(a.time).abs() < stackWindow &&
+    (b.media?.caption?.trim().isEmpty ?? true) &&
+    (b.reply == null || b.reply?.eventId == a.reply?.eventId);
 
 /// The stacks in [list] (oldest first), by the index of each stack's first
 /// photo, with how many photos it holds. A photo on its own is not a stack.

@@ -34,6 +34,7 @@ import "message_dialogs.dart";
 import "message_parts.dart";
 import "message_text.dart";
 import "open_chat.dart";
+import "photo_stack.dart";
 import "poll_card.dart";
 
 /// A sticker, or a photo or video without a caption: a bare tile, no bubble
@@ -93,10 +94,16 @@ class MessageContent extends ConsumerWidget {
     required this.links,
     required this.corners,
     required this.onMenu,
+    this.stack,
     super.key,
   });
+
+  /// The message, or the first photo of [stack], which has its caption.
   final Event event;
   final List<MessageLink> links;
+
+  /// The photos sent as this one message, in place of its own.
+  final PhotoStack? stack;
 
   /// The bubble's, for a photo that is its whole message.
   final BorderRadius corners;
@@ -142,6 +149,13 @@ class MessageContent extends ConsumerWidget {
         actionColor: own ? ink : scheme.primary,
         key: ValueKey((e.roomId, e.id, "caption")),
       ),
+    );
+    // The bubble is as wide as the photo, which is never cropped to suit the
+    // caption.
+    Widget over(Widget photo, Widget text) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [photo, attachmentDivider(ink), text],
     );
     // Asks before it joins anything (#260).
     Future<void> openRoom(RoomLink link) async {
@@ -196,7 +210,22 @@ class MessageContent extends ConsumerWidget {
         else if (media != null && isAudio(e)) ...[
           MediaView(media: media, audio: true, own: own),
           if (cap != null) ...[const SizedBox(height: 6), caption(cap)],
-        ] else if (media != null && _isPicture(e))
+        ] else if (stack case final stack?)
+          if (cap == null)
+            stack
+          else
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: MediaView.tileWidth(c)),
+              child: over(
+                stack,
+                // Off the photos, so the pointer means none of them.
+                MouseRegion(
+                  onEnter: (_) => stack.aim?.clear(),
+                  child: Padding(padding: bubblePadding, child: caption(cap)),
+                ),
+              ),
+            )
+        else if (media != null && _isPicture(e))
           if (cap == null)
             MediaView(media: media, corners: corners, onOpen: () => open(media))
           else
@@ -204,22 +233,15 @@ class MessageContent extends ConsumerWidget {
               media: media,
               // As wide as a text bubble may always be on a computer.
               most: 480,
-              // The bubble is as wide as the photo, which is never cropped to
-              // suit the caption.
               builder: (_, tile, text) => SizedBox(
                 width: tile.width,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    MediaView(
-                      media: media,
-                      cell: tile,
-                      onOpen: () => open(media),
-                    ),
-                    attachmentDivider(ink),
-                    text!,
-                  ],
+                child: over(
+                  MediaView(
+                    media: media,
+                    cell: tile,
+                    onOpen: () => open(media),
+                  ),
+                  text!,
                 ),
               ),
               child: Padding(padding: bubblePadding, child: caption(cap)),

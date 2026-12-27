@@ -20,6 +20,7 @@ Widget withFace({
   required String time,
   required bool own,
   required Widget child,
+  Key? faceKey,
   String? status,
 }) => TimeSlot(
   time: time,
@@ -28,7 +29,13 @@ Widget withFace({
   child: face
       ? faceRow(
           shown
-              ? SenderFace(name: eventSenderLabel(e), avatar: e.senderAvatar)
+              ? SizedBox(
+                  key: faceKey,
+                  child: SenderFace(
+                    name: eventSenderLabel(e),
+                    avatar: e.senderAvatar,
+                  ),
+                )
               : const SizedBox(width: 28),
           child,
         )

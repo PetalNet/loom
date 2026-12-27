@@ -10,10 +10,10 @@ import "photo_stack.dart";
 class RowAnchors {
   Map<(String, String), GlobalKey> rows = {};
 
-  /// The original's face beside each reply's pill, where its thread
-  /// line starts. Pruned with [rows], so rows that left (another room
-  /// picked, a message hidden or removed) don't keep their keys.
-  final faces = <(String, String), GlobalKey>{};
+  /// The quote above each reply, where its line starts. Pruned with [rows], so
+  /// rows that left (another room picked, a message hidden or removed) don't
+  /// keep their keys.
+  final quotes = <(String, String), GlobalKey>{};
 
   /// The thread summary under each message, to tell whether it is on screen.
   final summaries = <(String, String), GlobalKey>{};
@@ -38,7 +38,7 @@ class RowAnchors {
     };
     final Set<(String, String)> all = {for (final e in list) (e.roomId, e.id)};
     summaries.removeWhere((key, _) => !all.contains(key));
-    faces.removeWhere((key, _) => !rows.containsKey(key));
+    quotes.removeWhere((key, _) => !rows.containsKey(key));
     aims.removeWhere((key, _) => !rows.containsKey(key));
   }
 

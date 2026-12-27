@@ -7,7 +7,7 @@ import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/people.dart";
 import "../../session/domain/session.dart";
 import "../domain/photo_stack.dart";
-import "../presentation/message_parts.dart" show ReplyLine, ReplyLoop;
+import "../presentation/message_parts.dart" show ReplyLine;
 import "../presentation/tapback.dart";
 import "derived.dart";
 import "timeline.dart";
@@ -37,12 +37,10 @@ typedef TimelineRow = ({
   RowFooter below,
   RowFooter? above,
   ReplyLine line,
-  ReplyLoop? loop,
 
-  /// The message this one replies to, when loaded, and whether it is the
-  /// row right above or further up.
+  /// The message this one replies to, when loaded, and whether it is
+  /// further up.
   Event? original,
-  bool originalAbove,
   bool originalOlder,
   IList<RowReader> readers,
   DateTime? read,
@@ -207,7 +205,8 @@ IMap<RowKey, TimelineRow> timelineRows(
         final Event? prev = from > 0 ? list[from - 1] : null;
         // The message above may itself be a stack.
         final (int, int)? prevStack = stacks[from - 1];
-        final RowReply reply = replies[key]!;
+        // An earlier photo of a stack draws nothing, so it has none.
+        final RowReply? reply = replies[key];
         return (
           event: e,
           prev: prev,
@@ -218,11 +217,9 @@ IMap<RowKey, TimelineRow> timelineRows(
               : prevStack == null
               ? footer(prev)
               : stackFooter(list.sublist(prevStack.$1, from)),
-          line: reply.line,
-          loop: reply.loop,
-          original: reply.original,
-          originalAbove: reply.originalAbove,
-          originalOlder: reply.originalOlder,
+          line: reply?.line ?? (into: null, onward: null, loop: false),
+          original: reply?.original,
+          originalOlder: reply?.originalOlder ?? false,
           // A stack shows the faces of whoever stopped reading at any of
           // its photos, since the earlier photos have no row of their own.
           readers: members == null

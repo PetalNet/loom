@@ -8,10 +8,10 @@ import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
+import "../domain/photo_stack.dart";
 import "../domain/room_events.dart";
 import "../domain/sender_label.dart";
-import "../presentation/message_parts.dart"
-    show ReplyLine, ReplyLoop, nearbyReplyLines;
+import "../presentation/message_parts.dart" show LineSide, ReplyLine;
 import "members.dart";
 import "timeline.dart";
 import "timeline_view.dart";
@@ -165,14 +165,9 @@ TimelineReaders timelineReaders(
 }
 
 /// A row's place in its reply thread: the line beside it, and the message
-/// it replies to when loaded, right above it or further up or down.
-typedef RowReply = ({
-  ReplyLine line,
-  ReplyLoop? loop,
-  Event? original,
-  bool originalAbove,
-  bool originalOlder,
-});
+/// it replies to when loaded, further up or down. A stack of photos is one
+/// row, its newest photo's, and answers what its first does.
+typedef RowReply = ({ReplyLine line, Event? original, bool originalOlder});
 
 @riverpod
 IMap<RowKey, RowReply> replyLines(
@@ -202,54 +197,80 @@ IMap<RowKey, RowReply> replyLines(
       if (e.eventId != null && e.delivery != Delivery.system)
         (e.roomId, e.eventId): i,
   };
-  // The line runs in the face column, which only incoming group
-  // bubbles have; a reply to yours starts at a ring across from it.
-  final List<ReplyLine> lines = nearbyReplyLines(
-    list,
-    gutter: (e) => e.delivery == Delivery.received && groups.contains(e.roomId),
-    ringed: (e) =>
-        e.delivery != Delivery.received &&
-        e.delivery != Delivery.system &&
-        groups.contains(e.roomId),
-  );
-  bool passesLeft(int i) =>
-      list[i].delivery == Delivery.received &&
-      lines[i].into &&
-      lines[i].onward &&
-      !lines[i].hook;
-  final loops = <int, ReplyLoop>{};
-  for (var i = 0; i < list.length; i++) {
-    if (!passesLeft(i)) continue;
-    final first = i;
-    final String room = list[i].roomId;
-    while (i + 1 < list.length &&
-        list[i + 1].roomId == room &&
-        passesLeft(i + 1)) {
-      i++;
+  // The rows as drawn: each stack is one, from its first photo to its last.
+  final Map<int, int> stacks = photoStacks(list);
+  final List<({int first, int last})> spans = [];
+  for (var i = 0; i < list.length; i = spans.last.last + 1) {
+    spans.add((first: i, last: i + (stacks[i] ?? 1) - 1));
+  }
+  int? originalOf(int first) =>
+      originals[(list[first].roomId, list[first].reply?.eventId)];
+  // Whether the rows starting at [a] and [b] answer the same message.
+  bool answerSame(int a, int b) {
+    final String? to = list[b].reply?.eventId;
+    return to != null &&
+        list[a].reply?.eventId == to &&
+        list[a].roomId == list[b].roomId &&
+        list[a].delivery != Delivery.system;
+  }
+
+  // A line joins a reply right under its original, and carries on through
+  // the replies to that same original right under it.
+  bool carriesOn(int i) =>
+      i > 0 &&
+      i < spans.length &&
+      answerSame(spans[i - 1].first, spans[i].first);
+  bool joins(int i) =>
+      i > 0 &&
+      list[spans[i].first].delivery != Delivery.system &&
+      (carriesOn(i) || originalOf(spans[i].first) == spans[i].first - 1);
+  // Whose messages the line into a row runs between: both yours, both
+  // theirs, or null for one of each.
+  bool? bothOwn(int i) {
+    final own = list[spans[i].first].delivery != Delivery.received;
+    final above = list[spans[i].first - 1].delivery != Delivery.received;
+    return own == above ? own : null;
+  }
+
+  // In a group the line runs in the face column, at the start. A 1:1 chat has
+  // none, so it runs at the end, or beside two of your bubbles, which leave
+  // room only at the start. Replies to one message keep to one side, unless
+  // two of yours and two of theirs meet in them.
+  final List<LineSide?> joined = List.filled(spans.length, null);
+  for (var i = 0; i < spans.length; i++) {
+    if (!joins(i)) continue;
+    var last = i;
+    while (carriesOn(last + 1)) {
+      last++;
     }
-    // Leave a same-side thread straight, and never detour around an endpoint.
-    if (first == 0 ||
-        i + 1 == list.length ||
-        list[first - 1].roomId != room ||
-        list[i + 1].roomId != room ||
-        list[first - 1].delivery == Delivery.received &&
-            list[i + 1].delivery == Delivery.received) {
-      continue;
+    final Set<bool?> pairs = {for (var j = i; j <= last; j++) bothOwn(j)};
+    for (var j = i; j <= last; j++) {
+      joined[j] =
+          groups.contains(list[spans[j].first].roomId) ||
+              (bothOwn(j) ?? (pairs.contains(true) && !pairs.contains(false)))
+          ? LineSide.start
+          : LineSide.end;
     }
-    for (var j = first; j <= i; j++) {
-      loops[j] = (first: j == first, last: j == i);
-    }
+    i = last;
   }
   return IMap({
-    for (final (i, e) in list.indexed)
-      (e.roomId, e.id): () {
-        final int? original = originals[(e.roomId, e.reply?.eventId)];
+    for (final (i, (:first, :last)) in spans.indexed)
+      (list[last].roomId, list[last].id): () {
+        final int? original = originalOf(first);
+        final LineSide? onward = i + 1 < joined.length ? joined[i + 1] : null;
+        final own = list[first].delivery != Delivery.received;
         return (
-          line: lines[i],
-          loop: loops[i],
+          line: (
+            into: joined[i],
+            onward: onward,
+            // The last before the other side's, across from the line.
+            loop:
+                onward != null &&
+                bothOwn(i + 1) == null &&
+                own == (onward == LineSide.start),
+          ),
           original: original == null ? null : list[original],
-          originalAbove: original == i - 1,
-          originalOlder: original != null && original < i,
+          originalOlder: original != null && original < first,
         );
       }(),
   });

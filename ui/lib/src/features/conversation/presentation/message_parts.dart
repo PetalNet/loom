@@ -828,306 +828,282 @@ class _ReplyDrag extends HorizontalDragGestureRecognizer {
   }
 }
 
-/// [joined]: the line reaches this bubble from the message it replies to.
-typedef ReplyLine = ({bool into, bool onward, bool hook, bool joined});
+/// The side of the chat a reply line runs along.
+enum LineSide { start, end }
 
-/// The first and last rows of one detour around a clump in the gutter.
-typedef ReplyLoop = ({bool first, bool last});
+/// Where a reply line enters a row from the one right above (`into`), its
+/// original or another reply to that, and where one leaves it for the row
+/// right below (`onward`). Null for no line. It takes a `loop` at the last
+/// message from one side before the other side's, when the line runs across
+/// from it.
+typedef ReplyLine = ({LineSide? into, LineSide? onward, bool loop});
 
-/// One gutter lane, in timeline order. Extend a drawn thread at any of
-/// its hooked bubbles, never at a row it only passes behind. When two
-/// unrelated spans compete for the lane, keep the first completed span.
-/// A span joins bubbles beside the gutter ([gutter]) and your bubbles on
-/// the far side ([ringed]).
-List<ReplyLine> nearbyReplyLines(
-  List<Event> events, {
-  required bool Function(Event) gutter,
-  bool Function(Event)? ringed,
-}) {
-  final List<({bool hook, bool into, bool joined, bool onward})> lines =
-      List.filled(events.length, (
-        into: false,
-        onward: false,
-        hook: false,
-        joined: false,
-      ));
-  var start = 0;
-  var end = -1;
-  for (var b = 0; b < events.length; b++) {
-    final Event event = events[b];
-    final String? original = event.reply?.eventId;
-    if (original == null ||
-        event.delivery == Delivery.system ||
-        !gutter(event) && !(ringed?.call(event) ?? false)) {
-      continue;
-    }
-    for (int a = b - 1; a >= 0 && b - a <= 6; a--) {
-      if (events[a].delivery == Delivery.system) break;
-      if (events[a].eventId != original || events[a].roomId != event.roomId) {
-        continue;
-      }
-      if (!gutter(events[a]) && !(ringed?.call(events[a]) ?? false)) break;
-      if (a <= end && (a < start || !lines[a].hook)) break;
-      if (a > end) start = a;
-      end = b;
-      for (var k = a; k <= b; k++) {
-        final ({bool hook, bool into, bool joined, bool onward}) old = lines[k];
-        lines[k] = (
-          into: old.into || k > a,
-          onward: old.onward || k < b,
-          hook: old.hook || k == a || k == b,
-          joined: old.joined || k == b,
-        );
-      }
-      break;
-    }
-  }
-  return lines;
-}
-
-/// The Chats thread line (locked 00:39): a 2.75 dp gutter stroke in the
-/// mocks' muted tone (outline at 60%) joining a quoted reply to its original. [into]
-/// means the line enters from the item above, [onward] that it leaves
-/// below. Where it starts it curves in from the bubble; where it ends it
-/// hooks toward it, using the shorter far-side hook for a [ring]. The line
-/// detours only at a [loop] around a clump beside the gutter. [x] is the stroke's position from the start edge,
-/// [reach] how far the curve reaches toward the bubble, and [gap] the
-/// spacing above this item that the line has to bridge.
+/// A row of the chat with its reply line. In a group the line runs in the
+/// face column ([gutter]), in a 1:1 chat in the space beside the bubbles. It
+/// turns in to the middle of a bubble or quote across from it, and stops just
+/// short of what is in its way: a face, or a bubble on its own side. It comes
+/// from the row above (`into`) or from this row's own quote, and leaves for
+/// the row right below (`onward`). It runs straight by a bubble it does both
+/// at, or loops once toward it (`loop`).
 class ThreadLine extends HookWidget {
   const new({
-    required this.into,
-    required this.onward,
-    required this.hook,
-    required this.x,
-    required this.reach,
+    required this.line,
+    required this.own,
+    required this.quotesOwn,
+    required this.gutter,
     required this.gap,
     required this.buildRow,
-    this.ring = false,
-    this.loop,
-    this.from,
+    this.quote,
     super.key,
   });
-  final bool into;
-  final bool onward;
-  final bool hook;
-  final bool ring;
-  final ReplyLoop? loop;
+  final ReplyLine line;
 
-  /// The original's face beside the reply's pill, where a line can start.
-  final GlobalKey? from;
-  final double x;
-  final double reach;
+  /// Whether this row's message is yours.
+  final bool own;
+
+  /// Whether [quote] is of a message of yours.
+  final bool quotesOwn;
+
+  /// The quote in this row, where a line can start: its face when it has one
+  /// in the face column.
+  final GlobalKey? quote;
+
+  /// Whether the chat has a face column, as groups do.
+  final bool gutter;
+
+  /// The space above this row, which the line has to bridge.
   final double gap;
-  final Widget Function(Key bubbleKey) buildRow;
+
+  /// Builds the row, with a key for its bubble and one for its sender's face.
+  final Widget Function(Key bubble, Key face) buildRow;
+
+  /// The line's distance from the edge it runs along: the middle of the face
+  /// column when there is one.
+  static double x({required bool gutter}) => gutter ? 14 : 18;
+
+  /// How far in from that edge things have to be, to be clear of the line.
+  static double clear({required bool gutter}) => x(gutter: gutter) + 12;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<bool>("into", into))
-      ..add(DiagnosticsProperty<bool>("onward", onward))
-      ..add(DiagnosticsProperty<bool>("hook", hook))
-      ..add(DiagnosticsProperty<bool>("ring", ring))
-      ..add(DiagnosticsProperty<ReplyLoop?>("loop", loop))
-      ..add(DiagnosticsProperty<GlobalKey?>("from", from))
-      ..add(ObjectFlagProperty<Widget Function(Key)>.has("buildRow", buildRow))
-      ..add(DoubleProperty("x", x))
-      ..add(DoubleProperty("reach", reach))
-      ..add(DoubleProperty("gap", gap));
+      ..add(DiagnosticsProperty<ReplyLine>("line", line))
+      ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(DiagnosticsProperty<bool>("quotesOwn", quotesOwn))
+      ..add(DiagnosticsProperty<GlobalKey?>("quote", quote))
+      ..add(DiagnosticsProperty<bool>("gutter", gutter))
+      ..add(DoubleProperty("gap", gap))
+      ..add(
+        ObjectFlagProperty<Widget Function(Key, Key)>.has("buildRow", buildRow),
+      );
   }
 
   @override
   Widget build(BuildContext c) {
-    final GlobalKey<State<StatefulWidget>> key = useMemoized(GlobalKey.new);
-    final double? Function() center = useMemoized(
-      () => () {
-        final BuildContext? anchor = key.currentContext;
-        final RenderObject? bubble =
-            anchor is RenderObjectElement && anchor.mounted
-            ? anchor.renderObject
-            : null;
-        final RenderObject? row = c.findRenderObject();
-        if (bubble is! RenderBox ||
-            !bubble.attached ||
-            !bubble.hasSize ||
-            row is! RenderBox ||
-            !row.attached) {
-          return null;
-        }
-        return bubble
-            .localToGlobal(bubble.size.center(Offset.zero), ancestor: row)
-            .dy;
-      },
+    final GlobalKey bubble = useMemoized(GlobalKey.new);
+    final GlobalKey face = useMemoized(GlobalKey.new);
+    final Rect? Function(GlobalKey?) place = useMemoized(
+      () =>
+          (key) => _placeIn(c, key),
     );
-    final double? Function() start = useMemoized(
-      () => () {
-        final RenderObject? face = from?.currentContext?.findRenderObject();
-        final RenderObject? row = c.findRenderObject();
-        if (face is! RenderBox ||
-            !face.attached ||
-            !face.hasSize ||
-            row is! RenderBox ||
-            !row.attached) {
-          return null;
-        }
-        return face
-            .localToGlobal(face.size.bottomCenter(Offset.zero), ancestor: row)
-            .dy;
-      },
-      [from],
-    );
+    final ColorScheme scheme = Theme.of(c).colorScheme;
     return CustomPaint(
-      painter: !into && !onward && !(ring && from != null)
+      painter: line.into == null && line.onward == null && quote == null
           ? null
           : _ThreadPainter(
-              into: into,
-              onward: onward,
-              hook: hook,
-              ring: ring,
-              loop: loop,
-              start: from == null ? null : start,
-              bubbleCenter: hook || ring ? center : null,
-              x: x,
-              reach: reach,
+              line: line,
+              own: own,
+              quotesOwn: quotesOwn,
+              place: place,
+              bubble: bubble,
+              face: face,
+              quote: quote,
+              gutter: gutter,
               gap: gap,
-              // The mocks' line: the outline tone at 60% (threadcont fades the
-              // whole layer to .6), flattened onto the background so the
-              // strokes of neighbouring rows don't darken where they meet.
+              // The mocks' line: the outline tone at 60%, flattened onto the
+              // background so the strokes of neighbouring rows don't darken
+              // where they meet.
               color: Color.alphaBlend(
-                Theme.of(c).colorScheme.outline.withValues(alpha: .6),
-                Theme.of(c).colorScheme.surface,
+                scheme.outline.withValues(alpha: .6),
+                scheme.surface,
               ),
               rtl: Directionality.of(c) == TextDirection.rtl,
             ),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: loop?.last == true ? 4 : 0),
-        child: buildRow(key),
-      ),
+      child: buildRow(bubble, face),
     );
   }
 }
 
+/// Where the widget under [target] is in [row], once both are laid out.
+/// [target] keys a widget with a render object of its own: an element on its
+/// way out may still be found here, and must not be asked to search for one.
+Rect? _placeIn(BuildContext row, GlobalKey? target) {
+  final BuildContext? anchor = target?.currentContext;
+  final RenderObject? box = anchor is RenderObjectElement && anchor.mounted
+      ? anchor.renderObject
+      : null;
+  final RenderObject? within = row.findRenderObject();
+  if (box is! RenderBox ||
+      !box.attached ||
+      !box.hasSize ||
+      within is! RenderBox ||
+      !within.attached) {
+    return null;
+  }
+  return box.localToGlobal(Offset.zero, ancestor: within) & box.size;
+}
+
 class _ThreadPainter extends CustomPainter {
   const new({
-    required this.into,
-    required this.onward,
-    required this.hook,
-    required this.ring,
-    required this.loop,
-    required this.start,
-    required this.bubbleCenter,
-    required this.x,
-    required this.reach,
+    required this.line,
+    required this.own,
+    required this.quotesOwn,
+    required this.place,
+    required this.bubble,
+    required this.face,
+    required this.quote,
+    required this.gutter,
     required this.gap,
     required this.color,
     required this.rtl,
   });
-  final bool into;
-  final bool onward;
-  final bool hook;
-  final bool ring;
-  final ReplyLoop? loop;
-  final double? Function()? start;
-  final bool rtl;
-  final double? Function()? bubbleCenter;
-  final double x;
-  final double reach;
+  final ReplyLine line;
+  final bool own;
+  final bool quotesOwn;
+
+  /// Where a keyed part of the row is, once laid out.
+  final Rect? Function(GlobalKey?) place;
+  final GlobalKey bubble;
+  final GlobalKey face;
+  final GlobalKey? quote;
+  final bool gutter;
   final double gap;
   final Color color;
+  final bool rtl;
+
+  /// The space between the line's end and what it stops short of.
+  static const _clear = 4.0;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double px = rtl ? size.width - x : x;
-    final dir = rtl ? -1.0 : 1.0;
-    final double mid = bubbleCenter?.call() ?? size.height / 2;
-    final double r = math.min<double>(16, math.min(mid, size.height - mid));
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2.75
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
+    final Rect? at = place(bubble);
+    if (at == null) return;
+    final Rect? pill = place(quote);
+    // A quote's line runs at the start, unless it carries on at the end and
+    // there is room for it there.
+    final LineSide from =
+        line.into ??
+        (line.onward == LineSide.end && !(own && quotesOwn)
+            ? LineSide.end
+            : LineSide.start);
+    final double x = ThreadLine.x(gutter: gutter);
+    // Bubbles of theirs start 36 in, just past the face column.
+    final double reach = own || !gutter ? 26 : 36 - x - _clear;
     final path = Path();
-    if (loop case final turn?) {
-      // Leave room for the 28 dp sender avatar centered on the gutter.
-      final double outside = px - dir * 17;
-      path.moveTo(turn.first ? px : outside, -gap);
-      if (turn.first) path.cubicTo(px, 0, outside, 2, outside, 8);
-      path.lineTo(outside, size.height - (turn.last ? 8 : 0));
-      if (turn.last) {
-        path.cubicTo(outside, size.height, px, size.height, px, size.height);
-      }
-      canvas.drawPath(path, paint);
-      return;
-    }
-    if (ring && (hook || !into && !onward)) {
-      // One of your bubbles across the way. When the line continues, keep the
-      // run straight and branch off it with the same hook as at an endpoint.
-      final double? top = start?.call();
-      if (into) {
+
+    // The line's place on [side], and which way is in toward the bubbles.
+    ({double px, double dir}) along(LineSide side) =>
+        (side == LineSide.start) == rtl
+        ? (px: size.width - x, dir: -1)
+        : (px: x, dir: 1);
+    void stroke(
+      LineSide side,
+      double top,
+      double bottom, {
+      required bool out,
+      required bool in_,
+    }) {
+      final (:double px, :double dir) = along(side);
+      final double r = math.min(18, (bottom - top) / (out && in_ ? 2 : 1));
+      if (r <= 0) return;
+      if (out) {
         path
-          ..moveTo(px, -gap)
-          ..lineTo(px, mid - 8);
-      } else if (top != null) {
-        // From the face beside your reply's pill.
-        path.moveTo(px, top + 4 < mid - 8 ? top + 4 : mid - 8);
-        if (top + 4 < mid - 8) path.lineTo(px, mid - 8);
-      } else if (onward) {
-        // Your message starts the thread: the line reaches up to it with
-        // the same hook, turned over (selfreply).
-        path
-          ..moveTo(px + dir * 13, mid)
-          ..cubicTo(px + dir * 3, mid, px, mid + 2, px, mid + 8)
-          ..lineTo(px, size.height);
-        canvas.drawPath(path, paint);
-        return;
+          ..moveTo(px + dir * reach, top)
+          ..lineTo(px + dir * r, top)
+          ..quadraticBezierTo(px, top, px, top + r);
       } else {
-        return;
+        path.moveTo(px, top);
       }
-      if (onward) {
+      if (in_) {
         path
-          ..lineTo(px, size.height)
-          ..moveTo(px, mid - 8);
+          ..lineTo(px, bottom - r)
+          ..quadraticBezierTo(px, bottom, px + dir * r, bottom)
+          ..lineTo(px + dir * reach, bottom);
+      } else {
+        path.lineTo(px, bottom);
       }
-      path.cubicTo(px, mid - 2, px + dir * 3, mid, px + dir * 13, mid);
-      canvas.drawPath(path, paint);
-      return;
     }
-    if (into) {
-      path.moveTo(px, -gap);
-    } else {
-      // Starts at the original: curve in from beside its bubble.
+
+    // What the line stops short of on [side], if it can't turn in to the
+    // bubble: a face, or a bubble on that side.
+    Rect? blockOn(LineSide side) => gutter
+        ? (own ? null : place(face))
+        : own == (side == LineSide.end)
+        ? at
+        : null;
+    final Rect? block = blockOn(from);
+    final double end = block == null ? at.center.dy : block.top - _clear;
+    // The line leaves a quote across from it by a hook, and one on its own
+    // side from below.
+    final across = quotesOwn == (from == LineSide.start);
+    final double? start = line.into != null
+        ? _clear - gap
+        : pill == null || !gutter && !across && block != null
+        ? null
+        : across
+        ? pill.center.dy
+        : pill.bottom + _clear;
+    final bool out = line.into == null && across;
+    if (start != null && line.onward == from && block == null && !line.loop) {
+      stroke(from, start, size.height + _clear, out: out, in_: false);
+    } else if (start != null && line.onward == from && block == null) {
+      // The line loops once toward the bubble, crosses itself and carries on
+      // down.
+      final (:double px, :double dir) = along(from);
+      final double h = math.min(18, (end - start) / (out ? 2 : 1));
+      final double far = px + dir * 18;
+      stroke(from, start, end - h, out: out, in_: false);
       path
-        ..moveTo(px + dir * reach, mid)
-        ..quadraticBezierTo(px, mid, px, mid + r);
-    }
-    if (onward) {
-      path.lineTo(px, size.height);
-      if (into && hook) {
-        path
-          ..moveTo(px, mid - r)
-          ..quadraticBezierTo(px, mid, px + dir * reach, mid);
+        ..moveTo(px, end - h)
+        ..cubicTo(px, end + h * .45, far, end + h * .7, far, end)
+        ..cubicTo(far, end - h * .7, px, end - h * .45, px, end + h)
+        ..lineTo(px, size.height + _clear);
+    } else {
+      if (start != null) stroke(from, start, end, out: out, in_: block == null);
+      if (line.onward case final side?) {
+        final Rect? below = blockOn(side);
+        // It meets the next row's line just past a face at the foot of this
+        // one. Under a bubble in its way, the next row's line does it all.
+        if (gutter || below == null) {
+          stroke(
+            side,
+            below == null ? at.center.dy : below.bottom + _clear,
+            size.height + _clear,
+            out: below == null,
+            in_: false,
+          );
+        }
       }
-    } else {
-      // Ends at the reply: hook toward its bubble.
-      path
-        ..lineTo(px, mid - r)
-        ..quadraticBezierTo(px, mid, px + dir * reach, mid);
     }
-    canvas.drawPath(path, paint);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..strokeWidth = 2.75
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke,
+    );
   }
 
   @override
   bool shouldRepaint(_ThreadPainter o) =>
-      o.into != into ||
-      o.onward != onward ||
-      o.hook != hook ||
-      o.ring != ring ||
-      o.loop != loop ||
-      o.start != start ||
-      o.bubbleCenter != bubbleCenter ||
-      o.x != x ||
-      o.reach != reach ||
+      o.line != line ||
+      o.own != own ||
+      o.quotesOwn != quotesOwn ||
+      o.quote != quote ||
+      o.gutter != gutter ||
       o.gap != gap ||
       o.color != color ||
       o.rtl != rtl;

@@ -467,8 +467,8 @@ void main() {
       for (final ThreadLine line in t.widgetList<ThreadLine>(
         find.ancestor(of: pill, matching: find.byType(ThreadLine)),
       )) {
-        check(line.into).isFalse();
-        check(line.onward).isFalse();
+        check(line.line.into).isNull();
+        check(line.line.onward).isNull();
       }
     });
 

@@ -1,7 +1,11 @@
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, FlagProperty, StringProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DoubleProperty,
+        FlagProperty,
+        StringProperty;
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
@@ -111,14 +115,26 @@ TimelineGap? gapAbove(
 /// "New" where another would lead with the start, and the two never meet
 /// (see [gapAbove]).
 class TimelineDivider extends StatelessWidget {
-  const new({this.start, this.network, this.day, this.fresh = false, super.key})
-    : assert(
-        fresh || start != null || network != null || day != null,
-        "A divider says something",
-      ),
-      assert(!fresh || start == null, "New messages are never the start");
+  const new({
+    this.start,
+    this.network,
+    this.day,
+    this.fresh = false,
+    this.indent = 0,
+    this.endIndent = 0,
+    super.key,
+  }) : assert(
+         fresh || start != null || network != null || day != null,
+         "A divider says something",
+       ),
+       assert(!fresh || start == null, "New messages are never the start");
   final HistoryStart? start;
   final bool fresh;
+
+  /// How far in the rule starts and ends, when a reply line runs past that
+  /// edge. The label stays in the middle.
+  final double indent;
+  final double endIndent;
 
   static const HistoryStart _new = (text: "New", short: null);
 
@@ -139,9 +155,11 @@ class TimelineDivider extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ColorScheme scheme = Theme.of(c).colorScheme;
-    final line = Expanded(
+    Widget line({double indent = 0, double endIndent = 0}) => Expanded(
       child: Divider(
         height: 1,
+        indent: indent,
+        endIndent: endIndent,
         color: fresh ? scheme.primary : scheme.outlineVariant,
       ),
     );
@@ -166,7 +184,7 @@ class TimelineDivider extends StatelessWidget {
           return Row(
             spacing: _gap,
             children: [
-              line,
+              line(indent: math.max(0, indent - _inset)),
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: max),
                 child: Semantics(
@@ -183,7 +201,7 @@ class TimelineDivider extends StatelessWidget {
                   ),
                 ),
               ),
-              line,
+              line(endIndent: math.max(0, endIndent - _inset)),
             ],
           );
         },
@@ -294,6 +312,8 @@ class TimelineDivider extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DoubleProperty("indent", indent, defaultValue: 0))
+      ..add(DoubleProperty("endIndent", endIndent, defaultValue: 0))
       ..add(StringProperty("start", start?.text))
       ..add(FlagProperty("fresh", value: fresh, ifTrue: "new"))
       ..add(StringProperty("network", network?.label))

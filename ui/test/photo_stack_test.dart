@@ -124,7 +124,31 @@ void main() {
       check(photoStacks([event("a", 0), event("b", 2, own: true)])).isEmpty();
     });
 
-    test("a caption, a reply or a failed send keeps a photo on its own", () {
+    test("a caption or a reply on the first photo is the whole stack's", () {
+      const reply = ReplyQuote(eventId: "x", body: "hello");
+      check(
+        photoStacks([
+          event("a", 0, caption: "The pier", reply: reply),
+          event("b", 2),
+          event("c", 4),
+        ]),
+      ).deepEquals({0: 3});
+      // Some bridges repeat the reply on every photo.
+      check(
+        photoStacks([event("a", 0, reply: reply), event("b", 2, reply: reply)]),
+      ).deepEquals({0: 2});
+      // A second caption is a second message.
+      check(
+        photoStacks([
+          event("a", 0, caption: "The pier"),
+          event("b", 2),
+          event("c", 4, caption: "The boats"),
+          event("d", 6),
+        ]),
+      ).deepEquals({0: 2, 2: 2});
+    });
+
+    test("a later caption, a later reply or a failed send ends the stack", () {
       check(photoStacks([event("a", 0), event("b", 2, caption: "The pier")]))
           .isEmpty();
       check(
@@ -400,6 +424,28 @@ void main() {
           .equals((photo.left, photo.right, photo.top));
       await t.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets("a stack shows its caption and the message it answers", (
+    t,
+  ) async {
+    await show(t, [
+      event("hello", 0, photo: false),
+      event("between", 50, photo: false),
+      event(
+        "a",
+        100,
+        own: true,
+        caption: "The pier",
+        reply: const ReplyQuote(eventId: "hello", body: "quoted hello"),
+      ),
+      event("b", 103, own: true),
+    ]);
+    check(find.byType(MediaView).evaluate()).length.equals(2);
+    final Rect block = t.getRect(find.byType(PhotoStack));
+    check(t.getRect(find.text("quoted hello")).bottom).isLessThan(block.top);
+    final Finder caption = find.text("The pier", findRichText: true);
+    check(t.getRect(caption).top).isGreaterThan(block.bottom);
   });
 
   testWidgets("photos sent apart stay separate", (t) async {
