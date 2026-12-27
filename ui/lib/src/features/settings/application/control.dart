@@ -38,24 +38,20 @@ const loomDiscoveryKey = "loomDiscovery";
 enum LoomDiscovery {
   verified(
     "Verified people",
-    "Encrypted direct chats with verified people.",
     "Only negotiate in encrypted direct chats with people you’ve verified.",
   ),
   direct(
     "Direct chats",
-    "Joined encrypted Matrix direct chats.",
     "Automatically negotiate in joined encrypted Matrix direct chats. Never in public rooms, groups, or unencrypted chats.",
   ),
   off(
     "Off",
-    "Never send or answer discovery messages.",
     "Never send or answer Loom discovery messages. Matrix chats stay plain Matrix.",
   );
 
-  new(this.label, this.shortDetail, this.detail);
+  new(this.label, this.detail);
 
   final String label;
-  final String shortDetail;
   final String detail;
 
   static LoomDiscovery parse(String? raw) => switch (raw) {
