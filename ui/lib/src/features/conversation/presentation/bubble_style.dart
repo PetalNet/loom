@@ -13,6 +13,10 @@ const bubblePadding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
 EdgeInsets bubblePaddingOf(BuildContext c) =>
     LoomChatStyle.of(c).bubbles.density.padding;
 
+/// A message of only emoji: large, and drawn without a bubble.
+TextStyle emojiText(Color color) =>
+    type(40, FontWeight.w400, color).copyWith(height: 1.2);
+
 // Bubbles use M3 roles, per the mocks: yours primaryContainer, theirs
 // surfaceContainerHigh.
 Color sentFill(BuildContext c) => Theme.of(c).colorScheme.primaryContainer;

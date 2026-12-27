@@ -101,6 +101,7 @@ Widget messageBubble(
   required Widget child,
   Key? key,
   bool tile = false,
+  bool clip = true,
   bool flush = false,
   bool failed = false,
   bool mention = false,
@@ -152,6 +153,7 @@ Widget messageBubble(
   final bubble = ClipRRect(
     key: key,
     borderRadius: corners,
+    clipBehavior: clip ? Clip.antiAlias : Clip.none,
     child: Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
       padding: tile || flush ? EdgeInsets.zero : basePad,

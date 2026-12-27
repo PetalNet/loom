@@ -61,19 +61,23 @@ Future<void> _copySelection(TextEditingController t) {
 
 /// The bubble, selectable in place, sized to its text like a bubble.
 class SelectBubble extends StatelessWidget {
-  const new(this.text, {required this.own, super.key});
+  const new(this.text, {required this.own, this.emoji = false, super.key});
   final TextEditingController text;
   final bool own;
+
+  /// Only emoji, so large and without the bubble.
+  final bool emoji;
 
   @override
   Widget build(BuildContext c) {
     final ColorScheme s = Theme.of(c).colorScheme;
-    final TextStyle style = bubbleText(
+    final TextStyle style = (emoji ? emojiText : bubbleText)(
       own ? s.onPrimaryContainer : s.onSurface,
     );
+    final EdgeInsets padding = emoji ? EdgeInsets.zero : bubblePadding;
     final double cap =
         math.min<double>(480, MediaQuery.sizeOf(c).width - 32) -
-        bubblePadding.horizontal;
+        padding.horizontal;
     final double width =
         (TextPainter(
           text: TextSpan(text: text.text, style: style),
@@ -82,10 +86,14 @@ class SelectBubble extends StatelessWidget {
         )..layout(maxWidth: cap)).width.ceilToDouble() +
         2;
     return Container(
-      width: width + bubblePadding.horizontal,
-      padding: bubblePadding,
+      width: width + padding.horizontal,
+      padding: padding,
       decoration: BoxDecoration(
-        color: own ? s.primaryContainer : s.surfaceContainerHigh,
+        color: emoji
+            ? null
+            : own
+            ? s.primaryContainer
+            : s.surfaceContainerHigh,
         borderRadius: BorderRadius.circular(20),
       ),
       child: _Selectable(text, style: style),
@@ -97,7 +105,8 @@ class SelectBubble extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<TextEditingController>("text", text))
-      ..add(DiagnosticsProperty<bool>("own", own));
+      ..add(DiagnosticsProperty<bool>("own", own))
+      ..add(DiagnosticsProperty<bool>("emoji", emoji));
   }
 }
 

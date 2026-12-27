@@ -27,6 +27,7 @@ import "body_blocks.dart";
 import "bubble_style.dart";
 import "chat_visuals.dart";
 import "html_body.dart";
+import "message_content.dart" show isEmojiOnly;
 import "select_text.dart";
 
 /// What the long-press menu returns: a reaction key or one of its actions.
@@ -84,6 +85,7 @@ class PlainBubble extends ConsumerWidget {
     this.html,
     this.room,
     this.mention = false,
+    this.emoji = false,
     this.shadow = false,
     super.key,
   });
@@ -100,13 +102,16 @@ class PlainBubble extends ConsumerWidget {
 
   /// The message calls on this account: the timeline's mention fill.
   final bool mention;
+
+  /// Only emoji, so large and without the bubble ([isEmojiOnly]).
+  final bool emoji;
   final bool shadow;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ColorScheme s = Theme.of(c).colorScheme;
-    final TextStyle style = bubbleText(
+    final TextStyle style = (emoji ? emojiText : bubbleText)(
       own ? s.onPrimaryContainer : s.onSurface,
     );
     final Color fill = own
@@ -130,11 +135,11 @@ class PlainBubble extends ConsumerWidget {
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 480),
-      padding: bubblePadding,
+      padding: emoji ? EdgeInsets.zero : bubblePadding,
       decoration: BoxDecoration(
-        color: fill,
+        color: emoji ? null : fill,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: shadow
+        boxShadow: shadow && !emoji
             ? const [
                 BoxShadow(
                   color: Color(0x73000000),
@@ -165,6 +170,7 @@ class PlainBubble extends ConsumerWidget {
       ..add(DiagnosticsProperty<String?>("html", html))
       ..add(DiagnosticsProperty<bool>("shadow", shadow))
       ..add(DiagnosticsProperty<bool>("mention", mention))
+      ..add(DiagnosticsProperty<bool>("emoji", emoji))
       ..add(StringProperty("room", room));
   }
 }
@@ -498,7 +504,7 @@ class _MessageMenuState extends State<_MessageMenu> {
         from: widget.from,
         end: own,
         bar: SelectPill(sel, onDone: () => Navigator.pop(c)),
-        item: SelectBubble(sel, own: own),
+        item: SelectBubble(sel, own: own, emoji: isEmojiOnly(widget.event)),
         menu: Chips(widget.event.body, onDone: () => Navigator.pop(c)),
       );
     }
@@ -514,6 +520,7 @@ class _MessageMenuState extends State<_MessageMenu> {
           html: widget.event.html,
           room: widget.event.roomId,
           mention: widget.event.mentionsMe,
+          emoji: isEmojiOnly(widget.event),
           shadow: true,
         ),
       ),

@@ -7,6 +7,7 @@ import "package:flutter/foundation.dart"
         IterableProperty,
         ObjectFlagProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:html/parser.dart" show parseFragment;
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -43,6 +44,34 @@ import "poll_card.dart";
 bool isTile(Event e) =>
     e.delivery != Delivery.failed &&
     (isSticker(e) || _isPicture(e) && _caption(e) == null);
+
+/// One or more emoji and nothing else but space: flags, keycaps, and emoji
+/// with a skin tone or joined into one. A character that is text unless it
+/// asks to be an emoji, such as "™", counts only when it asks.
+final RegExp _onlyEmoji = () {
+  const part = r"\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?";
+  const tags = r"(?:[\u{E0020}-\u{E007E}]+\u{E007F})?";
+  const emoji = [
+    r"\p{Regional_Indicator}{2}", // 🇨🇦
+    r"[0-9#*]\uFE0F?\u20E3", // 1️⃣
+    "$part(?:\\u200D$part)+", // 👩‍🚀
+    r"\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})", // ❤️ 👍🏽
+    // 😀, and 🏴 with the tags that make it Scotland's.
+    "(?!\\p{Regional_Indicator})\\p{Emoji_Presentation}(?!\\uFE0E)$tags",
+  ];
+  return RegExp("^(?:\\s*(?:${emoji.join("|")}))+\\s*\$", unicode: true);
+}();
+
+/// A text of only emoji, drawn large and without a bubble. One that failed
+/// to send stays large in the error outline.
+bool isEmojiOnly(Event e) =>
+    e.kind == "text" &&
+    e.media == null &&
+    e.geo == null &&
+    e.poll == null &&
+    _onlyEmoji.hasMatch(e.body) &&
+    // The HTML is what is drawn, and it may say more than the body.
+    (e.html == null || _onlyEmoji.hasMatch(parseFragment(e.html).text ?? ""));
 
 /// A photo or video with something to show for it.
 bool _isPicture(Event e) => isViewable(e) && MediaView.isTile(e.media!);
@@ -133,6 +162,7 @@ class MessageContent extends ConsumerWidget {
       "notice" when e.delivery != Delivery.failed => bubbleText(
         own ? ink.withValues(alpha: .72) : scheme.onSurfaceVariant,
       ),
+      _ when isEmojiOnly(e) => emojiText(ink),
       _ => bubbleText(ink),
     };
     final MediaInfo? media = e.media;

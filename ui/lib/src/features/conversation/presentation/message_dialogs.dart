@@ -281,6 +281,7 @@ class MessageDialogs extends _$MessageDialogs {
               html: e.html,
               room: e.roomId,
               mention: e.mentionsMe,
+              emoji: isEmojiOnly(e),
             ),
           ),
           network: net,

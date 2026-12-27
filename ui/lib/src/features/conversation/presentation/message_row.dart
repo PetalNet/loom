@@ -184,6 +184,7 @@ class _MessageRow extends ConsumerWidget {
     final RowAnchors anchors = history.anchors;
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
+    final bool emoji = isEmojiOnly(e);
     final (String, String) key = (e.roomId, e.id);
     final List<MessageLink> links = messageLinks(e, actions.chat(e.roomId));
     // An earlier photo of a stack: the stack's last row draws it (#399).
@@ -351,7 +352,11 @@ class _MessageRow extends ConsumerWidget {
                               own: own,
                               first: isFirstBubble,
                               last: isLastBubble,
-                              tile: isTile(e) && !captioned,
+                              tile:
+                                  isTile(e) && !captioned ||
+                                  emoji && e.delivery != Delivery.failed,
+                              // Rounded corners would cut into the glyphs.
+                              clip: !emoji,
                               flush: links.isNotEmpty || isAttachment(e),
                               failed: e.delivery == Delivery.failed,
                               mention: e.mentionsMe,
