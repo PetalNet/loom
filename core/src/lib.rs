@@ -6997,16 +6997,26 @@ pub(crate) async fn network_of(room: &matrix_sdk::Room) -> String {
 }
 
 /// Beeper's bridge accounts, which `bridge_info` reads to tell this
-/// account's own ghosts from other people.
+/// account's own ghosts from other people: `com.beeper.bridge_state`, with
+/// `com.beeper.local_bridge_state`, the on-device ones, as `local_bridges`.
 async fn bridge_accounts(client: &Client) -> serde_json::Value {
-    client
-        .account()
-        .account_data_raw("com.beeper.bridge_state".into())
+    let read = async |kind: &str| {
+        client
+            .account()
+            .account_data_raw(kind.into())
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
+    };
+    let mut accounts = read("com.beeper.bridge_state")
         .await
-        .ok()
-        .flatten()
-        .and_then(|raw| raw.deserialize_as::<serde_json::Value>().ok())
-        .unwrap_or_default()
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_default();
+    if let Some(local) = read("com.beeper.local_bridge_state").await {
+        accounts["local_bridges"] = local;
+    }
+    accounts
 }
 
 /// Who a room is with, for the inbox and notifications alike: the SDK alone
@@ -7809,7 +7819,7 @@ async fn has_bridge(room: &matrix_sdk::Room) -> bool {
 /// account has joined whose ID is on an on-device bridge's server. Beeper's
 /// app makes these rooms as this account (seen 2026-12-25, #146), and nobody
 /// else can send its `m.room.create` as this account. One sent from the
-/// bridge's own server counts when this account's bridge state names that
+/// bridge's own server counts when this account's own data names that
 /// server ([`own_local_server`]). A homeserver takes an event only from its
 /// sender's own server, and nothing else can be a `.localhost` to it, so a
 /// stranger who picks such a room ID still cannot have made the room (#414).
@@ -7839,40 +7849,18 @@ async fn made_by_own_local(room: &matrix_sdk::Room, accounts: &serde_json::Value
 
 /// The network of `server` when it is one of this account's own on-device
 /// bridges: `ba_<account>.local-<network>.localhost`, where this account's
-/// `com.beeper.bridge_state` names that bridge account. Every Beeper
+/// `com.beeper.local_bridge_state` names that bridge account. Every Beeper
 /// account's on-device bridge has a server of this shape, and a room's
 /// creator picks its ID, so the shape alone is anyone's (#414).
 ///
-/// The bridge state of a real account with an on-device Google Voice bridge
-/// did not mention it (2026-12-25, #146), and how Beeper would write one has
-/// not been captured. So it counts wherever the account's own data says it:
-/// a bridge keyed `local-<network>_ba_<account>`, or a
-/// key or text inside the `local-<network>` entry spelled `ba_<account>`,
-/// `local-<network>_ba_<account>` or as the server itself. Account data is
-/// written only with this account's access token. A bridge state that does
-/// not name the account earns nothing: nobody is said to run the bridge.
+/// That state is `{"local-<network>": {"ba_<account>": {..}}}`, as a real
+/// account with an on-device Google Voice bridge has it (2026-12-27, #146).
+/// Account data is written only with this account's access token. One that
+/// does not name the account earns nothing: nobody is said to run the bridge.
 fn own_local_server<'a>(accounts: &serde_json::Value, server: &'a str) -> Option<&'a str> {
-    fn mentions(value: &serde_json::Value, names: &[String]) -> bool {
-        match value {
-            serde_json::Value::String(text) => names.contains(text),
-            serde_json::Value::Array(items) => items.iter().any(|v| mentions(v, names)),
-            serde_json::Value::Object(fields) => fields
-                .iter()
-                .any(|(key, v)| names.contains(key) || mentions(v, names)),
-            _ => false,
-        }
-    }
     let (account, network) = local_server(server)?;
-    let bridge = format!("local-{network}");
-    let names = [
-        format!("ba_{account}"),
-        format!("{bridge}_ba_{account}"),
-        server.to_owned(),
-    ];
-    accounts["bridges"]
-        .as_object()?
-        .iter()
-        .any(|(key, entry)| *key == names[1] || (*key == bridge && mentions(entry, &names)))
+    accounts["local_bridges"][format!("local-{network}")][format!("ba_{account}")]
+        .is_object()
         .then_some(network)
 }
 
@@ -11213,7 +11201,7 @@ mod tests {
             "local-signal": {},
             // A cloud bridge and an on-device one whose bots share a name.
             "whatsapp": {}, "local-whatsapp": {},
-        }});
+        }, "local_bridges": {"local-gvoice": {"ba_ab12": {}}}});
         let host = |bot: &str| super::bridge_host_in(&accounts, bot, None);
         assert_eq!(host("@gmessagesbot:beeper.local"), Some("beeper"));
         assert_eq!(host("@sh-gmessagesbot:beeper.local"), Some("self"));
@@ -11548,7 +11536,7 @@ mod tests {
             "sh-signal": {"bridgeState": {"bridgeType": "signal"}, "remoteState": {"2": {"remote_id": "2"}}},
             "local-gvoice": {"remoteState": {"3": {"remote_id": "3"}}},
             "local-signal_ba_ab12": {"remoteState": {"4": {"remote_id": "4"}}},
-        }});
+        }, "local_bridges": {"local-signal": {"ba_ab12": {}}}});
         let login = |name: &str, id: &str| Some(json!([name, id]).to_string());
         let event = |sender: &str, name: &str, bot: Option<&str>| {
             json!({"type": "m.bridge", "state_key": sender, "sender": sender, "origin_server_ts": 1,
@@ -13627,8 +13615,7 @@ mod tests {
         let claimed = ("signal".to_owned(), None);
         let local = ("signal".to_owned(), Some("local".to_owned()));
         // This account runs an on-device Signal bridge whose account is `x`.
-        let named = json!({"bridges": {"local-signal": {
-            "remoteState": {"ba_x": {"remote_id": "ba_x"}}}}});
+        let named = json!({"local_bridges": {"local-signal": {"ba_x": {"devices": {}}}}});
         assert_eq!(read(&format!("!own:{MINE}"), &named).await, local);
         assert_eq!(read("!says-own:beeper.local", &named).await, local);
         let dressed = client
@@ -13668,10 +13655,10 @@ mod tests {
         // no account, another account, and another network's.
         for accounts in [
             json!(null),
-            json!({"bridges": {}}),
-            json!({"bridges": {"local-signal": {}}}),
-            json!({"bridges": {"local-signal": {"remoteState": {"ba_y": {}}}}}),
-            json!({"bridges": {"local-gvoice": {"remoteState": {"ba_x": {}}}, "signal": {}}}),
+            json!({"local_bridges": {}}),
+            json!({"local_bridges": {"local-signal": {}}}),
+            json!({"local_bridges": {"local-signal": {"ba_y": {}}}}),
+            json!({"local_bridges": {"local-gvoice": {"ba_x": {}}}, "bridges": {"signal": {}}}),
         ] {
             assert_eq!(
                 read(&format!("!app:{MINE}"), &accounts).await,
@@ -13689,9 +13676,6 @@ mod tests {
                 "{accounts}"
             );
         }
-        // Beeper's own name for the account, as a bridge's key.
-        let keyed = json!({"bridges": {"local-signal_ba_x": {}}});
-        assert_eq!(read(&format!("!own:{MINE}"), &keyed).await, local);
     }
 
     #[test]

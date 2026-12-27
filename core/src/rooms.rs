@@ -1495,8 +1495,8 @@ mod tests {
                 third,
                 vec![],
                 vec![json!({
-                    "type": "com.beeper.bridge_state",
-                    "content": {"bridges": {"local-examplechat_ba_ab12": {"bridgeState": {}}}},
+                    "type": "com.beeper.local_bridge_state",
+                    "content": {"local-examplechat": {"ba_ab12": {"devices": {}}}},
                 })],
             )
             .await;
