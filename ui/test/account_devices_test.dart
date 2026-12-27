@@ -609,9 +609,6 @@ void main() {
 
   /// Taps sign out on the page and waits for its confirmation.
   Future<void> askToSignOut(WidgetTester t) async {
-    // The drafts' queue may still hold the last test's work, whose clock has
-    // stopped.
-    MediaDrafts.reset();
     await t.tap(find.text("Sign out"));
     await t.pumpAndSettle();
     // The preview's contacts never finish syncing, which asks first too.

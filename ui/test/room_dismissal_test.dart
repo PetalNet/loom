@@ -21,15 +21,22 @@ class _Room extends Fake implements rust.LoomSession {
   }) async => accepted ? rust.ReadMark.sent : rust.ReadMark.nothing;
 }
 
+class _None extends FlutterLocalNotificationsPlatform;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  AndroidFlutterLocalNotificationsPlugin.registerWith();
   const room = "!room:example";
   const stackKey = "push.stack.$room";
   const replacement = '[{"postedAt":200}]';
   const channel = MethodChannel("dexterous.com/flutter/local_notifications");
   final TestDefaultBinaryMessenger messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  setUp(() {
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    // Nothing is registered to begin with, and that can't be put back.
+    addTearDown(() => FlutterLocalNotificationsPlatform.instance = _None());
+  });
 
   test("a missing receipt target does not dismiss a notification", () async {
     SharedPreferences.setMockInitialValues({});

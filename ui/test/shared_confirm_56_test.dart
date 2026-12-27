@@ -9,7 +9,6 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/backup_section.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/cloud_page.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
@@ -137,7 +136,6 @@ void main() {
       skipped: 0,
       chats: [BackupChat(id: "1", title: "Weekend", messages: [])],
     );
-    HistoryStore.reset();
     final saved = <String>[];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(_history, (
       call,
@@ -292,7 +290,6 @@ void main() {
       ...(ByteData(4)..setUint32(0, archive.length)).buffer.asUint8List(),
       ...archive,
     ]);
-    HistoryStore.reset();
     var read = false;
     final saved = <String>[];
     final TestDefaultBinaryMessenger messenger =

@@ -252,10 +252,6 @@ void main() {
       peer: "tel:+14155550123",
     ), "a" * 32);
     setUp(ApplePhone.new);
-    tearDown(() {
-      MediaDrafts.reset();
-      RoomDrafts.reset();
-    });
 
     test("never has its draft sent to the account", () async {
       drafts
