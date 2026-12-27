@@ -5,6 +5,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        IterableProperty,
         ObjectFlagProperty,
         StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -13,8 +14,8 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 
-/// Desktop: hovering a bubble, or tabbing to it, shows React, Reply and More
-/// in a pill over its top corner, gchat-style, since a mouse has no
+/// Desktop: hovering a bubble, or tabbing to it, shows quick reactions, React,
+/// Reply and More in a pill over its top corner, gchat-style, since a mouse has no
 /// long-press. Touch never hovers, so phones are unchanged. [narrow] only
 /// tightens the pill's inset from the edge.
 class HoverActions extends HookWidget {
@@ -29,6 +30,8 @@ class HoverActions extends HookWidget {
     required this.narrow,
     this.onThread,
     this.onLeave,
+    this.quick = const [],
+    this.onQuick,
   });
   final bool own;
   final bool narrow;
@@ -49,6 +52,10 @@ class HoverActions extends HookWidget {
 
   /// Opens the message's thread. Null where there can be none (#236).
   final VoidCallback? onThread;
+
+  /// Reactions one click away, ahead of the buttons.
+  final List<String> quick;
+  final ValueChanged<String>? onQuick;
 
   /// Gets the More button's global rect, for the menu to open beside.
   final ValueChanged<Rect> onMore;
@@ -85,10 +92,10 @@ class HoverActions extends HookWidget {
               final box = b.findRenderObject()! as RenderBox;
               onTap(box.localToGlobal(Offset.zero) & box.size);
             },
-            iconSize: 18,
+            iconSize: 20,
             visualDensity: VisualDensity.compact,
             style: IconButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-            icon: Icon(icon),
+            icon: Icon(icon, weight: 600),
           ),
         );
     final stamp = Padding(
@@ -104,6 +111,21 @@ class HoverActions extends HookWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (own) stamp,
+        if (onQuick case final put?)
+          for (final emoji in quick)
+            IconButton(
+              tooltip: "React $emoji",
+              onPressed: () => put(emoji),
+              visualDensity: VisualDensity.compact,
+              icon: Text(
+                emoji,
+                style: const TextStyle(
+                  fontFamily: emojiFamily,
+                  fontSize: 18,
+                  height: 1,
+                ),
+              ),
+            ),
         if (onReact case final react?)
           action(Symbols.add_reaction_rounded, "React", react),
         if (onReply case final reply?)
@@ -204,6 +226,8 @@ class HoverActions extends HookWidget {
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("narrow", narrow))
       ..add(StringProperty("time", time))
+      ..add(IterableProperty<String>("quick", quick))
+      ..add(ObjectFlagProperty<ValueChanged<String>?>.has("onQuick", onQuick))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onThread", onThread))

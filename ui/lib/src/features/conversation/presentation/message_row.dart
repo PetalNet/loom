@@ -24,6 +24,7 @@ import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/presentation/chat_preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -184,6 +185,24 @@ class _MessageRow extends ConsumerWidget {
     final RowAnchors anchors = history.anchors;
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
+    // The menu's quick reactions, as far as three fit on the hover bar.
+    final List<String> saved = reactionsFor(
+      ref.watch(controlProvider(session)),
+      roomScope(e.roomId),
+    ).quick;
+    final List<String>? choices = actions
+        .chat(e.roomId)
+        .reactions(actions.network(e.roomId));
+    final List<String> quick =
+        r.reactions == false ||
+            e.delivery == Delivery.queued ||
+            !actions.reacts(e)
+        ? const []
+        : (choices == null
+                  ? saved
+                  : {...saved.where(choices.contains), ...choices})
+              .take(3)
+              .toList();
     final bool emoji = isEmojiOnly(e);
     final (String, String) key = (e.roomId, e.id);
     final List<MessageLink> links = messageLinks(e, actions.chat(e.roomId));
@@ -305,6 +324,9 @@ class _MessageRow extends ConsumerWidget {
                       time: status == null
                           ? writtenClock(e)
                           : "${writtenClock(e)} · $status",
+                      quick: quick,
+                      onQuick: (emoji) =>
+                          unawaited(actions.react(aim?.photo ?? whole, emoji)),
                       onReact: r.reactions == false
                           ? null
                           : (at) =>
