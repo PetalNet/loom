@@ -83,6 +83,9 @@ class _Sidebar {
 /// Each session's sidebar.
 final _sidebars = Expando<_Sidebar>();
 
+/// How wide the strip along the sidebar's edge is that drags to resize it.
+const _handle = 6.0;
+
 /// Desktop and web layout D (locked 12-02 20:40): a tonal sidebar, square and
 /// flush to the window edges, holding the phone inbox; the conversation flat
 /// on the window background. The sidebar starts at 384 dp and drags between
@@ -194,47 +197,62 @@ class Shell extends HookConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SizedBox(
-                  width: rail ? railWidth : width,
-                  child: !front || rail
+                  width: rail ? railWidth : width + _handle,
+                  child: rail
                       ? null
-                      : Theme(
-                          data: base.copyWith(
-                            scaffoldBackgroundColor: tonal,
-                            appBarTheme: base.appBarTheme.copyWith(
-                              backgroundColor: tonal,
-                            ),
-                          ),
-                          child: ColoredBox(
-                            color: tonal,
-                            child: SelectedSidebarChat(
-                              personId: person?.id,
-                              child: NavigatorPopHandler(
-                                onPopWithResult: (_) =>
-                                    sidebar.nav.currentState?.maybePop(),
-                                child: Navigator(
-                                  key: sidebar.nav,
-                                  onGenerateRoute: (_) =>
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => const Inbox(),
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (front)
+                              Theme(
+                                data: base.copyWith(
+                                  scaffoldBackgroundColor: tonal,
+                                  appBarTheme: base.appBarTheme.copyWith(
+                                    backgroundColor: tonal,
+                                  ),
+                                  // Clear of the handle over the sidebar's edge.
+                                  scrollbarTheme: base.scrollbarTheme.copyWith(
+                                    crossAxisMargin: _handle + 2,
+                                  ),
+                                ),
+                                child: ColoredBox(
+                                  color: tonal,
+                                  child: SelectedSidebarChat(
+                                    personId: person?.id,
+                                    child: NavigatorPopHandler(
+                                      onPopWithResult: (_) =>
+                                          sidebar.nav.currentState?.maybePop(),
+                                      child: Navigator(
+                                        key: sidebar.nav,
+                                        onGenerateRoute: (_) =>
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => const Inbox(),
+                                            ),
                                       ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            PositionedDirectional(
+                              end: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: _handle,
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.resizeColumn,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onHorizontalDragUpdate: (d) =>
+                                      sidebar.width.value =
+                                          (sidebar.width.value + d.delta.dx)
+                                              .clamp(320, 560)
+                                              .toDouble(),
                                 ),
                               ),
                             ),
-                          ),
+                          ],
                         ),
                 ),
-                if (!rail)
-                  MouseRegion(
-                    cursor: SystemMouseCursors.resizeColumn,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onHorizontalDragUpdate: (d) => sidebar.width.value =
-                          (sidebar.width.value + d.delta.dx)
-                              .clamp(320, 560)
-                              .toDouble(),
-                      child: const SizedBox(width: 6),
-                    ),
-                  ),
                 Expanded(
                   // The same chat as the window crosses [wide].
                   key: const ValueKey("chat pane"),

@@ -41,8 +41,8 @@ TextStyle _composerText(Color color) => type(
   color,
 ).copyWith(height: 1.2, leadingDistribution: TextLeadingDistribution.even);
 
-/// The surface over a chat's messages: the page's own while none are under it,
-/// and lighter as they go [behind].
+/// The surface of a bar over a list: the page's own while nothing is under it,
+/// and lighter as the list goes [behind].
 Color headerSurface(BuildContext c, double behind) => Color.lerp(
   Theme.of(c).scaffoldBackgroundColor,
   Theme.of(c).colorScheme.surfaceContainer,

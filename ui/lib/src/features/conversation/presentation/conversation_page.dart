@@ -278,6 +278,9 @@ class ChatPage extends HookConsumerWidget {
       0,
       MediaQuery.viewInsetsOf(c).bottom - below,
     );
+    // On a wide window the header ends level with the inbox's 70 dp one beside
+    // it.
+    final gap = SizedBox(height: c.isWide ? 6 : 4);
     return Scaffold(
       key: controls.page,
       appBar: thread == null
@@ -297,7 +300,7 @@ class ChatPage extends HookConsumerWidget {
               ),
               // What is about the whole chat stays with it.
               child: thread != null
-                  ? const SizedBox(height: 4)
+                  ? gap
                   : Column(
                       children: [
                         const _MatchBar(),
@@ -312,7 +315,7 @@ class ChatPage extends HookConsumerWidget {
                             !ChatNetworks.inHeader(c))
                           const ChatNetworks()
                         else
-                          const SizedBox(height: 4),
+                          gap,
                         SaveSenderSuggestion(person: person),
                       ],
                     ),

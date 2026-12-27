@@ -565,7 +565,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                         inset: inset,
                         page: widget.page(),
                         empty: empty,
-                        stuck: widget.stuck.value,
+                        ground: headerSurface(c, widget.stuck.value),
                       ),
                     ),
                   ),
@@ -740,7 +740,7 @@ class ThreadPainter extends CustomPainter {
     required this._inset,
     required this._page,
     required this._empty,
-    required this._stuck,
+    required this._ground,
   });
   final _ThreadBarState _bar;
   final _Pulled _now;
@@ -748,7 +748,7 @@ class ThreadPainter extends CustomPainter {
   final ColorScheme _cs;
   final double _inset;
   final _PagePlace _page;
-  final double _stuck;
+  final Color _ground;
   final bool _empty;
 
   /// The lines of the last frame, and what they were worked out from.
@@ -965,14 +965,13 @@ class ThreadPainter extends CustomPainter {
     drawn.add(at);
 
     final double tone = threadBend(.72, 1, _now.at);
-    final Color ground = Color.lerp(_cs.surface, _cs.surfaceContainer, _stuck)!;
     final Color Function(int i) color = tied.saying.knots.isEmpty
         ? _networks(t)
         : _knots(t, tied.saying.knots);
     Color hue(int i, double back) {
       Color c = color(i);
       if (tone > 0) c = Color.lerp(c, _cs.outlineVariant, tone)!;
-      return back > 0 ? Color.lerp(c, ground, back)! : c;
+      return back > 0 ? Color.lerp(c, _ground, back)! : c;
     }
 
     final int tip = id.last;
@@ -1172,10 +1171,8 @@ class _ThreadSpace extends ConsumerWidget {
     final head = _Head.of(c, view.label);
     return ValueListenableBuilder(
       valueListenable: stuck,
-      builder: (c, t, child) => ColoredBox(
-        color: Color.lerp(cs.surface, cs.surfaceContainer, t)!,
-        child: child,
-      ),
+      builder: (c, t, child) =>
+          ColoredBox(color: headerSurface(c, t), child: child),
       child: SizedBox(
         height: inset + _barHeight,
         child: Stack(

@@ -173,7 +173,7 @@ void main() {
     await open(t, desktop: true);
     final Element sidebar = t.element(inbox);
     final Rect before = t.getRect(inbox);
-    await t.dragFrom(Offset(before.right + 3, 400), const Offset(80, 0));
+    await t.dragFrom(Offset(before.right - 3, 400), const Offset(80, 0));
     await t.pumpAndSettle();
     final double width = t.getRect(inbox).width;
     check(width).isGreaterThan(before.width);

@@ -60,6 +60,7 @@ import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart";
+import "../../conversation/presentation/chat_visuals.dart" show headerSurface;
 import "../../conversation/presentation/code_view.dart";
 import "../../conversation/presentation/invite_view.dart" show InviteMark;
 import "../../conversation/presentation/message_parts.dart" show QuoteThumb;
