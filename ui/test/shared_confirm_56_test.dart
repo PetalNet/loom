@@ -1,5 +1,4 @@
 import "dart:convert";
-import "dart:io";
 
 import "package:checks/checks.dart";
 import "package:flutter/services.dart";
@@ -10,7 +9,6 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/backup_section.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/cloud_page.dart";
 import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
@@ -52,36 +50,6 @@ ColorScheme _colors(WidgetTester t) =>
     Theme.of(t.element(find.byType(Dialog))).colorScheme;
 
 void main() {
-  test("a yes or no is asked with the shared dialog", () {
-    // Dialogs that hold something to do or read, not a question: naming a
-    // bridge account, assigning chats, the copied routes, a device's name.
-    const own = {
-      "lib/src/features/settings/presentation/chat_accounts.dart",
-      "lib/src/features/settings/presentation/route_settings_page.dart",
-      "lib/src/features/settings/presentation/account_sessions.dart",
-      "lib/src/components/identity.dart",
-    };
-    final Set<String> found = {
-      for (final FileSystemEntity f in Directory(
-        "lib",
-      ).listSync(recursive: true))
-        if (f is File &&
-            f.path.endsWith(".dart") &&
-            f.readAsStringSync().contains("AlertDialog("))
-          f.path,
-    };
-    check(found).deepEquals(own);
-    // One question, wherever it is asked from.
-    final List<Match> asking = [
-      for (final FileSystemEntity f in Directory(
-        "lib",
-      ).listSync(recursive: true))
-        if (f is File && f.path.endsWith(".dart"))
-          ..."Remove from Loom?".allMatches(f.readAsStringSync()),
-    ];
-    check(asking).length.equals(1);
-  });
-
   testWidgets("clearing the connection's history asks first, and fits a small "
       "phone with large text", (t) async {
     t.view.devicePixelRatio = 1;
@@ -168,7 +136,6 @@ void main() {
       skipped: 0,
       chats: [BackupChat(id: "1", title: "Weekend", messages: [])],
     );
-    HistoryStore.reset();
     final saved = <String>[];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(_history, (
       call,
@@ -323,7 +290,6 @@ void main() {
       ...(ByteData(4)..setUint32(0, archive.length)).buffer.asUint8List(),
       ...archive,
     ]);
-    HistoryStore.reset();
     var read = false;
     final saved = <String>[];
     final TestDefaultBinaryMessenger messenger =

@@ -1670,12 +1670,16 @@ void ageTests() {
     tester.view.devicePixelRatio = 2;
     tester.view.physicalSize = const Size(824, 900);
     addTearDown(tester.view.reset);
+    final ThemeData night = theme(night: true);
     await tester.pumpWidget(
       RepaintBoundary(
         key: const Key("app"),
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: theme(night: true),
+          // Flutter's test font, whether or not another file loaded the app's.
+          theme: night.copyWith(
+            textTheme: night.textTheme.apply(fontFamily: "FlutterTest"),
+          ),
           home: SelectTextPage(
             body: "After dinner we walk to the Pageant, doors at 9.",
             sender: "Ava",

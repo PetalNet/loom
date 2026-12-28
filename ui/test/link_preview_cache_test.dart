@@ -3,7 +3,7 @@ import "dart:typed_data";
 
 import "package:checks/checks.dart";
 import "package:clock/clock.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:http/http.dart" as http;
 import "package:loom_ui_shell/src/features/media/application/media.dart";
@@ -14,6 +14,7 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "black_png.dart";
+import "fixed_clock.dart";
 
 LinkPreview _preview(
   String url, {
@@ -89,7 +90,7 @@ void main() {
     service.offline = true;
     for (final days in [0, 2]) {
       final LinkPreview? found = await withClock(
-        Clock(() => DateTime.now().add(Duration(days: days))),
+        Clock.fixed(start.add(Duration(days: days))),
         show,
       );
       check(found).isNotNull()
@@ -102,10 +103,7 @@ void main() {
     }
     // Past the caches' two weeks it is gone.
     await check(
-      withClock(
-        Clock(() => DateTime.now().add(const Duration(days: 15))),
-        show,
-      ),
+      withClock(Clock.fixed(start.add(const Duration(days: 15))), show),
     ).throws<http.ClientException>();
   });
 
@@ -115,7 +113,7 @@ void main() {
     await show();
     check(service.asked).equals(1);
     service.preview = _preview(link, title: null, lookalike: "example.com");
-    final later = Clock(() => DateTime.now().add(const Duration(hours: 25)));
+    final later = Clock.fixed(start.add(const Duration(hours: 25)));
     check((await withClock(later, show))?.lookalike).equals("example.com");
     service.offline = true;
     final LinkPreview? kept = await show();
@@ -125,10 +123,7 @@ void main() {
       ..offline = false
       ..preview = null;
     check(
-      await withClock(
-        Clock(() => DateTime.now().add(const Duration(days: 3))),
-        show,
-      ),
+      await withClock(Clock.fixed(start.add(const Duration(days: 3))), show),
     ).isNull();
     check(prefs.getKeys()).length.equals(1);
   });

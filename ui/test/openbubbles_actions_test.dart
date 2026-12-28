@@ -2,10 +2,11 @@ import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/experimental/mutation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:image_picker/image_picker.dart" show XFile;
@@ -34,6 +35,7 @@ import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
 import "chat_scope.dart";
+import "fixed_clock.dart";
 import "imessage_fake.dart";
 
 final String _room = localRoomId(robin, login);
@@ -74,8 +76,7 @@ class _SlowFile extends XFile {
 class _Chat extends DeviceLoom {
   /// With [held], its network answers for a message only once that is sent.
   /// With [stores], files are kept on the device, as with a signed-in login.
-  new({this.held = false, this.stores = false})
-    : super(now: DateTime.now().subtract(const Duration(days: 1)));
+  new({this.held = false, this.stores = false});
   final bool held;
   final bool stores;
 
@@ -112,7 +113,7 @@ class _Chat extends DeviceLoom {
     sender: mine ? userId() : _peer,
     senderName: mine ? null : "+14155550123",
     body: body,
-    ts: BigInt.from(DateTime.now().millisecondsSinceEpoch),
+    ts: BigInt.from(clock.now().millisecondsSinceEpoch),
     isOwn: mine,
     kind: media == null ? "text" : "file",
     media: media,
@@ -210,7 +211,7 @@ class _Chat extends DeviceLoom {
         t.binding.defaultBinaryMessenger
           ..setMockMethodCallHandler(record, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(record, null));
-    list = [archive ?? appleRoom(robin, last: "Theirs", time: DateTime.now())];
+    list = [archive ?? appleRoom(robin, last: "Theirs", time: clock.now())];
     final String room = list.single.id;
     final Contact original = book.contacts.firstWhere((p) => p.id == "ines");
     final person = Contact(
@@ -415,7 +416,6 @@ final class _HeldChat extends ChatAdapter {
 
 @Dependencies([Composer])
 void main() {
-  setUp(RoomDrafts.reset);
   testWidgets(
     "choosing a new recipient opens Loom before any message is sent",
     (t) async {

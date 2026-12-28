@@ -12,18 +12,6 @@ import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CompletableFuture
 
-// A missing scope means no session has enrolled yet. Only an explicit user
-// preference disables automatic enrollment, including after a fresh login.
-internal data class MatrixDeliveryPreference(val scope: String?, val disabled: Boolean) {
-    fun enroll(requested: String, automatic: Boolean): MatrixDeliveryPreference? {
-        if (automatic && disabled) return null
-        if (scope != null && scope != requested) return null
-        return MatrixDeliveryPreference(requested, false)
-    }
-
-    fun stop(signOut: Boolean) = MatrixDeliveryPreference(null, disabled || !signOut)
-}
-
 /**
  * Main-process Flutter engine for background Matrix delivery. The platform
  * stores an opaque account fingerprint only. Dart must verify this against

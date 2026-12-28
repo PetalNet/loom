@@ -1,5 +1,6 @@
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -96,21 +97,21 @@ class Splash extends HookWidget {
       return null;
     }, [status]);
     final bool still = MediaQuery.disableAnimationsOf(context);
-    final AnimationController clock = useAnimationController(
+    final AnimationController frames = useAnimationController(
       duration: const Duration(milliseconds: _cycleMs),
     );
     useEffect(() {
-      if (!still && !page) clock.repeat();
+      if (!still && !page) frames.repeat();
       return null;
     }, [still]);
     if (page) return const ColoredBox(color: _ground);
-    // The clock only schedules frames; each phase comes from the wall clock
+    // The controller only schedules frames; each phase comes from the wall clock
     // on every frame, as the CSS in web/index.html computes it.
     double phase(int period) =>
-        still ? 0 : DateTime.now().millisecondsSinceEpoch % period / period;
+        still ? 0 : clock.now().millisecondsSinceEpoch % period / period;
     double seconds() => math.max(
       0,
-      (DateTime.now().microsecondsSinceEpoch / 1000 - _formationStart) / 1000,
+      (clock.now().microsecondsSinceEpoch / 1000 - _formationStart) / 1000,
     );
     // Material gives the text the theme's font and no debug underline.
     return Material(
@@ -130,7 +131,7 @@ class Splash extends HookWidget {
               child: SizedBox.square(dimension: 300),
             ),
             AnimatedBuilder(
-              animation: clock,
+              animation: frames,
               builder: (_, _) => Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

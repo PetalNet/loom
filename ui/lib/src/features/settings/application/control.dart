@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/legacy.dart";
@@ -52,7 +53,7 @@ final ChangeNotifierProviderFamily<Control, LoomSession> controlProvider =
           if (rooms != null) control.updateRooms(rooms);
         }, fireImmediately: true)
         ..listen(syncStatusProvider(session), (_, next) {
-          if (next.value == "synced") control.lastSync = DateTime.now();
+          if (next.value == "synced") control.lastSync = clock.now();
         }, fireImmediately: true);
       return control;
     });
@@ -836,7 +837,7 @@ class Control extends ChangeNotifier {
   bool get valid => !_invalid;
 
   void record(String id, String result) {
-    attempts[id] = (at: DateTime.now(), result: result);
+    attempts[id] = (at: clock.now(), result: result);
   }
 
   @override

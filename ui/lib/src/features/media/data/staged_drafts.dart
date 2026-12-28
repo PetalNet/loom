@@ -1,6 +1,7 @@
 import "dart:convert";
 import "dart:typed_data";
 
+import "package:clock/clock.dart";
 import "package:image_picker/image_picker.dart" show XFile;
 
 import "media_drafts.dart";
@@ -13,7 +14,7 @@ typedef DraftPick = ({String id, XFile file, String caption});
 
 int _made = 0;
 String _newId() =>
-    "${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_made++}";
+    "${clock.now().microsecondsSinceEpoch.toRadixString(36)}-${_made++}";
 
 /// Stages [file], as a file no draft has held.
 DraftPick newPick(XFile file, {String caption = ""}) =>

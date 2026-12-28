@@ -128,6 +128,83 @@ class SherpaEngine implements SpeechEngine {
   }
 
   @override
+  Stream<String> listen(Stream<Uint8List> audio) {
+    final int job = ++_job;
+    // The microphone is heard from now, also while the model loads.
+    final heard = StreamController<Uint8List>();
+    final StreamSubscription<Uint8List> mic = audio.listen(
+      heard.add,
+      onError: heard.addError,
+      onDone: heard.close,
+    );
+    final finished = Completer<void>();
+    final Future<void> before = _tail;
+    _tail = finished.future;
+    StreamSubscription<Object?>? events;
+    StreamSubscription<Uint8List>? feed;
+    SendPort? commands;
+    var cancelled = false;
+    late final StreamController<String> out;
+    void finish() {
+      unawaited(events?.cancel());
+      unawaited(mic.cancel());
+      unawaited(feed?.cancel());
+      if (!finished.isCompleted) finished.complete();
+      if (!out.isClosed) unawaited(out.close());
+    }
+
+    void failed(Object e, [StackTrace? stack]) {
+      if (!cancelled) out.addError(e, stack);
+    }
+
+    out = StreamController<String>(
+      onListen: () async {
+        await before;
+        if (cancelled) return finish();
+        try {
+          final ({
+            SendPort commands,
+            ReceivePort events,
+            Stream<Object?> stream,
+          })
+          worker = await _start();
+          if (cancelled) return finish();
+          final SendPort to = commands = worker.commands;
+          events = worker.stream.listen((event) {
+            switch (event) {
+              case (final int id, final String text) when id == job:
+                if (!cancelled) out.add(text);
+              case (final int id, final bool ok) when id == job:
+                if (!ok) failed(StateError("Could not listen"));
+                finish();
+              case null:
+                _worker = null;
+                failed(StateError("Speech engine quit"));
+                finish();
+            }
+          });
+          to.send(("listen", job));
+          feed = heard.stream.listen(
+            (bytes) => to.send((job, TransferableTypedData.fromList([bytes]))),
+            // A broken microphone ends the run like a finished one.
+            onError: failed,
+            onDone: () => to.send(("end", job)),
+          );
+        } on Object catch (e, stack) {
+          failed(e, stack);
+          finish();
+        }
+      },
+      onCancel: () {
+        cancelled = true;
+        unawaited(mic.cancel());
+        commands?.send(job);
+      },
+    );
+    return out.stream;
+  }
+
+  @override
   Future<void> unload() async {
     await _tail;
     final ({SendPort commands, ReceivePort events, Stream<Object?> stream})?
@@ -147,11 +224,25 @@ Future<void> _work(_Setup setup) async {
   }
   final commands = ReceivePort();
   final stopped = <int>{};
-  final jobs = StreamController<(int, TransferableTypedData, int)>();
+  // What the microphone heard for each live job, until it is worked through.
+  final live = <int, StreamController<Uint8List>>{};
+  // A note to read, or with no audio a microphone to follow.
+  final jobs = StreamController<(int, TransferableTypedData?, int)>();
   commands.listen((command) {
     switch (command) {
       case final int job:
         stopped.add(job);
+        unawaited(live[job]?.close());
+      case ("listen", final int job):
+        live[job] = StreamController<Uint8List>();
+        jobs.add((job, null, 0));
+      case ("end", final int job):
+        unawaited(live[job]?.close());
+      case (final int job, final TransferableTypedData bytes):
+        final StreamController<Uint8List>? to = live[job];
+        if (to != null && !to.isClosed) {
+          to.add(bytes.materialize().asUint8List());
+        }
       case (final int job, final TransferableTypedData audio, final int from):
         jobs.add((job, audio, from));
       case null:
@@ -165,24 +256,88 @@ Future<void> _work(_Setup setup) async {
     try {
       final clock = Stopwatch()..start();
       model ??= Recognizer(setup.library, setup.folder);
-      await _transcribe(
-        model,
-        setup.source(),
-        audio.materialize().asUint8List(),
-        from,
-        clock,
-        () => stopped.contains(job),
-        (part) => setup.port.send((job, part)),
-      );
+      if (audio == null) {
+        await _follow(
+          model,
+          live[job]!.stream,
+          () => stopped.contains(job),
+          (text) => setup.port.send((job, text)),
+        );
+      } else {
+        await _transcribe(
+          model,
+          setup.source(),
+          audio.materialize().asUint8List(),
+          from,
+          clock,
+          () => stopped.contains(job),
+          (part) => setup.port.send((job, part)),
+        );
+      }
     } on Object {
       // Not logged: a decoder's message could carry a file name.
       ok = false;
     }
+    live.remove(job);
     stopped.remove(job);
     setup.port.send((job, ok));
   }
   model?.close();
   commands.close();
+}
+
+/// Live speech. Unlike a note's words, the one being said shows at once.
+Future<void> _follow(
+  Recognizer model,
+  Stream<Uint8List> audio,
+  bool Function() stopped,
+  void Function(String) send,
+) async {
+  RecognizerStream? stream;
+  final done = <String>[];
+  final now = StringBuffer();
+  var sent = "";
+  String current() => "$now".replaceAll("▁", " ").trim();
+  void tell() {
+    final String text = [...done, current()].join(" ").trim();
+    if (text != sent) send(sent = text);
+  }
+
+  void take(RecognizerStream s) {
+    for (final (:piece, at: _) in s.take()) {
+      now.write(piece);
+    }
+  }
+
+  // Someone paused: this stretch is settled, and the model starts afresh.
+  void end() {
+    final s = stream;
+    if (s == null) return;
+    s.finish();
+    take(s);
+    tell();
+    if (current().isNotEmpty) done.add(current());
+    now.clear();
+    s.close();
+    stream = null;
+  }
+
+  try {
+    await for (final Uint8List bytes in audio) {
+      if (stopped()) return;
+      // The bytes may start anywhere in the message, so copy to align them.
+      final RecognizerStream s = (stream ??= model.open(dictationRate, 0))
+        ..add(
+          Uint8List.fromList(bytes).buffer.asInt16List(0, bytes.length ~/ 2),
+        );
+      take(s);
+      tell();
+      if (s.paused) end();
+    }
+    if (!stopped()) end();
+  } finally {
+    stream?.close();
+  }
 }
 
 Future<void> _transcribe(

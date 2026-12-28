@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:typed_data";
 
+import "package:clock/clock.dart";
 import "package:flutter/services.dart" show rootBundle;
 import "package:http/http.dart" as http;
 import "package:loom_contacts/loom_contacts.dart";
@@ -50,7 +51,7 @@ final class MockSignIn implements SignIn {
 
   @override
   Future<String> requestCode(String email) async =>
-      _request = "preview-${DateTime.now().microsecondsSinceEpoch}";
+      _request = "preview-${clock.now().microsecondsSinceEpoch}";
 
   @override
   Future<LoomSession> code({
@@ -157,10 +158,11 @@ class MockLoom
     this.longMessages = false,
     this.spaces = const {},
     this.placed = const {},
+    this.avatars = const {},
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
   }) : _invites = [...invites] {
-    final DateTime base = now ?? DateTime.now();
+    final DateTime base = now ?? clock.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
       String id,
@@ -903,6 +905,9 @@ echo "$sheets sheets written to $out"''';
   /// the network it is on.
   final Map<String, Network> placed;
 
+  /// Room photos by room ID, as `mediaBytes` sources.
+  final Map<String, String> avatars;
+
   static const servers = {
     "!studio-discord:example.org": "Field Notes",
     "!darkroom-discord:example.org": "Field Notes",
@@ -1491,6 +1496,7 @@ echo "$sheets sheets written to $out"''';
             isSpace: false,
             isChannel: p.kind == Kind.channels || placed.containsKey(r.roomId),
             server: servers[r.roomId] ?? spaces[r.roomId],
+            avatar: avatars[r.roomId],
             isBridgeBot: false,
             favourite: _pins.contains(p.id),
             pinOrder: _pins.contains(p.id)

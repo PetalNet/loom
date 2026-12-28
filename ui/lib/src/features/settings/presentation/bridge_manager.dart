@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -410,7 +411,8 @@ Future<String?> sendToBot(
   return switch (result) {
     BotCommand.sent => null,
     BotCommand.notAlone =>
-      "Not sent: someone else is in this chat, and would see it.",
+      "Not sent: this isn’t a chat with the bot alone, so others could "
+          "see it.",
     BotCommand.notEncrypted => "Not sent: this chat isn’t encrypted.",
     BotCommand.open =>
       "Not sent: this chat isn’t encrypted, and people outside it may be "
@@ -466,7 +468,7 @@ class BridgePage extends HookConsumerWidget {
     final ValueNotifier<DateTime?> waited = useState<DateTime?>(null);
     useEffect(() {
       if (asked == null) return null;
-      final Duration left = _patience - DateTime.now().difference(asked);
+      final Duration left = _patience - clock.now().difference(asked);
       final timer = Timer(
         left.isNegative ? Duration.zero : left,
         () => waited.value = asked,

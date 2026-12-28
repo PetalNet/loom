@@ -643,19 +643,13 @@ mod tests {
         assert_ne!(mine[..24], bytes("ciphertext")[..24]);
     }
 
-    /// The one in docs/draft-sync-msc.md, made with PyNaCl and Python's
-    /// `cryptography`.
+    /// Made with PyNaCl and Python's `cryptography`.
     #[test]
-    fn the_documents_test_vector_opens_and_seals_to_the_same() {
-        let doc = include_str!("../../docs/draft-sync-msc.md");
-        let part = |name: &str| {
-            let from = doc.find(&format!("<!-- {name} -->")).unwrap();
-            let block = doc[from..].split("```").nth(1).unwrap();
-            block.split_once('\n').unwrap().1.trim_end()
-        };
-        let input: Value = serde_json::from_str(part("vector input")).unwrap();
-        let content: Value = serde_json::from_str(part("vector event")).unwrap();
-        let text = part("vector plaintext");
+    fn a_vector_made_elsewhere_opens_and_seals_to_the_same() {
+        let vector: Value =
+            serde_json::from_str(include_str!("../testdata/draft_vector.json")).unwrap();
+        let (input, content) = (&vector["input"], &vector["event"]);
+        let text = vector["plaintext"].as_str().unwrap();
         let field = |name: &str| input[name].as_str().unwrap();
         let user = UserId::parse(field("user_id")).unwrap();
         let k = DraftKey::derive(
@@ -665,7 +659,7 @@ mod tests {
         .unwrap();
         let plain: Value = serde_json::from_str(text).unwrap();
         assert_eq!(
-            k.open(&user, field("room_id"), &content).unwrap(),
+            k.open(&user, field("room_id"), content).unwrap(),
             Some(plain.clone())
         );
         let nonce = STANDARD_NO_PAD.decode(content["nonce"].as_str().unwrap());
@@ -677,7 +671,7 @@ mod tests {
                 text,
             )
             .unwrap();
-        assert_eq!(serde_json::to_value(again).unwrap(), content);
+        assert_eq!(&serde_json::to_value(again).unwrap(), content);
         assert_eq!(replies_to(&plain), Some("$original:example.org"));
     }
 

@@ -1,3 +1,4 @@
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/gestures.dart";
 import "package:material_ui/material_ui.dart";
@@ -15,7 +16,7 @@ String? sentStatus(Event e, DateTime? read) => switch (e.delivery) {
   Delivery.queued ||
   Delivery.failed ||
   Delivery.system => null,
-  _ when read != null => "Read ${clock(read)}",
+  _ when read != null => "Read ${clockTime(read)}",
   Delivery.read => "Read",
   Delivery.delivered => "Delivered",
   _ => "Sent",
@@ -188,9 +189,9 @@ class TimeShift extends StatelessWidget {
 /// The time on [e]'s bubble: when it was written, with the day if that isn't
 /// the day it was sent, which the divider above names (#461).
 String writtenClock(Event e) => switch (e.written) {
-  null => clock(e.time),
-  final DateTime t when DateUtils.isSameDay(t, e.time) => clock(t),
-  final DateTime t => "${dayLabel(t, DateTime.now())} ${clock(t)}",
+  null => clockTime(e.time),
+  final DateTime t when DateUtils.isSameDay(t, e.time) => clockTime(t),
+  final DateTime t => "${dayLabel(t, clock.now())} ${clockTime(t)}",
 };
 
 /// A message's bubble with its time, and what became of one you sent,

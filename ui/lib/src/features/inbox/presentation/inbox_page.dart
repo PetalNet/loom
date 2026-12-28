@@ -651,6 +651,7 @@ class _InboxRow extends HookWidget {
     this.selected = false,
     this.compact = false,
     this.hashTile = false,
+    this.under,
     this.ticked = false,
     this.invite = false,
     this.archived = false,
@@ -681,6 +682,10 @@ class _InboxRow extends HookWidget {
   /// In a compact row, lead with a tonal # tile in place of the avatar:
   /// the card's header already shows whose channel it is.
   final bool hashTile;
+
+  /// The server whose heading the row is under, if its name need not be
+  /// said again.
+  final String? under;
 
   /// An invite nobody has answered (#242): the name is the sender's full
   /// Matrix ID, wrapped and never cut short, and there is no photo.
@@ -819,6 +824,7 @@ class _InboxRow extends HookWidget {
             child: _RowText(
               roomId: roomId,
               contact: contact,
+              under: under,
               time: time,
               preview: preview,
               media: media,
@@ -942,6 +948,7 @@ class _InboxRow extends HookWidget {
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
       ..add(FlagProperty("hashTile", value: hashTile, ifTrue: "hashTile"))
+      ..add(StringProperty("under", under))
       ..add(FlagProperty("ticked", value: ticked, ifTrue: "ticked"))
       ..add(FlagProperty("invite", value: invite, ifTrue: "invite"))
       ..add(FlagProperty("archived", value: archived, ifTrue: "archived"))
@@ -993,6 +1000,18 @@ class _RowFill extends StatelessWidget {
   }
 }
 
+/// [name] without the [group] a GroupMe bridge leads a topic's name with:
+/// "group / topic" from beeper/groupme, "group · topic" from PetalNet's.
+String _topicName(String name, String group) {
+  for (final mark in const [" / ", " · "]) {
+    final head = "$group$mark";
+    if (name.length > head.length && name.startsWith(head)) {
+      return name.substring(head.length);
+    }
+  }
+  return name;
+}
+
 /// A chat row's name, time and preview. It watches its own room's name, so
 /// a rename rebuilds this row, not the inbox.
 class _RowText extends ConsumerWidget {
@@ -1008,8 +1027,12 @@ class _RowText extends ConsumerWidget {
     this.failed = false,
     this.invite = false,
     this.covered = false,
+    this.under,
   });
   final String roomId;
+
+  /// See [_InboxRow.under].
+  final String? under;
 
   /// The name shown until the room has its own.
   final Contact contact;
@@ -1042,8 +1065,9 @@ class _RowText extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final String name =
+    final String full =
         ref.watch(roomNameProvider(session, roomId)) ?? contact.name;
+    final String name = under == null ? full : _topicName(full, under!);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final bool bold = unread > 0;
     final Color ink = bold ? cs.onSurface : cs.onSurfaceVariant;
@@ -1225,6 +1249,7 @@ class _RowText extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(StringProperty("under", under))
       ..add(StringProperty("roomId", roomId))
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(DiagnosticsProperty<DateTime>("time", time))

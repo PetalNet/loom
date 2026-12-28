@@ -376,6 +376,11 @@ pub fn resolve(host: &str, port: u16) -> Result<Vec<std::net::SocketAddr>, Strin
         .to_socket_addrs()
         .map_err(|_| "host does not resolve".to_owned())?
         .collect();
+    all_public(addrs)
+}
+
+/// [addrs], what a host resolved to, or a refusal when any is not public.
+fn all_public(addrs: Vec<std::net::SocketAddr>) -> Result<Vec<std::net::SocketAddr>, String> {
     if addrs.is_empty() {
         return Err("host does not resolve".into());
     }
@@ -417,5 +422,17 @@ mod tests {
         for ip in ["93.184.215.14", "1.1.1.1", "2606:4700::1111", "100.128.0.1"] {
             assert!(public(ip.parse().unwrap()), "{ip}");
         }
+    }
+
+    #[test]
+    fn a_host_with_any_private_address_is_refused() {
+        let site = "93.184.215.14:80".parse().unwrap();
+        let inside = "10.0.0.14:80".parse().unwrap();
+        assert_eq!(all_public(vec![site]), Ok(vec![site]));
+        for addrs in [vec![inside], vec![inside, site], vec![site, inside]] {
+            let err = all_public(addrs).unwrap_err();
+            assert_eq!(err, "refused: 10.0.0.14 is not a public address");
+        }
+        assert!(all_public(vec![]).is_err());
     }
 }

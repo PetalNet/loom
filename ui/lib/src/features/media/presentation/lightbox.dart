@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -114,7 +115,7 @@ class Lightbox extends HookConsumerWidget {
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
     final bool controlsHidden =
         zoomed || (hidePhotoControls.value && !isVideo(e));
-    final now = DateTime.now();
+    final DateTime now = clock.now();
     final int w = media.width ?? 0;
     final int h = media.height ?? 0;
     final bool odd = w > 0 && h > 0 && (h / w > 2.2 || w / h > 2.5);
@@ -134,7 +135,7 @@ class Lightbox extends HookConsumerWidget {
 
     final bool still = zoomed || pinching.value;
     final String subtitle = [
-      "${dayLabel(e.written ?? e.time, now)} ${clock(e.written ?? e.time)}",
+      "${dayLabel(e.written ?? e.time, now)} ${clockTime(e.written ?? e.time)}",
       if (media.durationMs case final d?)
         _length(Duration(milliseconds: d.toInt())),
       if (odd) "$w × $h",
@@ -597,13 +598,13 @@ class Lightbox extends HookConsumerWidget {
               head("About"),
               row(
                 Symbols.schedule_rounded,
-                "Sent ${dayLabel(e.time, DateTime.now())} · ${clock(e.time)}",
+                "Sent ${dayLabel(e.time, clock.now())} · ${clockTime(e.time)}",
                 sender(e),
               ),
               if (e.written case final t?)
                 row(
                   Symbols.edit_rounded,
-                  "Written ${dayLabel(t, DateTime.now())} · ${clock(t)}",
+                  "Written ${dayLabel(t, clock.now())} · ${clockTime(t)}",
                 ),
               row(
                 Symbols.image_rounded,

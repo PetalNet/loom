@@ -139,8 +139,16 @@ void main() {
     },
   );
 
-  Future<void> settle(WidgetTester t) async {
-    for (var i = 0; i < 10; i++) {
+  /// A picture that has been decoded.
+  final Finder decoded = find.byWidgetPredicate(
+    (w) => w is RawImage && w.image != null,
+  );
+
+  /// Lets a page open, then waits for all of [shown]: a decode takes as long
+  /// as the machine is busy.
+  Future<void> settle(WidgetTester t, [List<Finder> shown = const []]) async {
+    bool waiting() => shown.any((f) => f.evaluate().isEmpty);
+    for (var i = 0; i < 10 || (i < 1000 && waiting()); i++) {
       await t.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -167,11 +175,12 @@ void main() {
   );
 
   /// Opens [photo] in the lightbox, by itself and by a tap on its tile, and
-  /// has [see] look at each.
+  /// has [see] look at each once it has [shown].
   Future<void> inBothViews(
     WidgetTester t,
     MockLoom session,
     Event photo,
+    List<Finder> shown,
     void Function() see,
   ) async {
     final lightbox = Lightbox(
@@ -209,10 +218,10 @@ void main() {
           child: MaterialApp(home: view),
         ),
       );
-      await settle(t);
+      await settle(t, view is Scaffold ? const [] : shown);
       if (view is Scaffold) {
         await t.tap(find.byType(MediaView));
-        await settle(t);
+        await settle(t, shown);
         check(find.byType(MediaView).evaluate()).isEmpty();
       }
       see();
@@ -224,16 +233,16 @@ void main() {
   testWidgets("a full-size view says so instead of decoding a huge picture", (
     t,
   ) async {
+    final Finder refusal = find.text(
+      "Too large to show in full. Save it to open it.",
+    );
     await inBothViews(
       t,
       _Sends(blackPng(30000, 30000), thumbnail: blackPng(80, 80)),
       photo("huge.png", 30000, 30000, thumbnail: "small"),
+      [refusal, decoded],
       () {
-        check(
-          find
-              .text("Too large to show in full. Save it to open it.")
-              .evaluate(),
-        ).isNotEmpty();
+        check(refusal.evaluate()).isNotEmpty();
         check(
           find.text("Save").evaluate().length +
               find.byTooltip("Save").evaluate().length,
@@ -261,6 +270,7 @@ void main() {
       t,
       _Sends(greyJpeg(12000, 9000)),
       photo("phone.jpg", 12000, 9000),
+      [decoded],
       () {
         check(find.textContaining("Too large").evaluate()).isEmpty();
         check(

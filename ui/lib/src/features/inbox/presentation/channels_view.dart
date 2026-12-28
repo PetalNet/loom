@@ -22,6 +22,7 @@ typedef _Group = ({
   String id,
   String name,
   bool server,
+  String? picture,
   List<ThreadRow> rows,
   List<ThreadRow> waiting,
   Endpoint route,
@@ -67,6 +68,17 @@ class _ChannelsView extends HookConsumerWidget {
         (rooms) => IMap({
           for (final r in [...rows, ...waiting])
             r.latest.roomId: rooms.value?[r.latest.roomId]?.server,
+        }),
+      ),
+    );
+    // A GroupMe server is named after its group's own room, whose photo is
+    // the group's picture.
+    final IMap<String, String> pictures = ref.watch(
+      roomMapProvider(session).select(
+        (rooms) => IMap({
+          for (final r in rooms.value?.values ?? const <RoomSummary>[])
+            if (r.network == "groupme" && r.server == r.name && !r.invite)
+              r.name: ?r.avatar,
         }),
       ),
     );
@@ -122,6 +134,7 @@ class _ChannelsView extends HookConsumerWidget {
           },
           name: key?.$2 ?? _communities,
           server: key != null,
+          picture: key?.$1 == Network.groupme ? pictures[key!.$2] : null,
           rows: value.rows..sort(newest),
           waiting: value.waiting..sort(newest),
           route: routeOf(value.rows.firstOrNull ?? value.waiting.first),
@@ -223,6 +236,7 @@ class _ChannelsView extends HookConsumerWidget {
           tagged: false,
           compact: true,
           hash: g.server,
+          grouped: g.server,
         )),
     ];
 
@@ -250,6 +264,7 @@ class _ChannelsView extends HookConsumerWidget {
                     key: ValueKey("strip ${g.id}"),
                     name: g.name,
                     network: g.server ? g.route.network : null,
+                    picture: g.picture,
                     selected: g.id == picked.value,
                     unread: g.unread,
                     onTap: () => pick(g.id),
@@ -278,6 +293,7 @@ class _ChannelsView extends HookConsumerWidget {
                             Expanded(
                               child: _GroupTitle(
                                 name: groups[at].name,
+                                picture: groups[at].picture,
                                 network: groups[at].server
                                     ? groups[at].route.network
                                     : null,
@@ -344,6 +360,7 @@ class _ChannelsView extends HookConsumerWidget {
                           tagged: false,
                           compact: true,
                           hash: false,
+                          grouped: true,
                         )),
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
@@ -437,6 +454,7 @@ class _ChannelsView extends HookConsumerWidget {
                           tagged: true,
                           compact: false,
                           hash: false,
+                          grouped: false,
                         )),
                       );
                     }
@@ -482,6 +500,7 @@ class _ChannelsView extends HookConsumerWidget {
                                     Expanded(
                                       child: _GroupTitle(
                                         name: g.name,
+                                        picture: g.picture,
                                         network: g.server
                                             ? g.route.network
                                             : null,
@@ -537,19 +556,23 @@ class _ChannelsView extends HookConsumerWidget {
   }
 }
 
-/// A server's square: its initials on a tonal fill, since servers carry no
-/// picture, with its network's mark cut into the lower right like an
-/// avatar's. Without a [network] it stands for All or Communities.
+/// A server's square: its [picture], else its initials on a tonal fill, with
+/// its network's mark cut into the lower right like an avatar's. Without a
+/// [network] it stands for All or Communities.
 class _ServerMark extends StatelessWidget {
   const new({
     required this.name,
     required this.size,
     this.network,
+    this.picture,
     this.selected = 0,
   });
   final String name;
   final double size;
   final Network? network;
+
+  /// A `mediaBytes` source.
+  final String? picture;
 
   /// How far it is selected, from 0 to 1.
   final double selected;
@@ -566,6 +589,26 @@ class _ServerMark extends StatelessWidget {
     final String? letters = network == null
         ? null
         : initials(name, size >= 48 ? 2 : 1);
+    final Widget mark = letters != null
+        ? Text(
+            letters,
+            // The square is a fixed size, and the name is beside it.
+            textScaler: TextScaler.noScaling,
+            style: type(size * .34, FontWeight.w600, ink).copyWith(height: 1),
+          )
+        : Icon(
+            name == "All"
+                ? Symbols.grid_view_rounded
+                : network == null
+                ? Symbols.groups_rounded
+                : Symbols.dns_rounded,
+            size: size * .46,
+            color: ink,
+          );
+    final ring = Border.all(
+      color: cs.primary.withValues(alpha: cs.primary.a * selected),
+      width: 2,
+    );
     return SizedBox.square(
       dimension: size,
       child: Stack(
@@ -575,6 +618,7 @@ class _ServerMark extends StatelessWidget {
             width: size,
             height: size,
             alignment: Alignment.center,
+            clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: Color.lerp(
                 cs.surfaceContainerHigh,
@@ -582,30 +626,26 @@ class _ServerMark extends StatelessWidget {
                 selected,
               ),
               borderRadius: BorderRadius.circular(channelRadius(size)),
-              border: Border.all(
-                color: cs.primary.withValues(alpha: cs.primary.a * selected),
-                width: 2,
-              ),
+              border: ring,
             ),
-            child: letters != null
-                ? Text(
-                    letters,
-                    // The square is a fixed size, and the name is beside it.
-                    textScaler: TextScaler.noScaling,
-                    style: type(
-                      size * .34,
-                      FontWeight.w600,
-                      ink,
-                    ).copyWith(height: 1),
-                  )
-                : Icon(
-                    name == "All"
-                        ? Symbols.grid_view_rounded
-                        : network == null
-                        ? Symbols.groups_rounded
-                        : Symbols.dns_rounded,
-                    size: size * .46,
-                    color: ink,
+            // A picture covers the ring under it, so it is drawn again.
+            foregroundDecoration: picture == null
+                ? null
+                : BoxDecoration(
+                    borderRadius: BorderRadius.circular(channelRadius(size)),
+                    border: ring,
+                  ),
+            child: picture == null
+                ? mark
+                // Out to the edges, past the room the ring takes.
+                : OverflowBox(
+                    maxWidth: size,
+                    maxHeight: size,
+                    child: MatrixPhoto(
+                      source: picture,
+                      size: size,
+                      fallback: mark,
+                    ),
                   ),
           ),
           if (network case final net?)
@@ -626,6 +666,7 @@ class _ServerMark extends StatelessWidget {
       ..add(StringProperty("name", name))
       ..add(DoubleProperty("size", size))
       ..add(EnumProperty<Network?>("network", network))
+      ..add(StringProperty("picture", picture))
       ..add(DoubleProperty("selected", selected));
   }
 }
@@ -641,6 +682,7 @@ class _StripTile extends StatelessWidget {
     required this.onTap,
     required this.onMenu,
     this.network,
+    this.picture,
     super.key,
   });
   final String name;
@@ -652,6 +694,7 @@ class _StripTile extends StatelessWidget {
   /// global position, or null for a hold. Null has no menu.
   final void Function(BuildContext, Offset? pointer)? onMenu;
   final Network? network;
+  final String? picture;
 
   @override
   Widget build(BuildContext c) {
@@ -700,6 +743,7 @@ class _StripTile extends StatelessWidget {
                             // Leaves 12 dp on each side, as in a chat row.
                             size: 60,
                             network: network,
+                            picture: picture,
                             selected: on,
                           ),
                           if (unread > 0)
@@ -749,23 +793,30 @@ class _StripTile extends StatelessWidget {
           onMenu,
         ),
       )
-      ..add(EnumProperty<Network?>("network", network));
+      ..add(EnumProperty<Network?>("network", network))
+      ..add(StringProperty("picture", picture));
   }
 }
 
 /// A card's heading: the server's square, its name, and how many channels
 /// it has on which network.
 class _GroupTitle extends StatelessWidget {
-  const new({required this.name, required this.detail, this.network});
+  const new({
+    required this.name,
+    required this.detail,
+    this.network,
+    this.picture,
+  });
   final String name;
   final String detail;
   final Network? network;
+  final String? picture;
 
   @override
   Widget build(BuildContext c) => Row(
     spacing: 12,
     children: [
-      _ServerMark(name: name, size: 40, network: network),
+      _ServerMark(name: name, size: 40, network: network, picture: picture),
       Expanded(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -799,7 +850,8 @@ class _GroupTitle extends StatelessWidget {
     properties
       ..add(StringProperty("name", name))
       ..add(StringProperty("detail", detail))
-      ..add(EnumProperty<Network?>("network", network));
+      ..add(EnumProperty<Network?>("network", network))
+      ..add(StringProperty("picture", picture));
   }
 }
 

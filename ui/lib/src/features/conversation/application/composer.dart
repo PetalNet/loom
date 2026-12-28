@@ -38,8 +38,10 @@ import "../../session/data/saved_identity.dart"
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
+import "../../transcripts/application/transcripts.dart";
 import "../presentation/chat_controls.dart";
 import "chat.dart";
+import "dictation.dart";
 import "outgoing_typing.dart";
 
 part "composer.freezed.dart";
@@ -59,6 +61,9 @@ abstract class ComposerState with _$ComposerState {
     @Default(IListConst<XFile>([])) IList<XFile> library,
     VoiceDraft? voice,
     @Default(false) bool recording,
+
+    /// Speech is being typed into the field.
+    @Default(false) bool dictating,
 
     /// Starting or stopping the microphone, or finding the location.
     @Default(false) bool capturing,
@@ -100,7 +105,7 @@ abstract class ComposerState with _$ComposerState {
   bool get hasMedia => voice != null || picks.isNotEmpty;
 
   /// The bar can't change network now, nor take a reply or an edit.
-  bool get busy => uploading || recording || capturing;
+  bool get busy => uploading || recording || dictating || capturing;
 }
 
 /// A file for the bar that found it taken, and the recording it was if it was
@@ -309,6 +314,8 @@ class Composer extends _$Composer {
     final lifecycle = AppLifecycleListener(
       onInactive: _typing.stop,
       onHide: () {
+        // Nothing listens from the background.
+        unawaited(stopDictating());
         _typing.stop();
         if ((_draftTimer?.isActive ?? false) || _draftFailed || _mediaFailed) {
           saveDraft();
@@ -328,6 +335,8 @@ class Composer extends _$Composer {
       saveDraft();
     });
     ref.onDispose(() {
+      // What was heard so far stays in the draft.
+      unawaited(_dictation?.cancel());
       _typing.stop();
       lifecycle.dispose();
       _handoff?.cancel();
@@ -353,6 +362,10 @@ class Composer extends _$Composer {
     if (ref.mounted) state = next;
     if (_returned.isNotEmpty) scheduleMicrotask(_takeBack);
   }
+
+  /// What is in the field, for tests.
+  @visibleForTesting
+  String get debugText => _draft.text;
 
   /// Shows [next], as a test's stand-in for the microphone or an upload.
   @visibleForTesting
@@ -1167,6 +1180,7 @@ class Composer extends _$Composer {
       !_readOnly &&
       !_now.uploading &&
       !_now.recording &&
+      !_now.dictating &&
       _now.voice == null &&
       _now.editing == null;
 
@@ -1289,10 +1303,54 @@ class Composer extends _$Composer {
     return true;
   }
 
+  Dictation? _dictation;
+
+  /// Types what the microphone hears into the field, until [stopDictating].
+  /// Nothing is sent.
+  Future<void> dictate(Transcripts speech) async {
+    if (_readOnly || _now.busy || _now.voice != null || _dictation != null) {
+      return;
+    }
+    _typing.stop();
+    _set(_now.copyWith(capturing: true, error: null, attaching: false));
+    try {
+      final Dictation? dictation = await Dictation.start(
+        mic: _controls.recorder,
+        speech: speech,
+        draft: _draft,
+        onEnd: (failed) {
+          _dictation = null;
+          if (!ref.mounted) return;
+          _set(
+            _now.copyWith(
+              dictating: false,
+              error: failed ? "Could not turn speech into text." : _now.error,
+            ),
+          );
+        },
+      );
+      if (!ref.mounted) return unawaited(dictation?.cancel());
+      if (dictation == null) {
+        report("Microphone permission is needed to dictate.");
+      } else if (!dictation.over) {
+        _dictation = dictation;
+        _set(_now.copyWith(dictating: true));
+      }
+    } on Object {
+      if (ref.mounted) report("Could not turn speech into text.");
+    } finally {
+      if (ref.mounted) _set(_now.copyWith(capturing: false));
+    }
+  }
+
+  /// Turns the microphone off and waits for the last words.
+  Future<void> stopDictating() async => await _dictation?.stop();
+
   /// Starts the microphone, stops it into a draft, or drops both.
   Future<void> record({bool discard = false}) async {
     if (_readOnly) return;
     if (_now.capturing ||
+        _now.dictating ||
         _now.uploading ||
         _now.editing != null ||
         _now.picks.isNotEmpty) {
@@ -1433,6 +1491,7 @@ class Composer extends _$Composer {
 
   /// Follows the chat's routes, or the [room] it was opened on again with.
   void _follow(String? room) {
+    unawaited(_dictation?.cancel());
     final List<Endpoint> routes = ref.read(currentChatProvider).person.routes;
     Endpoint? at(String? id) => routes.where((r) => r.roomId == id).firstOrNull;
     final Endpoint? next = at(room) ?? at(_route.roomId);
@@ -1510,6 +1569,7 @@ class Composer extends _$Composer {
   String _said(Event e) => e.media == null ? e.body : e.media!.caption ?? "";
 
   void edit(Event e) {
+    unawaited(_dictation?.cancel());
     if (_now.hasMedia || _now.busy || _cannotSend(e.roomId)) return;
     if (_route.roomId != e.roomId) {
       final Endpoint? next = ref
@@ -1591,6 +1651,8 @@ class Composer extends _$Composer {
   }
 
   Future<void> send() async {
+    // Stop first: words may still be on their way.
+    if (_now.dictating) return;
     if (_readOnly || _now.busy) return;
     final String raw = _draft.text.trim();
     if (raw.isEmpty) return;
@@ -1861,6 +1923,8 @@ class Composer extends _$Composer {
   Future<void> sendMedia(
     Future<bool> Function(Network network) confirmAudio,
   ) async {
+    // Stop first: words may still be on their way.
+    if (_now.dictating) return;
     if (_readOnly || !_now.hasMedia || _now.busy) return;
     final Endpoint target = _route;
     final VoiceDraft? audio = _now.voice;

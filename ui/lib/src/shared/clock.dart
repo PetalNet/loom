@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 part "clock.g.dart";
@@ -23,7 +24,7 @@ enum Tick {
 /// Riverpod pausing hidden consumers stop the timer for labels off screen.
 @riverpod
 DateTime now(Ref ref, Tick tick) {
-  final now = DateTime.now();
+  final DateTime now = clock.now();
   final DateTime next;
   if (tick.period case final p?) {
     final int us = p.inMicroseconds;

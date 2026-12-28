@@ -192,6 +192,8 @@ Future<String?> _picture(BuildContext c) async {
     try {
       final bool? ok = await showDialog<bool>(
         context: c,
+        // It holds the picture to crop.
+        // ignore: loom_lints/shared_confirm
         builder: (ctx) => AlertDialog(
           title: const Text("Crop account icon"),
           content: ValueListenableBuilder(

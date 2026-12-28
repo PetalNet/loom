@@ -3,6 +3,8 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../shared/clock.dart";
+import "../../conversation/domain/verification_code.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/people_book.dart";
@@ -49,6 +51,51 @@ bool channelsUnread(Ref ref, LoomSession session) {
         people: book.contacts.where((p) => p.kind == Kind.channels),
       )
       .any((r) => r.folder == Folder.inbox && !r.muted && r.unread > 0);
+}
+
+/// A code that arrived before this has left Recent and Unread for Codes
+/// (#443). It moves on the hour, so the list is not sorted again every minute.
+@riverpod
+DateTime codesTuckedBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
+  ref.watch(
+        nowProvider(Tick.minute).select(
+          (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
+        ),
+      ) *
+      Duration.millisecondsPerHour,
+).subtract(codeShelfLife);
+
+/// Whether anything waits to be read, which the web tab's icon says: a chat
+/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+/// muted one doesn't count.
+@riverpod
+bool anyUnread(Ref ref, LoomSession session) {
+  if (ref.watch(channelsUnreadProvider(session))) return true;
+  final List<ThreadRow> unread = [
+    for (final ThreadRow r
+        in ref.watch(inboxRowsProvider(session, all: true)).value ??
+            const IListConst<ThreadRow>([]))
+      if (r.contact.kind == Kind.chats &&
+          r.folder == Folder.inbox &&
+          !r.muted &&
+          r.unread > 0)
+        r,
+  ];
+  if (unread.isEmpty) return false;
+  final Map<String, RoomSummary> rooms =
+      ref.watch(roomMapProvider(session)).value ?? const {};
+  final DateTime tuckedBefore = ref.watch(codesTuckedBeforeProvider);
+  return unread.any((r) {
+    final RoomSummary? room = rooms[r.latest.roomId];
+    return !staleCode(
+      r,
+      tuckedBefore,
+      CodeSource.of(
+        direct: room != null && room.isDirect && !room.invite,
+        name: r.contact.name,
+      ),
+    );
+  });
 }
 
 @riverpod

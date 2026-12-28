@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show visibleForTesting;
 import "package:flutter/widgets.dart" show AppLifecycleListener;
@@ -69,7 +70,7 @@ class ThreadWord extends _$ThreadWord {
     }
     final life = AppLifecycleListener(
       onHide: () {
-        _left = DateTime.now();
+        _left = clock.now();
         _save();
       },
       onShow: () {
@@ -89,11 +90,11 @@ class ThreadWord extends _$ThreadWord {
 
   Duration get _away {
     final DateTime? left = _left;
-    return left == null ? Duration.zero : DateTime.now().difference(left);
+    return left == null ? Duration.zero : clock.now().difference(left);
   }
 
   ThreadSaying? _roll() {
-    final now = DateTime.now();
+    final DateTime now = clock.now();
     final DateTime? first = _dice.first;
     final Line line = _dice.roll(
       Moment(
@@ -149,7 +150,7 @@ class ThreadWord extends _$ThreadWord {
     final IList<Network> before = state?.knots ?? _noKnots;
     if (knots == before) return;
     state = knots.isEmpty
-        ? _said(const Line(mended), DateTime.now())
+        ? _said(const Line(mended), clock.now())
         : _knotted(knots);
     _save();
   }
@@ -168,7 +169,7 @@ class ThreadWord extends _$ThreadWord {
   }
 
   @visibleForTesting
-  void say(Line line) => state = _said(line, DateTime.now());
+  void say(Line line) => state = _said(line, clock.now());
 
   void _save() {
     final SharedPreferences? prefs = _prefs;
@@ -179,7 +180,7 @@ class ThreadWord extends _$ThreadWord {
         _key,
         jsonEncode({
           ..._dice.toJson(),
-          "left": (_left ?? DateTime.now()).millisecondsSinceEpoch,
+          "left": (_left ?? clock.now()).millisecondsSinceEpoch,
           "known": [..._known],
           "grown": _grown,
           "torn": [for (final n in state?.knots ?? _noKnots) n.name],

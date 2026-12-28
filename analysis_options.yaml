@@ -22,10 +22,13 @@ analyzer:
     strict-inference: true
     strict-raw-types: true
 
-# Both are analysis_server_plugins: they run inside `dart analyze` and
+# These are analysis_server_plugins: they run inside `dart analyze` and
 # `flutter analyze`, no custom_lint process. A workspace loads plugins only
 # from this root file.
 plugins:
+  # Loom's own rules.
+  loom_lints:
+    path: tool/loom_lints
   riverpod_lint: ^3.2.0
   flutter_hooks_lint_plugin:
     version: ^0.8.1

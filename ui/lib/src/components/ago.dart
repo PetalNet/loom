@@ -1,3 +1,4 @@
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:intl/intl.dart";
@@ -5,7 +6,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../shared/clock.dart";
 
-String clock(DateTime t) =>
+String clockTime(DateTime t) =>
     '${t.hour % 12 == 0 ? 12 : t.hour % 12}:${t.minute.toString().padLeft(2, '0')}';
 
 // Local midnights may be 23 hours apart. Compare just the calendar fields
@@ -84,7 +85,7 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final (String label, Tick? tick) = ago(time, DateTime.now());
+    final (String label, Tick? tick) = ago(time, clock.now());
     // A shared daily tick can be hours old when a new label first subscribes.
     if (tick != null) ref.watch(nowProvider(tick));
     return Text("$prefix$label", style: style);

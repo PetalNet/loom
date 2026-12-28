@@ -10,7 +10,6 @@ import "package:material_ui/material_ui.dart" show IconData;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../components/search_text.dart";
-import "../../../shared/clock.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart" show previewOf;
 import "../../networks/registry.dart";
@@ -186,16 +185,8 @@ InboxView inboxView(Ref ref) {
   );
   final IList<ThreadRow> data = rows.value ?? const IListConst<ThreadRow>([]);
   final String query = filter.query.toLowerCase();
-  // A code older than about a day is tucked into Codes (#443). The cutoff
-  // moves on the hour, so the list is not sorted again every minute.
-  final DateTime tuckedBefore = DateTime.fromMillisecondsSinceEpoch(
-    ref.watch(
-          nowProvider(Tick.minute).select(
-            (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
-          ),
-        ) *
-        Duration.millisecondsPerHour,
-  ).subtract(codeShelfLife);
+  // A code older than about a day is tucked into Codes (#443).
+  final DateTime tuckedBefore = ref.watch(codesTuckedBeforeProvider);
   final ISet<String> direct = filter.chats
       ? ref.watch(
           roomMapProvider(session).select(
@@ -372,6 +363,9 @@ typedef InboxRowSpec = ({
   bool tagged,
   bool compact,
   bool hash,
+
+  /// It is listed under its server's own heading.
+  bool grouped,
 });
 
 @Riverpod(dependencies: [])

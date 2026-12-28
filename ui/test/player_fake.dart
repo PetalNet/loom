@@ -1,7 +1,7 @@
 import "dart:async";
 import "dart:typed_data";
 
-import "package:flutter/services.dart" show Size;
+import "package:flutter/widgets.dart";
 import "package:video_player_platform_interface/video_player_platform_interface.dart";
 
 /// Plays nothing, but says what it was told and where it "is".
@@ -11,7 +11,7 @@ class FakePlayer extends VideoPlayerPlatform {
     VideoPlayerPlatform.instance = this;
   }
 
-  final length = const Duration(minutes: 1);
+  Duration length = const Duration(minutes: 1);
   final calls = <String>[];
   Duration at = Duration.zero;
   final _events = <int, StreamController<VideoEvent>>{};
@@ -36,6 +36,9 @@ class FakePlayer extends VideoPlayerPlatform {
 
   @override
   Stream<VideoEvent> videoEventsFor(int playerId) => _events[playerId]!.stream;
+
+  @override
+  Widget buildView(int playerId) => const SizedBox();
 
   @override
   Future<void> dispose(int playerId) async => calls.add("dispose");

@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show kIsWeb;
 import "package:flutter/services.dart";
@@ -131,7 +132,8 @@ final ProviderFamily<void, LoomSession> codeArrivalsProvider = Provider
         final Map<String, RoomSummary> old = {for (final r in before) r.id: r};
         final String me = session.userId();
         final CodeSenders senders = ref.read(codeSendersProvider.notifier);
-        final int fresh = DateTime.now()
+        final int fresh = clock
+            .now()
             .subtract(const Duration(minutes: 2))
             .millisecondsSinceEpoch;
         // Several chats can change at once, so the newest code wins, not

@@ -2,10 +2,10 @@ import "dart:async";
 import "dart:convert";
 
 import "package:checks/checks.dart";
-import "package:clock/clock.dart" as fake;
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -20,6 +20,8 @@ import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "fixed_clock.dart";
 
 class _Session extends MockLoom implements PresenceControl {
   final reads = <(String, bool)>[];
@@ -161,7 +163,7 @@ void main() {
       // the next resume, and not for an own send.
       await chat.resume(t);
       check(chat.session.reads).isEmpty();
-      final int next = DateTime.now().millisecondsSinceEpoch + 1000;
+      final int next = clock.now().millisecondsSinceEpoch + 1000;
       final TimelineEntry old = _event("old-${chat.room}", 1700000000000);
       final TimelineEntry mine = _event("my-send", next, own: true);
       chat.session.updates.add([old, mine]);
@@ -406,7 +408,7 @@ void main() {
     final session = _Session();
     final ghost = GhostController("@me:test", null, session: session);
     addTearDown(ghost.dispose);
-    final DateTime end = fake.clock.now().add(const Duration(minutes: 15));
+    final DateTime end = clock.now().add(const Duration(minutes: 15));
     await ghost.setChat("!room:test", end.millisecondsSinceEpoch);
     check(ghost.anyActive).isTrue();
     check(session.offline).deepEquals([true]);
@@ -456,7 +458,7 @@ void main() {
     () async {
       const user = "@me:test";
       final prefix = "loom.controls.${base64Url.encode(utf8.encode(user))}.";
-      final DateTime soon = DateTime.now().add(const Duration(hours: 1));
+      final DateTime soon = clock.now().add(const Duration(hours: 1));
       SharedPreferences.setMockInitialValues({
         "${prefix}global": jsonEncode({
           "ghost": soon.millisecondsSinceEpoch,

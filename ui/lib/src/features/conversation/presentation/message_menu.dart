@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:math" as math;
 import "dart:ui" show ImageFilter;
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
@@ -317,8 +318,8 @@ Future<MessageChoice?> showMessageMenu(
 /// When [e] was sent. The timeline is in that order, but a message that waited
 /// for a connection shows when it was written, so both are here.
 Future<void> showMessageInfo(BuildContext context, Event e) {
-  final now = DateTime.now();
-  String at(DateTime t) => "${dayLabel(t, now)} · ${clock(t)}";
+  final DateTime now = clock.now();
+  String at(DateTime t) => "${dayLabel(t, now)} · ${clockTime(t)}";
   final bool unsent =
       e.eventId == null &&
       (e.delivery == Delivery.queued || e.delivery == Delivery.failed);

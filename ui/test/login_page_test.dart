@@ -43,6 +43,7 @@ void main() {
   // screen's whole width, which put both buttons below the screen.
   for (final size in const [
     Size(360, 640),
+    Size(1280, 600),
     Size(832, 384),
     Size(673, 841),
     Size(1280, 800),
@@ -60,8 +61,30 @@ void main() {
         );
         check(t.getRect(button).bottom).isLessOrEqual(size.height);
       }
+      // A page that fits does not move, not even by the padding around it.
+      final ScrollableState page = t.state(find.byType(Scrollable));
+      check(page.position.maxScrollExtent).equals(0);
     });
   }
+
+  testWidgets("a screen too short for the welcome scrolls to its margin", (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(360, 300);
+    await t.pumpWidget(
+      const ProviderScope(child: MaterialApp(home: LoginPage())),
+    );
+    await t.pumpAndSettle();
+    final ScrollableState page = t.state(find.byType(Scrollable));
+    check(page.position.maxScrollExtent).isGreaterThan(0);
+    page.position.jumpTo(page.position.maxScrollExtent);
+    await t.pump();
+    final Finder last = find.widgetWithText(
+      FilledButton,
+      "Continue with Matrix",
+    );
+    check(t.getRect(last).bottom).equals(300 - 24);
+  });
 
   testWidgets("an error shows on the field it is about", (t) async {
     await t.pumpWidget(

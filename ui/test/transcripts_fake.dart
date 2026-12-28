@@ -82,6 +82,18 @@ class FakeSpeech implements SpeechEngine, ModelFiles, TranscriptStore {
     return run.out.stream;
   }
 
+  /// What the current dictation says; the test closes it.
+  StreamController<String>? live;
+
+  @override
+  Stream<String> listen(Stream<Uint8List> audio) {
+    calls.add("listen");
+    final StreamController<String> out = live = StreamController<String>();
+    // The last words are out once the microphone is off.
+    audio.listen((_) {}, onDone: () => unawaited(out.close()));
+    return out.stream;
+  }
+
   @override
   Future<void> unload() async => calls.add("unload");
 

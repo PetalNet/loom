@@ -1,11 +1,12 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/rendering.dart" show RenderParagraph;
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
@@ -17,6 +18,8 @@ import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:loom_ui_shell/src/shared/clock.dart";
 import "package:material_ui/material_ui.dart";
+
+import "fixed_clock.dart";
 
 Event _event(
   String id,
@@ -56,7 +59,7 @@ class _Events extends Notifier<List<Event>> {
 
 class _Today extends Notifier<DateTime> {
   @override
-  DateTime build() => DateTime.now();
+  DateTime build() => clock.now();
   // A method, as a notifier's only public state is [state].
   // ignore: use_setters_to_change_properties
   void turn(DateTime next) => state = next;

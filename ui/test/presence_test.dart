@@ -1,7 +1,8 @@
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/presence.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
@@ -11,6 +12,8 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 import "package:material_ui/material_ui.dart";
+
+import "fixed_clock.dart";
 
 const _room = "!theo-matrix:example.org";
 const _theo = "@theo:example.org";
@@ -141,7 +144,8 @@ void main() {
         PersonPresence(
           online: false,
           lastActive: BigInt.from(
-            DateTime.now()
+            clock
+                .now()
                 .subtract(const Duration(minutes: 12))
                 .millisecondsSinceEpoch,
           ),

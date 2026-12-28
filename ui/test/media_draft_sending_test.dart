@@ -116,7 +116,6 @@ void main() {
     kept = {};
     slow = null;
     full = false;
-    MediaDrafts.reset();
   });
 
   Future<void> settle(WidgetTester t) async {

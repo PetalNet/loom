@@ -92,7 +92,6 @@ class Welcome extends StatelessWidget {
             // inside the sliver instead, it would be as tall as its picture
             // is at the screen's full width, with the buttons out of sight.
             padding: EdgeInsets.symmetric(
-              vertical: 24,
               horizontal: math.max(
                 24,
                 (box.maxWidth - (beside ? 840 : 392)) / 2,
@@ -100,24 +99,29 @@ class Welcome extends StatelessWidget {
             ),
             sliver: SliverFillRemaining(
               hasScrollBody: false,
-              child: beside
-                  ? Row(
-                      children: [
-                        half(name),
-                        const SizedBox(width: 48),
-                        half(ways),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Spacer(flex: 2),
-                        ...name,
-                        const Spacer(flex: 3),
-                        const SizedBox(height: 32),
-                        ...ways,
-                      ],
-                    ),
+              // Inside the fill, not around it: the fill doesn't count the
+              // padding after it, so the page would scroll by that much.
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: beside
+                    ? Row(
+                        children: [
+                          half(name),
+                          const SizedBox(width: 48),
+                          half(ways),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Spacer(flex: 2),
+                          ...name,
+                          const Spacer(flex: 3),
+                          const SizedBox(height: 32),
+                          ...ways,
+                        ],
+                      ),
+              ),
             ),
           ),
         ],

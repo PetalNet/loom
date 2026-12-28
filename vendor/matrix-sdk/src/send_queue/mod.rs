@@ -394,7 +394,7 @@ impl SendQueue {
             if let Some(room) = self.client.get_room(&room_id) {
                 let queue = self.for_room(room);
                 local_echoes
-                    .insert(room_id.to_owned(), queue.inner.queue.local_echoes(&queue).await?);
+                    .insert(room_id.to_owned(), queue.inner.queue.local_echoes(&queue).await?.0);
             }
         }
 
@@ -624,26 +624,35 @@ impl RoomSendQueue {
         };
 
         let created_at = MilliSecondsSinceUnixEpoch::now();
-        let transaction_id = self.inner.queue.push(request, created_at).await?;
-        trace!(%transaction_id, "manager sends a raw event to the background task");
 
-        self.inner.notifier.notify_one();
+        // Loom: the local echo is announced from within `push`; see there.
+        let announce = |transaction_id: OwnedTransactionId| {
+            let send_handle = SendHandle {
+                room: self.clone(),
+                transaction_id: transaction_id.clone(),
+                media_handles: vec![],
+                created_at,
+            };
 
-        let send_handle = SendHandle {
-            room: self.clone(),
-            transaction_id: transaction_id.clone(),
-            media_handles: vec![],
-            created_at,
+            self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
+                transaction_id,
+                content: LocalEchoContent::Event {
+                    serialized_event: content,
+                    send_handle: send_handle.clone(),
+                    send_error: None,
+                },
+            }));
+
+            send_handle
         };
 
-        self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
-            transaction_id,
-            content: LocalEchoContent::Event {
-                serialized_event: content,
-                send_handle: send_handle.clone(),
-                send_error: None,
-            },
-        }));
+        let send_handle = self.inner.queue.push(request, created_at, announce).await?;
+        trace!(
+            transaction_id = %send_handle.transaction_id,
+            "manager sends a raw event to the background task"
+        );
+
+        self.inner.notifier.notify_one();
 
         Ok(send_handle)
     }
@@ -704,27 +713,36 @@ impl RoomSendQueue {
         };
 
         let created_at = MilliSecondsSinceUnixEpoch::now();
-        let transaction_id = self.inner.queue.push(request, created_at).await?;
-        trace!(%transaction_id, "manager sends a redaction event to the background task");
 
-        self.inner.notifier.notify_one();
+        // Loom: the local echo is announced from within `push`; see there.
+        let announce = |transaction_id: OwnedTransactionId| {
+            let send_handle = SendHandle {
+                room: self.clone(),
+                transaction_id: transaction_id.clone(),
+                media_handles: vec![],
+                created_at,
+            };
 
-        let send_handle = SendHandle {
-            room: self.clone(),
-            transaction_id: transaction_id.clone(),
-            media_handles: vec![],
-            created_at,
+            self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
+                transaction_id,
+                content: LocalEchoContent::Redaction {
+                    redacts,
+                    reason: reason.map(str::to_owned),
+                    send_handle: send_handle.clone(),
+                    send_error: None,
+                },
+            }));
+
+            send_handle
         };
 
-        self.send_update(RoomSendQueueUpdate::NewLocalEvent(LocalEcho {
-            transaction_id,
-            content: LocalEchoContent::Redaction {
-                redacts,
-                reason: reason.map(str::to_owned),
-                send_handle: send_handle.clone(),
-                send_error: None,
-            },
-        }));
+        let send_handle = self.inner.queue.push(request, created_at, announce).await?;
+        trace!(
+            transaction_id = %send_handle.transaction_id,
+            "manager sends a redaction event to the background task"
+        );
+
+        self.inner.notifier.notify_one();
 
         Ok(send_handle)
     }
@@ -738,9 +756,9 @@ impl RoomSendQueue {
         &self,
     ) -> Result<(Vec<LocalEcho>, broadcast::Receiver<RoomSendQueueUpdate>), RoomSendQueueError>
     {
-        let local_echoes = self.inner.queue.local_echoes(self).await?;
-
-        Ok((local_echoes, self.inner.update_sender.subscribe()))
+        // Loom: the receiver comes from `local_echoes`, which subscribes while
+        // the echoes can't change.
+        Ok(self.inner.queue.local_echoes(self).await?)
     }
 
     /// A task that must be spawned in the async runtime, running in the
@@ -1631,17 +1649,27 @@ impl QueueStorage {
 
     /// Push a new event to be sent in the queue, with a default priority of 0.
     ///
-    /// Returns the transaction id chosen to identify the request.
-    async fn push(
+    /// Loom: once the request is saved, and before the store lock is released,
+    /// `announce` is called with the transaction id chosen to identify the
+    /// request, to send its [`RoomSendQueueUpdate::NewLocalEvent`]. The
+    /// sending task takes the same lock to pick a request up, so whatever it
+    /// reports about the request comes after. An observer drops an update
+    /// about a request it hasn't heard of, and would then show the late local
+    /// echo as being sent forever. The other methods that queue a request
+    /// (`push_media`, `push_gallery` and `react`) do the same.
+    ///
+    /// Returns what `announce` returned.
+    async fn push<T>(
         &self,
         request: QueuedRequestKind,
         created_at: MilliSecondsSinceUnixEpoch,
-    ) -> Result<OwnedTransactionId, RoomSendQueueStorageError> {
+        announce: impl FnOnce(OwnedTransactionId) -> T,
+    ) -> Result<T, RoomSendQueueStorageError> {
         let transaction_id = TransactionId::new();
 
-        self.store
-            .lock()
-            .await
+        let guard = self.store.lock().await;
+
+        guard
             .client()?
             .state_store()
             .save_send_queue_request(
@@ -1653,7 +1681,7 @@ impl QueueStorage {
             )
             .await?;
 
-        Ok(transaction_id)
+        Ok(announce(transaction_id))
     }
 
     /// Peeks the next request to be sent, marking it as being sent.
@@ -1943,6 +1971,8 @@ impl QueueStorage {
         file_media_request: MediaRequestParameters,
         thumbnail: Option<QueueThumbnailInfo>,
         extra_content: Option<serde_json::Map<String, serde_json::Value>>,
+        // Loom: sends the local echo under the store lock; see `Self::push`.
+        announce: impl FnOnce(),
     ) -> Result<(), RoomSendQueueStorageError> {
         let guard = self.store.lock().await;
         let client = guard.client()?;
@@ -1982,6 +2012,8 @@ impl QueueStorage {
 
         self.thumbnail_file_sizes.lock().insert(send_event_txn, thumbnail_file_sizes);
 
+        announce();
+
         Ok(())
     }
 
@@ -1997,6 +2029,8 @@ impl QueueStorage {
         created_at: MilliSecondsSinceUnixEpoch,
         item_queue_infos: Vec<GalleryItemQueueInfo>,
         extra_content: Option<serde_json::Map<String, serde_json::Value>>,
+        // Loom: sends the local echo under the store lock; see `Self::push`.
+        announce: impl FnOnce(),
     ) -> Result<(), RoomSendQueueStorageError> {
         let guard = self.store.lock().await;
         let client = guard.client()?;
@@ -2125,6 +2159,8 @@ impl QueueStorage {
 
         self.thumbnail_file_sizes.lock().insert(send_event_txn, thumbnail_file_sizes);
 
+        announce();
+
         Ok(())
     }
 
@@ -2212,13 +2248,19 @@ impl QueueStorage {
     }
 
     /// Reacts to the given local echo of an event.
-    #[instrument(skip(self))]
-    async fn react(
+    ///
+    /// Loom: `announce` sends the reaction's local echo under the store lock,
+    /// and what it returns is returned; see [`Self::push`]. The sending task
+    /// takes the lock to turn the reaction into a request once the event it
+    /// applies to is sent.
+    #[instrument(skip(self, announce))]
+    async fn react<T>(
         &self,
         transaction_id: &TransactionId,
         key: String,
         created_at: MilliSecondsSinceUnixEpoch,
-    ) -> Result<Option<ChildTransactionId>, RoomSendQueueStorageError> {
+        announce: impl FnOnce(ChildTransactionId) -> T,
+    ) -> Result<Option<T>, RoomSendQueueStorageError> {
         let guard = self.store.lock().await;
         let client = guard.client()?;
         let store = client.state_store();
@@ -2257,16 +2299,23 @@ impl QueueStorage {
             )
             .await?;
 
-        Ok(Some(reaction_txn_id))
+        Ok(Some(announce(reaction_txn_id)))
     }
 
     /// Returns a list of the local echoes, that is, all the requests that we're
     /// about to send but that haven't been sent yet (or are being sent).
+    ///
+    /// Loom: also returns a receiver of the room's updates, subscribed while
+    /// the store lock is held. A local echo is announced under that lock (see
+    /// [`Self::push`]), so each one is either in the list or received as an
+    /// update, and never both or neither.
     async fn local_echoes(
         &self,
         room: &RoomSendQueue,
-    ) -> Result<Vec<LocalEcho>, RoomSendQueueStorageError> {
+    ) -> Result<(Vec<LocalEcho>, broadcast::Receiver<RoomSendQueueUpdate>), RoomSendQueueStorageError>
+    {
         let guard = self.store.lock().await;
+        let updates = room.inner.update_sender.subscribe();
         let client = guard.client()?;
         let store = client.state_store();
 
@@ -2413,7 +2462,7 @@ impl QueueStorage {
                 }
             });
 
-        Ok(local_requests.chain(reactions_and_medias).collect())
+        Ok((local_requests.chain(reactions_and_medias).collect(), updates))
     }
 
     /// Create a local echo for a gallery event.
@@ -3424,15 +3473,10 @@ impl SendHandle {
         trace!("received an intent to react");
 
         let created_at = MilliSecondsSinceUnixEpoch::now();
-        if let Some(reaction_txn_id) =
-            self.room.inner.queue.react(&self.transaction_id, key.clone(), created_at).await?
-        {
-            trace!("successfully queued react");
 
-            // Wake up the queue, in case the room was asleep before the
-            // sending.
-            self.room.inner.notifier.notify_one();
-
+        // Loom: the local echo is announced from within `QueueStorage::react`;
+        // see there.
+        let announce = |reaction_txn_id: ChildTransactionId| {
             // Propagate a new local event.
             let send_handle = SendHandle {
                 room: self.room.clone(),
@@ -3446,11 +3490,27 @@ impl SendHandle {
                 // the reaction, not the one for the event we're reacting to.
                 transaction_id: reaction_txn_id.into(),
                 content: LocalEchoContent::React {
-                    key,
+                    key: key.clone(),
                     send_handle: send_handle.clone(),
                     applies_to: self.transaction_id.clone(),
                 },
             }));
+
+            send_handle
+        };
+
+        if let Some(send_handle) = self
+            .room
+            .inner
+            .queue
+            .react(&self.transaction_id, key.clone(), created_at, announce)
+            .await?
+        {
+            trace!("successfully queued react");
+
+            // Wake up the queue, in case the room was asleep before the
+            // sending.
+            self.room.inner.notifier.notify_one();
 
             Ok(Some(send_handle))
         } else {

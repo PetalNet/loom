@@ -1,4 +1,3 @@
-import "dart:io";
 import "dart:ui" show PointerDeviceKind;
 
 import "package:checks/checks.dart";
@@ -65,34 +64,6 @@ void main() {
         final ByteData art = await rootBundle.load("assets/badges/$file");
         check(because: "${n.label}: $file", art.lengthInBytes).isGreaterThan(0);
       }
-    }
-  });
-
-  // flutter_svg draws no picture inside a pattern, and art from elsewhere
-  // must bring nothing but shapes.
-  test("every mark is plain shapes and has its source recorded", () {
-    final String sources = File("assets/SOURCES.md").readAsStringSync();
-    final List<File> art = [
-      ...Directory("assets/badges").listSync().whereType<File>(),
-      ...Directory("assets/bridges").listSync().whereType<File>(),
-      File("assets/element.svg"),
-    ];
-    final Set<String> used = {
-      for (final Network n in Network.values) ...[n.badge, ?n.darkBadge],
-      for (final MatrixApp a in MatrixApp.values) a.asset.split("/").last,
-    };
-    for (final file in art) {
-      final String name = file.uri.pathSegments.last;
-      check(because: name, sources).contains("| `$name` |");
-      if (file.path.contains("badges/")) {
-        check(because: "$name is used", used).contains(name);
-      }
-      if (!name.endsWith(".svg")) continue;
-      check(because: name, file.readAsStringSync().toLowerCase()).not(
-        (svg) => svg.contains(
-          RegExp(r"<image|<script|<pattern|<foreignobject|href\s*=|\son\w+="),
-        ),
-      );
     }
   });
 

@@ -1,5 +1,4 @@
 import "dart:async";
-import "dart:io";
 
 import "package:checks/checks.dart";
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
@@ -90,29 +89,14 @@ void main() {
     check(await reply()).deepEquals(chat);
   });
 
-  test(
-    "Android routes actions privately and leaves dismissal to Dart",
-    () async {
-      final String manifest = await File(
-        "android/app/src/main/AndroidManifest.xml",
-      ).readAsString();
-      final String receiver = RegExp("<receiver[^>]*>")
-          .allMatches(manifest)
-          .map((m) => m[0]!)
-          .singleWhere(
-            (s) => s.contains(
-              "com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver",
-            ),
-          );
-      check(receiver).contains('android:exported="false"');
-      check(messageActions.map((a) => a.id))
-          .deepEquals(["reply", "read", "mute"]);
-      for (final AndroidNotificationAction action in messageActions) {
-        check(action.cancelNotification).isFalse();
-        check(action.showsUserInterface).isFalse();
-      }
-    },
-  );
+  test("the actions leave dismissal to Dart and open no screen", () {
+    check(messageActions.map((a) => a.id))
+        .deepEquals(["reply", "read", "mute"]);
+    for (final AndroidNotificationAction action in messageActions) {
+      check(action.cancelNotification).isFalse();
+      check(action.showsUserInterface).isFalse();
+    }
+  });
   test(
     "ignore empty replies and unsupported actions before restoring",
     () async {
