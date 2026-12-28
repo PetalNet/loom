@@ -33,10 +33,14 @@ class MainActivity : FlutterActivity() {
     // Whether Dart is waiting for the browser. The sign-in itself waits in
     // this process, so there is nothing to keep a callback for otherwise.
     private var awaitingSignIn = false
+    // The chat of a tapped iMessage notification, until Dart asks for it.
+    // Written on the main thread, read on the alerts channel's.
+    @Volatile private var tappedChat: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before Flutter reads the intent: the callback is not a route.
         takeSignIn(intent)
+        takeTappedChat(intent)
         super.onCreate(savedInstanceState)
         settleKeyboard()
     }
@@ -66,7 +70,17 @@ class MainActivity : FlutterActivity() {
 
     override fun onNewIntent(intent: Intent) {
         takeSignIn(intent)
+        takeTappedChat(intent)
         super.onNewIntent(intent)
+    }
+
+    private fun takeTappedChat(intent: Intent?) {
+        if (intent?.action != IMessageAlerts.ACTION) return
+        // Opened again from Recents, the old intent comes back.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            intent.getStringExtra(IMessageAlerts.ROOM)?.let { tappedChat = it }
+        }
+        intent.removeExtra(IMessageAlerts.ROOM)
     }
 
     /// The browser coming back from a sign-in (#255, browser_trip.dart).
@@ -120,7 +134,10 @@ class MainActivity : FlutterActivity() {
         localAlerts = MethodChannel(messenger, "dev.petalnet.loom/imessage_alerts",
             StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue()).also { channel ->
             channel.setMethodCallHandler { call, result ->
-                if (call.method !in setOf("alertsSettings", "alertsConfigure", "alertsPeople", "alertsVisible")) {
+                if (call.method == "alertsTapped") {
+                    result.success(tappedChat)
+                    tappedChat = null
+                } else if (call.method !in setOf("alertsSettings", "alertsConfigure", "alertsPeople", "alertsVisible")) {
                     result.notImplemented()
                 } else {
                     try {

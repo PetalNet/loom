@@ -202,6 +202,9 @@ jobs:
             "$main"/petalnet/loom_ui_shell/{MatrixDeliveryPreference,BackgroundDeliveryGate}.kt \
             "$tests/AtomicFileStub.kt" tool/matrix_delivery/test/MatrixDeliveryPreferenceTest.kt
           java -cp "$RUNNER_TEMP/delivery.jar:$sdk" dev.petalnet.loom_ui_shell.MatrixDeliveryPreferenceTestKt
+          kotlinc -nowarn -include-runtime -d "$RUNNER_TEMP/notices.jar" \
+            "$main/petalcat/loom/openbubbles/NoticeIds.kt" "$tests/NoticeIdsTest.kt"
+          java -cp "$RUNNER_TEMP/notices.jar" dev.petalcat.loom.openbubbles.NoticeIdsTestKt
 
       - uses: actions/cache@v4
         with:

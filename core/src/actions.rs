@@ -1549,7 +1549,28 @@ pub(crate) async fn push_result(
     parsed: &matrix_sdk::ruma::events::AnySyncTimelineEvent,
 ) -> PushResult {
     use matrix_sdk::ruma::events::room::message::MessageType;
+    use matrix_sdk::ruma::events::room::{encrypted, message};
     use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T};
+    // An edit is not a new message, though the server may push it. Bridges
+    // edit what they have already delivered, which announced it twice.
+    let edit = match parsed {
+        T::MessageLike(M::RoomMessage(m)) => m.as_original().is_some_and(|m| {
+            matches!(
+                m.content.relates_to,
+                Some(message::Relation::Replacement(_))
+            )
+        }),
+        T::MessageLike(M::RoomEncrypted(m)) => m.as_original().is_some_and(|m| {
+            matches!(
+                m.content.relates_to,
+                Some(encrypted::Relation::Replacement(_))
+            )
+        }),
+        _ => false,
+    };
+    if edit {
+        return PushResult::Filtered;
+    }
     let mut image = None;
     let body = match parsed {
         T::MessageLike(M::RoomMessage(m)) => match m.as_original() {
