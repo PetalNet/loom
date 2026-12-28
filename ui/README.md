@@ -55,6 +55,8 @@ The account button sits at the top right of Chats and Channels, and the six pins
 
 While the inbox is up the newest chats' timelines are kept loaded, up to 12 rooms, and a press on any chat starts loading it, so it opens with its newest messages. They start one at a time, a scroll that begins on a chat loads nothing, and they are let go while the app is out of sight (#525; `WarmChats`).
 
+A merged chat shows only as far back as every network in it is loaded (#518). A network whose unread messages are still held back above that is not marked read: its receipt goes once they have been in the chat, and the unread pill leads to them.
+
 ### Agents
 
 An agent is a contact with a small badge (#439), on any network. **Mark as agent**, in a chat's menu or a contact's page, sets it; **Settings › Chats › Agents** holds rules such as `@*-agent:example.org`, a glob over the localpart with one exact server, never matched against a display name. Marks, rules and moves by hand are in the encrypted contact book, and a mark wins over the rules. While there is any agent or rule, the toolbar has an **Agents** tab with its own unread dot. It lists the agents' direct chats and the rooms with an agent in them, with archived ones folded at the foot. A channel stays in Channels until moved by hand. Which agents are in a room comes from room member state in the core (`core/src/agents.rs`), which never counts a bridge bot. **Pin to Chats** puts an agent's chat on the Chats pins while it stays listed under Agents. Without a mark or a rule there is no tab, dot or badge.

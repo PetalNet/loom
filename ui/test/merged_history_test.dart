@@ -7,6 +7,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/chat_history.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -47,10 +48,11 @@ class _Room {
 }
 
 class _Session extends MockLoom {
-  new(this.busy, this.quiet) : super(now: start) {
+  new(this.busy, this.quiet, {this.swapped = false}) : super(now: start) {
+    // Two of each unread, which the preview counts on the chat's first room.
     for (final MapEntry(key: id, value: room) in {
-      _busy: busy,
-      _quiet: quiet,
+      (swapped ? _quiet : _busy): busy,
+      (swapped ? _busy : _quiet): quiet,
     }.entries) {
       receive(id, room.body(0), room.at(0));
     }
@@ -61,11 +63,27 @@ class _Session extends MockLoom {
   final _Room busy;
   final _Room quiet;
 
+  /// The quiet network is the chat's first room, and the unread are there.
+  final bool swapped;
+
+  /// The rooms the account was told are read.
+  final read = <_Room>{};
+
   _Room? _of(String id) => switch (id) {
-    _busy => busy,
-    _quiet => quiet,
+    _busy => swapped ? quiet : busy,
+    _quiet => swapped ? busy : quiet,
     _ => null,
   };
+
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) {
+    if (_of(roomId) case final room?) read.add(room);
+    return super.markRead(roomId: roomId, private: private, upTo: upTo);
+  }
 
   TimelineEntry _entry(_Room room, int n) => TimelineEntry(
     id: "${room.name}-$n",
@@ -151,6 +169,8 @@ void main() {
     WidgetTester t,
     _Session session, {
     List<(String, String)> matches = const [],
+    // As from the inbox, which has the rooms before any chat opens.
+    bool inbox = false,
   }) async {
     await t.binding.setSurfaceSize(const Size(440, 500));
     addTearDown(() => t.binding.setSurfaceSize(null));
@@ -160,9 +180,16 @@ void main() {
       ProviderScope(
         overrides: [...previewOverrides(session)],
         child: MaterialApp(
-          home: Conversation(
-            person: session.book.contacts.firstWhere((p) => p.id == "ines"),
-            matches: matches,
+          home: Consumer(
+            builder: (_, ref, _) =>
+                !inbox || ref.watch(unifiedRoomsProvider(session)).hasValue
+                ? Conversation(
+                    person: session.book.contacts.firstWhere(
+                      (p) => p.id == "ines",
+                    ),
+                    matches: matches,
+                  )
+                : const SizedBox(),
           ),
         ),
       ),
@@ -566,5 +593,44 @@ void main() {
     await scrollUp(t);
     check(bodies(t)).not((b) => b.contains("Quiet 0"));
     check(said.evaluate()).isEmpty();
+  });
+
+  testWidgets("unread messages held back stay unread until they show", (
+    t,
+  ) async {
+    final session = _Session(
+      _busyRoom()..loaded = 30,
+      _quietRoom()..loaded = 30,
+      swapped: true,
+    );
+    await open(t, session, inbox: true);
+    await settle(t);
+    // One of the two unread is a week older than the busy network reaches.
+    check(bodies(t)).not((b) => b.contains("Quiet 1"));
+    check(session.read).not((r) => r.contains(session.quiet));
+    check(session.read).contains(session.busy);
+
+    // The pill leads to it, and having it in the chat reads the room.
+    await t.tap(find.textContaining("unread since"));
+    for (var i = 0; i < 6; i++) {
+      await settle(t);
+    }
+    check(bodies(t)).contains("Quiet 1");
+    final ScrollController at = scroll(t);
+    at.jumpTo(at.position.minScrollExtent);
+    await settle(t);
+    check(session.read).contains(session.quiet);
+  });
+
+  testWidgets("a network wholly held back keeps its unread", (t) async {
+    final session = _Session(
+      _busyRoom()..loaded = 30,
+      _quietRoom(ago: const Duration(days: 3))..loaded = 30,
+      swapped: true,
+    );
+    await open(t, session, inbox: true);
+    await settle(t);
+    check(bodies(t)).not((b) => b.contains("Quiet 0"));
+    check(session.read).not((r) => r.contains(session.quiet));
   });
 }

@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show mapEquals;
 import "package:flutter/widgets.dart";
@@ -41,6 +42,15 @@ class Receipts extends _$Receipts {
   final _unread = <String, int>{};
   final _counted = <String>{};
 
+  /// Rooms of a merged chat whose unread messages have not all been in it: how
+  /// many there were as it opened, and when the newest of them was sent. The
+  /// chat holds older history back (#518), and a receipt for a room's newest
+  /// message would read what is held back with it.
+  final _owed = <String, ({int unread, int upTo})>{};
+
+  /// Those of them that have been in the chat.
+  final _listed = <String, Set<String>>{};
+
   /// The account's read markers from then. Null until they are here.
   Map<String, ReadMarker>? _markers;
 
@@ -67,7 +77,10 @@ class Receipts extends _$Receipts {
     ref
       ..listen(newMessagesProvider, (_, _) {})
       ..listen(shownTimelineProvider, (_, shown) {
-        if (thread == null) _seen.follow(shown.loaded);
+        if (thread == null) {
+          _seen.follow(shown.loaded);
+          _list(shown.events);
+        }
         _schedule();
       })
       // Receipts that failed or waited go out once the connection is back.
@@ -116,11 +129,38 @@ class Receipts extends _$Receipts {
     for (final Endpoint r in ref.read(currentChatProvider).person.routes) {
       if (!_counted.add(r.roomId)) continue;
       added = true;
-      _unread[r.roomId] = pending.containsKey(r.roomId)
+      final RoomSummary? room = rooms.value?[r.roomId];
+      final int unread = pending.containsKey(r.roomId)
           ? 0
-          : rooms.value?[r.roomId]?.unread.toInt() ?? 0;
+          : room?.unread.toInt() ?? 0;
+      _unread[r.roomId] = unread;
+      if (unread > 0) {
+        _owed[r.roomId] = (
+          unread: unread,
+          upTo: room?.lastTs?.toInt() ?? clock.now().millisecondsSinceEpoch,
+        );
+      }
     }
     if (added) _schedule();
+  }
+
+  /// Notes which of the unread are among [shown]. A room owes nothing once
+  /// they have all been there, or what was read before them has.
+  void _list(IList<Event> shown) {
+    if (_owed.isEmpty) return;
+    for (final e in shown) {
+      final ({int unread, int upTo})? owed = _owed[e.roomId];
+      if (owed == null) continue;
+      final int time = e.time.millisecondsSinceEpoch;
+      final int? read = state.opened[e.roomId];
+      if (read != null && time <= read) {
+        _owed.remove(e.roomId);
+      } else if (e.delivery == Delivery.received && time <= owed.upTo) {
+        final Set<String> here = _listed.putIfAbsent(e.roomId, () => {})
+          ..add(e.eventId ?? e.id);
+        if (here.length >= owed.unread) _owed.remove(e.roomId);
+      }
+    }
   }
 
   Future<void> _loadMarkers() async {
@@ -267,8 +307,17 @@ class Receipts extends _$Receipts {
     final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
       currentChatProvider,
     );
-    final (rooms: ISet<String>? shown, events: _, loaded: IList<Event> events) =
-        ref.read(shownTimelineProvider);
+    final (
+      rooms: ISet<String>? shown,
+      events: IList<Event> listed,
+      loaded: IList<Event> events,
+    ) = ref.read(shownTimelineProvider);
+    // With one network's room showing, nothing of it is held back.
+    final bool merged =
+        thread == null &&
+        person.routes.length > 1 &&
+        (shown == null || shown.length > 1);
+    if (thread == null) _list(listed);
     final Control policy = ref.read(controlProvider(session));
     final GhostController ghost = ref.read(ghostProvider(session));
     final String me = session.userId();
@@ -311,6 +360,10 @@ class Receipts extends _$Receipts {
         _seen.release(room);
       }
       if (unseen.contains(room)) continue;
+      // Not counted yet, it may have unread messages that are held back.
+      if (merged && (!_counted.contains(room) || _owed.containsKey(room))) {
+        continue;
+      }
       final String? id = newest[room];
       if (id == null) continue;
       if (id != _readUpTo[room] || behind.contains(room)) {

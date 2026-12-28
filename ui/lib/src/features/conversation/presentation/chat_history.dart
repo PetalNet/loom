@@ -642,11 +642,14 @@ class ChatHistory extends _$ChatHistory {
     final IMap<String, int> opened = ref.read(receiptsProvider).opened;
     final List<ThreadNews> news = threadNews(list, me).toList();
     // Not known yet.
-    if (news.any((n) => !opened.containsKey(n.thread.room))) {
+    if (news.any((n) => !opened.containsKey(n.thread.room)) ||
+        _merged && list.any((e) => !opened.containsKey(e.roomId))) {
       return (count: 0, first: null);
     }
     final int hidden = news.where((n) => n.ts > opened[n.thread.room]!).length;
-    if (hidden == 0) {
+    // In a merged chat the newest of all are not each network's unread: a
+    // quiet one's can be far up, or held back (#518).
+    if (hidden == 0 && !_merged) {
       final int? at = firstUnreadIndex(list, _unread);
       return (count: _unread, first: at == null ? null : list[at]);
     }
