@@ -43,8 +43,8 @@ import "network_chips.dart";
 import "trust_lock.dart";
 import "typing.dart";
 
-/// Per the mocks: 64 dp, a 40 dp avatar with its badge, the name, and a
-/// status line ("Active on X · 2m", from their latest message here).
+/// Per the mocks: 64 dp, the avatar with its badges, the chat's lock in the
+/// lower right corner, the name, and a status line ("Active on X · 2m", from their latest message here).
 @Dependencies([
   currentChat,
   chatRoute,
@@ -87,6 +87,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         if (shown?.contains(r.roomId) ?? true) r.roomId,
     ];
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
+    final double face = compact ? 36 : 44;
+    final double badge = compact ? 18 : 20;
     return ValueListenableBuilder(
       valueListenable: behind,
       builder: (c, behind, _) => AppBar(
@@ -97,20 +99,13 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
           if (ChatNetworks.inHeader(c) && p.routes.length > 1)
             ConstrainedBox(
               constraints: BoxConstraints(
-                // Beside the rail, the face, 80 dp of the name and the three
+                // Beside the rail, the face, 80 dp of the name and the two
                 // buttons after this.
-                maxWidth: MediaQuery.sizeOf(c).width - 360,
+                maxWidth: MediaQuery.sizeOf(c).width - 320,
               ),
               child: const ChatNetworks(compact: true),
             ),
           GhostHeaderPill(target: p.id, rooms: onScreen),
-          // What protects the chat on show: the network in use, not the
-          // person as a whole (#414).
-          TrustLock(
-            room: roomMapProvider(session)
-                .select((rooms) => rooms.value?[route.roomId]),
-            cached: roomsFromCacheProvider(session),
-          ),
           if (direct) _CallButton(person: p, current: route),
           PopupMenuButton<_MenuAction>(
             tooltip: "More options",
@@ -216,54 +211,92 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
           const SizedBox(width: 4),
         ],
         titleSpacing: compact ? 14 : 0,
-        title: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => unawaited(openContactProfile(c, p)),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-            child: Row(
-              children: [
-                Hero(
-                  tag: p.id,
-                  // Drop overlapping badges on the header avatar when the
-                  // multi-network switcher chip bar is shown below.
-                  child: Avatar(
-                    p,
-                    size: compact ? 36 : 44,
-                    active: route.roomId,
-                    // Rooms often lack an avatar while the partner has one.
-                    photoSource: direct
-                        ? ref.watch(
-                            heardProvider.select((e) => e?.senderAvatar),
-                          )
-                        : null,
-                    badges:
-                        p.routes.length == 1 &&
-                        !(direct && !chat.showBadge(route.network)),
+        title: SizedBox(
+          height: _height,
+          child: Stack(
+            alignment: AlignmentDirectional.centerStart,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => unawaited(openContactProfile(c, p)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 4,
+                    horizontal: 2,
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Text(
-                        !chat.members
-                            ? p.name
-                            : ref.watch(
-                                    roomNameProvider(session, route.roomId),
-                                  ) ??
-                                  p.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: compact ? type(17, FontWeight.w500) : type(20),
+                      Hero(
+                        tag: p.id,
+                        flightShuttleBuilder: _flight,
+                        // Drop overlapping badges on the header avatar when the
+                        // multi-network switcher chip bar is shown below.
+                        child: Avatar(
+                          p,
+                          size: face,
+                          active: route.roomId,
+                          // Rooms often lack an avatar while the partner has one.
+                          photoSource: direct
+                              ? ref.watch(
+                                  heardProvider.select((e) => e?.senderAvatar),
+                                )
+                              : null,
+                          badges:
+                              p.routes.length == 1 &&
+                              !(direct && !chat.showBadge(route.network)),
+                          // The lock has the lower right corner.
+                          raised: 1,
+                        ),
                       ),
-                      const _HeaderStatus(),
+                      // The lock's target ends where the name starts.
+                      SizedBox(width: TrustLock.target + 2 - face / 2),
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              !chat.members
+                                  ? p.name
+                                  : ref.watch(
+                                          roomNameProvider(
+                                            session,
+                                            route.roomId,
+                                          ),
+                                        ) ??
+                                        p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: compact
+                                  ? type(17, FontWeight.w500)
+                                  : type(20),
+                            ),
+                            const _HeaderStatus(),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              // What protects the chat on show: the network in use, not the
+              // person as a whole (#414). Over the face's lower right
+              // quarter, so the middle of the face is still the profile's.
+              PositionedDirectional(
+                start: face / 2 + 4,
+                bottom: 0,
+                child: TrustLock(
+                  room: roomMapProvider(session)
+                      .select((rooms) => rooms.value?[route.roomId]),
+                  cached: roomsFromCacheProvider(session),
+                  badge: badge,
+                  inset: EdgeInsetsDirectional.only(
+                    start: face / 2 - badge,
+                    bottom: (_height - face) / 2 - 2,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -277,6 +310,35 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       ..add(DiagnosticsProperty<ValueListenable<double>>("behind", behind))
       ..add(FlagProperty("compact", value: compact, ifTrue: "compact"));
   }
+}
+
+/// The face's flight between the header and a chat's row, its marks crossing
+/// from one corner to the other on the way. To or from anything else it flies
+/// as Flutter's own would.
+Widget _flight(
+  BuildContext _,
+  Animation<double> animation,
+  HeroFlightDirection direction,
+  BuildContext from,
+  BuildContext to,
+) {
+  final Widget there = (to.widget as Hero).child;
+  final bool arriving = there is Avatar && there.raised == 1;
+  final Widget here = ((arriving ? to : from).widget as Hero).child;
+  final Widget other = ((arriving ? from : to).widget as Hero).child;
+  if (here is! Avatar || other is! Avatar || !here.badges) return there;
+  // The route's value is 1 once the upper of the two pages shows.
+  final upper = (direction == HeroFlightDirection.push) == arriving;
+  return AnimatedBuilder(
+    animation: animation,
+    builder: (_, _) => Avatar(
+      here.p,
+      size: here.size,
+      active: here.active,
+      photoSource: here.photoSource,
+      raised: upper ? animation.value : 1 - animation.value,
+    ),
+  );
 }
 
 /// The person's networks, to pick the one to send on.
