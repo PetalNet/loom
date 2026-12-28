@@ -477,6 +477,7 @@ class _Writer {
             avatar: who?.avatar,
             me: user == me,
             line: fontSize * (around.height ?? 1.2),
+            fontSize: fontSize,
           ),
         );
         _space = false;

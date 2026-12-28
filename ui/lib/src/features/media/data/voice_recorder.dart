@@ -70,8 +70,51 @@ class VoiceRecorder {
   String? _path;
   bool _closed = false;
 
+  StreamSubscription<Uint8List>? _live;
+  StreamController<Uint8List>? _listening;
+
+  /// The microphone as mono 16-bit samples, [rate] a second, for dictation.
+  /// Nothing is written anywhere. Null without the permission. The stream
+  /// ends at [stopListening].
+  Future<Stream<Uint8List>?> listen(int rate) => _queue.run(() async {
+    if (_closed || _path != null || _listening != null) return null;
+    final AudioRecorder mic = _recorder ??= AudioRecorder();
+    if (!await mic.hasPermission() || _closed) return null;
+    final Stream<Uint8List> samples = await mic.startStream(
+      RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: rate,
+        numChannels: 1,
+      ),
+    );
+    final StreamController<Uint8List> out = _listening =
+        StreamController<Uint8List>();
+    _live = samples.listen(
+      out.add,
+      onError: out.addError,
+      onDone: () => unawaited(out.close()),
+    );
+    return out.stream;
+  });
+
+  Future<void> stopListening() => _queue.run(_stopListening);
+
+  Future<void> _stopListening() async {
+    final StreamController<Uint8List>? out = _listening;
+    if (out == null) return;
+    _listening = null;
+    try {
+      await _recorder!.stop();
+    } finally {
+      // Neither is awaited: nobody may be listening any more.
+      unawaited(_live?.cancel());
+      _live = null;
+      unawaited(out.close());
+    }
+  }
+
   Future<bool> start() => _queue.run(() async {
-    if (_closed || _path != null) return false;
+    if (_closed || _path != null || _listening != null) return false;
     final AudioRecorder mic = _recorder ??= AudioRecorder();
     if (!await mic.hasPermission() || _closed) return false;
     final String path = _path = await source.voicePath();
@@ -145,6 +188,7 @@ class VoiceRecorder {
     _closed = true;
     return _queue.run(() async {
       try {
+        await _stopListening();
         await _cancel();
       } finally {
         await _recorder?.dispose();

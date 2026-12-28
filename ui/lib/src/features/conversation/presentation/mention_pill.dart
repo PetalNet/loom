@@ -13,16 +13,34 @@ import "message_parts.dart";
 /// scale 1: a pill never wraps, so it must fit the narrowest bubble.
 const _widestName = 180.0;
 
-TextStyle _nameStyle(Color? ink) => type(14, FontWeight.w500, ink);
+/// How much thinner than the text's line a pill is drawn, so that pills on
+/// lines one after the other don't touch.
+const _gap = 2.0;
+
+/// The height of the composer's lines at text scale 1.
+const _composerLine = 18.0;
+
+/// How far below the middle of the line a pill is drawn. The name stays on the
+/// text's baseline, and this leaves its descenders room inside the pill.
+const _drop = 1.0;
+
+/// The name is as large as the text around it; the chip is drawn around that.
+TextStyle _nameStyle(double size, Color? ink) => type(
+  size,
+  FontWeight.w500,
+  ink,
+  // No taller than the pill, which would clip it.
+).copyWith(height: 1, leadingDistribution: TextLeadingDistribution.even);
 
 /// A mention as a chip: [label] beside the person's face, or a megaphone
 /// for the whole [room]. [me] marks a mention of this account, filled in
 /// the primary colour so it stands out from the others.
 ///
-/// In the composer it is 24 high and as wide as its name. In a message it
-/// takes [line], the height of the text's lines at text scale 1, and the
-/// width [sizeIn] gives, which is known before it is drawn: that of [reserve]
-/// while the name to come is being asked, so it arrives in its own space.
+/// It is a little thinner than the line it sits in. In the composer it is as
+/// wide as its name. In a message it takes [line], the height of the text's
+/// lines at text scale 1, and the width [sizeIn] gives, which is known before
+/// it is drawn: that of [reserve] while the name to come is being asked, so it
+/// arrives in its own space.
 class MentionPill extends StatelessWidget {
   const new({
     required this.label,
@@ -31,6 +49,7 @@ class MentionPill extends StatelessWidget {
     this.me = false,
     this.line,
     this.reserve,
+    this.fontSize,
     super.key,
   });
 
@@ -39,6 +58,9 @@ class MentionPill extends StatelessWidget {
   final bool room;
   final bool me;
   final double? line;
+
+  /// The size of the text around it; the ambient text's where not given.
+  final double? fontSize;
 
   /// Measured in place of [label], and never drawn.
   final String? reserve;
@@ -49,12 +71,18 @@ class MentionPill extends StatelessWidget {
     String label,
     double line,
     TextScaler scaler,
-    TextStyle around,
-  ) {
+    TextStyle around, {
+    double? fontSize,
+  }) {
     final double k = scaler.scale(line) / line;
     final double height = line * k;
     final name = TextPainter(
-      text: TextSpan(text: label, style: around.merge(_nameStyle(null))),
+      text: TextSpan(
+        text: label,
+        style: around.merge(
+          _nameStyle(fontSize ?? around.fontSize ?? 14, null),
+        ),
+      ),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
       maxLines: 1,
@@ -62,7 +90,7 @@ class MentionPill extends StatelessWidget {
     final double width = name.width.ceilToDouble();
     name.dispose();
     // Margin, padding, the face, its gap, the name, and the end padding.
-    return Size(2 + 2 + (height - 4) + 4 + width + 8, height);
+    return Size(2 + 1 + (height - _gap - 2) + 4 + width + 8, height);
   }
 
   @override
@@ -78,59 +106,75 @@ class MentionPill extends StatelessWidget {
         line,
         MediaQuery.textScalerOf(c),
         DefaultTextStyle.of(c).style,
+        fontSize: fontSize,
       ),
     };
-    final double height = size?.height ?? 24;
-    final double face = height - 4;
-    final name = Text(
-      label,
+    // The space in a message is the line's full height, so a line with only a
+    // mention is as high as any other. The pill is drawn thinner inside it.
+    final double height = (size?.height ?? _composerLine) - _gap;
+    final double face = height - 2;
+    final Widget name = Transform.translate(
+      // Keyed, so that a name that arrives fades in over the one before it.
       key: ValueKey(label),
-      maxLines: 1,
-      softWrap: false,
-      overflow: TextOverflow.ellipsis,
-      style: _nameStyle(ink),
-    );
-    return Container(
-      width: size == null ? null : size.width - 2,
-      height: height,
-      margin: const EdgeInsets.symmetric(horizontal: 1),
-      padding: const EdgeInsetsDirectional.fromSTEB(2, 2, 8, 2),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.all(Radius.circular(height / 2)),
+      offset: const Offset(0, -_drop),
+      child: Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: _nameStyle(
+          fontSize ?? DefaultTextStyle.of(c).style.fontSize ?? 14,
+          ink,
+        ),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 4,
-        children: [
-          SizedBox.square(
-            dimension: face,
-            child: room
-                ? Icon(Symbols.campaign_rounded, size: face * .8, color: ink)
-                : ClipOval(
-                    child: MatrixPhoto(
-                      source: avatar,
-                      size: face,
-                      fallback: Face(label, size: face),
+    );
+    return Transform.translate(
+      offset: const Offset(0, _drop),
+      child: Container(
+        width: size == null ? null : size.width - 2,
+        height: height,
+        margin: EdgeInsets.symmetric(
+          horizontal: 1,
+          vertical: size == null ? 0 : _gap / 2,
+        ),
+        padding: const EdgeInsetsDirectional.fromSTEB(1, 0, 8, 0),
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: BorderRadius.all(Radius.circular(height / 2)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            SizedBox.square(
+              dimension: face,
+              child: room
+                  ? Icon(Symbols.campaign_rounded, size: face * .8, color: ink)
+                  : ClipOval(
+                      child: MatrixPhoto(
+                        source: avatar,
+                        size: face,
+                        fallback: Face(label, size: face),
+                      ),
                     ),
-                  ),
-          ),
-          if (size == null)
-            name
-          else
-            Expanded(
-              child: AnimatedSwitcher(
-                duration: MediaQuery.disableAnimationsOf(c)
-                    ? Duration.zero
-                    : const Duration(milliseconds: 150),
-                layoutBuilder: (now, before) => Stack(
-                  alignment: AlignmentDirectional.centerStart,
-                  children: [...before, ?now],
-                ),
-                child: name,
-              ),
             ),
-        ],
+            if (size == null)
+              name
+            else
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(c)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  layoutBuilder: (now, before) => Stack(
+                    alignment: AlignmentDirectional.centerStart,
+                    children: [...before, ?now],
+                  ),
+                  child: name,
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -144,12 +188,16 @@ class MentionPill extends StatelessWidget {
       ..add(FlagProperty("room", value: room, ifTrue: "room"))
       ..add(FlagProperty("me", value: me, ifTrue: "me"))
       ..add(DoubleProperty("line", line))
+      ..add(DoubleProperty("fontSize", fontSize))
       ..add(StringProperty("reserve", reserve));
   }
 }
 
 /// A mention in a message's text: a [MentionPill] that sits in the line like
 /// a word, at a size known before it is drawn, so the text never moves.
+///
+/// A [WidgetSpan] is already scaled with the text around it, so the pill
+/// inside takes no text scale of its own.
 class MentionSpan extends WidgetSpan {
   new({
     required this.label,
@@ -158,14 +206,18 @@ class MentionSpan extends WidgetSpan {
     String? avatar,
     this.me = false,
     this.reserve,
+    this.fontSize,
   }) : super(
          alignment: PlaceholderAlignment.middle,
-         child: MentionPill(
-           label: label,
-           avatar: avatar,
-           me: me,
-           line: line,
-           reserve: reserve,
+         child: MediaQuery.withNoTextScaling(
+           child: MentionPill(
+             label: label,
+             avatar: avatar,
+             me: me,
+             line: line,
+             reserve: reserve,
+             fontSize: fontSize,
+           ),
          ),
        );
 
@@ -179,13 +231,26 @@ class MentionSpan extends WidgetSpan {
   /// See [MentionPill.reserve].
   final String? reserve;
 
+  /// The size of the text around it.
+  final double? fontSize;
+
   /// Its space in text drawn with [scaler] inside [around], for measuring
   /// without a widget.
-  PlaceholderDimensions dimensions(TextScaler scaler, TextStyle around) =>
-      PlaceholderDimensions(
-        size: MentionPill.sizeIn(reserve ?? label, line, scaler, around),
-        alignment: alignment,
-      );
+  PlaceholderDimensions dimensions(TextScaler scaler, TextStyle around) {
+    final double size = fontSize ?? around.fontSize ?? 14;
+    return PlaceholderDimensions(
+      size:
+          MentionPill.sizeIn(
+            reserve ?? label,
+            line,
+            TextScaler.noScaling,
+            around,
+            fontSize: fontSize,
+          ) *
+          (scaler.scale(size) / size),
+      alignment: alignment,
+    );
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -194,6 +259,7 @@ class MentionSpan extends WidgetSpan {
       ..add(StringProperty("label", label))
       ..add(StringProperty("userId", userId))
       ..add(FlagProperty("me", value: me, ifTrue: "me"))
+      ..add(DoubleProperty("fontSize", fontSize))
       ..add(DoubleProperty("line", line))
       ..add(StringProperty("reserve", reserve));
   }

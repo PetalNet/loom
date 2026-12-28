@@ -103,7 +103,10 @@ class MentionController extends TextEditingController {
               ? const TextSpan(text: "\uFFFD")
               : WidgetSpan(
                   alignment: PlaceholderAlignment.middle,
-                  child: pill(p),
+                  // The span is scaled with the text already.
+                  child: MediaQuery.withNoTextScaling(
+                    child: DefaultTextStyle.merge(style: style, child: pill(p)),
+                  ),
                 ),
         );
         return "";

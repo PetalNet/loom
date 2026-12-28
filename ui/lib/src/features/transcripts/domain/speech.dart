@@ -18,11 +18,19 @@ typedef Levels = ({int from, Uint8List values});
 /// last one has the timing.
 typedef SpeechPart = ({List<Word> words, Levels? levels, SpeechTiming? timing});
 
+/// How many samples a second [SpeechEngine.listen] takes.
+const dictationRate = 16000;
+
 /// Turns speech into words on this device. Implementations never send audio
 /// or text anywhere.
 abstract interface class SpeechEngine {
   /// Words from [fromMs] on. Cancelling stops the work at the next chunk.
   Stream<SpeechPart> run(Uint8List audio, {int fromMs = 0});
+
+  /// Live speech: [audio] is mono 16-bit samples at [dictationRate]. Gives
+  /// all the text so far each time it grows, and closes once [audio] has and
+  /// the last words are out. It waits for a run that is under way.
+  Stream<String> listen(Stream<Uint8List> audio);
 
   /// Frees the model's memory. The next run loads it again.
   Future<void> unload();
