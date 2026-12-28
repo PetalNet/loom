@@ -7061,6 +7061,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SharedPost dco_decode_box_autoadd_shared_post(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_shared_post(raw);
+  }
+
+  @protected
   ThreadReply dco_decode_box_autoadd_thread_reply(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_thread_reply(raw);
@@ -7551,6 +7557,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomMove? dco_decode_opt_box_autoadd_room_move(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_room_move(raw);
+  }
+
+  @protected
+  SharedPost? dco_decode_opt_box_autoadd_shared_post(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_shared_post(raw);
   }
 
   @protected
@@ -8067,6 +8079,26 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ShareKind dco_decode_share_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ShareKind.values[raw as int];
+  }
+
+  @protected
+  SharedPost dco_decode_shared_post(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return SharedPost(
+      kind: dco_decode_share_kind(arr[0]),
+      url: dco_decode_opt_String(arr[1]),
+      caption: dco_decode_opt_String(arr[2]),
+      words: dco_decode_opt_String(arr[3]),
+    );
+  }
+
+  @protected
   SsoProvider dco_decode_sso_provider(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -8182,8 +8214,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TimelineEntry dco_decode_timeline_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 32)
-      throw Exception('unexpected arr length: expect 32 but see ${arr.length}');
+    if (arr.length != 33)
+      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
     return TimelineEntry(
       id: dco_decode_String(arr[0]),
       sender: dco_decode_String(arr[1]),
@@ -8217,6 +8249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       geoUri: dco_decode_opt_String(arr[29]),
       html: dco_decode_opt_String(arr[30]),
       poll: dco_decode_opt_box_autoadd_poll(arr[31]),
+      share: dco_decode_opt_box_autoadd_shared_post(arr[32]),
     );
   }
 
@@ -8714,6 +8747,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomMove sse_decode_box_autoadd_room_move(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_room_move(deserializer));
+  }
+
+  @protected
+  SharedPost sse_decode_box_autoadd_shared_post(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_shared_post(deserializer));
   }
 
   @protected
@@ -9437,6 +9476,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SharedPost? sse_decode_opt_box_autoadd_shared_post(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_shared_post(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   ThreadReply? sse_decode_opt_box_autoadd_thread_reply(
     SseDeserializer deserializer,
   ) {
@@ -10080,6 +10132,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ShareKind sse_decode_share_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ShareKind.values[inner];
+  }
+
+  @protected
+  SharedPost sse_decode_shared_post(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_share_kind(deserializer);
+    var var_url = sse_decode_opt_String(deserializer);
+    var var_caption = sse_decode_opt_String(deserializer);
+    var var_words = sse_decode_opt_String(deserializer);
+    return SharedPost(
+      kind: var_kind,
+      url: var_url,
+      caption: var_caption,
+      words: var_words,
+    );
+  }
+
+  @protected
   SsoProvider sse_decode_sso_provider(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -10237,6 +10311,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_geoUri = sse_decode_opt_String(deserializer);
     var var_html = sse_decode_opt_String(deserializer);
     var var_poll = sse_decode_opt_box_autoadd_poll(deserializer);
+    var var_share = sse_decode_opt_box_autoadd_shared_post(deserializer);
     return TimelineEntry(
       id: var_id,
       sender: var_sender,
@@ -10270,6 +10345,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       geoUri: var_geoUri,
       html: var_html,
       poll: var_poll,
+      share: var_share,
     );
   }
 
@@ -10964,6 +11040,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_shared_post(
+    SharedPost self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_shared_post(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_thread_reply(
     ThreadReply self,
     SseSerializer serializer,
@@ -11610,6 +11695,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_shared_post(
+    SharedPost? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_shared_post(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_thread_reply(
     ThreadReply? self,
     SseSerializer serializer,
@@ -12082,6 +12180,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_share_kind(ShareKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_shared_post(SharedPost self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_share_kind(self.kind, serializer);
+    sse_encode_opt_String(self.url, serializer);
+    sse_encode_opt_String(self.caption, serializer);
+    sse_encode_opt_String(self.words, serializer);
+  }
+
+  @protected
   void sse_encode_sso_provider(SsoProvider self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
@@ -12209,6 +12322,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.geoUri, serializer);
     sse_encode_opt_String(self.html, serializer);
     sse_encode_opt_box_autoadd_poll(self.poll, serializer);
+    sse_encode_opt_box_autoadd_shared_post(self.share, serializer);
   }
 
   @protected

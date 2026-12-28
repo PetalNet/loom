@@ -35,6 +35,8 @@ export "package:loom_spike/src/rust/api/loom.dart"
         RoomSpace,
         RoomSummary,
         RoomTrust,
+        ShareKind,
+        SharedPost,
         Tapback,
         ThreadReply,
         ThreadSummary,

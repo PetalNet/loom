@@ -35,6 +35,7 @@ pub mod presence;
 pub mod room_details;
 pub mod rooms;
 pub mod search;
+pub mod shares;
 pub mod signin;
 pub mod stale_keys;
 pub mod state;
@@ -571,6 +572,8 @@ pub struct TimelineEntry {
     pub html: Option<String>,
     /// A poll's answers and votes.
     pub poll: Option<Poll>,
+    /// A shared reel, post or story, drawn as a card around `media`.
+    pub share: Option<shares::SharedPost>,
 }
 
 #[derive(Clone, Debug)]
@@ -656,6 +659,9 @@ fn rewrites(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Str
 struct Previewed {
     id: Option<String>,
     edited: Option<String>,
+    /// What the row says if it is a share, by network.
+    instagram: Option<&'static str>,
+    messenger: Option<&'static str>,
 }
 
 impl Previewed {
@@ -663,6 +669,16 @@ impl Previewed {
         Self {
             id: e.event_id().map(|id| id.to_string()),
             edited: threads::edited_by(e).map(|id| id.to_string()),
+            instagram: shares::label_of(e.raw(), shares::Network::Instagram),
+            messenger: shares::label_of(e.raw(), shares::Network::Messenger),
+        }
+    }
+
+    /// "Reel" and the like, for a share in a room on `network`.
+    fn share(&self, network: &str) -> Option<&'static str> {
+        match shares::Network::of(network)? {
+            shares::Network::Instagram => self.instagram,
+            shares::Network::Messenger => self.messenger,
         }
     }
 
@@ -3316,6 +3332,7 @@ impl LoomClient {
         let root = self.thread_root(view).await?;
         let tl = self.timeline_at(view.room, root.clone()).await?;
         let room = self.room(view.room)?;
+        let shares = share_network(&room).await;
         let (mut items, stream) = tl.subscribe().await;
         // A thread also shows what only its room's timeline has of it.
         let chat = match &root {
@@ -3364,7 +3381,7 @@ impl LoomClient {
         let polls = choices.on(polls_of(&room, &events).await, &events);
         let snapshot = shown(
             all.iter()
-                .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
+                .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls, shares)),
             &hidden.borrow(),
             &ignored.borrow(),
             &me_str,
@@ -3478,8 +3495,9 @@ impl LoomClient {
                 let calls = Calls::new(&events);
                 let polls = choices.on(polls_of(&room, &events).await, &events);
                 let snapshot = shown(
-                    all.iter()
-                        .filter_map(|i| entry(i, &all, me.as_deref(), &bridged, &calls, &polls)),
+                    all.iter().filter_map(|i| {
+                        entry(i, &all, me.as_deref(), &bridged, &calls, &polls, shares)
+                    }),
                     &hidden.borrow(),
                     &ignored.borrow(),
                     &me_str,
@@ -5301,6 +5319,7 @@ fn entry(
     bridged: &Bridged,
     calls: &Calls,
     polls: &Polls,
+    shares: Option<shares::Network>,
 ) -> Option<TimelineEntry> {
     let ev = item.as_event()?;
     let (kind, mut body) = call_text(ev, me, calls)
@@ -5309,6 +5328,24 @@ fn entry(
     let (poll, poll_edited) = poll(ev, me, polls).unzip();
     if let Some(poll) = &poll {
         body.clone_from(&poll.question);
+    }
+    let share = shares
+        .filter(|_| ev.content().as_message().is_some())
+        .and_then(|network| {
+            let raw = ev.latest_edit_json().or_else(|| ev.original_json())?;
+            shares::read_event(&raw.deserialize_as().ok()?, network)
+        });
+    let mut media = media_info(ev.content());
+    // A share's text is what its card shows. The bridge's own holds the link
+    // with the codes that say who shared it, which copying would pass on.
+    if let Some(share) = &share {
+        body = [&share.words, &share.caption, &share.url]
+            .into_iter()
+            .find_map(Clone::clone)
+            .unwrap_or_else(|| share.kind.label().to_owned());
+        if let Some(media) = &mut media {
+            media.caption.clone_from(&share.words);
+        }
     }
     let send_state = ev.send_state().map(send_label);
     let event_id = ev.event_id().map(ToString::to_string).unwrap_or_default();
@@ -5467,7 +5504,7 @@ fn entry(
                 ts: r.ts.map(|t| t.0.into()),
             })
             .collect(),
-        media: media_info(ev.content()),
+        media,
         reply,
         thread_root: threads::root_of_item(ev).map(|e| e.to_string()),
         thread: threads::declared(ev, polls),
@@ -5478,9 +5515,18 @@ fn entry(
         html: ev
             .content()
             .as_message()
+            .filter(|_| share.is_none())
             .and_then(|m| html_body(m.msgtype())),
         poll,
+        share,
     })
+}
+
+/// The network of `room`'s portal, where its shares get cards.
+pub(crate) async fn share_network(room: &matrix_sdk::Room) -> Option<shares::Network> {
+    let accounts = bridge_accounts(&room.client()).await;
+    let bridge = bridge_info(room, &accounts, &Roster::default()).await;
+    shares::Network::of(&bridge.network)
 }
 
 /// What a conversation shows of its entries: none hidden on this device, and
@@ -7748,6 +7794,12 @@ async fn summarize_in(
         Some(local) if bridge.host.is_none() => local.to_owned(),
         _ => bridge.network,
     };
+    // Never the link (`docs/shared-posts.md`).
+    if last_message.is_some()
+        && let Some(label) = of.share(&network)
+    {
+        last_message = Some(label.to_owned());
+    }
     let topic = network == "groupme" && !is_direct && is_groupme_topic(room).await;
     if topic {
         // The group's own room, which has the last word on where its name

@@ -408,13 +408,22 @@ class _MessageRow extends ConsumerWidget {
                                   tile:
                                       isTile(e) && !captioned ||
                                       emoji && e.delivery != Delivery.failed,
-                                  // Rounded corners would cut into the glyphs.
-                                  clip: !emoji,
-                                  flush: links.isNotEmpty || isAttachment(e),
+                                  // Rounded corners would cut into the glyphs,
+                                  // and into a story's line; a share's card
+                                  // rounds itself.
+                                  clip: !emoji && e.share == null,
+                                  flush:
+                                      links.isNotEmpty ||
+                                      isAttachment(e) ||
+                                      e.share != null,
                                   failed: e.delivery == Delivery.failed,
                                   mention: e.mentionsMe,
                                   child: MessageContent(
                                     head,
+                                    maxWidth: bubbleMax(
+                                      c,
+                                      TimelinePane.widthOf(c),
+                                    ),
                                     links: links,
                                     corners: corners,
                                     onMenu: (p) => dialogs.openMenu(

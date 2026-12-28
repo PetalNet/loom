@@ -82,6 +82,16 @@ enum MessageAction implements MessageChoice {
 /// the lifted bubble, and a 220 dp menu, over the chat blurred under a scrim.
 const quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
 
+/// The words [PlainBubble] stands for [e] with. A shared post's card is not a
+/// bubble, so it goes by what the sender wrote, or by what it is.
+String liftedText(Event e) => switch (e.share) {
+  null => e.body,
+  SharedPost(:final String words?) => words,
+  SharedPost(kind: ShareKind.reel) => "Reel",
+  SharedPost(kind: ShareKind.post) => "Post",
+  SharedPost() => "Story",
+};
+
 /// A text bubble as the timeline draws it, for the long-press lift and the
 /// confirm dialog. Yours is primaryContainer, theirs surfaceContainerHigh,
 /// and one that calls on you carries the timeline's wash (#239).
@@ -544,7 +554,7 @@ class _MessageMenuState extends State<_MessageMenu> {
       item: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: widest),
         child: PlainBubble(
-          widget.event.body,
+          liftedText(widget.event),
           own: own,
           html: widget.event.html,
           room: widget.event.roomId,

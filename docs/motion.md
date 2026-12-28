@@ -104,6 +104,9 @@ curve.
 | **The network switcher** | The marker's position, and how far it is taken up | The marker holds on to its network and gives up to 0.3 of the way to the next; past 0.64 of the finger's 54 dp it leaps there on a spring, and once let go it springs home with the finger's speed, a touch past its place. The name opens and the pill's width follow the marker. In hand, the marks near it grow by up to a fifth. Past the last network it stretches | A finger still moves the marker; the rest is at once |
 | **A network's knot** | One value, 0 to 1 | Pulls tight, or comes loose, over 700 ms, `Curves.easeInOut` | At once |
 | **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
+| **A shared post opening** | The route's animation | The viewer grows out of the card with `easeEnter` over 1.2 `c.motion`, and goes back into it over `c.motion`. Once another post is on screen, or the card has gone, it fades where it is | At once |
+| **The next shared post** | The page's position | Follows the finger, then lands one page on or back on `pageSpring`. The wheel and arrows move one over `c.enterMotion`, `easeEnter`. The glow behind a reel holds still | The page follows the finger and lands as it lifts; a wheel or arrow moves at once |
+| **Holding a reel** | One fade | The words and buttons go, and come back on letting go, over `c.motion` | At once |
 
 Pressing something is not a change of this kind: ink ripples and M3's own state
 layers keep their Material timing.
