@@ -345,10 +345,10 @@ class ChatPage extends HookConsumerWidget {
                               // actions never draw over the header.
                               Positioned.fill(
                                 child: Overlay.wrap(
-                                child: ChatMessages(
-                                  behind: behind,
-                                  keyboard: keyboard,
-                                  over: floating ? NetworkChips.room : 0,
+                                  child: ChatMessages(
+                                    behind: behind,
+                                    keyboard: keyboard,
+                                    over: floating ? NetworkChips.room : 0,
                                   ),
                                 ),
                               ),

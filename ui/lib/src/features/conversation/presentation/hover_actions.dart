@@ -211,24 +211,24 @@ class HoverActions extends HookWidget {
       overlayChildBuilder: (_, info) => off
           ? const SizedBox.shrink()
           : CustomSingleChildLayout(
-        delegate: _OnCorner(
-          bubble: MatrixUtils.transformRect(
-            info.childPaintTransform,
-            Offset.zero & info.childSize,
-          ),
-          right: own == ltr,
-          inset: narrow ? 4 : 8,
-        ),
-        // Hidden, it must not take clicks from the message under it.
-        child: IgnorePointer(
-          ignoring: !shown,
-          child: MouseRegion(
-            onEnter: (_) => enter(),
-            onExit: (_) => exit(),
-            child: reachable,
-          ),
-        ),
-      ),
+              delegate: _OnCorner(
+                bubble: MatrixUtils.transformRect(
+                  info.childPaintTransform,
+                  Offset.zero & info.childSize,
+                ),
+                right: own == ltr,
+                inset: narrow ? 4 : 8,
+              ),
+              // Hidden, it must not take clicks from the message under it.
+              child: IgnorePointer(
+                ignoring: !shown,
+                child: MouseRegion(
+                  onEnter: (_) => enter(),
+                  onExit: (_) => exit(),
+                  child: reachable,
+                ),
+              ),
+            ),
       child: MouseRegion(
         onEnter: (_) => enter(),
         onExit: (_) => exit(),
