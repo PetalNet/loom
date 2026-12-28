@@ -69,6 +69,27 @@ void main() {
     check(find.byTooltip("New chat").hitTestable()).findsOne();
   });
 
+  testWidgets("filled rows beside each other stay two shapes", (t) async {
+    await open(t);
+    await t.ensureVisible(remy);
+    await t.pumpAndSettle();
+    await t.tap(remy);
+    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await t.tap(ash);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await t.pumpAndSettle();
+    Rect fill(String id) => t.getRect(
+      find.descendant(
+        of: find.byKey(ValueKey(id)),
+        matching: find.byKey(const ValueKey("row fill")),
+      ),
+    );
+    // Remy, Nora and Ash are listed one under another.
+    check(fill("nora").top - fill("remy").bottom).equals(2);
+    check(fill("ash").top - fill("nora").bottom).equals(2);
+  });
+
   testWidgets("Shift and a click tick every chat in between", (t) async {
     await open(t);
     await t.ensureVisible(remy);

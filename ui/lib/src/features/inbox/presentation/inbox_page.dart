@@ -841,8 +841,8 @@ class _InboxRow extends HookWidget {
     return MouseRegion(
       onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
       onExit: (_) => hovered.value = false,
-      // M3 two-line list item: 72 dp, 40 dp avatar, 12 dp insets inside the
-      // gutter; unread is a bold name, a primary time and a primary count
+      // M3 two-line list item: 72 dp with its share of the split between
+      // rows, 40 dp avatar, 12 dp insets inside the gutter; unread is a bold name, a primary time and a primary count
       // badge.
       child: Semantics(
         selected: selected,
@@ -875,7 +875,9 @@ class _InboxRow extends HookWidget {
                           ),
                     // Large text makes the row taller.
                     child: ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: compact ? 56 : 72),
+                      constraints: BoxConstraints(
+                        minHeight: (compact ? 56 : 72) - _rowSplit,
+                      ),
                       child: content(hero: true),
                     ),
                   ),
