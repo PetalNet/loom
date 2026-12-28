@@ -1537,6 +1537,8 @@ pub struct LoomClient {
     pub(crate) tokens: signin::TokenKeeper,
     /// Last, so that the client above is dropped before its store may go.
     store: Option<disk::OpenStore>,
+    /// [`ROOM_DEBOUNCE`], which a test can change.
+    room_debounce: std::time::Duration,
 }
 
 /// The SDK store. Native keeps it under the app's private directory; the
@@ -2126,6 +2128,7 @@ impl LoomClient {
             ignored_here: Default::default(),
             sync_lock: Default::default(),
             sync_from: Arc::new(tokio::sync::watch::channel(None).0),
+            room_debounce: ROOM_DEBOUNCE,
             timelines: Mutex::new(HashMap::new()),
             thread_replies_hidden: tokio::sync::watch::channel(false).0,
             threads_seen: Default::default(),
@@ -2812,6 +2815,7 @@ impl LoomClient {
         let previews = self.previews();
         let state = self.sync_state.clone();
         let synced_at = self.synced_at.clone();
+        let debounce = self.room_debounce;
         self.spawn_subscription(stop.clone(), async move {
             let lost = futures_util::stream::unfold(lost, |mut lost| async {
                 Some((lost.recv().await?, lost))
@@ -2859,6 +2863,10 @@ impl LoomClient {
             let mut full_at = started;
             let mut stale = Stale { all: true, ..Default::default() };
             let mut spaces = Spaces::default();
+            // Whether an update from the SDK asked for this pass, and when
+            // the last such pass was shown.
+            let mut updated = false;
+            let mut update_shown: Option<Instant> = None;
             // Set when what is watched for among members changes.
             let mut rewatched = true;
             loop {
@@ -3026,6 +3034,9 @@ impl LoomClient {
                 if !on_rooms(out) {
                     break;
                 }
+                if std::mem::take(&mut updated) {
+                    update_shown = Some(Instant::now());
+                }
                 for room in losses {
                     let _ = lose.send(room);
                 }
@@ -3044,7 +3055,12 @@ impl LoomClient {
                                     && full_at.elapsed() < FULL_REFRESH {
                                     continue;
                                 }
-                                sleep(std::time::Duration::from_millis(300)).await;
+                                // At once after a quiet spell; a burst is
+                                // gathered into one pass.
+                                if let Some(at) = update_shown {
+                                    sleep(debounce.saturating_sub(at.elapsed())).await;
+                                }
+                                updated = true;
                             }
                             Err(RecvError::Lagged(_)) => stale.all = true,
                             Err(RecvError::Closed) => return,
@@ -6564,6 +6580,10 @@ async fn from_own_bridge(
     }
 }
 
+/// How often room updates from the SDK may redraw the room list. The first
+/// after a quiet spell shows at once, such as the echo of a message being
+/// sent; those that follow within this long are gathered into one.
+const ROOM_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
 const FILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const FILL_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 const FILL_CONCURRENCY: usize = 8;
@@ -9517,6 +9537,94 @@ mod tests {
         assert_eq!(loom.tasks.lock().unwrap().len(), 5);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
+    }
+
+    /// A room list of one quiet chat, the messages it shows of it, and a
+    /// debounce too long to be waited out.
+    #[cfg(not(target_family = "wasm"))]
+    async fn quiet_room_list() -> (
+        matrix_sdk::test_utils::mocks::MatrixMockServer,
+        super::LoomClient,
+        tokio::sync::mpsc::UnboundedReceiver<Option<String>>,
+    ) {
+        use matrix_sdk::ruma::{event_id, room_id};
+        use std::time::Duration;
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let mut loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        loom.room_debounce = Duration::from_secs(60);
+        server
+            .sync_joined_room(&client, room_id!("!a:loom.test"))
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server.mock_room_send().ok(event_id!("$sent")).mount().await;
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms.first().and_then(|r| r.last_message.clone()));
+        })
+        .await
+        .unwrap();
+        assert_eq!(rows.recv().await, Some(None));
+        (server, loom, rows)
+    }
+
+    /// Waits for the list to show `body`, far less long than the debounce.
+    #[cfg(not(target_family = "wasm"))]
+    async fn shows(
+        rows: &mut tokio::sync::mpsc::UnboundedReceiver<Option<String>>,
+        body: &str,
+    ) -> bool {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while rows.recv().await.unwrap().as_deref() != Some(body) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn room_list_shows_a_message_sent_after_a_quiet_spell_at_once() {
+        let (_server, loom, mut rows) = quiet_room_list().await;
+        loom.send_text("!a:loom.test", "one").await.unwrap();
+        assert!(shows(&mut rows, "one").await);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn room_list_gathers_the_updates_that_follow_one_shown() {
+        let (_server, loom, mut rows) = quiet_room_list().await;
+        loom.send_text("!a:loom.test", "one").await.unwrap();
+        assert!(shows(&mut rows, "one").await);
+        loom.send_text("!a:loom.test", "two").await.unwrap();
+        assert!(!shows(&mut rows, "two").await);
+        loom.stop().await;
+    }
+
+    /// Prints how long the list takes to show a message being sent.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn measure_echo() {
+        let mut took = Vec::new();
+        for _ in 0..10 {
+            let (_server, mut loom, mut rows) = quiet_room_list().await;
+            loom.stop().await;
+            loom.room_debounce = super::ROOM_DEBOUNCE;
+            let (tx, mut fresh) = tokio::sync::mpsc::unbounded_channel();
+            rows.close();
+            loom.subscribe_rooms(move |rooms| {
+                let _ = tx.send(rooms.first().and_then(|r| r.last_message.clone()));
+            })
+            .await
+            .unwrap();
+            fresh.recv().await;
+            let from = std::time::Instant::now();
+            loom.send_text("!a:loom.test", "one").await.unwrap();
+            assert!(shows(&mut fresh, "one").await);
+            took.push(from.elapsed().as_millis());
+            loom.stop().await;
+        }
+        println!("ECHO_MS {took:?}");
     }
 
     /// The SDK reports a room's changes before it has applied the whole
