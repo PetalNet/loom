@@ -125,6 +125,15 @@ class ChatMessages extends HookConsumerWidget {
             historyReachProvider(session, p.id).select((r) => r.missing),
           )
         : const IMapConst({});
+    // Networks whose messages did not load at all: the others show, and it
+    // is said over them.
+    final IMap<String, Unloaded> unloaded = thread == null
+        ? ref.watch(roomLoadsProvider(session, p.id))
+        : const IMapConst({});
+    final String? gone = missingMessages(unloaded, [
+      for (final r in p.routes)
+        if (shown?.contains(r.roomId) ?? true) r,
+    ]);
     final (
       :bool paging,
       :bool atStart,
@@ -499,6 +508,19 @@ class ChatMessages extends HookConsumerWidget {
                       mainAxisSize: MainAxisSize.min,
                       spacing: 8,
                       children: [
+                        if (gone != null)
+                          Semantics(
+                            liveRegion: true,
+                            child: JumpPill(
+                              gone,
+                              icon: Symbols.refresh_rounded,
+                              onTap: ref
+                                  .read(
+                                    roomLoadsProvider(session, p.id).notifier,
+                                  )
+                                  .retry,
+                            ),
+                          ),
                         if (unread > 0)
                           if (history.unreadIn(loaded.unlockView).first
                               case final first?)
@@ -586,6 +608,23 @@ String? olderMissing(IMap<String, bool> missing, Iterable<Endpoint> routes) {
   return missing.values.every((waiting) => waiting)
       ? "Still waiting for older messages from $who"
       : "Couldn't load older messages from $who";
+}
+
+/// Which of [routes] have no messages to show because theirs did not load,
+/// and whether they may still come. Null when all loaded.
+String? missingMessages(
+  IMap<String, Unloaded> unloaded,
+  Iterable<Endpoint> routes,
+) {
+  final List<Endpoint> gone = [
+    for (final r in routes)
+      if (unloaded.containsKey(r.roomId)) r,
+  ];
+  if (gone.isEmpty) return null;
+  final String who = {for (final r in gone) r.network.label}.join(" and ");
+  return gone.every((r) => unloaded[r.roomId]!.waiting)
+      ? "Still waiting for messages from $who"
+      : "Couldn't load messages from $who. Try again";
 }
 
 /// The line at the top of a merged chat's history for what is missing there.

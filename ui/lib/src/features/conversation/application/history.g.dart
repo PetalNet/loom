@@ -8,6 +8,127 @@ part of 'history.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
+/// The rooms a merged chat goes on without: those whose messages failed to
+/// load, or are slow to. The chat shows the others, so it has to say so; an
+/// on-device bridge's room, with no connection to come back, is read again.
+
+@ProviderFor(RoomLoads)
+final roomLoadsProvider = RoomLoadsFamily._();
+
+/// The rooms a merged chat goes on without: those whose messages failed to
+/// load, or are slow to. The chat shows the others, so it has to say so; an
+/// on-device bridge's room, with no connection to come back, is read again.
+final class RoomLoadsProvider
+    extends $NotifierProvider<RoomLoads, IMap<String, Unloaded>> {
+  /// The rooms a merged chat goes on without: those whose messages failed to
+  /// load, or are slow to. The chat shows the others, so it has to say so; an
+  /// on-device bridge's room, with no connection to come back, is read again.
+  RoomLoadsProvider._({
+    required RoomLoadsFamily super.from,
+    required (LoomSession, String) super.argument,
+  }) : super(
+         retry: null,
+         name: r'roomLoadsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$roomLoadsHash();
+
+  @override
+  String toString() {
+    return r'roomLoadsProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  RoomLoads create() => RoomLoads();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(IMap<String, Unloaded> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<IMap<String, Unloaded>>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is RoomLoadsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$roomLoadsHash() => r'598df6a5606d7c55770d5ed77e4ad93129ddd16d';
+
+/// The rooms a merged chat goes on without: those whose messages failed to
+/// load, or are slow to. The chat shows the others, so it has to say so; an
+/// on-device bridge's room, with no connection to come back, is read again.
+
+final class RoomLoadsFamily extends $Family
+    with
+        $ClassFamilyOverride<
+          RoomLoads,
+          IMap<String, Unloaded>,
+          IMap<String, Unloaded>,
+          IMap<String, Unloaded>,
+          (LoomSession, String)
+        > {
+  RoomLoadsFamily._()
+    : super(
+        retry: null,
+        name: r'roomLoadsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The rooms a merged chat goes on without: those whose messages failed to
+  /// load, or are slow to. The chat shows the others, so it has to say so; an
+  /// on-device bridge's room, with no connection to come back, is read again.
+
+  RoomLoadsProvider call(LoomSession session, String personId) =>
+      RoomLoadsProvider._(argument: (session, personId), from: this);
+
+  @override
+  String toString() => r'roomLoadsProvider';
+}
+
+/// The rooms a merged chat goes on without: those whose messages failed to
+/// load, or are slow to. The chat shows the others, so it has to say so; an
+/// on-device bridge's room, with no connection to come back, is read again.
+
+abstract class _$RoomLoads extends $Notifier<IMap<String, Unloaded>> {
+  late final _$args = ref.$arg as (LoomSession, String);
+  LoomSession get session => _$args.$1;
+  String get personId => _$args.$2;
+
+  IMap<String, Unloaded> build(LoomSession session, String personId);
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref =
+        this.ref as $Ref<IMap<String, Unloaded>, IMap<String, Unloaded>>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<IMap<String, Unloaded>, IMap<String, Unloaded>>,
+              IMap<String, Unloaded>,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, () => build(_$args.$1, _$args.$2));
+  }
+}
+
 /// Loads a merged chat's history, one room at a time where only one is
 /// behind (#518).
 
@@ -64,7 +185,7 @@ final class HistoryReachProvider
   }
 }
 
-String _$historyReachHash() => r'26ffc16f76f7dd12f8e6d6b704279096954a4553';
+String _$historyReachHash() => r'cb268cb46923c6e07c6a9ece9edba7489b23e944';
 
 /// Loads a merged chat's history, one room at a time where only one is
 /// behind (#518).
@@ -196,7 +317,7 @@ final class HistoryListProvider
   }
 }
 
-String _$historyListHash() => r'f6c90256f0f7b78751ba582cebca297762cfb0b5';
+String _$historyListHash() => r'778d9834f299338b68d815564f154d90754bfc2e';
 
 /// What a chat of [rooms] shows of [timelineListProvider]: everything, but in
 /// a merged chat only back to where every network's messages are loaded.

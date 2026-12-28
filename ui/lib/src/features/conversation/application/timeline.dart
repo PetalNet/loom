@@ -176,7 +176,10 @@ AsyncValue<IList<Event>> mergedConversation(
   final Iterable<AsyncValue<IList<Event>>> loaded = parts.where(
     (p) => p.hasValue,
   );
-  if (loaded.isEmpty && parts.isNotEmpty) return parts.first;
+  // One still loading may yet show the chat: a failed one doesn't end it.
+  if (loaded.isEmpty && parts.isNotEmpty) {
+    return parts.firstWhere((p) => !p.hasError, orElse: () => parts.first);
+  }
   return AsyncData(
     // byTime returns a fresh list or an already unmodifiable view.
     // Contacts replace room profiles here, after the timeline's cache, so

@@ -30,6 +30,13 @@ class _Room {
   int asked = 0;
   Completer<void>? held;
   bool broken = false;
+
+  /// Its timeline fails, as an on-device bridge's can; or never comes.
+  bool unreadable = false;
+  Completer<void>? silent;
+
+  /// Its pages come back with nothing and no end.
+  bool stuck = false;
   final changes = StreamController<void>.broadcast();
 
   String body(int n) => "$name $n";
@@ -81,13 +88,15 @@ class _Session extends MockLoom {
   Stream<List<TimelineEntry>> timeline({required String roomId}) {
     final _Room? room = _of(roomId);
     if (room == null) return super.timeline(roomId: roomId);
+    if (room.unreadable) return Stream.error(StateError("no bridge"));
     List<TimelineEntry> now() => [
       for (var n = room.loaded - 1; n >= 0; n--) _entry(room, n),
     ];
     late final StreamController<List<TimelineEntry>> out;
     StreamSubscription<void>? changes;
     out = StreamController(
-      onListen: () {
+      onListen: () async {
+        if (room.silent case final silent?) await silent.future;
         out.add(now());
         changes = room.changes.stream.listen((_) => out.add(now()));
       },
@@ -106,6 +115,7 @@ class _Session extends MockLoom {
     room.asked++;
     if (room.broken) throw StateError("no connection");
     if (room.held case final held?) await held.future;
+    if (room.stuck) return false;
     room.loaded = (room.loaded + count).clamp(0, room.count);
     room.changes.add(null);
     return room.loaded == room.count;
@@ -406,5 +416,77 @@ void main() {
     await settle(t);
     check(clock.now().isAfter(shown(t).first.time)).isTrue();
     complete(t, session);
+  });
+
+  const couldNot = "Couldn't load messages from Discord. Try again";
+
+  testWidgets("a network whose messages fail to load is said so", (t) async {
+    final _Room quiet = _quietRoom()..unreadable = true;
+    final session = _Session(_busyRoom()..loaded = 30, quiet);
+    await open(t, session);
+    await settle(t);
+    check(find.text("Busy 0", findRichText: true).evaluate()).isNotEmpty();
+    check(find.text(couldNot).evaluate()).length.equals(1);
+    // Its latest message is an hour old: history goes on past it.
+    await scrollUp(t);
+    check(bodies(t)).contains("Busy 40");
+
+    quiet
+      ..unreadable = false
+      ..loaded = 1;
+    await t.tap(find.text(couldNot));
+    await settle(t);
+    check(find.text(couldNot).evaluate()).isEmpty();
+  });
+
+  testWidgets("a network that failed to load is read again by itself", (
+    t,
+  ) async {
+    final _Room quiet = _quietRoom()..unreadable = true;
+    final session = _Session(_busyRoom()..loaded = 30, quiet);
+    await open(t, session);
+    await settle(t);
+    quiet
+      ..unreadable = false
+      ..loaded = 1;
+    await t.pump(const Duration(seconds: 6));
+    await settle(t);
+    check(find.text(couldNot).evaluate()).isEmpty();
+    check(bodies(t)).contains("Quiet 0");
+  });
+
+  testWidgets("a network slow to load is waited for in words", (t) async {
+    final silent = Completer<void>();
+    final _Room quiet = _quietRoom()
+      ..loaded = 1
+      ..silent = silent;
+    final session = _Session(_busyRoom()..loaded = 30, quiet);
+    await open(t, session);
+    await t.pump(const Duration(seconds: 7));
+    const waiting = "Still waiting for messages from Discord";
+    check(find.text(waiting).evaluate()).length.equals(1);
+    await scrollUp(t);
+    check(bodies(t)).contains("Busy 40");
+
+    final Finder read = onScreen(t);
+    final Offset was = t.getTopLeft(read);
+    silent.complete();
+    await settle(t);
+    check(find.text(waiting).evaluate()).isEmpty();
+    check(t.getTopLeft(read)).equals(was);
+  });
+
+  testWidgets("pages with nothing in them don't hide the other network", (
+    t,
+  ) async {
+    final _Room quiet = _quietRoom()
+      ..loaded = 1
+      ..stuck = true;
+    final session = _Session(_busyRoom()..loaded = 30, quiet);
+    await open(t, session);
+    await settle(t);
+    await scrollUp(t);
+    await scrollUp(t);
+    check(bodies(t)).contains("Busy 40");
   });
 }

@@ -52,6 +52,121 @@ typedef Reach = ({
   DateTime? forced,
 });
 
+/// A room of a merged chat whose messages are not here: `waiting` while they
+/// may still come, and `empty` with none of them to show.
+typedef Unloaded = ({bool waiting, bool empty});
+
+/// How long after a room failed to load it is read again; doubled each time,
+/// up to [_readAgainMost].
+const _readAgain = Duration(seconds: 5);
+const _readAgainMost = Duration(minutes: 1);
+
+/// The rooms a merged chat goes on without: those whose messages failed to
+/// load, or are slow to. The chat shows the others, so it has to say so; an
+/// on-device bridge's room, with no connection to come back, is read again.
+@riverpod
+class RoomLoads extends _$RoomLoads {
+  final _slow = <String, Timer>{};
+  final _again = <String, Timer>{};
+  final _tries = <String, int>{};
+  final _missing = <String, Unloaded>{};
+  bool _built = false;
+
+  @override
+  IMap<String, Unloaded> build(LoomSession session, String personId) {
+    _built = false;
+    ref.onDispose(() {
+      for (final Timer timer in [..._slow.values, ..._again.values]) {
+        timer.cancel();
+      }
+      _slow.clear();
+      _again.clear();
+      _missing.clear();
+    });
+    final IList<String> rooms = ref.watch(
+      contactsProvider(session).select(
+        (people) => [
+          for (final r
+              in people.value
+                      ?.firstWhereOrNull((p) => p.id == personId)
+                      ?.routes ??
+                  const <Endpoint>[])
+            r.roomId,
+        ].lock,
+      ),
+    );
+    // A chat of one room says for itself what is wrong with it.
+    if (rooms.length > 1) {
+      for (final room in rooms) {
+        // An invite has no timeline until it is answered.
+        if (ref.read(roomMapProvider(session)).value?[room]?.invite ?? false) {
+          continue;
+        }
+        ref.listen(
+          timelineProvider(session, room),
+          (_, timeline) => _see(room, timeline),
+          fireImmediately: true,
+          onError: (_, _) {},
+        );
+      }
+    }
+    _built = true;
+    return _missing.lock;
+  }
+
+  void _see(String room, AsyncValue<IList<Event>> timeline) {
+    final bool empty = timeline.value?.isEmpty ?? true;
+    if (timeline.hasError) {
+      _slow.remove(room)?.cancel();
+      _put(room, (waiting: false, empty: empty));
+      if (!timeline.isLoading) {
+        final int tries = _tries[room] ?? 0;
+        final Duration wait = _readAgain * (1 << tries.clamp(0, 4));
+        _again[room] ??= Timer(
+          wait > _readAgainMost ? _readAgainMost : wait,
+          () {
+            _again.remove(room);
+            _tries[room] = tries + 1;
+            ref.invalidate(timelineProvider(session, room));
+          },
+        );
+      }
+    } else if (timeline.isLoading || timeline.isFromCache) {
+      // One that failed is still failed while it is read again.
+      if (!_missing.containsKey(room)) {
+        _slow[room] ??= Timer(pageTimeout, () {
+          _put(room, (waiting: true, empty: empty));
+        });
+      }
+    } else {
+      _slow.remove(room)?.cancel();
+      _again.remove(room)?.cancel();
+      _tries.remove(room);
+      _put(room, null);
+    }
+  }
+
+  void _put(String room, Unloaded? now) {
+    if (now == null) {
+      if (_missing.remove(room) == null) return;
+    } else {
+      if (_missing[room] == now) return;
+      _missing[room] = now;
+    }
+    if (_built) state = _missing.lock;
+  }
+
+  /// Reads the failed rooms again now, as the reader says to.
+  void retry() {
+    for (final MapEntry(key: room, value: unloaded) in _missing.entries) {
+      if (unloaded.waiting) continue;
+      _again.remove(room)?.cancel();
+      _tries.remove(room);
+      ref.invalidate(timelineProvider(session, room));
+    }
+  }
+}
+
 /// Loads a merged chat's history, one room at a time where only one is
 /// behind (#518).
 @riverpod
@@ -74,11 +189,22 @@ class HistoryReach extends _$HistoryReach {
 
   @override
   Reach build(LoomSession session, String personId) {
-    ref.onDispose(() {
-      for (final Timer wait in _waits) {
-        wait.cancel();
-      }
-    });
+    ref
+      ..onDispose(() {
+        for (final Timer wait in _waits) {
+          wait.cancel();
+        }
+      })
+      // A room that comes back with nothing shown of it yet lands among what
+      // already shows: under someone reading, it waits.
+      ..listen(roomLoadsProvider(session, personId), (before, now) {
+        for (final MapEntry(key: room, value: was)
+            in before?.entries ?? const <MapEntry<String, Unloaded>>[]) {
+          if (_reading && was.empty && !now.containsKey(room)) {
+            _set(cut: state.cut.add(room, clock.now()));
+          }
+        }
+      });
     return const (
       atStart: ISetConst({}),
       missing: IMapConst({}),
@@ -180,7 +306,11 @@ class HistoryReach extends _$HistoryReach {
       null => null,
     },
     atStart: state.atStart.contains(room),
-    failed: state.missing.containsKey(room),
+    failed: _holdsNobody(
+      room,
+      ref.read(roomLoadsProvider(session, personId))[room],
+      state,
+    ),
   );
 
   /// The edge as it stands. The list that is shown can't be asked: it
@@ -257,26 +387,26 @@ class HistoryReach extends _$HistoryReach {
     await _known();
     if (!ref.mounted) return;
     await Future.wait([
-    for (final String room in rooms(only))
-      () async {
-        final ProviderSubscription<AsyncValue<IList<Event>>> timeline =
-            _timelines[room] ??= ref.listen(
-              timelineProvider(session, room),
-              (_, _) {},
-              // Its page says what is wrong with it.
-              onError: (_, _) {},
+      for (final String room in rooms(only))
+        () async {
+          final ProviderSubscription<AsyncValue<IList<Event>>> timeline =
+              _timelines[room] ??= ref.listen(
+                timelineProvider(session, room),
+                (_, _) {},
+                // Its page says what is wrong with it.
+                onError: (_, _) {},
+              );
+          final AsyncValue<IList<Event>> now = timeline.read();
+          if (now.hasValue || now.hasError) return;
+          try {
+            await _within(
+              ref.read(timelineProvider(session, room).future),
+              openTimeout,
             );
-        final AsyncValue<IList<Event>> now = timeline.read();
-        if (now.hasValue || now.hasError) return;
-        try {
-          await _within(
-            ref.read(timelineProvider(session, room).future),
-            openTimeout,
-          );
-        } on Object {
-          // Likewise.
-        }
-      }(),
+          } on Object {
+            // Likewise.
+          }
+        }(),
     ]);
   }
 
@@ -296,6 +426,11 @@ class HistoryReach extends _$HistoryReach {
         unawaited(_page(room, pageTimeout, only: only));
       }
     }
+    // How often each was asked, and how far back it was to begin with.
+    final asked = <String, int>{};
+    final Map<String, DateTime?> from = {
+      for (final r in rooms(only)) r: oldestSent(_events(r)),
+    };
     try {
       for (var round = 0; round < _rounds && ref.mounted; round++) {
         final DateTime edge = _edge(only);
@@ -323,11 +458,24 @@ class HistoryReach extends _$HistoryReach {
               r.room,
         ];
         if (holders.isEmpty) break;
+        for (final r in holders) {
+          asked[r] = (asked[r] ?? 0) + 1;
+        }
         final Duration limit = state.opening ? openTimeout : pageTimeout;
         await Future.wait([
           for (final r in holders) _page(r, limit, only: only),
         ]);
         if (!ref.mounted || _count(only) - before >= _enough) break;
+      }
+      // Pages that keep coming with nothing in them would hide the other
+      // rooms' history for good.
+      for (final MapEntry(key: room, value: times) in asked.entries) {
+        if (ref.mounted &&
+            times == _rounds &&
+            !state.atStart.contains(room) &&
+            oldestSent(_events(room)) == from[room]) {
+          _fail(room, waiting: false);
+        }
       }
     } finally {
       if (ref.mounted && state.opening) _set(opening: false);
@@ -479,6 +627,12 @@ class HistoryReach extends _$HistoryReach {
   }
 }
 
+/// Whether [room] is one the others' history does not wait for: its page or
+/// its messages did not come. A slow room with something cached still counts.
+bool _holdsNobody(String room, Unloaded? load, Reach reach) =>
+    reach.missing.containsKey(room) ||
+    load != null && (!load.waiting || load.empty);
+
 /// A message still waiting to go, which has no place in history yet.
 bool _unsent(Event e) =>
     e.eventId == null &&
@@ -533,6 +687,9 @@ IList<Event> historyList(
       return at.lock;
     }),
   );
+  final IMap<String, Unloaded> loads = ref.watch(
+    roomLoadsProvider(session, personId),
+  );
   final List<RoomReach> reaches = [
     for (final String id in ids)
       (
@@ -545,7 +702,7 @@ IList<Event> historyList(
           null => null,
         },
         atStart: reach.atStart.contains(id),
-        failed: reach.missing.containsKey(id),
+        failed: _holdsNobody(id, loads[id], reach),
       ),
   ];
   final DateTime edge = notifier.edge(

@@ -479,7 +479,7 @@ final class MergedConversationProvider
 }
 
 String _$mergedConversationHash() =>
-    r'455d9494be5268cf8d4b7ef131c29311d0ac33bb';
+    r'37e93ddaffee1540143d2ba6138f50d74db1e717';
 
 /// Everything in the person's rooms, or in one [thread] of theirs.
 
