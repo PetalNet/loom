@@ -515,6 +515,43 @@ pub struct TimelineEntry {
     pub html: Option<String>,
     /// `kind` "poll" only: its answers and votes; `body` is the question.
     pub poll: Option<Poll>,
+    /// A shared reel, post or story, drawn as a card around `media`.
+    pub share: Option<SharedPost>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareKind {
+    Reel,
+    Post,
+    Story,
+    /// A reply to a story, which only Messenger tells apart.
+    StoryReply,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedPost {
+    pub kind: ShareKind,
+    /// The post on its network, without the codes that say who shared it.
+    pub url: Option<String>,
+    /// What the post's author wrote on it.
+    pub caption: Option<String>,
+    /// What the sender wrote with it, shown as a message of its own.
+    pub words: Option<String>,
+}
+
+fn share(s: loom_core::shares::SharedPost) -> SharedPost {
+    use loom_core::shares::ShareKind as K;
+    SharedPost {
+        kind: match s.kind {
+            K::Reel => ShareKind::Reel,
+            K::Post => ShareKind::Post,
+            K::Story => ShareKind::Story,
+            K::StoryReply => ShareKind::StoryReply,
+        },
+        url: s.url,
+        caption: s.caption,
+        words: s.words,
+    }
 }
 
 /// A change to the room list: at `start`, drop `remove` rooms and put
@@ -1289,6 +1326,7 @@ impl LoomSession {
                                 revealed: p.revealed,
                                 ended: p.ended,
                             }),
+                            share: i.share.map(share),
                         })
                         .collect(),
                 })

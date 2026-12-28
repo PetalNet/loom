@@ -1465,7 +1465,8 @@ impl LoomClient {
         if self.ignored.borrow().contains(parsed.sender().as_str()) {
             return Ok(PushResult::Filtered);
         }
-        Ok(push_result(&room, &parsed).await)
+        let result = push_result(&room, &parsed).await;
+        Ok(named_share(&room, ev.raw(), result).await)
     }
 
     /// While the app is open (web, #95): each event synced from now on that
@@ -1541,6 +1542,7 @@ impl LoomClient {
                         return;
                     }
                     if let r @ PushResult::Message { .. } = push_result(&room, &parsed).await {
+                        let r = named_share(&room, &raw, r).await;
                         let _ =
                             on.send((room.room_id().to_string(), parsed.event_id().to_string(), r));
                     }
@@ -1548,6 +1550,21 @@ impl LoomClient {
             })
             .await;
     }
+}
+
+/// A shared reel, post or story is named, never by its link.
+async fn named_share(
+    room: &matrix_sdk::Room,
+    raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+    mut result: PushResult,
+) -> PushResult {
+    if let PushResult::Message { body, .. } = &mut result
+        && let Some(network) = crate::share_network(room).await
+        && let Some(label) = crate::shares::label_of(raw, network)
+    {
+        *body = Some(label.to_owned());
+    }
+    result
 }
 
 /// A notification's text, sender and media for a fetched or synced event.

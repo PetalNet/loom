@@ -9,7 +9,8 @@ const stackWindow = Duration(seconds: 60);
 /// sticker, which is a cut-out drawn on its own (#238).
 bool _stackable(Event e) {
   final MediaInfo? media = e.media;
-  if (media == null || e.kind == "sticker") return false;
+  // A share is a card of its own.
+  if (media == null || e.kind == "sticker" || e.share != null) return false;
   final String mime = media.mimetype ?? "";
   return (mime.startsWith("image/") || mime.startsWith("video/")) &&
       e.kind != "audio" &&

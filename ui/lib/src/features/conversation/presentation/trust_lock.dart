@@ -17,6 +17,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/screens.dart";
 import "../../../app/theme.dart";
+import "../../../components/corner_badge.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/settings_rows.dart";
 import "../../../components/unfold.dart";
@@ -194,15 +195,30 @@ class TrustIcon extends StatelessWidget {
   }
 }
 
-/// The header's lock. [room] is watched, so the lock follows the room's
+/// The header's lock, a badge on the face's lower right corner with a tap
+/// target of [target] around it. [room] is watched, so the lock follows the room's
 /// encryption state and who runs its bridge as the core reports them.
 /// [cached] says the room list on show is the one saved on the device: what
 /// it holds was true of an earlier run, so it earns nothing until the live
 /// list arrives.
 class TrustLock extends ConsumerWidget {
-  const new({required this.room, required this.cached, super.key});
+  const new({
+    required this.room,
+    required this.cached,
+    this.badge = 20,
+    this.inset = EdgeInsetsDirectional.zero,
+    super.key,
+  });
   final ProviderListenable<RoomSummary?> room;
   final ProviderListenable<bool> cached;
+
+  /// The badge's size.
+  final double badge;
+
+  /// Where the badge is in the target, from its lower start corner.
+  final EdgeInsetsDirectional inset;
+
+  static const double target = 40;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -219,7 +235,18 @@ class TrustLock extends ConsumerWidget {
           builder: (_) => _TrustCard(room: room, cached: cached, page: c),
         ),
       ),
-      icon: TrustIcon(trust.level),
+      padding: inset,
+      alignment: AlignmentDirectional.bottomStart,
+      style: IconButton.styleFrom(
+        fixedSize: const Size.square(target),
+        minimumSize: const Size.square(target),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: CornerBadge(
+        size: badge,
+        color: Theme.of(c).colorScheme.surfaceContainerHighest,
+        child: TrustIcon(trust.level, size: badge * .7),
+      ),
     );
   }
 
@@ -228,7 +255,9 @@ class TrustLock extends ConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<ProviderListenable<RoomSummary?>>("room", room))
-      ..add(DiagnosticsProperty<ProviderListenable<bool>>("cached", cached));
+      ..add(DiagnosticsProperty<ProviderListenable<bool>>("cached", cached))
+      ..add(DoubleProperty("badge", badge))
+      ..add(DiagnosticsProperty<EdgeInsetsDirectional>("inset", inset));
   }
 }
 

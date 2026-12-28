@@ -4,6 +4,7 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:flutter/foundation.dart" show ValueListenable;
 import "package:material_ui/material_ui.dart";
 
 import "../components/deferred.dart";
@@ -15,7 +16,13 @@ import "../features/settings/presentation/route_settings_page.dart"
     deferred as route_settings;
 import "../features/settings/presentation/settings_page.dart"
     deferred as settings;
+import "../features/shares/application/actions.dart";
+import "../features/shares/application/feed.dart";
+import "../features/shares/presentation/share_viewer.dart" deferred as shares;
+import "share_route.dart";
 import "theme.dart";
+
+export "../features/shares/application/actions.dart";
 
 /// Settings and everything under it: accounts, devices, verification,
 /// licenses.
@@ -23,6 +30,9 @@ final settingsLibrary = DeferredLibrary(settings.loadLibrary);
 
 /// The photo and video viewer, with its video player.
 final lightboxLibrary = DeferredLibrary(lightbox.loadLibrary);
+
+/// The viewer of shared reels and posts.
+final sharesLibrary = DeferredLibrary(shares.loadLibrary);
 
 /// One chat's settings, with the alerts and reactions pages under it.
 final chatSettingsLibrary = DeferredLibrary(route_settings.loadLibrary);
@@ -38,6 +48,7 @@ Future<void> warmScreens() => Future.wait([
   for (final DeferredLibrary library in [
     settingsLibrary,
     lightboxLibrary,
+    sharesLibrary,
     chatSettingsLibrary,
     peopleLibrary,
   ])
@@ -132,5 +143,31 @@ Future<void> openLightbox(
     ),
     transitionsBuilder: (_, a, _, child) =>
         FadeTransition(opacity: a, child: child),
+  ),
+);
+
+/// Opens the share viewer at [initial], grown out of the card where [card]
+/// says it is.
+Future<void> openShareViewer(
+  BuildContext c, {
+  required ValueListenable<ShareFeed> feed,
+  required String initial,
+  required Rect? Function() card,
+  required ShareCalls actions,
+}) => Navigator.of(c, rootNavigator: true).push(
+  ShareRoute(
+    motion: c.motion,
+    card: card,
+    initial: initial,
+    builder: (onCurrent) => Deferred(
+      library: sharesLibrary,
+      dark: true,
+      builder: (_) => shares.ShareViewer(
+        feed: feed,
+        initial: initial,
+        actions: actions,
+        onCurrent: onCurrent,
+      ),
+    ),
   ),
 );

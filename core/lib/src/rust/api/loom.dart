@@ -9,9 +9,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'loom.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `shared`, `typer`, `view`
+// These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `share`, `shared`, `typer`, `view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -2489,6 +2489,44 @@ class SavedAs {
           store == other.store;
 }
 
+enum ShareKind {
+  reel,
+  post,
+  story,
+
+  /// A reply to a story, which only Messenger tells apart.
+  storyReply,
+}
+
+class SharedPost {
+  final ShareKind kind;
+
+  /// The post on its network, without the codes that say who shared it.
+  final String? url;
+
+  /// What the post's author wrote on it.
+  final String? caption;
+
+  /// What the sender wrote with it, shown as a message of its own.
+  final String? words;
+
+  const SharedPost({required this.kind, this.url, this.caption, this.words});
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ url.hashCode ^ caption.hashCode ^ words.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SharedPost &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          url == other.url &&
+          caption == other.caption &&
+          words == other.words;
+}
+
 /// An `m.login.sso` identity provider to sign in through.
 class SsoProvider {
   final String id;
@@ -2742,6 +2780,9 @@ class TimelineEntry {
   /// `kind` "poll" only: its answers and votes; `body` is the question.
   final Poll? poll;
 
+  /// A shared reel, post or story, drawn as a card around `media`.
+  final SharedPost? share;
+
   const TimelineEntry({
     required this.id,
     required this.sender,
@@ -2775,6 +2816,7 @@ class TimelineEntry {
     this.geoUri,
     this.html,
     this.poll,
+    this.share,
   });
 
   @override
@@ -2810,7 +2852,8 @@ class TimelineEntry {
       thread.hashCode ^
       geoUri.hashCode ^
       html.hashCode ^
-      poll.hashCode;
+      poll.hashCode ^
+      share.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2848,7 +2891,8 @@ class TimelineEntry {
           thread == other.thread &&
           geoUri == other.geoUri &&
           html == other.html &&
-          poll == other.poll;
+          poll == other.poll &&
+          share == other.share;
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.

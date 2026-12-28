@@ -790,6 +790,9 @@ abstract class Event with _$Event {
     /// The thread under this message, when it has replies: how many, who
     /// wrote them and the latest. Only a chat's messages have it.
     ThreadSummary? thread,
+
+    /// A shared reel, post or story, drawn as a card in place of [media].
+    SharedPost? share,
   }) = _Event;
 }
 

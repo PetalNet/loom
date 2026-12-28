@@ -4,6 +4,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        DoubleProperty,
         IterableProperty,
         ObjectFlagProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -19,6 +20,7 @@ import "../../networks/chat_adapter.dart";
 import "../../people/domain/room_address.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../shares/presentation/share_card.dart";
 import "../application/chat.dart";
 import "../application/members.dart";
 import "../application/message_actions.dart";
@@ -42,8 +44,9 @@ import "poll_card.dart";
 /// (#119, #238). A reply's original sits above it as a pill, so a reply can
 /// be a tile too.
 bool isTile(Event e) =>
+    e.share != null ||
     e.delivery != Delivery.failed &&
-    (isSticker(e) || _isPicture(e) && _caption(e) == null);
+        (isSticker(e) || _isPicture(e) && _caption(e) == null);
 
 /// One or more emoji and nothing else but space: flags, keycaps, and emoji
 /// with a skin tone or joined into one. A character that is text unless it
@@ -99,7 +102,9 @@ typedef MessageLink = ({Uri uri, bool whole, String? shown});
 
 /// The links a text message previews: the first five, each once.
 List<MessageLink> messageLinks(Event e, ChatAdapter chat) {
-  if (e.media != null ||
+  // A share asks nothing of its link until Open is tapped.
+  if (e.share != null ||
+      e.media != null ||
       e.geo != null ||
       e.delivery == Delivery.failed ||
       !chat.linkPreviews) {
@@ -123,9 +128,13 @@ class MessageContent extends ConsumerWidget {
     required this.links,
     required this.corners,
     required this.onMenu,
+    required this.maxWidth,
     this.stack,
     super.key,
   });
+
+  /// The most a share's card may take of the bubble column.
+  final double maxWidth;
 
   /// The message, or the first photo of [stack], which has its caption.
   final Event event;
@@ -235,7 +244,30 @@ class MessageContent extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (media != null && isSticker(e))
+        if (e.share case final share?) ...[
+          ShareCard(
+            e,
+            maxWidth: maxWidth,
+            corners: corners,
+            // A tap on a failed send retries it.
+            onOpen: media == null || e.delivery == Delivery.failed
+                ? null
+                : (card) => unawaited(dialogs.openShare(e, card)),
+          ),
+          // What the sender wrote with it is a message of its own.
+          if (share.words case final words?) ...[
+            const SizedBox(height: 2),
+            ClipRRect(
+              borderRadius: corners,
+              child: ColoredBox(
+                color: own
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainerHigh,
+                child: Padding(padding: bubblePadding, child: caption(words)),
+              ),
+            ),
+          ],
+        ] else if (media != null && isSticker(e))
           MediaView(media: media, sticker: true, label: e.body)
         else if (media != null && isAudio(e)) ...[
           MediaView(media: media, audio: true, own: own),
@@ -333,6 +365,7 @@ class MessageContent extends ConsumerWidget {
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(IterableProperty<MessageLink>("links", links))
       ..add(DiagnosticsProperty<BorderRadius>("corners", corners))
+      ..add(DoubleProperty("maxWidth", maxWidth))
       ..add(ObjectFlagProperty<ValueChanged<Offset>>.has("onMenu", onMenu));
   }
 }
