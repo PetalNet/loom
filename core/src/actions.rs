@@ -101,7 +101,7 @@ async fn alert_rules(
 
 /// The override rule that silences every chat of two people, or every
 /// larger one.
-fn off_rule(direct: bool) -> &'static str {
+pub(crate) fn off_rule(direct: bool) -> &'static str {
     if direct {
         "dev.petalnet.loom.direct_off"
     } else {
@@ -701,6 +701,7 @@ impl LoomClient {
             return network.context("not connected")?.set_muted(room_id, on);
         }
         self.set_room_rule(&room, on.then_some(M::Mute)).await?;
+        self.try_keep_sealed_pushed().await;
         // Refresh the cached mode the room list reads.
         room.user_defined_notification_mode().await;
         Ok(())
@@ -743,11 +744,12 @@ impl LoomClient {
         let id = room.room_id();
         let rules = settings.ruleset().await;
         let names_room = |c: &PushCondition| matches!(c, PushCondition::EventMatch(e) if e.key == "room_id" && e.pattern == *id);
-        let others = rules
-            .override_
-            .iter()
-            .chain(&rules.underride)
-            .any(|r| r.rule_id != *id && r.conditions.iter().any(names_room));
+        let others = rules.override_.iter().chain(&rules.underride).any(|r| {
+            r.rule_id != *id
+                    // Loom's own, which goes as the SDK clears the room's.
+                    && !r.rule_id.starts_with(crate::sealed::PREFIX)
+                    && r.conditions.iter().any(names_room)
+        });
         if !others {
             match mode {
                 Some(mode) => settings.set_room_notification_mode(id, mode).await?,
@@ -809,7 +811,10 @@ impl LoomClient {
             IsEncrypted as E, IsOneToOne as O, RoomNotificationMode as M,
         };
         use matrix_sdk::ruma::{
-            push::{PushCondition, RoomMemberCountConditionData, RoomMemberCountIs},
+            push::{
+                Action, PredefinedUnderrideRuleId, PushCondition, RoomMemberCountConditionData,
+                RoomMemberCountIs, SoundTweakValue, Tweak,
+            },
             uint,
         };
         let settings = self.push_settings().await;
@@ -845,6 +850,7 @@ impl LoomClient {
                         .await?
                 }
             }
+            self.try_keep_sealed_pushed().await;
             return Ok(alert_rules(&settings).await);
         }
         let mode = if level == AlertLevel::All {
@@ -853,16 +859,30 @@ impl LoomClient {
             M::MentionsAndKeywordsOnly
         };
         let one = if direct { O::Yes } else { O::No };
-        for encrypted in [E::Yes, E::No] {
-            settings
-                .set_default_room_notification_mode(encrypted, one, mode)
-                .await?;
-        }
+        settings
+            .set_default_room_notification_mode(E::No, one, mode)
+            .await?;
+        // Encrypted events are pushed under "mentions" too: the server cannot
+        // tell which of them are mentions (#538). Their rule alone, as the
+        // SDK's call for a kind of chat would set the poll rule to match.
+        let sealed = if direct {
+            PredefinedUnderrideRuleId::EncryptedRoomOneToOne
+        } else {
+            PredefinedUnderrideRuleId::Encrypted
+        };
+        let notify = vec![
+            Action::Notify,
+            Action::SetTweak(Tweak::Sound(SoundTweakValue::Default)),
+        ];
+        settings
+            .set_underride_push_rule_actions(sealed, notify)
+            .await?;
         if known == Some(true) {
             settings
                 .set_push_rule_enabled(RuleKind::Override, id, false)
                 .await?;
         }
+        self.try_keep_sealed_pushed().await;
         Ok(alert_rules(&settings).await)
     }
 
@@ -937,6 +957,7 @@ impl LoomClient {
             }
             None => {}
         }
+        self.try_keep_sealed_pushed().await;
         room.user_defined_notification_mode().await;
         Ok(())
     }
@@ -7379,23 +7400,29 @@ mod alert_rule_tests {
     }
 
     #[tokio::test]
-    async fn mentions_only_in_groups_quiets_both_group_rules() {
+    async fn mentions_only_in_groups_keeps_encrypted_events_pushed() {
         let (server, loom) = account().await;
         let rules = loom
             .set_default_alerts(false, AlertLevel::Mentions)
             .await
             .unwrap();
         let puts = sent(&server).await;
-        for rule in ["underride/.m.rule.message", "underride/.m.rule.encrypted"] {
-            assert!(
-                puts.contains(&(
-                    "PUT".into(),
-                    format!("{rule}/actions"),
-                    json!({"actions": []})
-                )),
-                "{rule} not quieted: {puts:?}"
-            );
-        }
+        assert!(
+            puts.contains(&(
+                "PUT".into(),
+                "underride/.m.rule.message/actions".into(),
+                json!({"actions": []})
+            )),
+            "{puts:?}"
+        );
+        // The server cannot see a mention in an encrypted message.
+        assert!(
+            puts.iter().all(
+                |(_, rule, body)| !rule.starts_with("underride/.m.rule.encrypted")
+                    || body["actions"] != json!([])
+            ),
+            "{puts:?}"
+        );
         // Chats of two people are a different rule and keep alerting.
         assert!(puts.iter().all(|(_, rule, _)| !rule.contains("one_to_one")));
         assert_eq!(
@@ -7612,13 +7639,13 @@ mod alert_rule_tests {
                 .respond_with(ResponseTemplate::new(code).set_body_json(json!({
                     "errcode": "M_FORBIDDEN", "error": "no"})))
         };
-        answer(r"/\.m\.rule\.encrypted/actions$", 200)
+        answer(r"/\.m\.rule\.message/actions$", 200)
             .mount(server.server())
             .await;
         answer(r"/pushrules/", 403).mount(server.server()).await;
         let failed = loom.set_default_alerts(false, AlertLevel::Mentions).await;
         assert!(failed.is_err());
-        // Encrypted groups are quiet now, so "All" would not be true.
+        // Plain messages to groups are quiet now, so "All" would not be true.
         let rules = loom.alert_rules().await;
         assert_eq!(rules.groups, AlertLevel::Mentions);
         assert_eq!(rules.direct, AlertLevel::All);

@@ -36,6 +36,7 @@ pub mod polls;
 pub mod presence;
 pub mod room_details;
 pub mod rooms;
+mod sealed;
 pub mod search;
 pub mod shares;
 pub mod signin;
@@ -2578,6 +2579,7 @@ impl LoomClient {
             return Ok(());
         }
         self.check_keys_once_synced();
+        self.watch_sealed();
         let wake = self.sync_wake.clone();
         let client = self.client.clone();
         let news = self.sync_news();
@@ -9590,9 +9592,9 @@ mod tests {
             .take(3)
             .collect();
         assert_eq!(waits, ["30000", "0", "30000"]);
-        // The outbox, one worker, the check of the account's keys and two
-        // observers, all owned by this account.
-        assert_eq!(loom.tasks.lock().unwrap().len(), 5);
+        // The outbox, one worker, the check of the account's keys, the keeper
+        // of its push rules and two observers, all owned by this account.
+        assert_eq!(loom.tasks.lock().unwrap().len(), 6);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
     }
