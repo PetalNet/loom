@@ -191,7 +191,8 @@ background delivery, notification actions). A Java or Kotlin crash is written
 down by `LoomApplication.kt` as classes, methods and lines, and a native crash
 as its signal alone; the next start sends it. Not covered: the web page's own
 JavaScript and service worker, and the separate `:openbubbles` process. Stacks
-from the web build are not mapped back to source yet. The server records the
+from the web build show only positions: `ui/tool/symbolicate.dart` names them
+from the build's source maps. The server records the
 address a report came from, shortened as its settings say.
 
 ### Load times of the web build
