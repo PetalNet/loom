@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.content.pm.ShortcutManager
 import android.net.Uri
 import android.os.Build
@@ -102,6 +103,18 @@ class MainActivity : FlutterActivity() {
     private fun signInScheme(): String =
         if (packageName.endsWith(".test")) "io.github.petalnet.loom.test" else "io.github.petalnet.loom"
 
+    // Music and the like pause while the microphone is on. Losing the focus
+    // again, as to a spoken direction, does not stop the recording: the
+    // recorder's own focus handling would pause it without a word.
+    private val others = AudioManager.OnAudioFocusChangeListener {}
+
+    @Suppress("DEPRECATION")
+    private fun quietOthers(on: Boolean) {
+        val audio = getSystemService(AudioManager::class.java)
+        if (on) audio.requestAudioFocus(others, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        else audio.abandonAudioFocus(others)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         Haptics.listen(this, flutterEngine.dartExecutor.binaryMessenger)
@@ -119,8 +132,10 @@ class MainActivity : FlutterActivity() {
         screen = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.petalnet.loom/screen").also {
             it.setMethodCallHandler { call, result ->
                 if (call.method == "keepOn") {
-                    if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    val on = call.arguments == true
+                    if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    quietOthers(on)
                     result.success(null)
                 } else {
                     result.notImplemented()

@@ -73,6 +73,10 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
   Ticker? _ticker;
   Duration _last = Duration.zero;
 
+  /// When the take now being heard began, for the time: it starts over if the
+  /// recorder moves to another microphone.
+  Duration _since = Duration.zero;
+
   /// What the bar last showed, kept while it fades back to the text field.
   VoiceDraft? _draft;
 
@@ -83,6 +87,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
     final double step = (elapsed - _last).inMicroseconds / 1000;
     _last = elapsed;
     final double heard = widget.levels.values.length.toDouble();
+    if (heard == 0 && _head > 0) _since = elapsed;
     if (_still) {
       _head = heard;
     } else {
@@ -96,7 +101,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
                       math.max(0, pace))
               .clamp(math.max(0, heard - 3), heard);
     }
-    _seconds.value = elapsed.inSeconds;
+    _seconds.value = (elapsed - _since).inSeconds;
     _clock.value = elapsed.inMicroseconds / 1000;
   }
 
@@ -105,6 +110,7 @@ class _VoiceBarState extends State<VoiceBar> with TickerProviderStateMixin {
       final Ticker ticker = _ticker ??= createTicker(_tick);
       if (!ticker.isActive) {
         _last = Duration.zero;
+        _since = Duration.zero;
         _head = 0;
         _seconds.value = 0;
         _clock.value = 0;
