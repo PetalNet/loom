@@ -210,7 +210,7 @@ void main() {
       final Set<String> one = await built(
         () => session.markUnread(roomId: first),
       );
-      check(one).contains("_ChannelsDot");
+      check(one).contains("_TabDot");
       for (final Set<String> names in [
         one,
         await built(() => session.markUnread(roomId: second)),
@@ -219,7 +219,7 @@ void main() {
         check(names).not((n) => n.contains("Inbox"));
         check(names).not((n) => n.contains("_InboxList"));
         if (!identical(names, one)) {
-          check(names).not((n) => n.contains("_ChannelsDot"));
+          check(names).not((n) => n.contains("_TabDot"));
         }
       }
     });

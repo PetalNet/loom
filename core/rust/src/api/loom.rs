@@ -160,6 +160,9 @@ pub struct RoomSummary {
     pub poll_answer_length: u32,
     #[frb(default = true)]
     pub poll_repeats: bool,
+    /// Joined members who may be agents by what `watch_agents` was last
+    /// told. None while that cannot be said.
+    pub agent_members: Option<Vec<String>>,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -1161,6 +1164,7 @@ impl LoomSession {
                             poll_max_answers: r.poll_max_answers,
                             poll_answer_length: r.poll_answer_length,
                             poll_repeats: r.poll_repeats,
+                            agent_members: r.agent_members,
                         })
                         .collect(),
                 })
@@ -2179,6 +2183,12 @@ impl LoomSession {
                 .await
         })
         .await
+    }
+
+    /// Has every room's row name the members that match one of `rules`
+    /// (`@<glob>:<server>`) or are one of `users`.
+    pub async fn watch_agents(&self, rules: Vec<String>, users: Vec<String>) {
+        self.inner.watch_agents(rules, users);
     }
 
     /// The Matrix user IDs this account ignores (`m.ignored_user_list`),

@@ -255,8 +255,9 @@ class _MovedNotice extends HookConsumerWidget {
 
 /// The toolbar's two windows, at the head of the panel beside the rail.
 class _PanelTabs extends StatelessWidget {
-  const new({required this.tab, required this.onSelect});
+  const new({required this.tab, required this.onSelect, required this.agents});
   final String tab;
+  final bool agents;
   final ValueChanged<String> onSelect;
 
   @override
@@ -268,29 +269,30 @@ class _PanelTabs extends StatelessWidget {
         spacing: 8,
         children: [
           for (final t in _Toolbar.tabs.skip(1))
-            ChoiceChip(
-              label: t == "Channels"
-                  ? Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Text(t),
-                        // In the chip's own padding, past the word.
-                        const PositionedDirectional(
-                          top: -2,
-                          end: -10,
-                          child: _ChannelsDot(),
-                        ),
-                      ],
-                    )
-                  : Text(t),
-              selected: tab == t,
-              showCheckmark: false,
-              side: BorderSide.none,
-              shape: const StadiumBorder(),
-              backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
-              selectedColor: Theme.of(c).colorScheme.secondaryContainer,
-              onSelected: (_) => onSelect(t),
-            ),
+            if (agents || t != "Agents")
+              ChoiceChip(
+                label: t != "Chats"
+                    ? Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Text(t),
+                          // In the chip's own padding, past the word.
+                          PositionedDirectional(
+                            top: -2,
+                            end: -10,
+                            child: _TabDot(tab: t),
+                          ),
+                        ],
+                      )
+                    : Text(t),
+                selected: tab == t,
+                showCheckmark: false,
+                side: BorderSide.none,
+                shape: const StadiumBorder(),
+                backgroundColor: Theme.of(c).colorScheme.surfaceContainerHigh,
+                selectedColor: Theme.of(c).colorScheme.secondaryContainer,
+                onSelected: (_) => onSelect(t),
+              ),
         ],
       ),
     ),
@@ -301,6 +303,7 @@ class _PanelTabs extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("tab", tab))
+      ..add(FlagProperty("agents", value: agents, ifTrue: "agents"))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect));
   }
 }
@@ -429,12 +432,18 @@ class _InboxList extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final InboxFilter filter = ref.watch(inboxFiltersProvider);
-    final InboxFilter(:bool searching, :bool channels, :bool panel) = filter;
+    final InboxFilter(
+      :bool searching,
+      :bool channels,
+      :bool agents,
+      :bool panel,
+    ) = filter;
     final (
       :bool loaded,
       :IList<String> visible,
       :bool pins,
       :bool waiting,
+      :IList<String> archived,
     ) = ref.watch(
       inboxViewProvider.select(
         (v) => (
@@ -442,6 +451,7 @@ class _InboxList extends HookConsumerWidget {
           visible: v.visible,
           pins: v.pinIds.isNotEmpty,
           waiting: v.waiting.isNotEmpty,
+          archived: v.archived,
         ),
       ),
     );
@@ -515,7 +525,9 @@ class _InboxList extends HookConsumerWidget {
                     ids: visible.unlockView,
                     scope: scope,
                     padding: const EdgeInsets.symmetric(horizontal: _gutter),
-                    empty: pins ? null : const _EmptyInbox(),
+                    empty: pins || archived.isNotEmpty
+                        ? null
+                        : const _EmptyInbox(),
                     row: (id) => _tile((
                       id: id,
                       prefix: "",
@@ -525,6 +537,10 @@ class _InboxList extends HookConsumerWidget {
                       grouped: false,
                     )),
                   ),
+                ),
+              if (agents)
+                SliverToBoxAdapter(
+                  child: _ArchivedAgents(ids: archived, compact: panel),
                 ),
               // Every tab's rows scroll on under the toolbar.
               SliverToBoxAdapter(
@@ -548,6 +564,95 @@ class _InboxList extends HookConsumerWidget {
       ..add(DiagnosticsProperty<ValueListenable<double>>("stuck", stuck))
       ..add(DiagnosticsProperty<ScrollController>("scroll", scroll))
       ..add(ObjectFlagProperty<ValueChanged<ChatsView>>.has("onView", onView));
+  }
+}
+
+/// The archived chats of agents, folded away at the foot of the Agents tab.
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
+class _ArchivedAgents extends HookWidget {
+  const new({required this.ids, required this.compact});
+  final IList<String> ids;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext c) {
+    final ValueNotifier<bool> open = useState(false);
+    final ColorScheme cs = Theme.of(c).colorScheme;
+    return UnfoldSlot(
+      child: ids.isEmpty
+          ? null
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _gutter),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    button: true,
+                    expanded: open.value,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => open.value = !open.value,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          spacing: 12,
+                          children: [
+                            Icon(
+                              Symbols.archive_rounded,
+                              size: 20,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            Expanded(
+                              child: Text(
+                                "Archived",
+                                style: type(14, FontWeight.w600, c.muted),
+                              ),
+                            ),
+                            AnimatedRotation(
+                              turns: open.value ? .5 : 0,
+                              duration: c.motion,
+                              curve: Unfold.curve,
+                              child: Icon(
+                                Symbols.expand_more_rounded,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Unfold(
+                    open: open.value,
+                    child: Column(
+                      children: [
+                        for (final String id in ids)
+                          _tile((
+                            id: id,
+                            prefix: "archived ",
+                            tagged: false,
+                            compact: compact,
+                            hash: false,
+                            grouped: false,
+                          )),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(IterableProperty<String>("ids", ids))
+      ..add(FlagProperty("compact", value: compact, ifTrue: "compact"));
   }
 }
 
@@ -659,6 +764,13 @@ class _EmptyInbox extends ConsumerWidget {
         ),
       };
     }
+    if (filter.agents) {
+      return EmptyState(
+        Symbols.smart_toy_rounded,
+        "No agents yet",
+        "Chats with your agents show up here. ${c.hold} a chat and pick Mark as agent, or add a rule in Settings.",
+      );
+    }
     return filter.channels
         ? EmptyState(
             Symbols.tag_rounded,
@@ -724,8 +836,16 @@ Future<void> _openMenu(
     canCombine: book.canCombine(r.contact),
     // What the user sent to Channels, or Loom put there itself, can come
     // back (#42). A Discord or Slack server's own channels stay (#426).
+    underAgents: person.kind == Kind.agents,
+    toAgents: book.agentsShown ? person.kind != Kind.agents : null,
+    // Only a person, or a chat already marked, can be marked.
+    agent:
+        (book.isPerson(person) || person.agent) &&
+            !person.routes.any((e) => rooms[e.roomId]?.isBridgeBot ?? false)
+        ? person.agent
+        : null,
     toChannels: switch (person.kind) {
-      Kind.chats => true,
+      Kind.chats || Kind.agents => true,
       Kind.channels
           when (moves[person.id] ?? false) ||
               person.routes.every((e) => placedByLoom(rooms[e.roomId])) =>

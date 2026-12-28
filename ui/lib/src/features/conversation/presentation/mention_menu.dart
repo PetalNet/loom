@@ -14,6 +14,7 @@ import "../../../shared/shown_id.dart";
 import "../../composer/presentation/mentions.dart";
 import "../../people/application/address_book.dart";
 import "../../people/domain/app_profile.dart";
+import "../../people/presentation/account_agent_badge.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "sender_face.dart";
@@ -78,7 +79,15 @@ class MentionMenu extends ConsumerWidget {
                             ),
                           )
                         else
-                          SenderFace(name: p.name, avatar: p.avatar, size: 28),
+                          AccountAgentBadged(
+                            userId: p.userId,
+                            size: 28,
+                            child: SenderFace(
+                              name: p.name,
+                              avatar: p.avatar,
+                              size: 28,
+                            ),
+                          ),
                         Flexible(
                           child: Text(
                             mentionLabel(p.name, p.userId),

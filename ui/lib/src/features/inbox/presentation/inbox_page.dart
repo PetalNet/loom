@@ -187,6 +187,9 @@ class _InboxPage extends HookConsumerWidget {
     final bool picking = ref.watch(
       inboxPicksProvider.select((picks) => picks.isNotEmpty),
     );
+    final bool agents = ref.watch(
+      addressBookProvider(session).select((b) => b.agentsShown),
+    );
     final ScrollController scroll = useScrollController();
     final FocusNode field = useFocusNode();
     // The bar's marker, and the page that goes with it.
@@ -242,6 +245,7 @@ class _InboxPage extends HookConsumerWidget {
     }
 
     tabs
+      ..last = agents ? _Toolbar.tabs.length - 1 : _Toolbar.tabs.length - 2
       ..still = c.motion == Duration.zero
       ..shown = (() => _Toolbar.tabs.indexOf(current().tab))
       ..onChange = (tab) {
@@ -278,6 +282,21 @@ class _InboxPage extends HookConsumerWidget {
         await reveal.animateTo(1, duration: enter, curve: easeEnter);
       }());
     }
+
+    // The last agent has gone: so has the tab, and Chats is what is left.
+    useEffect(() {
+      if (agents) return null;
+      if (window.value == "Agents") window.value = "Chats";
+      if (current().tab == "Agents") {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!c.mounted || current().tab != "Agents") return;
+          change("Chats");
+          position.value = _Toolbar.tabs.indexOf("Chats").toDouble();
+        });
+      }
+      return null;
+      // ignore_keys: current, change, window, position, c
+    }, [agents]);
 
     // Opens or closes Search. Set below, once it is there.
     final ObjectRef<VoidCallback> turnSearch = useRef(() {});
@@ -460,7 +479,11 @@ class _InboxPage extends HookConsumerWidget {
                           if (filter.panel) ...[
                             _SearchBar(focus: field, onQuery: find),
                             if (!filter.searching)
-                              _PanelTabs(tab: filter.tab, onSelect: change),
+                              _PanelTabs(
+                                tab: filter.tab,
+                                onSelect: change,
+                                agents: agents,
+                              ),
                           ] else if (filter.searching)
                             _PullBar(
                               pull: pull,
@@ -527,6 +550,7 @@ class _InboxPage extends HookConsumerWidget {
                           ? const SizedBox(height: 52)
                           : _Toolbar(
                               motion: tabs,
+                              agents: agents,
                               onSelect: select,
                               onGrab: () {
                                 if (busy()) return;
@@ -1298,6 +1322,7 @@ class ReadWaitingMark extends ConsumerWidget {
 /// label move with it on the same frame (#386).
 class _Toolbar extends StatelessWidget {
   const new({
+    required this.agents,
     required this.motion,
     required this.onSelect,
     required this.onGrab,
@@ -1310,15 +1335,32 @@ class _Toolbar extends StatelessWidget {
   final VoidCallback onGrab;
   final VoidCallback onNewChat;
 
-  static const List<String> tabs = ["Search", "Chats", "Channels"];
+  static const List<String> tabs = ["Search", "Chats", "Channels", "Agents"];
+
+  /// Whether Agents is one of the destinations.
+  final bool agents;
   static const List<IconData> _icons = [
     Symbols.search_rounded,
     Symbols.chat_bubble_rounded,
     Symbols.tag_rounded,
+    Symbols.smart_toy_rounded,
   ];
 
+  /// Agents' slot opens and closes as the destination comes and goes, rather
+  /// than the bar jumping to another width.
   @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(end: agents ? 1 : 0),
+    duration: c.motion,
+    curve: Unfold.curve,
+    builder: (c, fourth, _) => _bar(c, fourth),
+  );
+
+  /// The bar with [fourth] of Agents' slot open.
+  Widget _bar(BuildContext c, double fourth) {
+    final int count = fourth > 0 ? tabs.length : tabs.length - 1;
+    // How much of its slot each destination has.
+    double open(int i) => i == 3 ? fourth : 1;
     final ColorScheme cs = Theme.of(c).colorScheme;
     const shadow = [
       BoxShadow(color: Color(0x99000000), blurRadius: 8, offset: Offset(0, 2)),
@@ -1328,7 +1370,7 @@ class _Toolbar extends StatelessWidget {
     // A selected slot fits its label: 14 dp, the icon, 7 dp, the label and
     // 14 dp.
     final List<double> chips = [
-      for (final name in tabs)
+      for (final name in tabs.take(count))
         () {
           final painter = TextPainter(
             text: TextSpan(text: name, style: label),
@@ -1345,9 +1387,11 @@ class _Toolbar extends StatelessWidget {
       builder: (c, limits) {
         // Everything but the selected slot takes 159 dp: the pill's 7 dp
         // edges, two bare slots, the divider, the windows' gaps and the New
-        // chat button. Labels show only where the widest one fits, so the
-        // bar never changes kind between tabs.
-        final bool labelled = limits.maxWidth >= 159 + chips.reduce(math.max);
+        // chat button. Agents is one more slot and its gap. Labels show only
+        // where the widest one fits, so the bar never changes kind between
+        // tabs.
+        final bool labelled =
+            limits.maxWidth >= 159 + (agents ? 41 : 0) + chips.reduce(math.max);
         return SizedBox(
           height: 52,
           child: Row(
@@ -1386,44 +1430,43 @@ class _Toolbar extends StatelessWidget {
                           final double seen = motion.at;
                           final double at = seen.clamp(
                             0,
-                            (tabs.length - 1).toDouble(),
+                            (count - 1).toDouble(),
                           );
                           // How selected each slot is, from 0 to 1.
                           final List<double> on = [
-                            for (var i = 0; i < tabs.length; i++)
+                            for (var i = 0; i < count; i++)
                               (1 - (at - i).abs()).clamp(0.0, 1.0),
                           ];
                           final List<double> widths = [
-                            for (var i = 0; i < tabs.length; i++)
-                              if (labelled)
-                                38 + (chips[i] - 38) * on[i]
-                              else
-                                38.0,
+                            for (var i = 0; i < count; i++)
+                              (labelled ? 38 + (chips[i] - 38) * on[i] : 38.0) *
+                                  open(i),
                           ];
                           // Search, the 11 dp divider, then the windows 3 dp
                           // apart.
-                          final List<double> lefts = [
-                            0.0,
-                            widths[0] + 11,
-                            widths[0] + 11 + widths[1] + 3,
-                          ];
+                          List<double> starts(List<double> w) {
+                            final List<double> lefts = [0.0, w[0] + 11];
+                            for (var i = 2; i < count; i++) {
+                              lefts.add(lefts[i - 1] + w[i - 1] + 3 * open(i));
+                            }
+                            return lefts;
+                          }
+
+                          final List<double> lefts = starts(widths);
                           // The marker runs straight from one slot's
                           // resting place to the next, so it never doubles
                           // back while the slots change width under it.
                           (double, double) rest(int i) {
                             final List<double> w = [
-                              for (var j = 0; j < tabs.length; j++)
-                                if (labelled && j == i) chips[j] else 38.0,
+                              for (var j = 0; j < count; j++)
+                                (labelled && j == i ? chips[j] : 38.0) *
+                                    open(j),
                             ];
-                            final double left = switch (i) {
-                              0 => 0.0,
-                              1 => w[0] + 11,
-                              _ => w[0] + 11 + w[1] + 3,
-                            };
+                            final double left = starts(w)[i];
                             return (left, left + w[i]);
                           }
 
-                          final int from = at.floor().clamp(0, tabs.length - 2);
+                          final int from = at.floor().clamp(0, count - 2);
                           final double part = seen - from;
                           final (double fromStart, double fromEnd) = rest(from);
                           final (double toStart, double toEnd) = rest(from + 1);
@@ -1431,7 +1474,7 @@ class _Toolbar extends StatelessWidget {
                               fromStart + (toStart - fromStart) * part;
                           final double end = fromEnd + (toEnd - fromEnd) * part;
                           return SizedBox(
-                            width: lefts[2] + widths[2] + 3,
+                            width: lefts.last + widths.last + 3,
                             height: 38,
                             child: Stack(
                               clipBehavior: Clip.none,
@@ -1467,7 +1510,7 @@ class _Toolbar extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                for (var i = 0; i < tabs.length; i++)
+                                for (var i = 0; i < count; i++)
                                   Positioned(
                                     left: lefts[i],
                                     width: widths[i],
@@ -1558,11 +1601,11 @@ class _Toolbar extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (tabs[i] == "Channels")
+                if (tabs[i] == "Channels" || tabs[i] == "Agents")
                   Positioned(
                     left: inset + 15,
                     top: 6,
-                    child: const _ChannelsDot(),
+                    child: _TabDot(tab: tabs[i]),
                   ),
                 // The label comes in over the second half, once the slot
                 // has room for most of it.
@@ -1597,6 +1640,7 @@ class _Toolbar extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(FlagProperty("agents", value: agents, ifTrue: "agents"))
       ..add(DiagnosticsProperty<_TabMotion>("motion", motion))
       ..add(ObjectFlagProperty<ValueChanged<String>>.has("onSelect", onSelect))
       ..add(ObjectFlagProperty<VoidCallback>.has("onGrab", onGrab))
@@ -1604,19 +1648,23 @@ class _Toolbar extends StatelessWidget {
   }
 }
 
-/// The dot on the Channels tab while a channel that isn't muted is unread
-/// (#42): chats go there by themselves, and Chats' Unread leaves them out.
-/// It takes no room of its own, so a tab is the same size with and without.
-class _ChannelsDot extends ConsumerWidget {
-  const new({this.label = "Unread"});
+/// The dot on the Channels or Agents tab while a chat there that isn't muted
+/// is unread (#42): Chats' Unread leaves those out. It takes no room of its
+/// own, so a tab is the same size with and without.
+class _TabDot extends ConsumerWidget {
+  const new({required this.tab, this.label = "Unread"});
+  final String tab;
 
-  /// What a screen reader says: more where no tab names the channels.
+  /// What a screen reader says: more where no tab names the chats.
   final String label;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
     final bool unread = ref.watch(
-      channelsUnreadProvider(ref.watch(currentSessionProvider)),
+      tab == "Agents"
+          ? agentsUnreadProvider(session)
+          : channelsUnreadProvider(session),
     );
     return AnimatedOpacity(
       opacity: unread ? 1 : 0,
@@ -1628,6 +1676,8 @@ class _ChannelsDot extends ConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(StringProperty("label", label));
+    properties
+      ..add(StringProperty("tab", tab))
+      ..add(StringProperty("label", label));
   }
 }

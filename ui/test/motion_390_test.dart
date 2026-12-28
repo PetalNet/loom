@@ -115,7 +115,7 @@ void main() {
   testWidgets("More in a chat's menu turns its chevron as it unfolds", (
     t,
   ) async {
-    await app(t, size: const Size(420, 1000));
+    await app(t, size: const Size(420, 1060));
     await t.longPress(find.text("Remy Diaz").hitTestable().first);
     await t.pumpAndSettle();
     await turnsWithMore(t);
@@ -591,7 +591,7 @@ void main() {
   });
 
   testWidgets("More unfolds inside the chat menu", (t) async {
-    await app(t, size: const Size(420, 1000));
+    await app(t, size: const Size(420, 1060));
     await t.longPress(find.text("Remy Diaz"));
     await t.pumpAndSettle();
     final Finder menu = find

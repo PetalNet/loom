@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -285454561;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1943031501;
 
 // Section: executor
 
@@ -7794,6 +7794,70 @@ fn wire__crate__api__loom__LoomSession_verification_state_impl(
         },
     )
 }
+fn wire__crate__api__loom__LoomSession_watch_agents_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LoomSession_watch_agents",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LoomSession>,
+            >>::sse_decode(&mut deserializer);
+            let api_rules = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_users = <Vec<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, ()>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = Ok::<_, ()>({
+                            crate::api::loom::LoomSession::watch_agents(
+                                &*api_that_guard,
+                                api_rules,
+                                api_users,
+                            )
+                            .await;
+                        })?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__loom__LoomSession_withdraw_request_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -9766,6 +9830,17 @@ impl SseDecode for Option<u64> {
     }
 }
 
+impl SseDecode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<f32>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10296,6 +10371,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_pollMaxAnswers = <u32>::sse_decode(deserializer);
         let mut var_pollAnswerLength = <u32>::sse_decode(deserializer);
         let mut var_pollRepeats = <bool>::sse_decode(deserializer);
+        let mut var_agentMembers = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::loom::RoomSummary {
             id: var_id,
             name: var_name,
@@ -10348,6 +10424,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
             poll_max_answers: var_pollMaxAnswers,
             poll_answer_length: var_pollAnswerLength,
             poll_repeats: var_pollRepeats,
+            agent_members: var_agentMembers,
         };
     }
 }
@@ -11272,55 +11349,58 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        125 => wire__crate__api__loom__LoomSession_withdraw_request_impl(
+        125 => {
+            wire__crate__api__loom__LoomSession_watch_agents_impl(port, ptr, rust_vec_len, data_len)
+        }
+        126 => wire__crate__api__loom__LoomSession_withdraw_request_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        126 => wire__crate__api__loom__LoomSession_write_contacts_impl(
+        127 => wire__crate__api__loom__LoomSession_write_contacts_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        127 => {
+        128 => {
             wire__crate__api__loom__LoomSession_write_draft_impl(port, ptr, rust_vec_len, data_len)
         }
-        128 => {
+        129 => {
             wire__crate__api__loom__MediaCancellation_cancel_impl(port, ptr, rust_vec_len, data_len)
         }
-        129 => {
+        130 => {
             wire__crate__api__loom__MediaCancellation_create_impl(port, ptr, rust_vec_len, data_len)
         }
-        130 => wire__crate__api__loom__SubscriptionCancellation_cancel_impl(
+        131 => wire__crate__api__loom__SubscriptionCancellation_cancel_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        131 => wire__crate__api__loom__SubscriptionCancellation_create_impl(
+        132 => wire__crate__api__loom__SubscriptionCancellation_create_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        132 => wire__crate__api__loom__beeper_login_impl(port, ptr, rust_vec_len, data_len),
-        133 => wire__crate__api__loom__beeper_request_code_impl(port, ptr, rust_vec_len, data_len),
-        134 => {
+        133 => wire__crate__api__loom__beeper_login_impl(port, ptr, rust_vec_len, data_len),
+        134 => wire__crate__api__loom__beeper_request_code_impl(port, ptr, rust_vec_len, data_len),
+        135 => {
             wire__crate__api__loom__browser_sign_in_cancel_impl(port, ptr, rust_vec_len, data_len)
         }
-        135 => {
+        136 => {
             wire__crate__api__loom__browser_sign_in_finish_impl(port, ptr, rust_vec_len, data_len)
         }
-        136 => wire__crate__api__loom__browser_sign_in_url_impl(port, ptr, rust_vec_len, data_len),
-        137 => wire__crate__api__loom__core_faults_impl(port, ptr, rust_vec_len, data_len),
-        138 => wire__crate__api__loom__discover_login_impl(port, ptr, rust_vec_len, data_len),
-        139 => wire__crate__api__loom__init_app_impl(port, ptr, rust_vec_len, data_len),
-        140 => wire__crate__api__loom__keep_sign_in_impl(port, ptr, rust_vec_len, data_len),
-        141 => wire__crate__api__loom__password_login_impl(port, ptr, rust_vec_len, data_len),
-        142 => wire__crate__api__loom__restore_session_impl(port, ptr, rust_vec_len, data_len),
-        143 => wire__crate__api__loom__stop_core_faults_impl(port, ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__loom__browser_sign_in_url_impl(port, ptr, rust_vec_len, data_len),
+        138 => wire__crate__api__loom__core_faults_impl(port, ptr, rust_vec_len, data_len),
+        139 => wire__crate__api__loom__discover_login_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__loom__init_app_impl(port, ptr, rust_vec_len, data_len),
+        141 => wire__crate__api__loom__keep_sign_in_impl(port, ptr, rust_vec_len, data_len),
+        142 => wire__crate__api__loom__password_login_impl(port, ptr, rust_vec_len, data_len),
+        143 => wire__crate__api__loom__restore_session_impl(port, ptr, rust_vec_len, data_len),
+        144 => wire__crate__api__loom__stop_core_faults_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -12301,6 +12381,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.poll_max_answers.into_into_dart().into_dart(),
             self.poll_answer_length.into_into_dart().into_dart(),
             self.poll_repeats.into_into_dart().into_dart(),
+            self.agent_members.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13590,6 +13671,16 @@ impl SseEncode for Option<u64> {
     }
 }
 
+impl SseEncode for Option<Vec<String>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<f32>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14007,6 +14098,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <u32>::sse_encode(self.poll_max_answers, serializer);
         <u32>::sse_encode(self.poll_answer_length, serializer);
         <bool>::sse_encode(self.poll_repeats, serializer);
+        <Option<Vec<String>>>::sse_encode(self.agent_members, serializer);
     }
 }
 

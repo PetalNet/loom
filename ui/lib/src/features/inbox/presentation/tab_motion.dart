@@ -56,7 +56,9 @@ class _TabMotion {
   /// holds: past halfway, so that a finger there does not flick between two.
   static const double _clear = 0.6;
 
-  static final int _last = _Toolbar.tabs.length - 1;
+  /// The last tab there is: Agents is not one until there are agents.
+  int last = _Toolbar.tabs.length - 2;
+  int get _last => last;
 
   /// Where a spring is taking the marker, and which way.
   int? _to;
@@ -65,8 +67,8 @@ class _TabMotion {
   /// It has been there: a spring that goes past moves the marker only.
   bool _landed = false;
 
-  /// On the way from Search to Channels or back, over a Chats that never
-  /// shows.
+  /// On the way to a tab further off than the next, over tabs that never
+  /// show.
   bool _passing = false;
 
   /// Keeps a page as bright as it was when a finger or another tab took hold
@@ -128,7 +130,7 @@ class _TabMotion {
   /// halfway to the next.
   double get _bright {
     if (_pulled || still || _landed && _page == _to) return 1;
-    if (_passing && near == 1) return 0;
+    if (_passing && near != _to && near != shown()) return 0;
     return ((1 - 2 * _away.abs()) * _lift).clamp(0, 1);
   }
 
@@ -148,7 +150,7 @@ class _TabMotion {
     }
     if (_held) return _keep();
     final int tab = near;
-    if (_passing && tab == 1) return;
+    if (_passing && tab != to && tab != shown()) return;
     if (tab == to) _passing = false;
     if (tab == shown()) return;
     _lift = 1;
@@ -223,12 +225,12 @@ class _TabMotion {
     return speed;
   }
 
-  /// Brings in Chats, which the marker was passing over, in its own time.
+  /// Brings in the tab the marker was passing over, in its own time.
   void _bringIn() {
     _passing = false;
     // A page that was held goes first, and then Chats comes in by itself.
     if (_held) return;
-    onChange(1);
+    onChange(near);
     reveal.value = 0;
     _fade(1);
   }
@@ -243,8 +245,8 @@ class _TabMotion {
       return onHead(to);
     }
     final int from = near;
-    if (to == 1 && _passing && from == 1) _bringIn();
-    _passing = (from - to).abs() == 2 || _passing && from == 1;
+    if (_passing && from == to && from != shown()) _bringIn();
+    _passing = (from - to).abs() > 1 || _passing && from != shown();
     final double way = to - position.value;
     _to = to;
     _way = way == 0 ? speed.sign : way.sign;
@@ -274,7 +276,7 @@ class _TabMotion {
   void grab() {
     _dragging = true;
     _hold();
-    if (_passing && near == 1) _bringIn();
+    if (_passing && near != shown()) _bringIn();
     _passing = false;
     _frame = null;
     _wait();

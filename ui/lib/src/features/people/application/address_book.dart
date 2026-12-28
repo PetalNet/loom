@@ -21,6 +21,7 @@ import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../domain/agents.dart";
 import "../domain/app_profile.dart";
 import "../domain/people_book.dart";
 
@@ -116,6 +117,15 @@ final ProviderFamily<String?, LoomSession> savedAddressBookProvider = Provider
 /// `source` is its entry in the store.
 typedef LinkedAccount = ({String source, String userId, String name});
 
+/// The field of the user's own mark, by contact. Not `agent/<id>`: apps from
+/// before the Agents tab take a chat marked there out of Chats and list it
+/// nowhere else.
+String _agentField(String id) => "agentMark/$id";
+
+/// What `agent_room/<id>` holds.
+const toAgents = "agents";
+const toChats = "chats";
+
 /// The name of a card that has none.
 const unnamed = "Contact";
 
@@ -190,6 +200,24 @@ class AddressBook extends ChangeNotifier {
   /// It wins over where a chat's rooms would put it.
   /// Stored as `channel/<id>` in [store], so every verified device agrees.
   IMap<String, bool> channelMoves = const IMapConst({});
+
+  /// The user's own choice of Agents or Chats ([toAgents], [toChats]), by
+  /// room. Stored as `agent_room/<id>`; it wins over every other placing.
+  IMap<String, String> agentMoves = const IMapConst({});
+
+  /// The MXID rules that make an account an agent ([matchesAgentRule]),
+  /// sorted. Stored as `agentRule/<rule>`.
+  IList<String> agentRules = const IListConst([]);
+
+  /// Whether Loom shows anything of agents (the tab, moves to and from it):
+  /// once there is a rule, a marked agent or a chat listed there.
+  bool agentsShown = false;
+
+  /// What was marked by hand, by account.
+  Map<String, bool> _marked = {};
+
+  /// What the core was last asked to look for.
+  (IList<String>, ISet<String>)? _watched;
 
   /// Accounts linked by hand, by contact.
   Map<String, List<LinkedAccount>> accounts = {};
@@ -301,7 +329,8 @@ class AddressBook extends ChangeNotifier {
         linked.map((r) => r.avatar).nonNulls.firstOrNull;
   }
 
-  void _indexProfiles(Map<String, List<RoomSummary>> groups) {
+  /// Accounts linked by hand, by contact ([accounts]).
+  void _indexAccounts() {
     accounts = {};
     for (final String source in store.ids("account")) {
       final String main = store.root(source);
@@ -313,6 +342,9 @@ class AddressBook extends ChangeNotifier {
         name: store.get("accountName/$source") as String? ?? user,
       ));
     }
+  }
+
+  void _indexProfiles(Map<String, List<RoomSummary>> groups) {
     final next = <String, AppProfile>{};
     final byHandle = <String, AppProfile>{};
     final shared = <String>{};
@@ -321,7 +353,7 @@ class AddressBook extends ChangeNotifier {
     final List<Contact> people = [
       for (final saved in [true, false])
         for (final p in cards)
-          if (p.kind == Kind.chats && store.saved(p.id) == saved) p,
+          if (p.kind != Kind.channels && store.saved(p.id) == saved) p,
     ];
     for (final p in people) {
       final List<RoomSummary> linked = groups[p.id] ?? const <RoomSummary>[];
@@ -631,8 +663,9 @@ class AddressBook extends ChangeNotifier {
     store.importPins(entries.map((r) => sources[r.id]).nonNulls);
   }
 
-  /// Matrix rooms of the chats the user put in Chats or Channels by hand.
+  /// Matrix rooms of the chats the user put somewhere by hand.
   Iterable<String> get placedRooms => [
+    ...agentMoves.keys.where((r) => r.startsWith("!") && !isLocalRoom(r)),
     if (channelMoves.isNotEmpty)
       for (final card in cards)
         if (channelMoves.containsKey(card.id))
@@ -645,7 +678,7 @@ class AddressBook extends ChangeNotifier {
   final _upgrades = <String, String>{};
 
   /// [room] was replaced by [to], which both rooms say. The user's choice of
-  /// Chats or Channels goes along to the new room when it is in the list,
+  /// Chats, Channels or Agents goes along to the new room when it is in the list,
   /// unless there is a choice for that one already.
   void upgraded(String room, {required String to}) {
     if (_closed || _upgrades[room] == to) return;
@@ -655,6 +688,9 @@ class AddressBook extends ChangeNotifier {
 
   void _carryChoices() {
     for (final MapEntry(key: old, value: next) in _upgrades.entries) {
+      if (store.get("agent_room/$old") case final String where) {
+        store.initial("agent_room/$next", where);
+      }
       final String? from = sources[old];
       final String? to = sources[next];
       if (from == null || to == null) continue;
@@ -838,6 +874,13 @@ class AddressBook extends ChangeNotifier {
         if (r.invite) r.id: inviterName(r),
     };
     final Map<String, String> bots = bridgeChatNames(rooms);
+    agentRules = [
+      for (final String rule in store.ids("agentRule"))
+        if (store.get("agentRule/$rule") == true && validAgentRule(rule)) rule,
+    ].lock.sort();
+    _indexAccounts();
+    _marked = _marks(groups);
+    _rememberAgents();
     for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;
@@ -858,19 +901,16 @@ class AddressBook extends ChangeNotifier {
       for (final r in group) {
         names[r.id] = name;
       }
+      // A bridge's bot is never an agent.
+      final bool bot = group.any((r) => r.isBridgeBot);
+      final bool agent =
+          !bot && (agentMark(id) ?? _accountsOf(id, group).any(_matchesRule));
       cards.add(
         Contact(
           id: id,
           name: name,
-          // A chat moved by hand stays where it was put (#426); every other
-          // one follows its rooms. One room that is no channel keeps them all
-          // in Chats (#42). Only the preview has agents.
-          kind: store.get("agent/$id") == true
-              ? Kind.agents
-              : (store.get("channel/$id") as bool? ??
-                    group.isNotEmpty && group.every((r) => r.isChannel))
-              ? Kind.channels
-              : Kind.chats,
+          agent: agent,
+          kind: _kindOf(id, group, agent: agent),
           routes: [
             for (final r in group)
               Endpoint(
@@ -887,6 +927,18 @@ class AddressBook extends ChangeNotifier {
         if (store.get("channel/$id") case final bool on) id: on,
     });
     if (moves != channelMoves) channelMoves = moves;
+    final IMap<String, String> placed = IMap({
+      for (final room in store.ids("agent_room"))
+        if (store.get("agent_room/$room") case final String where) room: where,
+    });
+    if (placed != agentMoves) agentMoves = placed;
+    agentsShown =
+        agentRules.isNotEmpty ||
+        store
+            .ids("agentMark")
+            .any((id) => store.get(_agentField(id)) == true) ||
+        cards.any((p) => p.kind == Kind.agents);
+    _watchAgents();
     groupRooms =
         ISet({
           for (final r in rooms)
@@ -914,6 +966,200 @@ class AddressBook extends ChangeNotifier {
       unawaited(sync());
     }
     if (notify) notifyListeners();
+  }
+
+  /// The user's own mark on the contact [id] (#439): an agent, not an agent,
+  /// or null for none. A combined contact keeps a mark any of its parts had,
+  /// unless it has its own.
+  bool? agentMark(String id) {
+    if (store.get(_agentField(id)) case final bool own) return own;
+    final Iterable<Object?> parts = [
+      for (final m in members[id] ?? const <String>[])
+        store.get(_agentField(m)),
+    ];
+    return parts.contains(true)
+        ? true
+        : parts.contains(false)
+        ? false
+        : null;
+  }
+
+  /// The accounts of the contact [id], whose chats are [group].
+  Iterable<String> _accountsOf(String id, List<RoomSummary> group) => [
+    for (final r in group)
+      if (r.isDirect && !r.invite) ?r.dmUser,
+    for (final a in accounts[id] ?? const <LinkedAccount>[]) a.userId,
+  ];
+
+  Map<String, bool> _marks(Map<String, List<RoomSummary>> groups) {
+    final marks = <String, bool>{};
+    for (final MapEntry(key: id, value: group) in groups.entries) {
+      if (agentMark(id) case final bool mark) {
+        for (final String user in _accountsOf(id, group)) {
+          marks[user] = mark;
+        }
+      }
+    }
+    // Someone marked from a group, with no chat of their own.
+    for (final String id in store.ids("agentAccount")) {
+      if (store.get("agentAccount/$id") case final String user) {
+        if (agentMark(store.root(id)) case final bool mark) {
+          marks.putIfAbsent(user, () => mark);
+        }
+      }
+    }
+    return marks;
+  }
+
+  bool _matchesRule(String user) =>
+      user != session.userId() &&
+      agentRules.any((rule) => matchesAgentRule(rule, user));
+
+  /// Whether the account [userId] is an agent: by the user's mark on whoever
+  /// it is, and failing that by a rule. This account never is.
+  bool isAgentUser(String userId) =>
+      userId != session.userId() && (_marked[userId] ?? _matchesRule(userId));
+
+  static String _membersKey(String room) => "agents:$room";
+
+  /// Keeps what the core last said about who may be an agent where, for while
+  /// it can't say: the list loads from the cache, or members are still coming.
+  void _rememberAgents() {
+    var changed = false;
+    for (final RoomSummary r in rooms) {
+      final List<String>? said = r.agentMembers;
+      if (said == null) continue;
+      final String key = _membersKey(r.id);
+      final String? next = said.isEmpty ? null : jsonEncode(said);
+      if (local[key] == next) continue;
+      next == null ? local.remove(key) : local[key] = next;
+      changed = true;
+    }
+    if (changed) unawaited(_persist());
+  }
+
+  Iterable<String> _agentMembers(RoomSummary r) =>
+      r.agentMembers ??
+      (jsonDecode(local[_membersKey(r.id)] ?? "[]") as List).cast<String>();
+
+  /// Whether someone in [r] is an agent. An invitation is not joined, and a
+  /// bridge bot's chat is no agent's.
+  bool _hasAgent(RoomSummary r) =>
+      !r.invite &&
+      !r.isBridgeBot &&
+      [..._agentMembers(r), if (r.isDirect) ?r.dmUser].any(isAgentUser);
+
+  /// Where the chat of the contact [id], made of [group], is listed.
+  Kind _kindOf(String id, List<RoomSummary> group, {required bool agent}) {
+    final Set<Object?> moved = {
+      for (final r in group) store.get("agent_room/${r.id}"),
+    };
+    if (moved.contains(toAgents)) return Kind.agents;
+    if (moved.contains(toChats)) return Kind.chats;
+    // A chat moved by hand stays where it was put (#426); every other one
+    // follows its rooms. One room that is no channel keeps them all out of
+    // Channels (#42), and a channel with an agent in it stays a channel.
+    return switch (store.get("channel/$id")) {
+      true => Kind.channels,
+      false => Kind.chats,
+      _ when group.isNotEmpty && group.every((r) => r.isChannel) =>
+        Kind.channels,
+      _ when agent || group.any(_hasAgent) => Kind.agents,
+      _ => Kind.chats,
+    };
+  }
+
+  /// Asks the core to name the members the rules and marks are about.
+  void _watchAgents() {
+    final (IList<String>, ISet<String>) next = (
+      agentRules,
+      ISet({
+        for (final MapEntry(:key, :value) in _marked.entries)
+          if (value) key,
+      }),
+    );
+    if (next == _watched) return;
+    // With no rules and no marks the core has nothing to be told, unless it
+    // was asked for something before.
+    if (_watched == null && next.$1.isEmpty && next.$2.isEmpty) return;
+    _watched = next;
+    unawaited(
+      session
+          .watchAgents(rules: next.$1.unlock, users: next.$2.toList()..sort())
+          // Asked again with the next change.
+          .catchError((Object _) {
+            _watched = null;
+          }),
+    );
+  }
+
+  /// Marks the contact [id] as an agent, or as no agent (#439).
+  Future<void> setAgent(String id, {required bool on}) async {
+    final Contact? card = cards.where((p) => p.id == id).firstOrNull;
+    if (card != null && !store.has("profile/$id")) {
+      store.put("profile/$id", card.name);
+    }
+    for (final String member in {id, ...?members[id]}) {
+      store.put(_agentField(member), on);
+    }
+    await commit();
+  }
+
+  /// [setAgent] for the account [userId], who may have no chat of their own.
+  Future<void> setAgentAccount(String userId, {required bool on}) async {
+    final Contact? card = cardOf(userId);
+    if (card != null) return await setAgent(card.id, on: on);
+    final String id = ContactStore.key(session.userId(), userId);
+    store
+      ..put("agentAccount/$id", userId)
+      ..put(_agentField(id), on);
+    await commit();
+  }
+
+  /// The contact whose own account [userId] is.
+  Contact? cardOf(String userId) {
+    final Set<String> chats = {
+      for (final r in rooms)
+        if (r.isDirect && !r.invite && r.dmUser == userId) r.id,
+    };
+    return cards
+        .where(
+          (c) =>
+              c.routes.any((r) => chats.contains(r.roomId)) ||
+              (accounts[c.id] ?? const []).any((a) => a.userId == userId),
+        )
+        .firstOrNull;
+  }
+
+  Future<void> addAgentRule(String rule) async {
+    if (!validAgentRule(rule)) return;
+    store.put("agentRule/$rule", true);
+    await commit();
+  }
+
+  Future<void> removeAgentRule(String rule) async {
+    store.put("agentRule/$rule", false);
+    await commit();
+  }
+
+  /// Puts [person]'s chats under Agents or in Chats by the user's own choice.
+  Future<void> moveAgent(Contact person, {required bool agents}) async {
+    for (final Endpoint e in person.routes) {
+      store.put("agent_room/${e.roomId}", agents ? toAgents : toChats);
+    }
+    await commit();
+  }
+
+  /// A later choice of Channels or back takes over from one of Agents.
+  void _forgetAgentMove(String id) {
+    for (final Contact p in cards) {
+      if (p.id != id) continue;
+      for (final Endpoint e in p.routes) {
+        if (store.get("agent_room/${e.roomId}") != null) {
+          store.put("agent_room/${e.roomId}", null);
+        }
+      }
+    }
   }
 
   List<String> handles(String id) {
@@ -1012,6 +1258,7 @@ class AddressBook extends ChangeNotifier {
   /// choice. It is stored, so where its rooms would put it, a space say, no
   /// longer matters.
   Future<void> setChannel(String id, {required bool on}) async {
+    _forgetAgentMove(id);
     store.put("channel/$id", on);
     await commit();
   }
@@ -1020,6 +1267,7 @@ class AddressBook extends ChangeNotifier {
   /// chats that are still in Chats, sent over at once by hand.
   Future<void> setChannels(Iterable<String> ids) async {
     for (final id in ids) {
+      _forgetAgentMove(id);
       store.put("channel/$id", true);
     }
     await commit();

@@ -515,6 +515,13 @@ abstract interface class LoomSession implements RoomMessages {
   /// chat back to the inbox, as in Beeper.
   Future<void> setArchived({required String roomId, required bool on});
 
+  /// Has every room name the members who may be agents: those that match one
+  /// of [rules] or are one of [users] ([RoomSummary.agentMembers]).
+  Future<void> watchAgents({
+    required List<String> rules,
+    required List<String> users,
+  });
+
   /// The account's contacts combined or split by hand, as JSON (#111).
   Future<String> peopleLinks();
 
@@ -696,6 +703,9 @@ abstract class Contact with _$Contact {
     required String name,
     required List<Endpoint> routes,
     required Kind kind,
+
+    /// Whether this is an agent, by the user's mark or a rule (#439).
+    @Default(false) bool agent,
   }) = _Contact;
 }
 
