@@ -113,7 +113,7 @@ class NewMessages extends _$NewMessages {
     if (markers == null || _placed) return;
     final List<Event> events = ref
         .read(shownTimelineProvider)
-        .events
+        .loaded
         .unlockView;
     final ({(String, String)? above})? place = newLineAbove(events, markers);
     if (place == null) return;

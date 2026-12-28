@@ -11,6 +11,7 @@ import "../domain/photo_stack.dart";
 import "../domain/room_events.dart";
 import "../domain/sender_label.dart";
 import "../presentation/message_parts.dart" show LineSide, ReplyLine;
+import "history.dart";
 import "members.dart";
 import "timeline.dart";
 import "timeline_view.dart";
@@ -94,7 +95,7 @@ TimelineReaders timelineReaders(
       .firstOrNull;
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, rooms: rooms, thread: thread),
+        historyListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final ISet<String> groups = ref.watch(
@@ -176,7 +177,7 @@ IMap<RowKey, RowReply> replyLines(
 }) {
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, rooms: rooms, thread: thread),
+        historyListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final ISet<String> groups = ref.watch(

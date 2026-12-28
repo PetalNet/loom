@@ -14,6 +14,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
+import "../application/history.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
 import "../application/seen.dart";
@@ -146,18 +147,20 @@ class ChatHistory extends _$ChatHistory {
       });
     final LoomSession session = ref.read(currentSessionProvider);
     final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
-    final (:ISet<String>? rooms, :IList<Event> events) = ref.read(
-      shownTimelineProvider,
-    );
+    final (:ISet<String>? rooms, :IList<Event> events, :IList<Event> loaded) =
+        ref.read(shownTimelineProvider);
     final Set<String> ids = {
       for (final r in person.routes)
         if (rooms?.contains(r.roomId) ?? true) r.roomId,
     };
     var unread = 0;
+    final unreadRooms = <String>{};
     for (final RoomSummary r
         in ref.read(unifiedRoomsProvider(session)).value ??
             const IListConst<RoomSummary>([])) {
-      if (ids.contains(r.id)) unread += r.unread.toInt();
+      if (!ids.contains(r.id) || r.unread == BigInt.zero) continue;
+      unread += r.unread.toInt();
+      unreadRooms.add(r.id);
     }
     anchors.index(events);
     _seen = events.lastOrNull?.id;
@@ -171,6 +174,13 @@ class ChatHistory extends _$ChatHistory {
       _checkUnread();
       _openMatch();
       if (inChat) unawaited(_openNoticed());
+      // A merged chat can be shorter than the screen while there is more.
+      fillUp();
+      // What is cached is up already: the networks with nothing cached are
+      // asked behind it (#518).
+      if (events.isNotEmpty && _merged) {
+        unawaited(_reach.fill(ref.read(shownRoomsProvider), unreadRooms));
+      }
     });
     // Nothing to show yet: a new room's create and join events are hidden,
     // so page back until history shows or the start is reached (#330).
@@ -180,7 +190,7 @@ class ChatHistory extends _$ChatHistory {
       });
     }
     return ChatHistoryState(
-      unread: _threaded(events) ? 0 : unread,
+      unread: _threaded(loaded) ? 0 : unread,
       paging: events.isEmpty,
       found: _held,
       match: _held?.first ?? 0,
@@ -199,6 +209,27 @@ class ChatHistory extends _$ChatHistory {
       timelineViewProvider(session, person.id, thread: thread).notifier,
     );
   }
+
+  /// Whether the chat shows more than one network's room, which page apart
+  /// (#518).
+  bool get _merged {
+    final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
+      currentChatProvider,
+    );
+    final ISet<String>? shown = ref.read(shownRoomsProvider);
+    return thread == null &&
+        person.routes.where((r) => shown?.contains(r.roomId) ?? true).length >
+            1;
+  }
+
+  HistoryReach get _reach {
+    final LoomSession session = ref.read(currentSessionProvider);
+    final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
+    return ref.read(historyReachProvider(session, person.id).notifier)
+      ..follow([for (final r in person.routes) r.roomId]);
+  }
+
+  IList<Event> get _loaded => ref.read(shownTimelineProvider).loaded;
 
   /// The row a jump lit up.
   (String, String)? get _lit {
@@ -303,8 +334,8 @@ class ChatHistory extends _$ChatHistory {
     // rooms, also of a chat read back to its start (#252). Another network's
     // messages beside them stay.
     if (prev != null) {
-      final Set<String> left = {for (final e in list) e.roomId};
-      if (prev.events.any((e) => !left.contains(e.roomId))) {
+      final Set<String> left = {for (final e in next.loaded) e.roomId};
+      if (prev.loaded.any((e) => !left.contains(e.roomId))) {
         scheduleMicrotask(() {
           if (ref.mounted) _reload();
         });
@@ -312,6 +343,7 @@ class ChatHistory extends _$ChatHistory {
     }
     anchors.index(list);
     _openMatch();
+    WidgetsBinding.instance.addPostFrameCallback((_) => fillUp());
     final String? newest = list.lastOrNull?.id;
     if (newest != _seen) {
       if (list.lastOrNull case final last?
@@ -371,6 +403,7 @@ class ChatHistory extends _$ChatHistory {
     _unread = 0;
     _below.clear();
     _controls.floor = null;
+    _triedAt = -1;
     state = state.copyWith(paging: false, atStart: false, unread: 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _roomMoved = false;
@@ -393,19 +426,47 @@ class ChatHistory extends _$ChatHistory {
 
   void _onScroll() {
     final ScrollPosition? p = _scroll.hasClients ? _scroll.position : null;
-    if (p != null && p.extentAfter < 600 && !state.paging && !state.atStart) {
-      unawaited(_older());
+    if (p != null && _nearTop(p) && !state.paging && !state.atStart) {
+      if (!_merged || _reach.canPage(ref.read(shownRoomsProvider))) {
+        unawaited(_older());
+      }
     }
     _checkUnread();
     _controls.floor = null;
     _pinned = p == null || p.pixels <= p.minScrollExtent + 1;
     ref.read(receiptsProvider.notifier).look(newest: _pinned);
+    if (_merged) _reach.read(up: !_pinned);
     _view.scroll(up: p != null && p.pixels - p.minScrollExtent > 240);
     if (_pinned) _seenBelow();
     _view.reading(away: !_pinned);
   }
 
   // Paging.
+
+  /// Older history is asked for while there are still screens of it above,
+  /// so that scrolling up doesn't come to a stop.
+  bool _nearTop(ScrollPosition p) =>
+      p.extentAfter < math.max(600, p.viewportDimension * 2.5);
+
+  /// How long the list was when its size last asked for a page.
+  int _triedAt = -1;
+
+  /// A merged chat can get shorter than the screen, as a network's live
+  /// timeline replaces its cache: nothing scrolls then to ask for more.
+  void fillUp() {
+    if (!ref.mounted || !_scroll.hasClients || !_merged) return;
+    final int length = _events.length;
+    if (length == _triedAt || state.paging || state.atStart) return;
+    if (!_nearTop(_scroll.position) ||
+        !_reach.canPage(ref.read(shownRoomsProvider))) {
+      return;
+    }
+    _triedAt = length;
+    unawaited(_older());
+  }
+
+  /// Asks the networks that failed to load again.
+  Future<void> retryOlder() => _reach.retry(ref.read(shownRoomsProvider));
 
   int _generation = 0;
 
@@ -417,6 +478,7 @@ class ChatHistory extends _$ChatHistory {
     if (state.paging) {
       _emptied = true;
     } else {
+      _reach.reset();
       state = state.copyWith(atStart: false);
       unawaited(_older());
     }
@@ -438,18 +500,25 @@ class ChatHistory extends _$ChatHistory {
     state = state.copyWith(paging: true);
     bool atStart = state.atStart;
     try {
-      final List<bool> done = await Future.wait([
-        for (final r in person.routes)
-          if (shown?.contains(r.roomId) ?? true)
-            registry.chatIn(r.roomId, thread?.root).older(r.roomId),
-      ]);
-      atStart = done.every((d) => d);
+      if (_merged) {
+        final HistoryReach reach = _reach;
+        await reach.older(shown);
+        if (ref.mounted) atStart = reach.allAtStart(shown);
+      } else {
+        final List<bool> done = await Future.wait([
+          for (final r in person.routes)
+            if (shown?.contains(r.roomId) ?? true)
+              registry.chatIn(r.roomId, thread?.root).older(r.roomId),
+        ]);
+        atStart = done.every((d) => d);
+      }
     } on Object {
       // Offline or the room is gone; the header already says so.
     }
     if (ref.mounted && version == _generation) {
       final bool again = _emptied;
       _emptied = false;
+      if (again && _merged) _reach.reset();
       state = state.copyWith(paging: false, atStart: atStart && !again);
       if (again) unawaited(_older());
     }
@@ -567,18 +636,22 @@ class ChatHistory extends _$ChatHistory {
   /// many are. Replies in threads are counted with the rest but not in the
   /// list, so with some of those unread the account's read marker says where
   /// it is.
-  ({int count, int? first}) unreadIn(List<Event> list) {
+  ({int count, Event? first}) unreadIn(List<Event> list) {
     if (_unread == 0) return (count: 0, first: null);
     final String me = ref.read(currentSessionProvider).userId();
     final IMap<String, int> opened = ref.read(receiptsProvider).opened;
     final List<ThreadNews> news = threadNews(list, me).toList();
     // Not known yet.
-    if (news.any((n) => !opened.containsKey(n.thread.room))) {
+    if (news.any((n) => !opened.containsKey(n.thread.room)) ||
+        _merged && list.any((e) => !opened.containsKey(e.roomId))) {
       return (count: 0, first: null);
     }
     final int hidden = news.where((n) => n.ts > opened[n.thread.room]!).length;
-    if (hidden == 0) {
-      return (count: _unread, first: firstUnreadIndex(list, _unread));
+    // In a merged chat the newest of all are not each network's unread: a
+    // quiet one's can be far up, or held back (#518).
+    if (hidden == 0 && !_merged) {
+      final int? at = firstUnreadIndex(list, _unread);
+      return (count: _unread, first: at == null ? null : list[at]);
     }
     bool isNew(Event e) =>
         e.time.millisecondsSinceEpoch > (opened[e.roomId] ?? 0);
@@ -594,7 +667,7 @@ class ChatHistory extends _$ChatHistory {
         .skip(first)
         .where((e) => e.delivery == Delivery.received && isNew(e))
         .length;
-    return (count: math.min(count, _unread), first: first);
+    return (count: math.min(count, _unread), first: list[first]);
   }
 
   /// Whether the summary of [thread] is on screen, under its message.
@@ -620,16 +693,15 @@ class ChatHistory extends _$ChatHistory {
   /// The first unread row's key, worked out when asked rather than on
   /// every build.
   GlobalKey? get _firstUnread {
-    final List<Event> list = ref.read(shownTimelineProvider).events.unlockView;
-    final int? i = unreadIn(list).first;
-    return i == null ? null : anchors.rows[(list[i].roomId, list[i].id)];
+    final Event? first = unreadIn(_loaded.unlockView).first;
+    return first == null ? null : anchors.rows[(first.roomId, first.id)];
   }
 
   /// Hides the pill once the first unread is on screen, and turns its arrow
   /// to where that message is. A row not built yet is up in history.
   void _checkUnread() {
     if (!ref.mounted || _unread == 0) return;
-    final int count = unreadIn(_events.unlockView).count;
+    final int count = unreadIn(_loaded.unlockView).count;
     if (count != state.unread) state = state.copyWith(unread: count);
     if (count == 0) return;
     final row = _firstUnread?.currentContext?.findRenderObject() as RenderBox?;
@@ -684,6 +756,14 @@ class ChatHistory extends _$ChatHistory {
   /// The list is lazy and reversed, so page up until the first unread is
   /// built, then bring it into view.
   Future<void> jumpToUnread() async {
+    // Another network's history may not go back that far yet.
+    if (unreadIn(_loaded.unlockView).first case final first?
+        when anchors.rows[(first.roomId, first.id)] == null) {
+      await _reveal(first);
+      if (!ref.mounted) return;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!ref.mounted) return;
+    }
     for (var i = 0; i < 200 && _firstUnread?.currentContext == null; i++) {
       if (!_scroll.hasClients) return;
       final ScrollPosition p = _scroll.position;
@@ -860,6 +940,10 @@ class ChatHistory extends _$ChatHistory {
       if (!moved()) _openedMatch = true;
       return;
     }
+    if (_merged) {
+      await _seekMerged(key, moved);
+      return;
+    }
     var stalled = 0;
     for (
       var i = 0;
@@ -884,6 +968,37 @@ class ChatHistory extends _$ChatHistory {
     }
   }
 
+  /// In a merged chat only the hit's own room has to page to find it; the
+  /// others then catch up to it (#518).
+  Future<void> _seekMerged((String, String) key, bool Function() moved) async {
+    bool hit(Event e) =>
+        e.roomId == key.$1 && (e.id == key.$2 || e.eventId == key.$2);
+    var stalled = 0;
+    for (var i = 0; i < 200 && stalled < 3 && !moved() && !_openedMatch; i++) {
+      if (_loaded.where(hit).firstOrNull case final found?) {
+        await _reveal(found);
+        return;
+      }
+      final int before = _loaded.length;
+      if (!await _reach.page(key.$1) || !ref.mounted) return;
+      stalled = _loaded.length == before ? stalled + 1 : 0;
+    }
+  }
+
+  /// Brings [target], which is loaded, within what the merged chat shows.
+  Future<void> _reveal(Event target) async {
+    if (!_merged) return;
+    final bool forced = await _reach.reveal(
+      ref.read(shownRoomsProvider),
+      target.time,
+    );
+    if (!forced || !ref.mounted) return;
+    // A network is still behind: what it loads later lands below the target,
+    // which holds still as the row the list is anchored on.
+    _splitKey = (target.roomId, target.id);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
   int _openSeq = 0;
 
   /// How many pages back the chat reads to reach a message.
@@ -903,16 +1018,17 @@ class ChatHistory extends _$ChatHistory {
   /// event ID, or its row's while it has none. False when it is too far back
   /// for that, or nowhere in the chat.
   Future<bool> openMessage({required String room, required String id}) async {
-    Event? find() => _events
-        .where((e) => e.roomId == room && (e.eventId == id || e.id == id))
-        .firstOrNull;
+    bool wanted(Event e) => e.roomId == room && (e.eventId == id || e.id == id);
+    Event? find() => _events.where(wanted).firstOrNull;
+    // Loaded, though the merged chat doesn't show that far back yet.
+    Event? held() => _merged ? _loaded.where(wanted).firstOrNull : null;
     final int seq = ++_openSeq;
     final int version = _generation;
     // Another message was asked for, or another room shows: this one is
     // dropped.
     bool dropped() => !ref.mounted || seq != _openSeq || version != _generation;
     Event? event = find();
-    if (event == null) {
+    if (event == null && held() == null) {
       state = state.copyWith(seeking: id);
       final bool opened = await _openInThread(room, id, dropped: dropped);
       if (ref.mounted && seq == _openSeq) {
@@ -923,15 +1039,26 @@ class ChatHistory extends _$ChatHistory {
     }
     try {
       for (var page = 0; event == null && page < _openPages; page++) {
+        if (held() case final found?) {
+          state = state.copyWith(seeking: id);
+          await _reveal(found);
+          if (dropped()) return true;
+          event = find();
+          break;
+        }
         if (state.atStart && !state.paging) break;
         state = state.copyWith(seeking: id);
-        final int had = _events.length;
-        if (!state.paging) await _older();
+        final int had = _loaded.length;
+        if (_merged) {
+          if (!await _reach.page(room)) break;
+        } else if (!state.paging) {
+          await _older();
+        }
         // The page reaches the list a moment after the request returns.
         for (var i = 0; i < 10; i++) {
           if (dropped()) return true;
           event = find();
-          if (event != null || _events.length != had) break;
+          if (event != null || _loaded.length != had) break;
           await Future<void>.delayed(const Duration(milliseconds: 50));
         }
       }

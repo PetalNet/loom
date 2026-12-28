@@ -11,6 +11,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/sender_labels.dart";
 import "derived.dart";
+import "history.dart";
 import "offline.dart";
 
 part "chat.g.dart";
@@ -85,8 +86,13 @@ ISet<String>? shownRooms(Ref ref) {
 }
 
 /// What the chat shows, oldest first: the messages of `rooms`, or those of all
-/// of the person's.
-typedef ShownTimeline = ({ISet<String>? rooms, IList<Event> events});
+/// of the person's. A merged chat shows back only so far (#518); `loaded` has
+/// what waits further up too, for what counts messages rather than draws them.
+typedef ShownTimeline = ({
+  ISet<String>? rooms,
+  IList<Event> events,
+  IList<Event> loaded,
+});
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -100,6 +106,9 @@ ShownTimeline shownTimeline(Ref ref) {
   return (
     rooms: rooms,
     events: ref.watch(
+      historyListProvider(session, id, rooms: rooms, thread: thread),
+    ),
+    loaded: ref.watch(
       timelineListProvider(session, id, rooms: rooms, thread: thread),
     ),
   );

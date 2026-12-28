@@ -96,10 +96,25 @@ void main() {
       overrides: [
         ...previewOverrides(session),
         nowProvider(Tick.day).overrideWith((ref) => ref.watch(_today)),
-        mergedConversationProvider(
-          session,
-          person.id,
-        ).overrideWith((ref) => AsyncData(ref.watch(_events).toIList())),
+        mergedConversationProvider(session, person.id).overrideWith((ref) {
+          final List<Event> events = ref.watch(_events);
+          // Each room here is loaded back past what a test shows of it, or a
+          // merged chat would hold the older of them back (#518). A blank
+          // notice draws nothing.
+          return AsyncData(
+            [
+              for (final String room in {for (final e in events) e.roomId})
+                _event(
+                  "floor",
+                  room,
+                  monday.subtract(const Duration(days: 30)),
+                  body: " ",
+                  delivery: Delivery.system,
+                ),
+              ...events,
+            ].toIList(),
+          );
+        }),
       ],
     );
     await t.pumpWidget(

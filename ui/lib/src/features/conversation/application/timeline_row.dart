@@ -11,6 +11,7 @@ import "../domain/photo_stack.dart";
 import "../presentation/message_parts.dart" show ReplyLine;
 import "../presentation/tapback.dart";
 import "derived.dart";
+import "history.dart";
 import "timeline.dart";
 import "timeline_view.dart";
 
@@ -108,7 +109,7 @@ IMap<RowKey, TimelineRow> timelineRows(
   );
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, rooms: rooms, thread: thread),
+        historyListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final TimelineReaders readers = ref.watch(
