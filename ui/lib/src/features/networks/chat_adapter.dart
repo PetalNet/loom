@@ -72,6 +72,13 @@ abstract class ChatAdapter {
   /// this device. Called once typing has paused and on leaving the chat.
   Future<void> syncDraft(RoomDrafts cache, String room);
   bool canReply(Event event);
+
+  /// The event can be sent on to another chat as a new message.
+  bool canForward(Event event) => false;
+
+  /// Sends it to the chat [toRoom]; only where [canForward].
+  Future<void> forward(Event event, String toRoom) =>
+      throw UnsupportedError("This network can't forward");
   bool canChange(Event event, {required bool unsend});
   bool canReact(Event event);
 

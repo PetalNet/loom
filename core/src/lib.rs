@@ -18,6 +18,7 @@ pub mod current;
 mod drafts;
 pub mod edits;
 pub mod faults;
+mod forward;
 pub mod joining;
 pub mod key_upload;
 #[cfg(not(target_family = "wasm"))]

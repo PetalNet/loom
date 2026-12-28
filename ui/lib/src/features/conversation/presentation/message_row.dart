@@ -29,6 +29,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/message_actions.dart";
+import "../application/message_selection.dart";
 import "../application/timeline_row.dart";
 import "../domain/sender_label.dart";
 import "chat_history.dart";
@@ -41,6 +42,7 @@ import "photo_stack.dart";
 import "reaction_people.dart";
 import "reaction_pills.dart";
 import "row_anchors.dart";
+import "selectable_row.dart";
 import "sender_face.dart";
 import "tapback.dart";
 import "thread_summary.dart";
@@ -111,6 +113,7 @@ Rect _onScreen(BuildContext c) {
   Composer,
   MessageActions,
   MessageDialogs,
+  MessageSelection,
 ])
 class MessageRow extends ConsumerWidget {
   const new({super.key});
@@ -146,6 +149,7 @@ class MessageRow extends ConsumerWidget {
   Composer,
   MessageActions,
   MessageDialogs,
+  MessageSelection,
 ])
 class _MessageRow extends ConsumerWidget {
   const new(this.row, {required this.offline});
@@ -276,146 +280,175 @@ class _MessageRow extends ConsumerWidget {
         : firstInRun || divider != null
         ? 8
         : 2;
-    return Padding(
-      key: anchors.rows[key],
-      padding: EdgeInsets.only(top: gap),
-      child: ThreadLine(
-        line: r.line,
-        own: own,
-        quotesOwn:
-            quote != null && _quotesMe(quote, r.original, session.userId()),
-        quote: quote == null ? null : anchors.quotes[key] ??= GlobalKey(),
-        gutter: r.groupRoom,
-        gap: gap,
-        buildRow: (bubbleKey, faceKey) => Column(
-          crossAxisAlignment: own
-              ? CrossAxisAlignment.end
-              : CrossAxisAlignment.start,
-          children: [
-            ?divider,
-            if (quote != null)
-              _QuotePill(quote, r, start: anchors.quotes[key] ??= GlobalKey()),
-            // A 1:1 header already says who it is.
-            if (face && firstInRun) SenderName(e),
-            // A lit bubble's highlight gets room of its own, or it would run
-            // over the bubbles 2 dp away.
-            AnimatedPadding(
-              duration: c.withTheme(_Lit.fade),
-              padding: EdgeInsets.symmetric(vertical: r.flash ? _Lit.pad : 0),
-              // Its time waits past the edge for a sideways swipe (#400).
-              child: withFace(
-                time: writtenClock(e),
-                status: status,
+    final List<Event> picks = [
+      for (final m in stack ?? [e])
+        if (selectable(m)) m,
+    ];
+    final bool selecting = ref.watch(
+      messageSelectionProvider.select((s) => s.isNotEmpty),
+    );
+    return SelectableRow(
+      events: picks,
+      child: Padding(
+        key: anchors.rows[key],
+        padding: EdgeInsets.only(top: gap),
+        child: ThreadLine(
+          line: r.line,
+          own: own,
+          quotesOwn:
+              quote != null && _quotesMe(quote, r.original, session.userId()),
+          quote: quote == null ? null : anchors.quotes[key] ??= GlobalKey(),
+          gutter: r.groupRoom,
+          gap: gap,
+          buildRow: (bubbleKey, faceKey) => Column(
+            crossAxisAlignment: own
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              ?divider,
+              if (quote != null)
+                _QuotePill(
+                  quote,
+                  r,
+                  start: anchors.quotes[key] ??= GlobalKey(),
+                ),
+              // A 1:1 header already says who it is.
+              if (face && firstInRun) SenderName(e),
+              // A lit bubble's highlight gets room of its own, or it would run
+              // over the bubbles 2 dp away.
+              TickedLine(
+                events: picks,
                 own: own,
-                face: face,
-                faceKey: faceKey,
-                shown: !joinsNext,
-                e: e,
-                child: SwipeToReply(
-                  own: own,
-                  channel: channel,
-                  onReply: carries(e.roomId, (r) => r.replies)
-                      ? () => composer.startReply(aim?.photo ?? whole)
-                      : null,
-                  child: Builder(
-                    builder: (bubble) => HoverActions(
+                child: AnimatedPadding(
+                  duration: c.withTheme(_Lit.fade),
+                  padding: EdgeInsets.symmetric(
+                    vertical: r.flash ? _Lit.pad : 0,
+                  ),
+                  // Its time waits past the edge for a sideways swipe (#400).
+                  child: withFace(
+                    time: writtenClock(e),
+                    status: status,
+                    own: own,
+                    face: face,
+                    faceKey: faceKey,
+                    shown: !joinsNext,
+                    e: e,
+                    child: SwipeToReply(
                       own: own,
-                      narrow: TimelinePane.widthOf(c) < 600,
-                      time: status == null
-                          ? writtenClock(e)
-                          : "${writtenClock(e)} · $status",
-                      quick: quick,
-                      onQuick: (emoji) =>
-                          unawaited(actions.react(aim?.photo ?? whole, emoji)),
-                      onReact: r.reactions == false
-                          ? null
-                          : (at) =>
-                                dialogs.openEmoji(aim?.photo ?? whole, at: at),
+                      channel: channel,
                       onReply: carries(e.roomId, (r) => r.replies)
                           ? () => composer.startReply(aim?.photo ?? whole)
                           : null,
-                      onThread: actions.threads(e)
-                          ? () => history.openThreadOf(aim?.photo ?? whole)
-                          : null,
-                      onMore: (at) => dialogs.openMenu(
-                        aim?.photo ?? whole,
-                        from: _onScreen(aim?.cell ?? bubble),
-                        at: at,
-                      ),
-                      onLeave: aim?.clear,
-                      child: GestureDetector(
-                        // A finger's hold; a mouse's
-                        // press-and-drag selects text.
-                        supportedDevices: const {
-                          PointerDeviceKind.touch,
-                          PointerDeviceKind.stylus,
-                          PointerDeviceKind.invertedStylus,
-                          PointerDeviceKind.unknown,
-                        },
-                        onLongPress: () =>
-                            dialogs.openMenu(whole, from: _onScreen(bubble)),
-                        child: GestureDetector(
-                          onTap: () => dialogs.tap(whole),
-                          // Loom's menu, not the browser's too.
-                          onSecondaryTapDown: (_) => skipBrowserMenu(),
-                          onSecondaryTapUp: (d) => dialogs.openMenu(
-                            whole,
-                            from: _onScreen(bubble),
-                            at: d.globalPosition & Size.zero,
+                      child: Builder(
+                        builder: (bubble) => HoverActions(
+                          own: own,
+                          off: selecting,
+                          narrow: TimelinePane.widthOf(c) < 600,
+                          time: status == null
+                              ? writtenClock(e)
+                              : "${writtenClock(e)} · $status",
+                          quick: quick,
+                          onQuick: (emoji) => unawaited(
+                            actions.react(aim?.photo ?? whole, emoji),
                           ),
-                          child: _Lit(
-                            on: r.flash,
-                            corners: corners,
-                            child: messageBubble(
-                              c,
-                              key: bubbleKey,
-                              corners: corners,
-                              maxWidth: bubbleMax(c, TimelinePane.widthOf(c)),
-                              own: own,
-                              first: isFirstBubble,
-                              last: isLastBubble,
-                              tile:
-                                  isTile(e) && !captioned ||
-                                  emoji && e.delivery != Delivery.failed,
-                              // Rounded corners would cut into the glyphs.
-                              clip: !emoji,
-                              flush: links.isNotEmpty || isAttachment(e),
-                              failed: e.delivery == Delivery.failed,
-                              mention: e.mentionsMe,
-                              child: MessageContent(
-                                head,
-                                links: links,
-                                corners: corners,
-                                onMenu: (p) => dialogs.openMenu(
-                                  head,
-                                  from: _onScreen(bubble),
-                                  at: p & Size.zero,
+                          onReact: r.reactions == false
+                              ? null
+                              : (at) => dialogs.openEmoji(
+                                  aim?.photo ?? whole,
+                                  at: at,
                                 ),
-                                stack: stack == null
-                                    ? null
-                                    : PhotoStack(
-                                        photos: stack.unlockView,
-                                        // A captioned bubble rounds what is
-                                        // in it.
-                                        corners: captioned
-                                            ? BorderRadius.zero
-                                            : corners,
-                                        arrival: anchors.joins[key],
-                                        aim: aim,
-                                        onOpen: (photo) => unawaited(
-                                          dialogs.openLightbox(photo),
-                                        ),
-                                        onMenu: (photo, cell, pointer) =>
-                                            unawaited(
-                                              dialogs.openMenu(
-                                                photo,
-                                                from: _onScreen(cell),
-                                                at: pointer == null
-                                                    ? null
-                                                    : pointer & Size.zero,
-                                              ),
+                          onReply: carries(e.roomId, (r) => r.replies)
+                              ? () => composer.startReply(aim?.photo ?? whole)
+                              : null,
+                          onThread: actions.threads(e)
+                              ? () => history.openThreadOf(aim?.photo ?? whole)
+                              : null,
+                          onMore: (at) => dialogs.openMenu(
+                            aim?.photo ?? whole,
+                            from: _onScreen(aim?.cell ?? bubble),
+                            at: at,
+                          ),
+                          onLeave: aim?.clear,
+                          child: GestureDetector(
+                            // A finger's hold; a mouse's
+                            // press-and-drag selects text.
+                            supportedDevices: const {
+                              PointerDeviceKind.touch,
+                              PointerDeviceKind.stylus,
+                              PointerDeviceKind.invertedStylus,
+                              PointerDeviceKind.unknown,
+                            },
+                            onLongPress: () => dialogs.openMenu(
+                              whole,
+                              from: _onScreen(bubble),
+                            ),
+                            child: GestureDetector(
+                              onTap: () => dialogs.tap(whole),
+                              // Loom's menu, not the browser's too.
+                              onSecondaryTapDown: (_) => skipBrowserMenu(),
+                              onSecondaryTapUp: (d) => dialogs.openMenu(
+                                whole,
+                                from: _onScreen(bubble),
+                                at: d.globalPosition & Size.zero,
+                              ),
+                              child: _Lit(
+                                on: r.flash,
+                                corners: corners,
+                                child: messageBubble(
+                                  c,
+                                  key: bubbleKey,
+                                  corners: corners,
+                                  maxWidth: bubbleMax(
+                                    c,
+                                    TimelinePane.widthOf(c),
+                                  ),
+                                  own: own,
+                                  first: isFirstBubble,
+                                  last: isLastBubble,
+                                  tile:
+                                      isTile(e) && !captioned ||
+                                      emoji && e.delivery != Delivery.failed,
+                                  // Rounded corners would cut into the glyphs.
+                                  clip: !emoji,
+                                  flush: links.isNotEmpty || isAttachment(e),
+                                  failed: e.delivery == Delivery.failed,
+                                  mention: e.mentionsMe,
+                                  child: MessageContent(
+                                    head,
+                                    links: links,
+                                    corners: corners,
+                                    onMenu: (p) => dialogs.openMenu(
+                                      head,
+                                      from: _onScreen(bubble),
+                                      at: p & Size.zero,
+                                    ),
+                                    stack: stack == null
+                                        ? null
+                                        : PhotoStack(
+                                            photos: stack.unlockView,
+                                            // A captioned bubble rounds what is
+                                            // in it.
+                                            corners: captioned
+                                                ? BorderRadius.zero
+                                                : corners,
+                                            arrival: anchors.joins[key],
+                                            aim: aim,
+                                            onOpen: (photo) => unawaited(
+                                              dialogs.openLightbox(photo),
                                             ),
-                                      ),
+                                            onMenu: (photo, cell, pointer) =>
+                                                unawaited(
+                                                  dialogs.openMenu(
+                                                    photo,
+                                                    from: _onScreen(cell),
+                                                    at: pointer == null
+                                                        ? null
+                                                        : pointer & Size.zero,
+                                                  ),
+                                                ),
+                                          ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),
@@ -425,99 +458,99 @@ class _MessageRow extends ConsumerWidget {
                   ),
                 ),
               ),
-            ),
-            // A stack shows each of its photos' reactions under it.
-            for (final m in stack ?? [e])
-              ReactionPills(
-                key: ValueKey(("reactions", m.id)),
-                // Each pill has its own gaps, the one beside it included.
-                padding: EdgeInsetsDirectional.only(
-                  start: own ? ownStart - Tapbacks.beside : (face ? 51 : 15),
-                  end: own ? 4 : theirEnd - Tapbacks.beside,
+              // A stack shows each of its photos' reactions under it.
+              for (final m in stack ?? [e])
+                ReactionPills(
+                  key: ValueKey(("reactions", m.id)),
+                  // Each pill has its own gaps, the one beside it included.
+                  padding: EdgeInsetsDirectional.only(
+                    start: own ? ownStart - Tapbacks.beside : (face ? 51 : 15),
+                    end: own ? 4 : theirEnd - Tapbacks.beside,
+                  ),
+                  roomId: m.roomId,
+                  personId: personId,
+                  loadMembers: actions.chat(m.roomId).members,
+                  entries: tapbacksOf(m),
+                  own: own,
+                  onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
+                  onToggle: actions.reacts(m)
+                      ? (k) => unawaited(actions.react(m, k))
+                      : null,
                 ),
-                roomId: m.roomId,
-                personId: personId,
-                loadMembers: actions.chat(m.roomId).members,
-                entries: tapbacksOf(m),
-                own: own,
-                onInspect: (k) => unawaited(dialogs.whoReacted(m, k)),
-                onToggle: actions.reacts(m)
-                    ? (k) => unawaited(actions.react(m, k))
-                    : null,
-              ),
-            if (below.retry case (:final on, :final reaction))
-              TapbackRetry(
-                bad: reaction,
-                onRetry: (k) => unawaited(actions.retry(on, reaction: k)),
-              ),
-            if (whole.edited)
-              Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  face ? 51 : 15,
-                  3,
-                  15,
-                  0,
+              if (below.retry case (:final on, :final reaction))
+                TapbackRetry(
+                  bad: reaction,
+                  onRetry: (k) => unawaited(actions.retry(on, reaction: k)),
                 ),
-                child: Text(
-                  "Edited",
-                  style: type(12, FontWeight.w500, c.muted),
+              if (whole.edited)
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    face ? 51 : 15,
+                    3,
+                    15,
+                    0,
+                  ),
+                  child: Text(
+                    "Edited",
+                    style: type(12, FontWeight.w500, c.muted),
+                  ),
                 ),
-              ),
-            // A stack has the thread of each of its photos under it too.
-            for (final m in stack ?? [e])
-              Padding(
-                key: ValueKey(("thread", m.id)),
-                padding: EdgeInsetsDirectional.only(
-                  start: own ? beside(LineSide.start, 0) : (face ? 36 : 0),
-                  end: own ? 0 : beside(LineSide.end, 0),
+              // A stack has the thread of each of its photos under it too.
+              for (final m in stack ?? [e])
+                Padding(
+                  key: ValueKey(("thread", m.id)),
+                  padding: EdgeInsetsDirectional.only(
+                    start: own ? beside(LineSide.start, 0) : (face ? 36 : 0),
+                    end: own ? 0 : beside(LineSide.end, 0),
+                  ),
+                  child: ThreadSummaryPill(
+                    key: history.anchors.summaries[(m.roomId, m.id)] ??=
+                        GlobalKey(),
+                    m.thread,
+                    alignment: own
+                        ? AlignmentDirectional.centerEnd
+                        : AlignmentDirectional.centerStart,
+                    onTap: () => history.openThreadOf(m),
+                  ),
                 ),
-                child: ThreadSummaryPill(
-                  key: history.anchors.summaries[(m.roomId, m.id)] ??=
-                      GlobalKey(),
-                  m.thread,
-                  alignment: own
-                      ? AlignmentDirectional.centerEnd
-                      : AlignmentDirectional.centerStart,
-                  onTap: () => history.openThreadOf(m),
-                ),
-              ),
-            if (below.delivery)
-              Padding(
-                padding: EdgeInsetsDirectional.fromSTEB(
-                  own ? ownStart : (face ? 47 : 11),
-                  0,
-                  own ? 0 : theirEnd,
-                  0,
-                ),
-                child: DeliveryLine(
-                  // A stack is still sending while any photo in it is.
-                  event:
-                      stack
-                          ?.where((m) => m.delivery == Delivery.queued)
-                          .firstOrNull ??
-                      e,
-                  readers: [for (final x in r.readers) x.receipt],
-                  names: (id) => names[id]?.name ?? id,
-                  offline: offline,
-                  onSeenBy: () => unawaited(
-                    showSeenBy(
-                      c,
-                      readers: [for (final x in r.readers) x.receipt.userId],
-                      readAt: (id) => switch (names[id]?.receipt.ts) {
-                        null => null,
-                        final BigInt ts =>
-                          "Read ${clockTime(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
-                      },
-                      room: actions.chat(e.roomId).members ? e.roomId : null,
-                      known: {
-                        for (final x in r.readers)
-                          x.receipt.userId: (name: x.name, avatar: x.avatar),
-                      },
+              if (below.delivery)
+                Padding(
+                  padding: EdgeInsetsDirectional.fromSTEB(
+                    own ? ownStart : (face ? 47 : 11),
+                    0,
+                    own ? 0 : theirEnd,
+                    0,
+                  ),
+                  child: DeliveryLine(
+                    // A stack is still sending while any photo in it is.
+                    event:
+                        stack
+                            ?.where((m) => m.delivery == Delivery.queued)
+                            .firstOrNull ??
+                        e,
+                    readers: [for (final x in r.readers) x.receipt],
+                    names: (id) => names[id]?.name ?? id,
+                    offline: offline,
+                    onSeenBy: () => unawaited(
+                      showSeenBy(
+                        c,
+                        readers: [for (final x in r.readers) x.receipt.userId],
+                        readAt: (id) => switch (names[id]?.receipt.ts) {
+                          null => null,
+                          final BigInt ts =>
+                            "Read ${clockTime(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
+                        },
+                        room: actions.chat(e.roomId).members ? e.roomId : null,
+                        known: {
+                          for (final x in r.readers)
+                            x.receipt.userId: (name: x.name, avatar: x.avatar),
+                        },
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

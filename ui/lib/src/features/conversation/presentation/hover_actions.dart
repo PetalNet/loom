@@ -28,6 +28,7 @@ class HoverActions extends HookWidget {
     required this.onMore,
     required this.child,
     required this.narrow,
+    this.off = false,
     this.onThread,
     this.onLeave,
     this.quick = const [],
@@ -35,6 +36,10 @@ class HoverActions extends HookWidget {
   });
   final bool own;
   final bool narrow;
+
+  /// No actions at all, as while messages are being ticked. The pill is in the
+  /// overlay, out of reach of what stops the row from acting.
+  final bool off;
 
   /// The mouse left the row.
   final VoidCallback? onLeave;
@@ -79,7 +84,18 @@ class HoverActions extends HookWidget {
       const [],
     );
     final ValueNotifier<bool> focused = useState(false);
-    final bool shown = hover.value || focused.value;
+    useEffect(() {
+      if (!off) return null;
+      // A removed pill reports no exit, so what showed it is forgotten here.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!c.mounted) return;
+        resting.value?.cancel();
+        hover.value = false;
+        focused.value = false;
+      });
+      return null;
+    }, [off]);
+    final bool shown = !off && (hover.value || focused.value);
     final ColorScheme cs = Theme.of(c).colorScheme;
     // On a phone the bar never shows, and room for it would narrow every
     // bubble (Parker 12-08).
@@ -192,7 +208,9 @@ class HoverActions extends HookWidget {
     // drawn and hit in the overlay.
     return OverlayPortal.overlayChildLayoutBuilder(
       controller: portal,
-      overlayChildBuilder: (_, info) => CustomSingleChildLayout(
+      overlayChildBuilder: (_, info) => off
+          ? const SizedBox.shrink()
+          : CustomSingleChildLayout(
         delegate: _OnCorner(
           bubble: MatrixUtils.transformRect(
             info.childPaintTransform,
@@ -225,6 +243,7 @@ class HoverActions extends HookWidget {
     properties
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("narrow", narrow))
+      ..add(DiagnosticsProperty<bool>("off", off))
       ..add(StringProperty("time", time))
       ..add(IterableProperty<String>("quick", quick))
       ..add(ObjectFlagProperty<ValueChanged<String>?>.has("onQuick", onQuick))
