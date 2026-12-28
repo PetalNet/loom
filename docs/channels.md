@@ -121,6 +121,8 @@ otherwise in Communities.
 A GroupMe group with topics is a server: a tile and a card with the group's
 name, holding the group's own room and one channel for each topic. A group
 without topics is a chat, and becomes a server when its first topic arrives.
+The server's tile and card show the group's picture, taken from the group's
+own room, and its initials when the group has none.
 
 The GroupMe bridge (beeper/groupme) does not say which group a topic is in.
 Two things tell, checked against its source on 27 December 2026:
