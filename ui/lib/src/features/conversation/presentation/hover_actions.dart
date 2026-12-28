@@ -15,7 +15,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 
 /// Desktop: hovering a bubble, or tabbing to it, shows quick reactions, React,
-/// Reply and More in a pill over its top corner, gchat-style, since a mouse has no
+/// Reply and More in a pill above its top corner, gchat-style, since a mouse has no
 /// long-press. Touch never hovers, so phones are unchanged. [narrow] only
 /// tightens the pill's inset from the edge.
 class HoverActions extends HookWidget {
@@ -255,9 +255,11 @@ class HoverActions extends HookWidget {
   }
 }
 
-/// The bar's middle on the bubble's top edge, ending [inset] short of the
-/// bubble's far corner. Someone else's short message has no room for that
-/// before the pane's edge, so there the bar starts where the bubble does.
+/// The bar above the bubble, over its top edge by [_OnCorner.overlap] so the
+/// mouse gets from one to the other without leaving either, ending [inset]
+/// short of the bubble's far corner. Someone else's short message has no room
+/// for that before the pane's edge, so there the bar starts where the bubble
+/// does.
 class _OnCorner extends SingleChildLayoutDelegate {
   const new({required this.bubble, required this.right, required this.inset});
   final Rect bubble;
@@ -265,6 +267,10 @@ class _OnCorner extends SingleChildLayoutDelegate {
   /// Whether the bubble sits against the right of the pane.
   final bool right;
   final double inset;
+
+  /// How much of the bar lies over the bubble: less than the space above its
+  /// first line, so the message it acts on can still be read.
+  static const overlap = 6.0;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
@@ -277,8 +283,8 @@ class _OnCorner extends SingleChildLayoutDelegate {
         : math.max(bubble.right - inset - child.width, bubble.left),
     // Held at the list's top while any of the bubble still shows.
     bubble.bottom > 0
-        ? math.max(bubble.top - child.height / 2, 0)
-        : bubble.top - child.height / 2,
+        ? math.max(bubble.top - child.height + overlap, 0)
+        : bubble.top - child.height + overlap,
   );
 
   @override
