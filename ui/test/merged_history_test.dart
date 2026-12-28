@@ -49,7 +49,8 @@ class _Room {
 
 class _Session extends MockLoom {
   new(this.busy, this.quiet, {this.swapped = false}) : super(now: start) {
-    // Two of each unread, which the preview counts on the chat's first room.
+    // The preview counts the unread on the chat's first room, two of them from
+    // these.
     for (final MapEntry(key: id, value: room) in {
       (swapped ? _quiet : _busy): busy,
       (swapped ? _busy : _quiet): quiet,
@@ -605,7 +606,7 @@ void main() {
     );
     await open(t, session, inbox: true);
     await settle(t);
-    // One of the two unread is a week older than the busy network reaches.
+    // Unread ones are weeks older than the busy network reaches.
     check(bodies(t)).not((b) => b.contains("Quiet 1"));
     check(session.read).not((r) => r.contains(session.quiet));
     check(session.read).contains(session.busy);
