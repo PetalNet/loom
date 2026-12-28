@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/features/conversation/application/timeline_vie
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_text.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/tapback.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -85,6 +86,78 @@ void main() {
             .evaluate())
       (e.widget as Text).data ?? "",
   ];
+
+  testWidgets("the whole bar takes the mouse, above its row too", (t) async {
+    await open(t, "weekenders");
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    const body = "It should be dry by Saturday.";
+    await mouse.moveTo(
+      t.getCenter(
+        find.descendant(
+          of: find.byType(MessageText),
+          matching: find.text(body),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    final Finder reply = find.byTooltip("Reply").hitTestable();
+    final Offset top = t.getRect(reply).topCenter + const Offset(0, 1);
+    await mouse.moveTo(top);
+    await t.pumpAndSettle();
+    check(reply).findsOne();
+    await t.tapAt(top, kind: PointerDeviceKind.mouse);
+    await t.pumpAndSettle();
+    check(bar(t).join(" ")).contains(body);
+  });
+
+  testWidgets("a quick reaction on the bar lands on the message", (t) async {
+    await open(t, "weekenders");
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    // The bars hold the same emoji, so look only among the reactions.
+    final Finder landed = find.descendant(
+      of: find.byType(Tapbacks),
+      matching: find.text("😂"),
+    );
+    check(landed).findsNothing();
+    await mouse.moveTo(
+      t.getCenter(
+        find.descendant(
+          of: find.byType(MessageText),
+          matching: find.text("It should be dry by Saturday."),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("React 😂").hitTestable());
+    await mouse.moveTo(Offset.zero);
+    await t.pumpAndSettle();
+    check(landed).findsOne();
+  });
+
+  testWidgets("the bar stays under the header", (t) async {
+    await open(t, "weekenders", size: const Size(1000, 392));
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    final Finder top = find.descendant(
+      of: find.byType(MessageText),
+      matching: find.text("Anyone up for the river path?"),
+    );
+    await mouse.moveTo(t.getRect(top).bottomCenter - const Offset(0, 1));
+    await t.pumpAndSettle();
+    check(t.getRect(find.byTooltip("Reply").hitTestable()).top)
+        .isGreaterOrEqual(t.getRect(find.byType(CustomScrollView)).top);
+  });
 
   testWidgets("a message's actions show once the mouse rests on it", (t) async {
     await open(t, "weekenders");
