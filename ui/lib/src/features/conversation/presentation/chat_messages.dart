@@ -213,6 +213,12 @@ class ChatMessages extends HookConsumerWidget {
             return UnfadedScrollbar(
               controller: scroll,
               overhang: under,
+              // A chat loading, failed or with nothing to show has no
+              // history to scroll.
+              scrolls:
+                  s.hasValue &&
+                  !s.hasError &&
+                  !(list.isEmpty && atStart && !paging),
               child: Stack(
                 key: history.area,
                 // History paints on under the controls, which paint after it.
