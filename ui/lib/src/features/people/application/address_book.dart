@@ -117,6 +117,11 @@ final ProviderFamily<String?, LoomSession> savedAddressBookProvider = Provider
 /// `source` is its entry in the store.
 typedef LinkedAccount = ({String source, String userId, String name});
 
+/// The field of the user's own mark, by contact. Not `agent/<id>`: apps from
+/// before the Agents tab take a chat marked there out of Chats and list it
+/// nowhere else.
+String _agentField(String id) => "agentMark/$id";
+
 /// What `agent_room/<id>` holds.
 const toAgents = "agents";
 const toChats = "chats";
@@ -929,7 +934,9 @@ class AddressBook extends ChangeNotifier {
     if (placed != agentMoves) agentMoves = placed;
     agentsShown =
         agentRules.isNotEmpty ||
-        store.ids("agent").any((id) => store.get("agent/$id") == true) ||
+        store
+            .ids("agentMark")
+            .any((id) => store.get(_agentField(id)) == true) ||
         cards.any((p) => p.kind == Kind.agents);
     _watchAgents();
     groupRooms =
@@ -965,9 +972,10 @@ class AddressBook extends ChangeNotifier {
   /// or null for none. A combined contact keeps a mark any of its parts had,
   /// unless it has its own.
   bool? agentMark(String id) {
-    if (store.get("agent/$id") case final bool own) return own;
+    if (store.get(_agentField(id)) case final bool own) return own;
     final Iterable<Object?> parts = [
-      for (final m in members[id] ?? const <String>[]) store.get("agent/$m"),
+      for (final m in members[id] ?? const <String>[])
+        store.get(_agentField(m)),
     ];
     return parts.contains(true)
         ? true
@@ -1008,8 +1016,9 @@ class AddressBook extends ChangeNotifier {
       agentRules.any((rule) => matchesAgentRule(rule, user));
 
   /// Whether the account [userId] is an agent: by the user's mark on whoever
-  /// it is, and failing that by a rule.
-  bool isAgentUser(String userId) => _marked[userId] ?? _matchesRule(userId);
+  /// it is, and failing that by a rule. This account never is.
+  bool isAgentUser(String userId) =>
+      userId != session.userId() && (_marked[userId] ?? _matchesRule(userId));
 
   static String _membersKey(String room) => "agents:$room";
 
@@ -1070,6 +1079,9 @@ class AddressBook extends ChangeNotifier {
       }),
     );
     if (next == _watched) return;
+    // With no rules and no marks the core has nothing to be told, unless it
+    // was asked for something before.
+    if (_watched == null && next.$1.isEmpty && next.$2.isEmpty) return;
     _watched = next;
     unawaited(
       session
@@ -1088,7 +1100,7 @@ class AddressBook extends ChangeNotifier {
       store.put("profile/$id", card.name);
     }
     for (final String member in {id, ...?members[id]}) {
-      store.put("agent/$member", on);
+      store.put(_agentField(member), on);
     }
     await commit();
   }
@@ -1100,7 +1112,7 @@ class AddressBook extends ChangeNotifier {
     final String id = ContactStore.key(session.userId(), userId);
     store
       ..put("agentAccount/$id", userId)
-      ..put("agent/$id", on);
+      ..put(_agentField(id), on);
     await commit();
   }
 

@@ -198,6 +198,31 @@ void main() {
     check(at(book, dm)).equals((Kind.agents, true));
   });
 
+  test("an older app is not told to take a marked chat out of Chats", () async {
+    final AddressBook book = open(two());
+    await book.setAgent(book.cardOf(ada)!.id, on: true);
+    check(at(book, dm)).equals((Kind.agents, true));
+    // Apps without an Agents tab list nothing whose `agent/<id>` is true.
+    check(book.store.ids("agent")).isEmpty();
+  });
+
+  test("with nothing to look for, the core is not asked", () {
+    final session = MockLoom()
+      ..watchedAgents = (rules: const ["untouched"], users: const []);
+    final book = AddressBook(session, null, noLinks)
+      ..ready = true
+      ..update(two());
+    addTearDown(book.dispose);
+    check(session.watchedAgents.rules).deepEquals(["untouched"]);
+  });
+
+  test("this account is never an agent, even marked", () async {
+    final AddressBook book = open(two());
+    final String me = MockLoom().userId();
+    await book.setAgentAccount(me, on: true);
+    check(book.isAgentUser(me)).isFalse();
+  });
+
   test("marks, rules and moves travel with the contact book", () async {
     final AddressBook phone = open(two());
     await phone.addAgentRule(rule);

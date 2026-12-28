@@ -1174,7 +1174,7 @@ echo "$sheets sheets written to $out"''';
         final String id = i == 0 ? p.id : "${p.id}.${r.network.name}";
         sources[r.roomId] = id;
         store.put("profile/$id", p.name);
-        if (p.kind == Kind.agents) store.put("agent/$id", true);
+        if (p.kind == Kind.agents) store.put("agentMark/$id", true);
         if (i > 0) store.link(p.id, id);
       }
     }

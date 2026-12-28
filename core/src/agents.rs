@@ -9,6 +9,7 @@ use matrix_sdk::{
     Room, RoomMemberships, RoomState,
     deserialized_responses::RawAnySyncOrStrippedState,
     ruma::{OwnedUserId, UserId, events::StateEventType},
+    sync::{JoinedRoomUpdate, State},
 };
 use std::collections::BTreeSet;
 
@@ -36,6 +37,29 @@ impl LoomClient {
             changed
         });
     }
+}
+
+/// The state [`members`] answers from, besides which members are watched for.
+const READ_FROM: [&str; 4] = [
+    "m.room.member",
+    "m.bridge",
+    "uk.half-shot.bridge",
+    "io.element.functional_members",
+];
+
+/// Whether `update` may have changed a room's answer. Reading a crowd's
+/// members takes long, so a row made again for a message keeps the last one.
+pub(crate) fn changed_by(update: &JoinedRoomUpdate) -> bool {
+    let (State::Before(state) | State::After(state)) = &update.state;
+    let read = |kind: Option<String>| kind.is_some_and(|k| READ_FROM.contains(&k.as_str()));
+    state
+        .iter()
+        .any(|event| read(event.get_field("type").ok().flatten()))
+        || update
+            .timeline
+            .events
+            .iter()
+            .any(|event| read(event.raw().get_field("type").ok().flatten()))
 }
 
 /// Whether `user` matches `rule`: `*` in the localpart stands for any run of
@@ -105,8 +129,15 @@ pub(crate) async fn members(
                 .filter(|id| watch.rules.iter().any(|rule| matches(rule, id.as_str()))),
         );
     }
-    let service = room.service_members().unwrap_or_default();
-    let bots = bridge_bots(room).await;
+    // Most rooms have nobody to check further.
+    let (service, bots) = if candidates.is_empty() {
+        Default::default()
+    } else {
+        (
+            room.service_members().unwrap_or_default(),
+            bridge_bots(room).await,
+        )
+    };
     let mut found = Vec::new();
     for user in candidates {
         if user == room.own_user_id()
@@ -262,6 +293,94 @@ mod tests {
         assert_eq!(
             super::members(&room, &bot, Some(&watch)).await,
             Some(Vec::new())
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn members_are_read_again_when_a_sync_brings_them_not_on_each_message() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        let client = server.client_builder().build().await;
+        let me = client.user_id().unwrap().to_string();
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room = room_id!("!team:example.org");
+        let joins = |user: &str| {
+            json!({"type": "m.room.member", "state_key": user, "sender": user,
+                "event_id": format!("$join{user}"), "origin_server_ts": 1,
+                "content": {"membership": "join"}})
+        };
+        let sync = |batch: &str, update: serde_json::Value| json!({"next_batch": batch, "rooms": {"join": {"!team:example.org": update}}});
+        let answer = |body: serde_json::Value| {
+            server
+                .mock_sync()
+                .respond_with_code_and_json(200, body)
+                .up_to_n_times(1)
+                .mount_as_scoped()
+        };
+        let (ada, bea, cy) = (
+            "@ada-agent:example.org",
+            "@bea-agent:example.org",
+            "@cy-agent:example.org",
+        );
+        let _first = answer(sync("s1", json!({"state": {"events": [joins(&me)]}}))).await;
+        client.sync_once(Default::default()).await.unwrap();
+        loom.watch_agents(vec!["@*-agent:example.org".to_owned()], Vec::new());
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms);
+        })
+        .await
+        .unwrap();
+        // The next list whose room `told` accepts, and what it names there.
+        macro_rules! names {
+            ($told:expr) => {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    loop {
+                        let rooms: Vec<super::super::RoomSummary> = rows.recv().await.unwrap();
+                        let row = rooms.into_iter().find(|r| r.id == room.as_str());
+                        if let Some(row) = row.filter($told) {
+                            break row.agent_members;
+                        }
+                    }
+                })
+                .await
+                .unwrap()
+            };
+        }
+        assert_eq!(names!(|_| true), Some(Vec::new()));
+
+        let _join = answer(sync("s2", json!({"timeline": {"events": [joins(ada)]}}))).await;
+        let response = client.sync_once(Default::default()).await.unwrap();
+        loom.sync_news().apply(&response);
+        assert_eq!(
+            names!(|r| r.agent_members.as_ref().is_some_and(|m| !m.is_empty())),
+            Some(vec![ada.to_owned()])
+        );
+
+        // Bea is put in the store without the list being told of a member,
+        // then a message is: the row is made again, its members are not read.
+        let _quiet = answer(sync("s3", json!({"state": {"events": [joins(bea)]}}))).await;
+        client.sync_once(Default::default()).await.unwrap();
+        let said = json!({"type": "m.room.message", "sender": ada, "event_id": "$hi",
+            "origin_server_ts": 5, "content": {"msgtype": "m.text", "body": "hi"}});
+        let _message = answer(sync("s4", json!({"timeline": {"events": [said]}}))).await;
+        let response = client.sync_once(Default::default()).await.unwrap();
+        loom.sync_news().apply(&response);
+        assert_eq!(
+            names!(|r| r.last_message.as_deref() == Some("hi")),
+            Some(vec![ada.to_owned()])
+        );
+
+        // A member event is told of: everyone is read again.
+        let _third = answer(sync("s5", json!({"timeline": {"events": [joins(cy)]}}))).await;
+        let response = client.sync_once(Default::default()).await.unwrap();
+        loom.sync_news().apply(&response);
+        assert_eq!(
+            names!(|r| r.agent_members.as_ref().is_some_and(|m| m.len() > 1)),
+            Some(vec![ada.to_owned(), bea.to_owned(), cy.to_owned()])
         );
     }
 }

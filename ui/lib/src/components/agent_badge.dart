@@ -27,6 +27,8 @@ class AgentBadged extends StatelessWidget {
     final double badge = math.max(12, size * .34);
     return Stack(
       clipBehavior: Clip.none,
+      // The face is laid out as it would be without this around it.
+      fit: StackFit.passthrough,
       children: [
         child,
         PositionedDirectional(

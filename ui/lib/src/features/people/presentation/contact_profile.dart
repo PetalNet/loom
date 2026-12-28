@@ -1589,16 +1589,18 @@ class _ProfileState extends ConsumerState<_Profile> {
                         first: bare,
                         last: bare && widget.account == null,
                       );
+                      // This account is never an agent.
+                      final own = widget.account?.userId == session.userId();
                       // An account on no card can only be shared (#401), and
                       // marked.
                       if (bare) {
                         return [
-                          if (widget.account != null) agentItem,
+                          if (widget.account != null && !own) agentItem,
                           CopyMenuItem(
                             Symbols.share_rounded,
                             "Share contact",
                             copy: () => _shareContact(p, channels),
-                            first: widget.account == null,
+                            first: widget.account == null || own,
                             last: true,
                           ),
                         ];

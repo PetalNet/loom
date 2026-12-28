@@ -616,6 +616,8 @@ struct Stale {
     gapped: std::collections::HashSet<OwnedRoomId>,
     /// Something was missed, so any message may have been.
     unsure: bool,
+    /// Rooms a sync brought members or bridges of ([`agents::changed_by`]).
+    members: std::collections::HashSet<OwnedRoomId>,
 }
 
 impl Stale {
@@ -625,6 +627,7 @@ impl Stale {
         self.rewritten.extend(more.rewritten);
         self.gapped.extend(more.gapped);
         self.unsure |= more.unsure;
+        self.members.extend(more.members);
     }
 
     fn missed(&mut self) {
@@ -768,6 +771,12 @@ impl SyncNews {
                 .map(|(id, _)| id.clone())
                 .collect(),
             unsure: false,
+            members: rooms
+                .joined
+                .iter()
+                .filter(|(_, room)| agents::changed_by(room))
+                .map(|(id, _)| id.clone())
+                .collect(),
         };
         if stale.all || !stale.rooms.is_empty() {
             let _ = self.changes.send(stale);
@@ -2853,7 +2862,8 @@ impl LoomClient {
             // Set when what is watched for among members changes.
             let mut rewatched = true;
             loop {
-                let Stale { all, rooms: mut touched, rewritten, gapped, unsure } = std::mem::take(&mut stale);
+                let Stale { all, rooms: mut touched, rewritten, gapped, unsure, members } =
+                    std::mem::take(&mut stale);
                 if all {
                     full_at = Instant::now();
                     spaces = Spaces::read(&client).await;
@@ -2917,6 +2927,14 @@ impl LoomClient {
                     let fresh = !all && !touched.contains(&id);
                     let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
                     let watched = &watched;
+                    // What the room's members were last found to be, while
+                    // that still holds.
+                    let named = cached
+                        .as_ref()
+                        .filter(|_| !rewatch && !unsure && !members.contains(&id))
+                        .and_then(|(row, ..)| {
+                            Some((row.agent_members.clone()?, row.invite, row.is_bridge_bot))
+                        });
                     let (spaces, unread, rewritten) = (&spaces, &unread, &rewritten);
                     async move {
                         let listening = listening
@@ -2943,8 +2961,14 @@ impl LoomClient {
                         // A change of what is watched for reads members only:
                         // the rows themselves still hold.
                         if rewatch || !kept {
-                            row.agent_members =
-                                agents::members(&room, &row, watched.as_ref()).await;
+                            row.agent_members = match named {
+                                Some((found, invite, bot))
+                                    if invite == row.invite && bot == row.is_bridge_bot =>
+                                {
+                                    Some(found)
+                                }
+                                _ => agents::members(&room, &row, watched.as_ref()).await,
+                            };
                         }
                         (room, row, of, listening, had)
                     }
