@@ -135,7 +135,10 @@ class ChatMessages extends HookConsumerWidget {
       for (final r in p.routes)
         if (shown?.contains(r.roomId) ?? true) r,
     ];
-    final Missing? gone = missingMessages(unloaded, routes);
+    // A chat that shows nothing but its own failure says it once.
+    final Missing? gone = s.hasError
+        ? null
+        : missingMessages(unloaded, routes);
     final (
       :bool paging,
       :bool atStart,
@@ -698,7 +701,11 @@ class NetworkNotice extends StatelessWidget {
       ),
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      // Floating, it is inset already.
+      padding: EdgeInsets.symmetric(
+        horizontal: floating ? 0 : 16,
+        vertical: floating ? 0 : 4,
+      ),
       child: floating
           ? Material(
               color: s.surfaceContainerHigh,
