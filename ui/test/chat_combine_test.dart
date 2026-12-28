@@ -243,6 +243,13 @@ void main() {
     check(_chips(t)).length.equals(4);
   });
 
+  testWidgets("a merge of one network leaves split chats apart", (t) async {
+    final _App app = await _open(t, four: true, app: false);
+    await app.prefs.set("merge", 1, scope: "network:${Network.discord.name}");
+    await t.pumpAndSettle();
+    check(_chips(t)).length.equals(4);
+  });
+
   testWidgets("the send picker names the network a combined chip sends on", (
     t,
   ) async {

@@ -76,19 +76,12 @@ ISet<String>? shownRooms(Ref ref) {
   final (:Contact person, room: _, thread: _) = ref.watch(currentChatProvider);
   final List<Endpoint> routes = person.routes;
   if (routes.length < 2) return null;
-  final IMap<String, int> groups = ref.watch(
-    controlProvider(session).select((prefs) => networkGroups(prefs, routes)),
-  );
-  final int first = groups[routes.first.roomId]!;
-  if (first != 0 && routes.every((r) => groups[r.roomId] == first)) return null;
   final String picked = ref.watch(chatRouteProvider.select((r) => r.roomId));
-  final int group = groups[picked] ?? 0;
-  return ISet({
-    picked,
-    if (group != 0)
-      for (final r in routes)
-        if (groups[r.roomId] == group) r.roomId,
-  });
+  final ISet<String> combined = ref.watch(
+    controlProvider(session)
+        .select((prefs) => combinedWith(prefs, routes, picked)),
+  );
+  return routes.every((r) => combined.contains(r.roomId)) ? null : combined;
 }
 
 /// What the chat shows, oldest first: the messages of `rooms`, or those of all

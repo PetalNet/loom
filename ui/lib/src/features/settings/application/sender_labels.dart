@@ -4,6 +4,7 @@ import "package:fast_immutable_collections/fast_immutable_collections.dart";
 
 import "../../session/domain/session.dart";
 import "control.dart";
+import "network_merges.dart";
 
 /// Settings > Chats > Combine networks, and which of one chat's networks are
 /// combined, saved on each of its rooms.
@@ -15,19 +16,54 @@ bool combinedChat(Control prefs) => prefs.value(combinedKey, true);
 /// Which group each of a person's [routes] is in, by room. Those with the same
 /// number share a timeline; 0 is on its own. A network with no choice of its
 /// own, such as one linked later, follows the app: all in the first group, or
-/// each on its own.
+/// while split, each on its own but for those merged across the app. A chat
+/// with a choice of its own takes no notice of merges.
 ///
 /// A room holds false for on its own, true for the first group, or the number
 /// of another.
-IMap<String, int> networkGroups(Control prefs, Iterable<Endpoint> routes) =>
-    IMap({
+IMap<String, int> networkGroups(Control prefs, Iterable<Endpoint> routes) {
+  final bool app = combinedChat(prefs);
+  // The merges that bring two of these chats together, numbered in turn. One
+  // that only one network is in yet merges nothing.
+  final shared = <int, int>{};
+  if (!app && ownCombinedRoom(prefs, routes) == null) {
+    final IMap<int, ISet<Network>> merges = networkMerges(prefs);
+    final count = <int, int>{};
+    for (final r in routes) {
+      if (mergeOf(prefs, r.network) case final int id) {
+        count[id] = (count[id] ?? 0) + 1;
+        if (count[id] == 2 && merges[id]!.length > 1) {
+          shared[id] = shared.length + 1;
+        }
+      }
+    }
+  }
+  return IMap({
+    for (final r in routes)
+      r.roomId: switch (prefs.local(combinedKey, roomScope(r.roomId))) {
+        final int group => group,
+        final bool combined => combined ? 1 : 0,
+        _ => app ? 1 : shared[mergeOf(prefs, r.network)] ?? 0,
+      },
+  });
+}
+
+/// The rooms of [routes] that share a timeline with [room], itself among them:
+/// the one place that says what is combined with what.
+ISet<String> combinedWith(
+  Control prefs,
+  Iterable<Endpoint> routes,
+  String room,
+) {
+  final IMap<String, int> groups = networkGroups(prefs, routes);
+  final int group = groups[room] ?? 0;
+  return ISet({
+    room,
+    if (group != 0)
       for (final r in routes)
-        r.roomId: switch (prefs.local(combinedKey, roomScope(r.roomId))) {
-          final int group => group,
-          final bool combined => combined ? 1 : 0,
-          _ => combinedChat(prefs) ? 1 : 0,
-        },
-    });
+        if (groups[r.roomId] == group) r.roomId,
+  });
+}
 
 /// The first of [routes] with a choice of its own, or null when the whole
 /// chat follows the app.
@@ -54,8 +90,8 @@ Future<void> setNetworkGroups(
 
 /// The chips of a chat, each as the networks it stands for, in the order of
 /// [routes]. A group the chat was given is one chip. A chat that only follows
-/// the app keeps a chip for each network, which picks where to send, but while
-/// combined has no network's chip twice.
+/// the app has one for each merge and one for each other network, which pick
+/// where to send; split, only what is read together shares a chip.
 List<List<Endpoint>> chipGroups(Control prefs, List<Endpoint> routes) {
   final own = ownCombinedRoom(prefs, routes) != null;
   final IMap<String, int> groups = networkGroups(prefs, routes);
@@ -68,9 +104,11 @@ List<List<Endpoint>> chipGroups(Control prefs, List<Endpoint> routes) {
         ? r.roomId
         : own
         ? group
-        : r.network == Network.bridge
-        ? r.roomId
-        : r.network;
+        : switch (mergeOf(prefs, r.network)) {
+            final int id => mergeScope(id),
+            null when r.network == Network.bridge => r.roomId,
+            null => r.network,
+          };
     (chips[chip] ??= []).add(r);
   }
   return chips.values.toList();

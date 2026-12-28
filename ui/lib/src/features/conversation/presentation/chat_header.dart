@@ -31,6 +31,7 @@ import "../../people/presentation/contact_profile.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/application/network_merges.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/application/sender_labels.dart";
 import "../application/chat.dart";
@@ -327,6 +328,16 @@ class ChatNetworks extends ConsumerWidget {
       for (final String id in members.keys)
         routes.firstWhere((r) => r.roomId == id),
     ];
+    final Map<String, ({String name, String icon})> merged = ref
+        .watch(
+          controlProvider(session).select(
+            (prefs) => IMap({
+              for (final MapEntry(:key, :value) in members.entries)
+                key: ?mergeShown(prefs, value),
+            }),
+          ),
+        )
+        .unlockView;
     final ISet<String> unread = ref.watch(
       chatRoomsProvider.select((r) => r.unread),
     );
@@ -342,6 +353,7 @@ class ChatNetworks extends ConsumerWidget {
       names: ref.watch(networkNamesProvider).unlockView,
       routes: chips,
       members: members,
+      merged: merged,
       typing: watchTyping(
         ref,
         person.routes,

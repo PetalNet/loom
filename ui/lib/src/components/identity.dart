@@ -285,14 +285,17 @@ Future<void> editIdentity(
   BuildContext c,
   Control prefs,
   String scope,
-  Network network,
-) async {
+  Network network, {
+  String title = "Account identity",
+  String? unnamedAs,
+  Widget Function(double size)? original,
+}) async {
   String name = prefs.value("name", "", scope: scope);
-  final String unnamed = prefs.scopeNetworkLabel(scope, network);
-  final String original = prefs.value("iconData", "", scope: scope);
+  final String unnamed = unnamedAs ?? prefs.scopeNetworkLabel(scope, network);
+  final String saved = prefs.value("iconData", "", scope: scope);
   _Kind kind =
-      _Kind.values.asNameMap()[original.split(":").first] ?? _Kind.original;
-  final List<String> parts = original.split(":");
+      _Kind.values.asNameMap()[saved.split(":").first] ?? _Kind.original;
+  final List<String> parts = saved.split(":");
   IconData symbol = _symbols.first;
   ui.Color color = _colors.first;
   var emoji = "";
@@ -308,10 +311,10 @@ Future<void> editIdentity(
             .where((s) => s.toARGB32() == int.tryParse(parts[2]))
             .firstOrNull ??
         color;
-  } else if (kind == _Kind.emoji && original.startsWith("emoji:")) {
-    emoji = original.substring(6);
-  } else if (kind == _Kind.image && original.startsWith("image:")) {
-    photo = original;
+  } else if (kind == _Kind.emoji && saved.startsWith("emoji:")) {
+    emoji = saved.substring(6);
+  } else if (kind == _Kind.image && saved.startsWith("image:")) {
+    photo = saved;
   }
   var revision = 0;
   var saving = false;
@@ -402,9 +405,7 @@ Future<void> editIdentity(
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        child: Text("Account identity", style: text.titleLarge),
-                      ),
+                      Expanded(child: Text(title, style: text.titleLarge)),
                       PopupMenuButton<String>(
                         tooltip: "Reset identity",
                         icon: const Icon(Symbols.more_vert_rounded),
@@ -445,7 +446,10 @@ Future<void> editIdentity(
                       padding: const EdgeInsets.all(16),
                       child: Row(
                         children: [
-                          customMark(icon, network, 52),
+                          switch (original) {
+                            final draw? when icon.isEmpty => draw(40),
+                            _ => customMark(icon, network, 52),
+                          },
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -470,7 +474,10 @@ Future<void> editIdentity(
                           const SizedBox(width: 8),
                           Tooltip(
                             message: "Badge preview",
-                            child: customMark(icon, network, 20),
+                            child: switch (original) {
+                              final draw? when icon.isEmpty => draw(16),
+                              _ => customMark(icon, network, 20),
+                            },
                           ),
                         ],
                       ),
@@ -491,7 +498,7 @@ Future<void> editIdentity(
                     onChanged: (v) => update(() => name = v.trim()),
                   ),
                   const SizedBox(height: 20),
-                  label("Account icon"),
+                  label(original == null ? "Account icon" : "Icon"),
                   LayoutBuilder(
                     builder: (context, box) {
                       final bool compact =
@@ -518,7 +525,7 @@ Future<void> editIdentity(
                               value: item,
                               tooltip: compact ? item.label : null,
                               label: compact
-                                  ? (item == _Kind.original
+                                  ? (item == _Kind.original && original == null
                                         ? Mark(network, size: 20)
                                         : Icon(item.icon, size: 22))
                                   : Text(item.label),
@@ -532,11 +539,16 @@ Future<void> editIdentity(
                   if (kind == _Kind.original)
                     Row(
                       children: [
-                        Mark(network, size: 24),
+                        switch (original) {
+                          final draw? => draw(24),
+                          null => Mark(network, size: 24),
+                        },
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            "Use the ${network.label} logo",
+                            original == null
+                                ? "Use the ${network.label} logo"
+                                : "Use each network’s logo",
                             style: text.bodyMedium,
                           ),
                         ),

@@ -291,7 +291,7 @@ final class ShownRoomsProvider
   }
 }
 
-String _$shownRoomsHash() => r'c76fe39b45941822883274bb8cb936ffb424a687';
+String _$shownRoomsHash() => r'75bf6e54326976566a148d5faa33cf21837abdcd';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
