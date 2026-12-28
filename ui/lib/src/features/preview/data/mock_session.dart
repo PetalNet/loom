@@ -9,6 +9,7 @@ import "package:loom_contacts/loom_contacts.dart";
 
 import "../../auth/application/sign_in.dart";
 import "../../session/domain/session.dart";
+import "mock_shares.dart";
 
 /// The offline preview's sign-in: the emailed-code screen with the fixed
 /// code 123456. Nothing is sent, and it opens a fresh fixture account.
@@ -1120,6 +1121,25 @@ echo "$sheets sheets written to $out"''';
   ({List<Contact> contacts, Set<String> pins, Map<String, Folder> folders})
   get book => (contacts: _people, pins: _pins, folders: _folders);
 
+  /// Adds Robin, whose Instagram and Messenger chats hold made-up shares
+  /// ([madeUpShares]).
+  void addShares() {
+    final List<Endpoint> routes = [
+      for (final n in [Network.instagram, Network.messenger])
+        Endpoint(
+          roomId: "!robin-${n.name}:example.org",
+          network: n,
+          handle: "robin",
+        ),
+    ];
+    _people.add(
+      Contact(id: "robin", name: "Robin", routes: routes, kind: Kind.chats),
+    );
+    _unread["robin"] = 0;
+    _events["robin"] = madeUpShares(routes.first, routes.last, day);
+    _updates.add(null);
+  }
+
   /// The address book this account starts with: who each chat belongs to. It
   /// names and pins them from the rooms, as it does for a real account.
   String? get addressBook {
@@ -1595,6 +1615,7 @@ echo "$sheets sheets written to $out"''';
                           : "image")
                     : "text",
                 media: e.media,
+                share: e.share,
                 eventId: e.eventId ?? e.id,
                 replyTo: e.reply?.eventId,
                 reply: e.reply,

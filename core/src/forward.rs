@@ -102,6 +102,16 @@ fn names_a_person(tag: &str) -> bool {
         .any(|to| tag.contains(to))
 }
 
+/// `name`, unless it is a bridge's caption standing where a filename goes:
+/// one holds a link or runs over lines, as no file's name does.
+fn file_name(name: &str, fallback: &str) -> String {
+    if name.contains("://") || name.contains('\n') {
+        fallback.to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
 fn size(bytes: usize) -> Option<UInt> {
     UInt::try_from(bytes as u64).ok()
 }
@@ -176,7 +186,7 @@ fn carried(content: &TimelineItemContent) -> Result<Carried> {
             let info = i.info.as_deref();
             Carried::File(Box::new(File {
                 source: i.source.clone(),
-                filename: i.filename().to_owned(),
+                filename: file_name(i.filename(), "image.jpg"),
                 mime: mime_or(
                     info.and_then(|i| i.mimetype.as_ref()),
                     "image",
@@ -199,7 +209,7 @@ fn carried(content: &TimelineItemContent) -> Result<Carried> {
             let info = v.info.as_deref();
             Carried::File(Box::new(File {
                 source: v.source.clone(),
-                filename: v.filename().to_owned(),
+                filename: file_name(v.filename(), "video.mp4"),
                 mime: mime_or(
                     info.and_then(|i| i.mimetype.as_ref()),
                     "video",
@@ -592,6 +602,26 @@ mod send_tests {
                 "m.mentions": {}
             })
         );
+        drop(home.server);
+    }
+
+    /// The Instagram bridge gives a shared post no filename, so its caption,
+    /// with the codes that say who shared it, would be taken for one.
+    #[tokio::test]
+    async fn a_bridges_caption_is_not_sent_on_as_a_filename() {
+        let link = "https://www.instagram.com/reel/EXAMPLE/?igsh=who";
+        let home = Home::new(
+            event(json!({
+                "msgtype": "m.video", "body": format!("Lena\n\n{link}"),
+                "external_url": link, "url": "mxc://loom.test/clip",
+                "info": {"mimetype": "video/mp4"}
+            })),
+            b"clip".to_vec(),
+        )
+        .await;
+        let (_, sent) = home.forward().await;
+        assert_eq!(sent["body"], "video.mp4");
+        assert!(!sent.to_string().contains("igsh"));
         drop(home.server);
     }
 

@@ -3,7 +3,7 @@ import "dart:async";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/gestures.dart" show kDoubleTapTimeout;
 import "package:hooks_riverpod/hooks_riverpod.dart"
-    show ProviderListenableSelect;
+    show ProviderListenableSelect, ProviderSubscription;
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/riverpod_annotation.dart";
@@ -27,6 +27,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
 import "../../settings/presentation/chat_preferences.dart";
+import "../../shares/application/feed.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -43,6 +44,12 @@ import "select_text.dart";
 import "sender_face.dart";
 
 part "message_dialogs.g.dart";
+
+/// Where [c]'s widget is on screen.
+Rect _onScreen(BuildContext c) {
+  final box = c.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
 
 /// What a message opens over the chat: its menu, the reaction picker, the
 /// lightbox. They belong to the page, not to the row, which may scroll away
@@ -187,8 +194,10 @@ class MessageDialogs extends _$MessageDialogs {
       events.every((e) => _actions.chat(e.roomId).canForward(e));
 
   /// Picks chats and sends [events] to them. True once they are all sent.
-  Future<bool> forward(List<Event> events) async {
-    final BuildContext? context = _page;
+  // The viewer's own page, which the picker goes over.
+  // ignore: riverpod_lint/avoid_build_context_in_providers
+  Future<bool> forward(List<Event> events, {BuildContext? over}) async {
+    final BuildContext? context = over ?? _page;
     if (context == null || !canForward(events)) return false;
     // Held from here: a send goes on if the chat is left meanwhile.
     final Map<String, ChatAdapter> from = {
@@ -468,6 +477,100 @@ class MessageDialogs extends _$MessageDialogs {
         openEmoji(e);
       },
     );
+  }
+
+  /// The viewer's pages for [at]: reels and posts swipe on into each other,
+  /// and a story stands alone.
+  ShareFeed _shares(Event at) {
+    final bool alone = !inFeed(at);
+    final IList<Event> events = ref.read(shownTimelineProvider).events;
+    final ChatHistoryState history = ref.read(chatHistoryProvider);
+    return (
+      items: alone
+          ? [
+              for (final e in events)
+                if (shareKey(e) == shareKey(at)) e,
+            ].lock
+          : feedOf(events),
+      atStart: alone || history.atStart,
+      paging: history.paging,
+    );
+  }
+
+  /// The share viewer, grown out of [card].
+  // The card the viewer grows out of.
+  // ignore: riverpod_lint/avoid_build_context_in_providers
+  Future<void> openShare(Event at, BuildContext card) async {
+    final BuildContext? context = _page;
+    if (context == null) return;
+    final Contact p = _person;
+    final ISet<String> groups = ref
+        .read(addressBookProvider(_session))
+        .groupRooms;
+    final bool group = p.routes.any((r) => groups.contains(r.roomId));
+    final List<String> saved = reactionsFor(
+      ref.read(controlProvider(_session)),
+      roomScope(at.roomId),
+    ).quick;
+    final feed = ValueNotifier<ShareFeed>(_shares(at));
+    void update(Object? _, Object? _) {
+      if (ref.mounted) feed.value = _shares(at);
+    }
+
+    final List<ProviderSubscription<Object?>> watching = [
+      ref.listen(shownTimelineProvider, update),
+      ref.listen(chatHistoryProvider, update),
+    ];
+    Rect? where() =>
+        card.mounted && card.findRenderObject()!.attached
+        ? _onScreen(card)
+        : null;
+    try {
+      await screens.openShareViewer(
+        context,
+        feed: feed,
+        initial: shareKey(at),
+        card: where,
+        actions: screens.ShareCalls(
+          sender: (e) => e.delivery != Delivery.received
+              ? "you"
+              : group
+              ? eventSenderLabel(e)
+              : p.name,
+          canSend: (e) => canForward([e]),
+          send: (over, e) => unawaited(forward([e], over: over)),
+          replies: _actions.replies,
+          reply: (e) {
+            if (ref.mounted) _composer.startReply(e);
+          },
+          quick: (e) {
+            if (e.delivery == Delivery.queued || !_actions.reacts(e)) {
+              return const [];
+            }
+            final List<String>? choices = _actions
+                .chat(e.roomId)
+                .reactions(_actions.network(e.roomId));
+            return (choices == null
+                    ? saved
+                    : {...saved.where(choices.contains), ...choices})
+                .take(3)
+                .toList();
+          },
+          react: (e, emoji) => unawaited(_actions.react(e, emoji)),
+          older: () {
+            if (ref.mounted) {
+              ref.read(chatHistoryProvider.notifier).loadOlder();
+            }
+          },
+        ),
+      );
+    } finally {
+      for (final s in watching) {
+        s.close();
+      }
+      // The route's last frames still listen.
+      WidgetsBinding.instance.addPostFrameCallback((_) => feed.dispose());
+    }
   }
 
   /// Who put the reaction [key] on [e], and the others on it.

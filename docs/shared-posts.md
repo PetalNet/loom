@@ -3,9 +3,9 @@
 How Loom shows the reels, posts, stories and profiles that people send each
 other on Instagram and Messenger, and how its buttons act on the real post.
 
-**Status: the agreed design. Nothing here is built yet.** December 2026. A
-throwaway preview of the cards and both viewers was made first, and the look
-described here is the look of that preview.
+**Status: the agreed design. Step 1 of [Order](#order) is built; the rest is
+not.** December 2026. A throwaway preview of the cards and both viewers was made
+first, and the look described here is the look of that preview.
 
 ## Why
 

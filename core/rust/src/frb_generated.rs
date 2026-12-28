@@ -9722,6 +9722,17 @@ impl SseDecode for Option<crate::api::loom::RoomMove> {
     }
 }
 
+impl SseDecode for Option<crate::api::loom::SharedPost> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::loom::SharedPost>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::loom::ThreadReply> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10404,6 +10415,36 @@ impl SseDecode for crate::api::loom::SavedAs {
     }
 }
 
+impl SseDecode for crate::api::loom::ShareKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::loom::ShareKind::Reel,
+            1 => crate::api::loom::ShareKind::Post,
+            2 => crate::api::loom::ShareKind::Story,
+            3 => crate::api::loom::ShareKind::StoryReply,
+            _ => unreachable!("Invalid variant for ShareKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::loom::SharedPost {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_kind = <crate::api::loom::ShareKind>::sse_decode(deserializer);
+        let mut var_url = <Option<String>>::sse_decode(deserializer);
+        let mut var_caption = <Option<String>>::sse_decode(deserializer);
+        let mut var_words = <Option<String>>::sse_decode(deserializer);
+        return crate::api::loom::SharedPost {
+            kind: var_kind,
+            url: var_url,
+            caption: var_caption,
+            words: var_words,
+        };
+    }
+}
+
 impl SseDecode for crate::api::loom::SsoProvider {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10599,6 +10640,7 @@ impl SseDecode for crate::api::loom::TimelineEntry {
         let mut var_geoUri = <Option<String>>::sse_decode(deserializer);
         let mut var_html = <Option<String>>::sse_decode(deserializer);
         let mut var_poll = <Option<crate::api::loom::Poll>>::sse_decode(deserializer);
+        let mut var_share = <Option<crate::api::loom::SharedPost>>::sse_decode(deserializer);
         return crate::api::loom::TimelineEntry {
             id: var_id,
             sender: var_sender,
@@ -10632,6 +10674,7 @@ impl SseDecode for crate::api::loom::TimelineEntry {
             geo_uri: var_geoUri,
             html: var_html,
             poll: var_poll,
+            share: var_share,
         };
     }
 }
@@ -12374,6 +12417,46 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::SavedAs> for crate::api
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::ShareKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Reel => 0.into_dart(),
+            Self::Post => 1.into_dart(),
+            Self::Story => 2.into_dart(),
+            Self::StoryReply => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::ShareKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::ShareKind>
+    for crate::api::loom::ShareKind
+{
+    fn into_into_dart(self) -> crate::api::loom::ShareKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::SharedPost {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.kind.into_into_dart().into_dart(),
+            self.url.into_into_dart().into_dart(),
+            self.caption.into_into_dart().into_dart(),
+            self.words.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::SharedPost {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::SharedPost>
+    for crate::api::loom::SharedPost
+{
+    fn into_into_dart(self) -> crate::api::loom::SharedPost {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::SsoProvider {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -12582,6 +12665,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::TimelineEntry {
             self.geo_uri.into_into_dart().into_dart(),
             self.html.into_into_dart().into_dart(),
             self.poll.into_into_dart().into_dart(),
+            self.share.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13550,6 +13634,16 @@ impl SseEncode for Option<crate::api::loom::RoomMove> {
     }
 }
 
+impl SseEncode for Option<crate::api::loom::SharedPost> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::loom::SharedPost>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::loom::ThreadReply> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14042,6 +14136,34 @@ impl SseEncode for crate::api::loom::SavedAs {
     }
 }
 
+impl SseEncode for crate::api::loom::ShareKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::loom::ShareKind::Reel => 0,
+                crate::api::loom::ShareKind::Post => 1,
+                crate::api::loom::ShareKind::Story => 2,
+                crate::api::loom::ShareKind::StoryReply => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::loom::SharedPost {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::loom::ShareKind>::sse_encode(self.kind, serializer);
+        <Option<String>>::sse_encode(self.url, serializer);
+        <Option<String>>::sse_encode(self.caption, serializer);
+        <Option<String>>::sse_encode(self.words, serializer);
+    }
+}
+
 impl SseEncode for crate::api::loom::SsoProvider {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14199,6 +14321,7 @@ impl SseEncode for crate::api::loom::TimelineEntry {
         <Option<String>>::sse_encode(self.geo_uri, serializer);
         <Option<String>>::sse_encode(self.html, serializer);
         <Option<crate::api::loom::Poll>>::sse_encode(self.poll, serializer);
+        <Option<crate::api::loom::SharedPost>>::sse_encode(self.share, serializer);
     }
 }
 
