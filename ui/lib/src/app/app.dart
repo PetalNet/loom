@@ -183,14 +183,19 @@ class LoomApp extends HookConsumerWidget {
     final TabIcon? tabIcon = ref.watch(tabIconProvider);
     useEffect(() {
       if (tabIcon == null || session == null) return null;
+      // The blue of Loom's own unread badges.
+      final Color light = theme(night: false).colorScheme.primary;
+      final Color dark = theme(night: true).colorScheme.primary;
+      void show({required bool unread}) =>
+          tabIcon(unread: unread, light: light, dark: dark);
       final ProviderSubscription<bool> sub = ref.listenManual(
         anyUnreadProvider(session),
-        (_, unread) => tabIcon(unread: unread),
+        (_, unread) => show(unread: unread),
         fireImmediately: true,
       );
       return () {
         sub.close();
-        tabIcon(unread: false);
+        show(unread: false);
       };
     }, [tabIcon, session]);
     final bool notify = ref.watch(webNotificationsProvider);

@@ -3,6 +3,7 @@ import "package:flutter/widgets.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/app/theme.dart" show theme;
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart"
@@ -13,16 +14,25 @@ import "package:shared_preferences/shared_preferences.dart";
 /// The unread dot on the web tab's icon, over the offline preview.
 void main() {
   /// Starts the app and gives every word the tab's icon was told.
-  Future<List<bool>> start(WidgetTester t, MockLoom session) async {
+  Future<List<bool>> start(
+    WidgetTester t,
+    MockLoom session, {
+    List<(Color, Color)>? colors,
+  }) async {
     SharedPreferences.setMockInitialValues({});
     final said = <bool>[];
     await t.pumpWidget(
       ProviderScope(
         overrides: [
           ...previewOverrides(session),
-          tabIconProvider.overrideWithValue(
-            ({required unread}) => said.add(unread),
-          ),
+          tabIconProvider.overrideWithValue(({
+            required unread,
+            required light,
+            required dark,
+          }) {
+            said.add(unread);
+            colors?.add((light, dark));
+          }),
         ],
         child: const LoomApp(),
       ),
@@ -57,6 +67,16 @@ void main() {
     await session.markRead(roomId: room(session, "milo"));
     await t.pumpAndSettle();
     check(said.last).isFalse();
+  });
+
+  testWidgets("the dot is Loom's blue, light and dark", (t) async {
+    final colors = <(Color, Color)>[];
+    final List<bool> said = await start(t, MockLoom(), colors: colors);
+    check(said.last).isTrue();
+    check(colors.last).equals((
+      theme(night: false).colorScheme.primary,
+      theme(night: true).colorScheme.primary,
+    ));
   });
 
   testWidgets("a message in a hidden tab brings the dot", (t) async {
