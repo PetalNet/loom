@@ -49,6 +49,7 @@ import "../application/ignored.dart";
 import "../application/people.dart";
 import "../application/room_admin.dart";
 import "../domain/people_book.dart";
+import "agent_join.dart";
 import "call_menu.dart";
 import "contact_backdrop.dart";
 import "contact_search_page.dart";
@@ -1124,6 +1125,17 @@ class _ProfileState extends ConsumerState<_Profile> {
 
                   // What kind of room a group is, before anything else
                   // about it (#244).
+                  // Joining an agent's invites without being asked.
+                  if (p.agent)
+                    AgentJoin([
+                      for (final user in switch (widget.account) {
+                        (:final String userId, avatar: _) => [userId],
+                        null => book.accountsOfContact(p),
+                      })
+                        // Only a full Matrix ID names one account.
+                        if (user.startsWith("@") && user.contains(":")) user,
+                    ]),
+
                   if (groupRoute != null)
                     RoomAboutCard(
                       roomId: groupRoute.roomId,

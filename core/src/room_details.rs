@@ -439,6 +439,7 @@ impl LoomClient {
             room.state() == RoomState::Joined,
             "You are not in this chat"
         );
+        self.leaving(room.room_id()).await;
         self.send_leave(&room).await.sdk()?;
         // The room list drops the chat when sync reports the leave, which
         // the server sends at once. A slow sync only delays that.

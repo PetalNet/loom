@@ -165,6 +165,7 @@ class MockLoom
     this.avatars = const {},
     this.roomMembers = const {},
     this.dmUsers = const {},
+    this.memberCounts = const {},
     this.agents = false,
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
@@ -1138,6 +1139,10 @@ echo "$sheets sheets written to $out"''';
   /// The other person's account in a direct chat, by room ID.
   final Map<String, String> dmUsers;
 
+  /// How many have joined a room, by room ID, where it is not the two of a
+  /// direct chat.
+  final Map<String, int> memberCounts;
+
   /// What [watchAgents] was last asked for.
   ({List<String> rules, List<String> users}) watchedAgents = (
     rules: const [],
@@ -1155,7 +1160,8 @@ echo "$sheets sheets written to $out"''';
 
   /// The members of [room] the core would name.
   List<String> _agentMembers(String room) => [
-    for (final String user in roomMembers[room] ?? const <String>[])
+    // The other person in a direct chat is in it.
+    for (final String user in roomMembers[room] ?? [?dmUsers[room]])
       if (watchedAgents.users.contains(user) ||
           watchedAgents.rules.any((r) => matchesAgentRule(r, user)))
         user,
@@ -1416,6 +1422,65 @@ echo "$sheets sheets written to $out"''';
   @override
   Future<void> declineInvite({required String roomId}) async {
     _invites.removeWhere((i) => i.roomId == roomId);
+    _left.add(roomId);
+    _updates.add(null);
+  }
+
+  /// What was joined without a tap, and from whom.
+  final autoJoined = <({String roomId, String inviter})>[];
+
+  /// Makes [autoJoin] fail, as a server that can't take this account in does.
+  bool joinsFail = false;
+  int joinTries = 0;
+
+  @override
+  Future<bool> autoJoin({
+    required String roomId,
+    required String inviter,
+  }) async {
+    final MockInvite? invite = _invites
+        .where((i) => i.roomId == roomId)
+        .firstOrNull;
+    if (invite == null ||
+        invite.inviter != inviter ||
+        _ignored.contains(inviter) ||
+        _left.contains(roomId)) {
+      return false;
+    }
+    joinTries++;
+    if (joinsFail) throw StateError("The server did not let this account in");
+    autoJoined.add((roomId: roomId, inviter: inviter));
+    _joinedFrom[roomId] = inviter;
+    await acceptInvite(roomId: roomId);
+    return true;
+  }
+
+  final _left = <String>{};
+  final _joinedFrom = <String, String>{};
+
+  @override
+  Stream<List<String>> leftRooms() => _watch(() => _left.toList()..sort());
+
+  /// An invite arrives.
+  void invite(MockInvite invite) {
+    _accepted.removeWhere((i) => i.roomId == invite.roomId);
+    _invites
+      ..removeWhere((i) => i.roomId == invite.roomId)
+      ..add(invite);
+    _updates.add(null);
+  }
+
+  /// Someone else removes this account from a room it joined by an invite.
+  void remove(String roomId) {
+    _accepted.removeWhere((i) => i.roomId == roomId);
+    _updates.add(null);
+  }
+
+  /// This account leaves or declines [roomId] in another client.
+  void declinedElsewhere(String roomId) {
+    _invites.removeWhere((i) => i.roomId == roomId);
+    _accepted.removeWhere((i) => i.roomId == roomId);
+    _left.add(roomId);
     _updates.add(null);
   }
 
@@ -1488,8 +1553,10 @@ echo "$sheets sheets written to $out"''';
     MockInvite i, {
     required bool pending,
     bool asked = false,
+    List<String>? agentMembers,
   }) => RoomSummary(
     id: i.roomId,
+    agentMembers: agentMembers,
     name: i.name,
     encrypted: true,
     unread: BigInt.zero,
@@ -1522,7 +1589,17 @@ echo "$sheets sheets written to $out"''';
     final rows = <RoomSummary>[
       for (final i in _invites)
         if (!_ignored.contains(i.inviter)) _invited(i, pending: true),
-      for (final i in _accepted) _invited(i, pending: false),
+      for (final i in _accepted)
+        _invited(
+          i,
+          pending: false,
+          agentMembers: [
+            if (_joinedFrom[i.roomId] case final String by
+                when watchedAgents.users.contains(by) ||
+                    watchedAgents.rules.any((r) => matchesAgentRule(r, by)))
+              by,
+          ],
+        ),
       for (final r in _asked) _invited(_found(r), pending: true, asked: true),
     ];
     for (final Contact p in _people) {
@@ -1558,6 +1635,11 @@ echo "$sheets sheets written to $out"''';
             isDirect: p.kind != Kind.channels && !placed.containsKey(r.roomId),
             dmUser: dmUsers[r.roomId],
             agentMembers: _agentMembers(r.roomId),
+            memberCount:
+                memberCounts[r.roomId] ??
+                (p.kind != Kind.channels && !placed.containsKey(r.roomId)
+                    ? 2
+                    : null),
             markedUnread: false,
             invite: false,
             isSpace: false,
@@ -2048,6 +2130,7 @@ echo "$sheets sheets written to $out"''';
 
   @override
   Future<void> leaveRoom({required String roomId}) async {
+    _left.add(roomId);
     final int i = _people.indexWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
     );

@@ -49,6 +49,9 @@ class ContactStore {
 
   Object? get(String field) => _fields[field]?[2];
   bool has(String field) => _fields.containsKey(field);
+
+  /// When [field] was last set, which every device agrees on once merged.
+  int? stamp(String field) => _fields[field]?[0] as int?;
   void put(String field, Object? value) {
     if (has(field) && get(field) == value) return;
     _tick = max(_tick + 1, _clock());
