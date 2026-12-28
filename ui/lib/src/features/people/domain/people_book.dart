@@ -5,6 +5,7 @@ import "package:freezed_annotation/freezed_annotation.dart";
 
 import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
+import "../../inbox/domain/room_flags.dart";
 import "../../session/domain/session.dart";
 
 part "people_book.freezed.dart";
@@ -105,13 +106,19 @@ class PeopleBook {
   }
 
   /// One row per person with a chat in [rooms]. [people] is the [directory]
-  /// of [rooms] when the caller already has it.
+  /// of [rooms] when the caller already has it. [asked] holds what was asked
+  /// of a room that its summary doesn't show yet.
   List<ThreadRow> inbox(
     String me,
     List<RoomSummary> rooms, {
     Set<String> readRooms = const {},
+    Map<String, RoomFlags> asked = const {},
     Iterable<Contact>? people,
   }) {
+    bool muted(RoomSummary r) => asked[r.id]?.muted ?? r.muted;
+    bool low(RoomSummary r) => asked[r.id]?.low ?? r.lowPriority;
+    bool archived(RoomSummary r) => asked[r.id]?.archived ?? r.archived;
+    bool marked(RoomSummary r) => asked[r.id]?.marked ?? r.markedUnread;
     final Map<String, RoomSummary> byId = {for (final r in rooms) r.id: r};
     // The core already lists rooms newest message first.
     // Preserve that order when selecting a merged person's preview and route.
@@ -138,17 +145,15 @@ class PeopleBook {
               ? Folder.invites
               : group.every((r) => r.isBridgeBot)
               ? Folder.bridges
-              : group.every((r) => r.archived)
+              : group.every(archived)
               ? Folder.archive
-              : group.every((r) => r.lowPriority)
+              : group.every(low)
               ? Folder.low
               : Folder.inbox,
-          muted: group.every((r) => r.muted),
+          muted: group.every(muted),
           // A manual flag keeps a read conversation bold without inflating
           // actual message counts across merged routes.
-          unread: unread == 0 && pending.any((room) => room.markedUnread)
-              ? 1
-              : unread,
+          unread: unread == 0 && pending.any(marked) ? 1 : unread,
           latest: Event(
             id: r.id,
             roomId: r.id,

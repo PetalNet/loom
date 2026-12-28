@@ -10,6 +10,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "inbox_view.dart";
 import "room_actions.dart";
+import "room_flags.dart";
 import "room_reads.dart";
 
 part "inbox_actions.g.dart";
@@ -143,6 +144,7 @@ class InboxActions extends _$InboxActions {
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     final Map<String, RoomSummary> rooms =
         ref.read(roomMapProvider(session)).value ?? const {};
+    final RoomFlagChanges flags = ref.read(roomFlagsProvider(session).notifier);
     final bool toRead = on ?? r.unread > 0;
     final bool markUnread = action == ChatAction.read && !toRead;
     if (markUnread) reads.forget(r.latest.roomId);
@@ -150,7 +152,13 @@ class InboxActions extends _$InboxActions {
       if (!ref.mounted) return;
       // Ghosted routes stay unread; the row's own mark says why.
       if (_ghost.isRoomProtected(id)) return;
-      if (rooms[id]?.unread == BigInt.zero &&
+      // Marked unread a moment ago, which the room list may not say yet. The
+      // receipt goes once that has been answered, so that it has the last
+      // word.
+      if (flags.takeBackUnread(id) case final Future<void> answered) {
+        await answered;
+        if (!ref.mounted) return;
+      } else if (rooms[id]?.unread == BigInt.zero &&
           rooms[id]?.markedUnread == false) {
         return;
       }
@@ -159,17 +167,36 @@ class InboxActions extends _$InboxActions {
 
     final bool ok = await applyRoomAction(r, (id) {
       final NetworkAdapter adapter = registry.forRoom(id);
+      // Shown at once, and taken back if it is refused.
+      Future<void> change(
+        RoomFlag flag,
+        Future<void> Function(bool want) send, {
+        required bool want,
+      }) => flags.change(id, flag, want: want, send: () => send(want));
       return switch (action) {
-        ChatAction.mute => adapter.setMuted(id, on ?? !r.muted),
-        ChatAction.low => adapter.setLowPriority(
-          id,
-          on ?? r.folder != Folder.low,
+        ChatAction.mute => change(
+          RoomFlag.muted,
+          (want) => adapter.setMuted(id, want),
+          want: on ?? !r.muted,
         ),
-        ChatAction.archive => adapter.setArchived(
-          id,
-          on ?? r.folder != Folder.archive,
+        ChatAction.low => change(
+          RoomFlag.low,
+          (want) => adapter.setLowPriority(id, want),
+          want: on ?? r.folder != Folder.low,
         ),
-        _ => toRead ? read(id) : adapter.markUnread(id),
+        ChatAction.archive => change(
+          RoomFlag.archived,
+          (want) => adapter.setArchived(id, want),
+          want: on ?? r.folder != Folder.archive,
+        ),
+        _ =>
+          toRead
+              ? read(id)
+              : change(
+                  RoomFlag.marked,
+                  (_) => adapter.markUnread(id),
+                  want: true,
+                ),
       };
     }, markUnread: markUnread);
     if (!ok) throw StateError("Not every network took it");
@@ -214,11 +241,26 @@ class InboxActions extends _$InboxActions {
   }) async {
     ref.read(inboxPicksProvider.notifier).clear();
     String? bad;
-    for (final e in entries) {
+    Future<void> one(InboxEntry e) async {
       final bool ok = await apply(e, action, on: on);
-      if (!ref.mounted) return;
-      if (!ok) bad ??= e.id;
+      if (ref.mounted && !ok) bad ??= e.id;
     }
-    state = bad;
+
+    // What shows before the server answers is asked for all together, so
+    // that every row changes at once. The rest goes one chat at a time.
+    final bool together = switch (action) {
+      ChatAction.mute || ChatAction.low || ChatAction.archive => true,
+      ChatAction.read => !on,
+      _ => false,
+    };
+    if (together) {
+      await Future.wait([for (final e in entries) one(e)]);
+    } else {
+      for (final e in entries) {
+        await one(e);
+        if (!ref.mounted) return;
+      }
+    }
+    if (ref.mounted) state = bad;
   }
 }
