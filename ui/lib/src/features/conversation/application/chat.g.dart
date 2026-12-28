@@ -232,20 +232,20 @@ final class ChatRouteProvider
 
 String _$chatRouteHash() => r'efa7d549b3766ece51307b33b11036ab3973941b';
 
-/// The rooms the chat shows, or null when it shows all of the person's: those
-/// combined for this chat, or alone the one picked when it is not one of them.
+/// The rooms the chat shows, or null when it shows all of the person's: those in
+/// the group of the one picked, or that one alone when it is in none.
 
 @ProviderFor(shownRooms)
 final shownRoomsProvider = ShownRoomsProvider._();
 
-/// The rooms the chat shows, or null when it shows all of the person's: those
-/// combined for this chat, or alone the one picked when it is not one of them.
+/// The rooms the chat shows, or null when it shows all of the person's: those in
+/// the group of the one picked, or that one alone when it is in none.
 
 final class ShownRoomsProvider
     extends $FunctionalProvider<ISet<String>?, ISet<String>?, ISet<String>?>
     with $Provider<ISet<String>?> {
-  /// The rooms the chat shows, or null when it shows all of the person's: those
-  /// combined for this chat, or alone the one picked when it is not one of them.
+  /// The rooms the chat shows, or null when it shows all of the person's: those in
+  /// the group of the one picked, or that one alone when it is in none.
   ShownRoomsProvider._()
     : super(
         from: null,
@@ -291,7 +291,7 @@ final class ShownRoomsProvider
   }
 }
 
-String _$shownRoomsHash() => r'bde5dad69430ec040332ed76c2e2a5c6e897e3a4';
+String _$shownRoomsHash() => r'75bf6e54326976566a148d5faa33cf21837abdcd';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
