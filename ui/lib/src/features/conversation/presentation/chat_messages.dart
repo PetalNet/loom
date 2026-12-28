@@ -7,6 +7,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         DoubleProperty,
+        FlagProperty,
         ObjectFlagProperty,
         StringProperty;
 import "package:flutter/rendering.dart" show RenderSliver;
@@ -130,10 +131,11 @@ class ChatMessages extends HookConsumerWidget {
     final IMap<String, Unloaded> unloaded = thread == null
         ? ref.watch(roomLoadsProvider(session, p.id))
         : const IMapConst({});
-    final String? gone = missingMessages(unloaded, [
+    final List<Endpoint> routes = [
       for (final r in p.routes)
         if (shown?.contains(r.roomId) ?? true) r,
-    ]);
+    ];
+    final Missing? gone = missingMessages(unloaded, routes);
     final (
       :bool paging,
       :bool atStart,
@@ -316,9 +318,13 @@ class ChatMessages extends HookConsumerWidget {
 
                         const edge = EdgeInsets.symmetric(horizontal: 16);
                         // Networks the chat goes on without (#518).
-                        final String? without = paging || missing.isEmpty
+                        final Missing? without = paging
                             ? null
-                            : olderMissing(missing, p.routes);
+                            : olderMissing(missing, [
+                                // What did not load at all is said above.
+                                for (final r in routes)
+                                  if (!unloaded.containsKey(r.roomId)) r,
+                              ]);
                         return RepaintBoundary(
                           child: NotificationListener<ScrollMetricsNotification>(
                             onNotification: (_) {
@@ -435,11 +441,14 @@ class ChatMessages extends HookConsumerWidget {
                                               itemBuilder: (c, k) => k <= split
                                                   ? row(split - k)
                                                   : without != null
-                                                  ? MissingHistory(
-                                                      without,
-                                                      onRetry: () => unawaited(
-                                                        history.retryOlder(),
-                                                      ),
+                                                  ? NetworkNotice(
+                                                      without.text,
+                                                      onRetry: without.waiting
+                                                          ? null
+                                                          : () => unawaited(
+                                                              history
+                                                                  .retryOlder(),
+                                                            ),
                                                     )
                                                   : alone != null && !paging
                                                   ? TimelineDivider(
@@ -511,14 +520,19 @@ class ChatMessages extends HookConsumerWidget {
                         if (gone != null)
                           Semantics(
                             liveRegion: true,
-                            child: JumpPill(
-                              gone,
-                              icon: Symbols.refresh_rounded,
-                              onTap: ref
-                                  .read(
-                                    roomLoadsProvider(session, p.id).notifier,
-                                  )
-                                  .retry,
+                            child: NetworkNotice(
+                              gone.text,
+                              floating: true,
+                              onRetry: gone.waiting
+                                  ? null
+                                  : ref
+                                        .read(
+                                          roomLoadsProvider(
+                                            session,
+                                            p.id,
+                                          ).notifier,
+                                        )
+                                        .retry,
                             ),
                           ),
                         if (unread > 0)
@@ -597,22 +611,31 @@ class _Pinned extends BouncingScrollPhysics {
         );
 }
 
-/// Which networks' older messages the chat goes on without, and whether they
-/// may still come. Null when none of those shown is missing.
-String? olderMissing(IMap<String, bool> missing, Iterable<Endpoint> routes) {
-  final String who = {
+/// What is said of the networks a chat goes on without, and whether their
+/// messages may still come.
+typedef Missing = ({String text, bool waiting});
+
+/// Which of [routes]' older messages the chat goes on without. Null when none
+/// of theirs is missing.
+Missing? olderMissing(IMap<String, bool> missing, Iterable<Endpoint> routes) {
+  final List<Endpoint> gone = [
     for (final r in routes)
-      if (missing.containsKey(r.roomId)) r.network.label,
-  }.join(" and ");
-  if (who.isEmpty) return null;
-  return missing.values.every((waiting) => waiting)
-      ? "Still waiting for older messages from $who"
-      : "Couldn't load older messages from $who";
+      if (missing.containsKey(r.roomId)) r,
+  ];
+  if (gone.isEmpty) return null;
+  final String who = {for (final r in gone) r.network.label}.join(" and ");
+  final bool waiting = gone.every((r) => missing[r.roomId]!);
+  return (
+    text: waiting
+        ? "Still waiting for older messages from $who"
+        : "Couldn't load older messages from $who",
+    waiting: waiting,
+  );
 }
 
-/// Which of [routes] have no messages to show because theirs did not load,
-/// and whether they may still come. Null when all loaded.
-String? missingMessages(
+/// Which of [routes] have no messages to show because theirs did not load.
+/// Null when all loaded.
+Missing? missingMessages(
   IMap<String, Unloaded> unloaded,
   Iterable<Endpoint> routes,
 ) {
@@ -622,37 +645,78 @@ String? missingMessages(
   ];
   if (gone.isEmpty) return null;
   final String who = {for (final r in gone) r.network.label}.join(" and ");
-  return gone.every((r) => unloaded[r.roomId]!.waiting)
-      ? "Still waiting for messages from $who"
-      : "Couldn't load messages from $who. Try again";
+  final bool waiting = gone.every((r) => unloaded[r.roomId]!.waiting);
+  return (
+    text: waiting
+        ? "Still waiting for messages from $who"
+        : "Couldn't load messages from $who",
+    waiting: waiting,
+  );
 }
 
-/// The line at the top of a merged chat's history for what is missing there.
-class MissingHistory extends StatelessWidget {
-  const new(this.text, {required this.onRetry, super.key});
+/// Says that a network's messages are not here: at the top of the history, or
+/// [floating] over the chat. With no [onRetry] they are still on their way,
+/// and there is nothing to press.
+class NetworkNotice extends StatelessWidget {
+  const new(this.text, {this.onRetry, this.floating = false, super.key});
   final String text;
-  final VoidCallback onRetry;
+  final VoidCallback? onRetry;
+  final bool floating;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(8),
-    child: Column(
-      children: [
-        Text(
-          text,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall,
+  Widget build(BuildContext context) {
+    final ThemeData look = Theme.of(context);
+    final ColorScheme s = look.colorScheme;
+    final Widget said = Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, onRetry == null ? 16 : 4, 4),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            // Still, unlike a spinner: a network may stay away for hours.
+            Icon(
+              onRetry == null
+                  ? Symbols.hourglass_empty_rounded
+                  : Symbols.error_rounded,
+              size: 18,
+              color: onRetry == null ? s.onSurfaceVariant : s.error,
+            ),
+            Flexible(
+              child: Text(
+                text,
+                style: look.textTheme.bodyMedium?.copyWith(
+                  color: s.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (onRetry case final retry?)
+              TextButton(onPressed: retry, child: const Text("Try again")),
+          ],
         ),
-        TextButton(onPressed: onRetry, child: const Text("Try again")),
-      ],
-    ),
-  );
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: floating
+          ? Material(
+              color: s.surfaceContainerHigh,
+              elevation: 1,
+              shadowColor: Colors.black,
+              borderRadius: BorderRadius.circular(24),
+              child: said,
+            )
+          : Center(child: said),
+    );
+  }
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("text", text))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onRetry", onRetry));
+      ..add(ObjectFlagProperty<VoidCallback>.has("onRetry", onRetry))
+      ..add(FlagProperty("floating", value: floating, ifTrue: "floating"));
   }
 }

@@ -381,6 +381,9 @@ class HistoryReach extends _$HistoryReach {
     }
   }
 
+  /// Rooms that showed nothing in the time given them: not waited for again.
+  final _silent = <String>{};
+
   /// Waits for what each room has on this device: a room not read yet must
   /// not be taken for an empty one.
   Future<void> _read(ISet<String>? only) async {
@@ -397,12 +400,14 @@ class HistoryReach extends _$HistoryReach {
                 onError: (_, _) {},
               );
           final AsyncValue<IList<Event>> now = timeline.read();
-          if (now.hasValue || now.hasError) return;
+          if (now.hasValue || now.hasError || _silent.contains(room)) return;
           try {
             await _within(
               ref.read(timelineProvider(session, room).future),
               openTimeout,
             );
+          } on TimeoutException {
+            _silent.add(room);
           } on Object {
             // Likewise.
           }

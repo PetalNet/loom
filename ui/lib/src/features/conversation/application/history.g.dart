@@ -185,7 +185,7 @@ final class HistoryReachProvider
   }
 }
 
-String _$historyReachHash() => r'cb268cb46923c6e07c6a9ece9edba7489b23e944';
+String _$historyReachHash() => r'6e151044c7e4f0cf4e48fca4f56a874b028090ac';
 
 /// Loads a merged chat's history, one room at a time where only one is
 /// behind (#518).

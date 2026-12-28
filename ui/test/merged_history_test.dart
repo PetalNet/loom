@@ -10,6 +10,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
@@ -321,6 +322,7 @@ void main() {
     final Finder said = find.text("Couldn't load older messages from Discord");
     check(said.evaluate()).isNotEmpty();
     session.quiet.broken = false;
+    await scrollUp(t);
     await t.tap(find.text("Try again"));
     await settle(t);
     check(said.evaluate()).isEmpty();
@@ -418,7 +420,7 @@ void main() {
     complete(t, session);
   });
 
-  const couldNot = "Couldn't load messages from Discord. Try again";
+  const couldNot = "Couldn't load messages from Discord";
 
   testWidgets("a network whose messages fail to load is said so", (t) async {
     final _Room quiet = _quietRoom()..unreadable = true;
@@ -434,7 +436,7 @@ void main() {
     quiet
       ..unreadable = false
       ..loaded = 1;
-    await t.tap(find.text(couldNot));
+    await t.tap(find.text("Try again"));
     await settle(t);
     check(find.text(couldNot).evaluate()).isEmpty();
   });
@@ -488,5 +490,81 @@ void main() {
     await scrollUp(t);
     await scrollUp(t);
     check(bodies(t)).contains("Busy 40");
+  });
+
+  testWidgets("a silent network is waited for once, not at every page", (
+    t,
+  ) async {
+    final silent = Completer<void>();
+    final _Room quiet = _quietRoom()..silent = silent;
+    final session = _Session(_busyRoom()..loaded = 30, quiet);
+    await open(t, session);
+    await t.pump(const Duration(seconds: 7));
+    await settle(t);
+    await scrollUp(t);
+    final int asked = session.busy.asked;
+    final ScrollController at = scroll(t);
+    at.jumpTo(at.position.maxScrollExtent);
+    // Well under the time a room gets to show what it has.
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    check(session.busy.asked).isGreaterThan(asked);
+    silent.complete();
+    await settle(t);
+  });
+
+  testWidgets("nothing offers to retry what is still on its way", (t) async {
+    final silent = Completer<void>();
+    final Completer<void> never = Completer();
+    final session = _Session(
+      _busyRoom(count: 80),
+      _quietRoom()..silent = silent,
+    );
+    await open(t, session);
+    await t.pump(const Duration(seconds: 7));
+    await settle(t);
+    final Finder waiting = find.text("Still waiting for messages from Discord");
+    check(waiting.evaluate()).length.equals(1);
+    // A button that would do nothing is not one.
+    check(
+      find.ancestor(of: waiting, matching: find.byType(InkWell)).evaluate(),
+    ).isEmpty();
+    silent.complete();
+    await settle(t);
+
+    session.quiet.held = never;
+    for (var i = 0; i < 4; i++) {
+      await scrollUp(t);
+    }
+    await t.pump(const Duration(seconds: 7));
+    await settle(t);
+    check(
+      find.text("Still waiting for older messages from Discord").evaluate(),
+    ).isNotEmpty();
+    check(find.text("Try again").evaluate()).isEmpty();
+    never.complete();
+    await settle(t);
+  });
+
+  testWidgets("one network's chip says nothing of another's older pages", (
+    t,
+  ) async {
+    final session = _Session(
+      _busyRoom(count: 40)..loaded = 30,
+      _quietRoom()..broken = true,
+    );
+    await open(t, session);
+    await settle(t);
+    await scrollUp(t);
+    final Finder said = find.text("Couldn't load older messages from Discord");
+    check(said.evaluate()).isNotEmpty();
+    final Control prefs = chatContainer(t).read(controlProvider(session));
+    await prefs.set("combined", false);
+    addTearDown(() => prefs.set("combined", null));
+    await settle(t);
+    await scrollUp(t);
+    check(bodies(t)).not((b) => b.contains("Quiet 0"));
+    check(said.evaluate()).isEmpty();
   });
 }
