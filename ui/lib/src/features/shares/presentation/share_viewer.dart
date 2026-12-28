@@ -1,6 +1,7 @@
 // The full-screen viewer of shared reels, posts and stories
 // (docs/shared-posts.md): reels like reels, posts like posts.
 import "dart:async";
+import "dart:math" as math;
 import "dart:ui" as ui show ImageFilter;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
@@ -236,12 +237,14 @@ class ShareViewer extends HookConsumerWidget {
                         children: [
                           if (page.value > 0)
                             _Round(
+                              tonal: true,
                               tooltip: "Previous",
                               icon: Symbols.keyboard_arrow_up_rounded,
                               onPressed: () => go(-1),
                             ),
                           if (page.value < items.length - 1)
                             _Round(
+                              tonal: true,
                               tooltip: "Next",
                               icon: Symbols.keyboard_arrow_down_rounded,
                               onPressed: () => go(1),
@@ -315,21 +318,31 @@ class _Round extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.onPressed,
+    this.tonal = false,
   });
+
+  /// Off the picture, on a dark page, where a shade would not show.
+  final bool tonal;
   final String tooltip;
   final IconData icon;
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext c) => IconButton(
-    tooltip: tooltip,
-    onPressed: onPressed,
-    style: IconButton.styleFrom(
-      backgroundColor: const Color(0x66000000),
-      foregroundColor: Colors.white,
-    ),
-    icon: Icon(icon),
-  );
+  Widget build(BuildContext c) => tonal
+      ? IconButton.filledTonal(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon),
+        )
+      : IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          style: IconButton.styleFrom(
+            backgroundColor: const Color(0x66000000),
+            foregroundColor: Colors.white,
+          ),
+          icon: Icon(icon),
+        );
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -337,7 +350,8 @@ class _Round extends StatelessWidget {
     properties
       ..add(StringProperty("tooltip", tooltip))
       ..add(DiagnosticsProperty<IconData>("icon", icon))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed));
+      ..add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed))
+      ..add(FlagProperty("tonal", value: tonal, ifTrue: "tonal"));
   }
 }
 
@@ -397,15 +411,33 @@ class _Page extends HookConsumerWidget {
   List<Widget> _buttons(BuildContext c) => [
     if (actions.canSend(event))
       _Round(
+        tonal: wide,
         tooltip: "Send",
         icon: Symbols.send_rounded,
         onPressed: () => actions.send(c, event),
       ),
     if (event.share!.url case final url?)
       _Round(
+        tonal: wide,
         tooltip: "Open",
         icon: Symbols.open_in_new_rounded,
         onPressed: () => unawaited(openPage(url)),
+      ),
+  ];
+
+  /// [_buttons] with their names, under a post, where there is room.
+  List<Widget> _named(BuildContext c) => [
+    if (actions.canSend(event))
+      FilledButton.tonalIcon(
+        onPressed: () => actions.send(c, event),
+        icon: const Icon(Symbols.send_rounded, size: 18),
+        label: const Text("Send"),
+      ),
+    if (event.share!.url case final url?)
+      FilledButton.tonalIcon(
+        onPressed: () => unawaited(openPage(url)),
+        icon: const Icon(Symbols.open_in_new_rounded, size: 18),
+        label: const Text("Open"),
       ),
   ];
 
@@ -576,88 +608,142 @@ class _Page extends HookConsumerWidget {
   Widget _post(BuildContext c, WidgetRef ref) {
     final ColorScheme scheme = Theme.of(c).colorScheme;
     final Widget? bar = _replyBar(c);
-    final Widget picture = Center(
-      child: AspectRatio(
-        aspectRatio: postShape(event.media),
-        child: isVideo(event)
-            // A video in a post plays in place, silent.
-            ? _Reel(event: event, current: current)
-            : SharePoster(event),
-      ),
+    final Widget picture = AspectRatio(
+      aspectRatio: postShape(event.media),
+      child: isVideo(event)
+          // A video in a post plays in place, silent.
+          ? _Reel(event: event, current: current)
+          : SharePoster(event),
     );
     if (!wide) {
       return ColoredBox(
         color: scheme.surface,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(64, 14, 16, 14),
-              child: Text(
-                _from(ref),
-                style: type(14, FontWeight.w600, scheme.onSurface),
-              ),
-            ),
-            Flexible(flex: 3, child: picture),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Row(spacing: 4, children: _buttons(c)),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  event.share!.caption ?? "",
-                  style: type(14, FontWeight.w400, scheme.onSurface),
+        child: LayoutBuilder(
+          builder: (_, box) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // A top bar, level with Close.
+              SizedBox(
+                height: 64,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 64, end: 16),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      _from(ref),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type(16, FontWeight.w500, scheme.onSurface),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            ?bar,
-          ],
+              // Its own height, right under the bar, leaving the buttons and
+              // the reply bar theirs on a short screen.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    math.min(box.maxHeight * .6, box.maxHeight - 240),
+                  ),
+                ),
+                child: Align(heightFactor: 1, child: picture),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                child: Row(spacing: 8, children: _named(c)),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    event.share!.caption ?? "",
+                    style: type(14, FontWeight.w400, scheme.onSurface),
+                  ),
+                ),
+              ),
+              ?bar,
+            ],
+          ),
         ),
       );
     }
-    // A plain page, one card: no glow.
+    // A plain page, one card: no glow. The card is as wide as its picture
+    // asks, so that there are no bars beside it.
+    const side = 360.0;
     return ColoredBox(
       color: scheme.surface,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(88, 32, 88, 32),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 720),
-            child: Material(
-              color: scheme.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(16),
-              clipBehavior: Clip.antiAlias,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: ColoredBox(color: Colors.black, child: picture),
-                  ),
-                  SizedBox(
-                    width: 360,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(16),
-                            child: _words(c, ref),
-                          ),
+        child: LayoutBuilder(
+          builder: (_, box) {
+            final double shape = postShape(event.media);
+            final double most = math.min(720, box.maxHeight);
+            final double across = math.min(
+              most * shape,
+              math.min(1080, box.maxWidth) - side,
+            );
+            return Center(
+              child: SizedBox(
+                width: across + side,
+                // A wide picture leaves the words their height.
+                height: math.max(across / shape, math.min(480, most)),
+                child: Material(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(16),
+                  clipBehavior: Clip.antiAlias,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: across,
+                        child: Center(child: picture),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Text(
+                                _from(ref),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type(
+                                  16,
+                                  FontWeight.w500,
+                                  scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            Divider(height: 1, color: scheme.outlineVariant),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(16),
+                                child: Text(
+                                  event.share!.caption ?? "",
+                                  style: type(
+                                    14,
+                                    FontWeight.w400,
+                                    scheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                              child: Row(spacing: 8, children: _named(c)),
+                            ),
+                            ?bar,
+                          ],
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: Row(spacing: 8, children: _buttons(c)),
-                        ),
-                        ?bar,
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
@@ -796,7 +882,8 @@ class _Reel extends HookConsumerWidget {
                             ),
                           ),
                         ),
-                      if (video && sound != null)
+                      // None over a video that is not playing: it would do nothing.
+                      if (playing != null && sound != null)
                         PositionedDirectional(
                           top: 8,
                           end: 8,

@@ -402,7 +402,7 @@ class MessageDialogs extends _$MessageDialogs {
           subject: Align(
             alignment: own ? Alignment.centerRight : Alignment.centerLeft,
             child: PlainBubble(
-              e.body,
+              liftedText(e),
               own: own,
               html: e.html,
               room: e.roomId,

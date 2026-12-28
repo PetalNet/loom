@@ -12,6 +12,7 @@ import "package:http/http.dart" as http;
 import "package:loom_ui_shell/src/features/conversation/data/event_cache.dart";
 import "package:loom_ui_shell/src/features/conversation/domain/photo_stack.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/message_menu.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -19,6 +20,7 @@ import "package:loom_ui_shell/src/features/shares/presentation/share_card.dart";
 import "package:loom_ui_shell/src/features/shares/presentation/share_viewer.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
+import "package:video_player_platform_interface/video_player_platform_interface.dart";
 
 import "fixed_clock.dart";
 import "player_fake.dart";
@@ -73,6 +75,13 @@ class _Player extends FakePlayer {
   @override
   Future<void> setVolume(int playerId, double volume) async =>
       volumes.add(volume);
+}
+
+/// A clip this device cannot decode.
+class _Broken extends FakePlayer {
+  @override
+  Stream<VideoEvent> videoEventsFor(int playerId) =>
+      Stream.error(PlatformException(code: "VideoError", message: "no codec"));
 }
 
 void main() {
@@ -140,7 +149,15 @@ void main() {
     description: "the card of $id",
   );
   Finder inViewer(Finder f) => find.descendant(of: viewer, matching: f);
-  Finder button(String tooltip) => inViewer(find.byTooltip(tooltip));
+  // By its tooltip over a picture, by its name under a post.
+  Finder button(String name) => inViewer(
+    find.byWidgetPredicate(
+      (w) =>
+          w is Tooltip && w.message == name ||
+          w is Text && w.data == name,
+      description: "the $name button",
+    ),
+  );
   Finder words(String text) => inViewer(find.textContaining(text));
 
   Future<void> show(WidgetTester t, String id) async {
@@ -325,6 +342,17 @@ void main() {
     });
   }
 
+  testWidgets("on a short screen a post still fits, its shape kept", (t) async {
+    await open(t);
+    await view(t, "share-old-post");
+    t.view.physicalSize = const Size(800, 390);
+    await settle(t);
+    final Size picture = t.getSize(inViewer(find.byType(SharePoster)).first);
+    check(picture.width / picture.height).isCloseTo(4 / 5, .01);
+    check(button("Send")).findsOne();
+    check(t.takeException()).isNull();
+  });
+
   testWidgets("a wide window puts a post's words beside its picture", (
     t,
   ) async {
@@ -463,6 +491,14 @@ void main() {
     check(player.volumes.last).equals(0);
   });
 
+  testWidgets("a video that cannot play has no sound button", (t) async {
+    await open(t);
+    _Broken();
+    await view(t, "share-reel");
+    check(button("Turn sound on")).findsNothing();
+    check(button("Close")).findsOne();
+  });
+
   testWidgets("a video in a post plays silent, even with sound on", (t) async {
     await open(t);
     await view(t, "share-reel");
@@ -510,6 +546,14 @@ void main() {
           )
           .isSelected,
     ).equals(true);
+  });
+
+  testWidgets("holding a card lifts its name, not an empty bubble", (t) async {
+    await open(t);
+    await show(t, "share-story");
+    await t.longPress(card("share-story"));
+    await settle(t);
+    check(find.widgetWithText(PlainBubble, "Story")).findsOne();
   });
 
   testWidgets("Escape closes the viewer", (t) async {

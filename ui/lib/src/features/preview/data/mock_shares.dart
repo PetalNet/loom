@@ -20,7 +20,8 @@ List<Event> madeUpShares(Endpoint ig, Endpoint fb, DateTime day) {
     id: id,
     roomId: route.roomId,
     time: day.add(Duration(minutes: minute)),
-    body: body,
+    // As the core words a share's text.
+    body: kind == null ? body : words ?? caption ?? link ?? "",
     kind: media == null
         ? "text"
         : media.mimetype!.startsWith("video/")

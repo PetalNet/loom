@@ -5329,6 +5329,24 @@ fn entry(
     if let Some(poll) = &poll {
         body.clone_from(&poll.question);
     }
+    let share = shares
+        .filter(|_| ev.content().as_message().is_some())
+        .and_then(|network| {
+            let raw = ev.latest_edit_json().or_else(|| ev.original_json())?;
+            shares::read_event(&raw.deserialize_as().ok()?, network)
+        });
+    let mut media = media_info(ev.content());
+    // A share's text is what its card shows. The bridge's own holds the link
+    // with the codes that say who shared it, which copying would pass on.
+    if let Some(share) = &share {
+        body = [&share.words, &share.caption, &share.url]
+            .into_iter()
+            .find_map(Clone::clone)
+            .unwrap_or_else(|| share.kind.label().to_owned());
+        if let Some(media) = &mut media {
+            media.caption.clone_from(&share.words);
+        }
+    }
     let send_state = ev.send_state().map(send_label);
     let event_id = ev.event_id().map(ToString::to_string).unwrap_or_default();
     let mut reaction_states = HashMap::new();
@@ -5486,7 +5504,7 @@ fn entry(
                 ts: r.ts.map(|t| t.0.into()),
             })
             .collect(),
-        media: media_info(ev.content()),
+        media,
         reply,
         thread_root: threads::root_of_item(ev).map(|e| e.to_string()),
         thread: threads::declared(ev, polls),
@@ -5497,14 +5515,10 @@ fn entry(
         html: ev
             .content()
             .as_message()
+            .filter(|_| share.is_none())
             .and_then(|m| html_body(m.msgtype())),
         poll,
-        share: shares
-            .filter(|_| ev.content().as_message().is_some())
-            .and_then(|network| {
-                let raw = ev.latest_edit_json().or_else(|| ev.original_json())?;
-                shares::read_event(&raw.deserialize_as().ok()?, network)
-            }),
+        share,
     })
 }
 

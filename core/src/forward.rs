@@ -307,7 +307,21 @@ impl LoomClient {
         let view = view.into();
         let root = self.thread_root(view).await?;
         let (_, item) = self.item_in(view.room, root.as_ref(), item_id).await?;
-        let carried = carried(item.content())?;
+        let mut carried = carried(item.content())?;
+        // A shared post's caption can hold its link, which goes on only
+        // without the codes that say who shared it.
+        if let Carried::File(file) = &mut carried
+            && let Some((caption, html)) = &mut file.caption
+            && let Some(raw) = item.latest_edit_json().or_else(|| item.original_json())
+            && let Ok(event) = raw.deserialize_as::<serde_json::Value>()
+        {
+            let clean = crate::shares::untracked(caption, crate::shares::current(&event));
+            if clean != *caption {
+                *html = None;
+                *caption = clean;
+                file.caption.take_if(|(caption, _)| caption.is_empty());
+            }
+        }
         let room = self.room(to)?;
         ensure!(room.state() == RoomState::Joined, "not in that chat");
         // A refusal found only by sending would leave a failed message there.
@@ -623,6 +637,39 @@ mod send_tests {
         assert_eq!(sent["body"], "video.mp4");
         assert!(!sent.to_string().contains("igsh"));
         drop(home.server);
+    }
+
+    /// The Messenger bridge writes the link into the caption as Meta sent
+    /// it, above the sender's words.
+    #[tokio::test]
+    async fn a_shares_link_is_sent_on_without_its_sharing_codes() {
+        let link = "https://www.facebook.com/reel/123/?mibextid=who&s=1";
+        let clean = "https://www.facebook.com/reel/123/";
+        for (link, sent_on) in [
+            (link, format!("{clean}\n\nthis is so you")),
+            (
+                "https://www.facebook.com/share/p/EXAMPLEcode/",
+                "this is so you".to_owned(),
+            ),
+        ] {
+            let home = Home::new(
+                event(json!({
+                    "msgtype": "m.video", "filename": "clip.mp4",
+                    "body": format!("{link}\n\nthis is so you"),
+                    "format": "org.matrix.custom.html",
+                    "formatted_body": format!("<a href=\"{link}\">{link}</a><br>this is so you"),
+                    "external_url": link, "url": "mxc://loom.test/clip",
+                    "info": {"mimetype": "video/mp4"}
+                })),
+                b"clip".to_vec(),
+            )
+            .await;
+            let (_, sent) = home.forward().await;
+            assert_eq!(sent["body"], sent_on);
+            assert!(!sent.to_string().contains("mibextid"), "{sent}");
+            assert!(!sent.to_string().contains("EXAMPLEcode"), "{sent}");
+            drop(home.server);
+        }
     }
 
     #[tokio::test]

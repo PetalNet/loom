@@ -60,6 +60,9 @@ class SharePoster extends ConsumerWidget {
         image: tileImage(data),
         fit: fit,
         gaplessPlayback: true,
+        // Decoding takes a moment, and a card with nothing in it has no edges.
+        frameBuilder: (_, child, frame, sync) =>
+            sync || frame != null ? child : blank,
         errorBuilder: (_, _, _) => blank,
       );
     }
@@ -196,23 +199,6 @@ class ShareCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                  child: Row(
-                    spacing: 6,
-                    children: [
-                      Icon(
-                        Symbols.image_rounded,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      Text(
-                        "Post",
-                        style: type(13, FontWeight.w600, scheme.onSurface),
-                      ),
-                    ],
-                  ),
-                ),
                 AspectRatio(
                   aspectRatio: postShape(event.media),
                   child: Stack(
@@ -220,6 +206,12 @@ class ShareCard extends StatelessWidget {
                     children: [
                       SharePoster(event),
                       if (isVideo(event)) _play(),
+                      // Named as a reel is.
+                      PositionedDirectional(
+                        top: 8,
+                        start: 8,
+                        child: _badge(Symbols.image_rounded, "Post"),
+                      ),
                       if (event.media?.durationMs case final ms?
                           when isVideo(event))
                         PositionedDirectional(

@@ -70,8 +70,9 @@ impl ShareKind {
 }
 
 /// `link` as Open may open it: `https`, on the network's own domains, with no
-/// query, fragment, user or port. With what its path says it is.
-fn address(link: &str, network: Network) -> Option<(ShareKind, String)> {
+/// query, fragment, user or port. With what its path says it is. There is
+/// none for a `/share/` link, whose path says who shared it.
+fn address(link: &str, network: Network) -> Option<(ShareKind, Option<String>)> {
     let mut url = url::Url::parse(link).ok()?;
     if url.scheme() != "https"
         || !url.username().is_empty()
@@ -99,9 +100,26 @@ fn address(link: &str, network: Network) -> Option<(ShareKind, String)> {
             _ => None,
         })?
     };
+    let personal = parts.first() == Some(&"share");
     url.set_query(None);
     url.set_fragment(None);
-    Some((kind, url.into()))
+    Some((kind, (!personal).then(|| url.into())))
+}
+
+/// `text` with the link of `content`'s post as Open would have it, or without
+/// it where no such address can be made. The Messenger bridge writes the link
+/// into a message's text as Meta sent it, codes and all.
+pub(crate) fn untracked(text: &str, content: &Value) -> String {
+    let Some(link) = content["external_url"].as_str() else {
+        return text.to_owned();
+    };
+    match address(link, Network::Messenger) {
+        Some((_, url)) => text
+            .replace(link, url.as_deref().unwrap_or_default())
+            .trim()
+            .to_owned(),
+        None => text.to_owned(),
+    }
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -122,7 +140,7 @@ pub(crate) fn read(content: &Value, network: Network) -> Option<SharedPost> {
     if replies_to_story && (pictured || content["com.beeper.raw_reply_text"].is_string()) {
         return Some(SharedPost {
             kind: ShareKind::StoryReply,
-            url: found.map(|(_, url)| url),
+            url: found.and_then(|(_, url)| url),
             caption: None,
             words: text(&content["com.beeper.raw_reply_text"]),
         });
@@ -130,7 +148,7 @@ pub(crate) fn read(content: &Value, network: Network) -> Option<SharedPost> {
     let (kind, url) = found.filter(|_| pictured)?;
     Some(SharedPost {
         kind,
-        url: Some(url),
+        url,
         caption: text(&content["com.beeper.meta.full_post_title"])
             .or_else(|| text(&content["com.beeper.meta.caption_body_text"])),
         words: link.and_then(|link| written_with(content, link, network)),
@@ -150,7 +168,7 @@ fn written_with(content: &Value, link: &str, network: Network) -> Option<String>
 }
 
 /// The content an event holds now: an edit's new content, or its own.
-fn current(event: &Value) -> &Value {
+pub(crate) fn current(event: &Value) -> &Value {
     let content = &event["content"];
     let new = &content["m.new_content"];
     if content["m.relates_to"]["rel_type"] == "m.replace" && new.is_object() {
@@ -241,6 +259,18 @@ mod tests {
             kind("https://www.facebook.com/reel/1", Network::Instagram),
             None
         );
+    }
+
+    /// A `/share/` link's path is itself the code that says who shared it.
+    #[test]
+    fn a_share_link_is_never_opened() {
+        for link in [
+            "https://www.instagram.com/share/reel/EXAMPLEcode/",
+            "https://www.facebook.com/share/p/EXAMPLEcode/",
+        ] {
+            let share = read(&video(link), Network::Messenger).unwrap();
+            assert_eq!(share.url, None, "{link}");
+        }
     }
 
     #[test]
@@ -351,8 +381,19 @@ mod room_tests {
             "external_url": "https://www.instagram.com/reel/EXAMPLE/?igsh=abc"}})
     }
 
+    fn message_of(sender: &str, id: &str, content: &Value) -> Value {
+        let mut event = reel(sender, id);
+        event["content"] = content.clone();
+        event
+    }
+
     /// An Instagram portal and a plain room, each ending on the same reel.
     async fn home(server: &MatrixMockServer, mine: bool) -> LoomClient {
+        let content = reel("", "")["content"].clone();
+        home_with(server, mine, content).await
+    }
+
+    async fn home_with(server: &MatrixMockServer, mine: bool, content: Value) -> LoomClient {
         let client = server.client_builder().build().await;
         let me = client.user_id().unwrap().to_string();
         let sender = if mine {
@@ -372,9 +413,9 @@ mod room_tests {
                 200,
                 json!({"next_batch": "s1", "rooms": {"join": {
                     PORTAL: {"state": {"events": [joined, bridge]},
-                        "timeline": {"events": [reel(sender, "$in")]}},
+                        "timeline": {"events": [message_of(sender, "$in", &content)]}},
                     PLAIN: {"state": {"events": [joined]},
-                        "timeline": {"events": [reel(sender, "$out")]}},
+                        "timeline": {"events": [message_of(sender, "$out", &content)]}},
                 }}}),
             )
             .mount()
@@ -419,6 +460,28 @@ mod room_tests {
         let server = MatrixMockServer::new().await;
         let loom = home(&server, false).await;
         assert_eq!(message(&loom, PLAIN).await.share, None);
+        loom.stop().await;
+    }
+
+    /// Copy, search and the menu take a message's text: never the link as
+    /// the bridge sent it.
+    #[tokio::test]
+    async fn a_shares_text_holds_no_sharing_codes() {
+        let server = MatrixMockServer::new().await;
+        let link = "https://www.instagram.com/reel/EXAMPLE/?igsh=who";
+        let loom = home_with(
+            &server,
+            false,
+            json!({"msgtype": "m.video", "url": "mxc://loom.test/clip",
+                "body": format!("Lena ({link})"), "external_url": link,
+                "format": "org.matrix.custom.html",
+                "formatted_body": format!("<a href=\"{link}\">Lena</a>")}),
+        )
+        .await;
+        let shown = message(&loom, PORTAL).await;
+        assert_eq!(shown.body, "https://www.instagram.com/reel/EXAMPLE/");
+        assert_eq!(shown.html, None);
+        assert_eq!(shown.media.unwrap().caption, None);
         loom.stop().await;
     }
 
