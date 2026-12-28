@@ -10,9 +10,9 @@ name: CI
 #            attachments on the web and on Android
 #   rust     formatting, clippy for every crate, and the tests of the core and
 #            the link preview server, with Six
-#   coverage sends Codecov which lines the UI's and the iMessage worker's tests
-#            ran. The job, and nothing else, fails when it can't; how many they
-#            ran fails nothing
+#   coverage sends Codecov which lines the tests of the UI, the iMessage worker,
+#            the core and the link preview server ran. The job, and nothing
+#            else, fails when it can't; how many they ran fails nothing
 #   web      the release web build; on main it uploads the loom-web artifact
 #            and attests its provenance. A deployment should take a main
 #            run's build only once web, analyze and test passed and the
@@ -279,12 +279,24 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: six ci pull_request
 
+      # The checks made these reports, but `six ci` leaves no files behind.
+      - name: Collect the coverage of the tests
+        run: six build coverage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-rust
+          path: result/*.info
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   # Apart from the tests, since it holds an OIDC token: Codecov takes that in
   # place of a secret. A fork's pull request gets none and uploads without.
   # Nothing waits for this job.
   coverage:
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, rust]
     timeout-minutes: 10
     continue-on-error: true
     permissions:
@@ -304,17 +316,20 @@ jobs:
 
       - uses: actions/download-artifact@v7
         with:
-          name: coverage-dart
+          pattern: coverage-*
           path: coverage
+          merge-multiple: true
 
       - name: Ready the reports
-        run: dart tool/coverage/coverage_report.dart coverage/ui.info=ui coverage/imessage.info=tool/openbubbles_private
+        run: >-
+          dart tool/coverage/coverage_report.dart coverage/ui.info=ui coverage/imessage.info=tool/openbubbles_private
+          coverage/loom-core.info=. coverage/loom-preview.info=.
 
       - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           use_oidc: true
           disable_search: true
-          files: coverage/ui.info,coverage/imessage.info
+          files: coverage/ui.info,coverage/imessage.info,coverage/loom-core.info,coverage/loom-preview.info
           fail_ci_if_error: true
 
   web:
