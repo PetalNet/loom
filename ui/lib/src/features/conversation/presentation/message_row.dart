@@ -106,7 +106,7 @@ Rect _onScreen(BuildContext c) {
 @Dependencies([
   currentChat,
   currentRowKey,
-  shownRoom,
+  shownRooms,
   chatRooms,
   chatOffline,
   ChatHistory,
@@ -129,7 +129,7 @@ class MessageRow extends ConsumerWidget {
       timelineRowsProvider(
         session,
         personId,
-        room: ref.watch(shownRoomProvider),
+        rooms: ref.watch(shownRoomsProvider),
         thread: thread,
       ).select((rows) => rows[key]),
     );

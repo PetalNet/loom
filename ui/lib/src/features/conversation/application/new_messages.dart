@@ -93,7 +93,7 @@ class NewMessages extends _$NewMessages {
       // This account's own message at the end, from here or another device,
       // answers what was new.
       if (_seen != null &&
-          prev?.room == next.room &&
+          prev?.rooms == next.rooms &&
           last != null &&
           last.delivery != Delivery.received &&
           last.delivery != Delivery.system) {

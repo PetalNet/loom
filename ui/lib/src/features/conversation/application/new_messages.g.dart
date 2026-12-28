@@ -60,7 +60,7 @@ final class NewMessagesProvider
   NewMessages create() => NewMessages();
 }
 
-String _$newMessagesHash() => r'ad7437aa3ce603f37d2bf02e8929198febb68dce';
+String _$newMessagesHash() => r'489ac741274bf39b19063af0101eb2b7bf43f0f4';
 
 /// Places the open chat's "New" line (#250) above what came in since the
 /// account last read it, by the server's fully-read marker, so it is in the

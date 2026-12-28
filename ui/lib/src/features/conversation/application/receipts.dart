@@ -267,7 +267,7 @@ class Receipts extends _$Receipts {
     final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
       currentChatProvider,
     );
-    final (room: String? shown, :IList<Event> events) = ref.read(
+    final (rooms: ISet<String>? shown, :IList<Event> events) = ref.read(
       shownTimelineProvider,
     );
     final Control policy = ref.read(controlProvider(session));
@@ -296,7 +296,7 @@ class Receipts extends _$Receipts {
     }
     for (final Endpoint route in person.routes) {
       final String room = route.roomId;
-      if (shown != null && room != shown) continue;
+      if (shown != null && !shown.contains(room)) continue;
       if (ghost.isRoomProtected(room)) {
         if (thread == null) _seen.peekChat(room, all, me);
         policy.record(room, "Skipped · Ghost Mode");

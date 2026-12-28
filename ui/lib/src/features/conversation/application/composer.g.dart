@@ -31,7 +31,7 @@ final class ComposerProvider
           currentChatProvider,
           pickedRouteProvider,
           chatRouteProvider,
-          shownRoomProvider,
+          shownRoomsProvider,
           chatControlsProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
@@ -47,7 +47,7 @@ final class ComposerProvider
   static final $allTransitiveDependencies0 = currentChatProvider;
   static final $allTransitiveDependencies1 = pickedRouteProvider;
   static final $allTransitiveDependencies2 = chatRouteProvider;
-  static final $allTransitiveDependencies3 = shownRoomProvider;
+  static final $allTransitiveDependencies3 = shownRoomsProvider;
   static final $allTransitiveDependencies4 = chatControlsProvider;
   static final $allTransitiveDependencies5 =
       ChatControlsProvider.$allTransitiveDependencies0;
@@ -68,7 +68,7 @@ final class ComposerProvider
   }
 }
 
-String _$composerHash() => r'51824ae441edbbf13e6c3816526d59d45e07fe97';
+String _$composerHash() => r'49cb19bbae104935d41ff44c99c7511146f75da2';
 
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending. In a thread, that thread's.

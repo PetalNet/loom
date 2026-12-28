@@ -232,32 +232,35 @@ final class ChatRouteProvider
 
 String _$chatRouteHash() => r'efa7d549b3766ece51307b33b11036ab3973941b';
 
-/// The one room the chat shows, or null when it shows all of the person's.
+/// The rooms the chat shows, or null when it shows all of the person's: those
+/// combined for this chat, or alone the one picked when it is not one of them.
 
-@ProviderFor(shownRoom)
-final shownRoomProvider = ShownRoomProvider._();
+@ProviderFor(shownRooms)
+final shownRoomsProvider = ShownRoomsProvider._();
 
-/// The one room the chat shows, or null when it shows all of the person's.
+/// The rooms the chat shows, or null when it shows all of the person's: those
+/// combined for this chat, or alone the one picked when it is not one of them.
 
-final class ShownRoomProvider
-    extends $FunctionalProvider<String?, String?, String?>
-    with $Provider<String?> {
-  /// The one room the chat shows, or null when it shows all of the person's.
-  ShownRoomProvider._()
+final class ShownRoomsProvider
+    extends $FunctionalProvider<ISet<String>?, ISet<String>?, ISet<String>?>
+    with $Provider<ISet<String>?> {
+  /// The rooms the chat shows, or null when it shows all of the person's: those
+  /// combined for this chat, or alone the one picked when it is not one of them.
+  ShownRoomsProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'shownRoomProvider',
+        name: r'shownRoomsProvider',
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           currentChatProvider,
           chatRouteProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>[
-          ShownRoomProvider.$allTransitiveDependencies0,
-          ShownRoomProvider.$allTransitiveDependencies1,
-          ShownRoomProvider.$allTransitiveDependencies2,
+          ShownRoomsProvider.$allTransitiveDependencies0,
+          ShownRoomsProvider.$allTransitiveDependencies1,
+          ShownRoomsProvider.$allTransitiveDependencies2,
         ],
       );
 
@@ -267,28 +270,28 @@ final class ShownRoomProvider
       ChatRouteProvider.$allTransitiveDependencies1;
 
   @override
-  String debugGetCreateSourceHash() => _$shownRoomHash();
+  String debugGetCreateSourceHash() => _$shownRoomsHash();
 
   @$internal
   @override
-  $ProviderElement<String?> $createElement($ProviderPointer pointer) =>
+  $ProviderElement<ISet<String>?> $createElement($ProviderPointer pointer) =>
       $ProviderElement(pointer);
 
   @override
-  String? create(Ref ref) {
-    return shownRoom(ref);
+  ISet<String>? create(Ref ref) {
+    return shownRooms(ref);
   }
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(String? value) {
+  Override overrideWithValue(ISet<String>? value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<String?>(value),
+      providerOverride: $SyncValueProvider<ISet<String>?>(value),
     );
   }
 }
 
-String _$shownRoomHash() => r'f885a5846524940a929e41d27551cc0a8b500cb8';
+String _$shownRoomsHash() => r'bde5dad69430ec040332ed76c2e2a5c6e897e3a4';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -313,7 +316,7 @@ final class ShownTimelineProvider
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           currentChatProvider,
-          shownRoomProvider,
+          shownRoomsProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           ShownTimelineProvider.$allTransitiveDependencies0,
@@ -324,11 +327,11 @@ final class ShownTimelineProvider
       );
 
   static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = shownRoomProvider;
+  static final $allTransitiveDependencies1 = shownRoomsProvider;
   static final $allTransitiveDependencies2 =
-      ShownRoomProvider.$allTransitiveDependencies1;
+      ShownRoomsProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies3 =
-      ShownRoomProvider.$allTransitiveDependencies2;
+      ShownRoomsProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$shownTimelineHash();
@@ -352,7 +355,7 @@ final class ShownTimelineProvider
   }
 }
 
-String _$shownTimelineHash() => r'1df46fa740097625d2f84914a8cda27ca3d388a1';
+String _$shownTimelineHash() => r'8649fed96b0e444590b1ceba9bc66fdb22f9b20f';
 
 /// The connection of the network the chat sends on.
 
@@ -668,7 +671,7 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
         isAutoDispose: true,
         dependencies: <ProviderOrFamily>[
           currentChatProvider,
-          shownRoomProvider,
+          shownRoomsProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           HeardProvider.$allTransitiveDependencies0,
@@ -679,11 +682,11 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
       );
 
   static final $allTransitiveDependencies0 = currentChatProvider;
-  static final $allTransitiveDependencies1 = shownRoomProvider;
+  static final $allTransitiveDependencies1 = shownRoomsProvider;
   static final $allTransitiveDependencies2 =
-      ShownRoomProvider.$allTransitiveDependencies1;
+      ShownRoomsProvider.$allTransitiveDependencies1;
   static final $allTransitiveDependencies3 =
-      ShownRoomProvider.$allTransitiveDependencies2;
+      ShownRoomsProvider.$allTransitiveDependencies2;
 
   @override
   String debugGetCreateSourceHash() => _$heardHash();
@@ -707,7 +710,7 @@ final class HeardProvider extends $FunctionalProvider<Event?, Event?, Event?>
   }
 }
 
-String _$heardHash() => r'cf956af190c27b7300c7e95b9b4d8dc73973af4c';
+String _$heardHash() => r'41d983e3310fa6a1038c9ffd554e991a972cf3bf';
 
 /// How the network the chat sends on talks to it.
 

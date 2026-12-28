@@ -79,7 +79,7 @@ IMap<RowKey, TimelineRow> timelineRows(
   Ref ref,
   LoomSession session,
   String personId, {
-  String? room,
+  ISet<String>? rooms,
   ThreadRef? thread,
 }) {
   final Contact? person = ref
@@ -108,14 +108,14 @@ IMap<RowKey, TimelineRow> timelineRows(
   );
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, room: room, thread: thread),
+        timelineListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final TimelineReaders readers = ref.watch(
-    timelineReadersProvider(session, personId, room: room, thread: thread),
+    timelineReadersProvider(session, personId, rooms: rooms, thread: thread),
   );
   final IMap<RowKey, RowReply> replies = ref.watch(
-    replyLinesProvider(session, personId, room: room, thread: thread),
+    replyLinesProvider(session, personId, rooms: rooms, thread: thread),
   );
   // Only the person's rooms' reaction support, so another room's
   // update (a message elsewhere, its unread count) keeps every row.
@@ -245,7 +245,7 @@ IMap<RowKey, TimelineRow> timelineRows(
           group: group,
           groupRoom: groups.contains(e.roomId),
           reactions: reactions[e.roomId],
-          merged: room == null && routes.length > 1,
+          merged: (rooms?.length ?? routes.length) > 1,
           network: routes
               .firstWhere(
                 (r) => r.roomId == e.roomId,

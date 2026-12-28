@@ -63,7 +63,7 @@ final class InboxActionsProvider
   }
 }
 
-String _$inboxActionsHash() => r'7e9a66d635adcd7709fd43439f4b7bb846d38dbe';
+String _$inboxActionsHash() => r'bd27fde203cb7152a0f2f255ac584b4bedbb59a3';
 
 /// Runs the inbox's chat actions. Its state is the contact whose last action
 /// failed: their row says so in place of its preview until the next action

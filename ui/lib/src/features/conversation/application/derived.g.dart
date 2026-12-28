@@ -30,7 +30,7 @@ final class TimelineListProvider
   /// here. Like everything below, of one [thread] when given.
   TimelineListProvider._({
     required TimelineListFamily super.from,
-    required (LoomSession, String, {String? room, ThreadRef? thread})
+    required (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
     super.argument,
   }) : super(
          retry: null,
@@ -59,12 +59,12 @@ final class TimelineListProvider
   IList<Event> create(Ref ref) {
     final argument =
         this.argument
-            as (LoomSession, String, {String? room, ThreadRef? thread});
+            as (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread});
     return timelineList(
       ref,
       argument.$1,
       argument.$2,
-      room: argument.room,
+      rooms: argument.rooms,
       thread: argument.thread,
     );
   }
@@ -88,7 +88,7 @@ final class TimelineListProvider
   }
 }
 
-String _$timelineListHash() => r'bbcd0e08a709c2bcada4110b79a147ac06b6205b';
+String _$timelineListHash() => r'7f5de56597b33604ac3510d8e25086cde46a7b7b';
 
 /// What a chat derives from its snapshot once, for every row to select
 /// from (#291 PR 2): a jump's flash reuses them.
@@ -99,7 +99,7 @@ final class TimelineListFamily extends $Family
     with
         $FunctionalFamilyOverride<
           IList<Event>,
-          (LoomSession, String, {String? room, ThreadRef? thread})
+          (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
         > {
   TimelineListFamily._()
     : super(
@@ -118,10 +118,10 @@ final class TimelineListFamily extends $Family
   TimelineListProvider call(
     LoomSession session,
     String personId, {
-    String? room,
+    ISet<String>? rooms,
     ThreadRef? thread,
   }) => TimelineListProvider._(
-    argument: (session, personId, room: room, thread: thread),
+    argument: (session, personId, rooms: rooms, thread: thread),
     from: this,
   );
 
@@ -230,7 +230,7 @@ final class TimelineReadersProvider
     with $Provider<TimelineReaders> {
   TimelineReadersProvider._({
     required TimelineReadersFamily super.from,
-    required (LoomSession, String, {String? room, ThreadRef? thread})
+    required (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
     super.argument,
   }) : super(
          retry: null,
@@ -259,12 +259,12 @@ final class TimelineReadersProvider
   TimelineReaders create(Ref ref) {
     final argument =
         this.argument
-            as (LoomSession, String, {String? room, ThreadRef? thread});
+            as (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread});
     return timelineReaders(
       ref,
       argument.$1,
       argument.$2,
-      room: argument.room,
+      rooms: argument.rooms,
       thread: argument.thread,
     );
   }
@@ -288,13 +288,13 @@ final class TimelineReadersProvider
   }
 }
 
-String _$timelineReadersHash() => r'84802dff9823140580dcea0b5839eec87433b5e2';
+String _$timelineReadersHash() => r'a642cf794f3f14cd525e1953348259ee29770fb6';
 
 final class TimelineReadersFamily extends $Family
     with
         $FunctionalFamilyOverride<
           TimelineReaders,
-          (LoomSession, String, {String? room, ThreadRef? thread})
+          (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
         > {
   TimelineReadersFamily._()
     : super(
@@ -308,10 +308,10 @@ final class TimelineReadersFamily extends $Family
   TimelineReadersProvider call(
     LoomSession session,
     String personId, {
-    String? room,
+    ISet<String>? rooms,
     ThreadRef? thread,
   }) => TimelineReadersProvider._(
-    argument: (session, personId, room: room, thread: thread),
+    argument: (session, personId, rooms: rooms, thread: thread),
     from: this,
   );
 
@@ -332,7 +332,7 @@ final class ReplyLinesProvider
     with $Provider<IMap<RowKey, RowReply>> {
   ReplyLinesProvider._({
     required ReplyLinesFamily super.from,
-    required (LoomSession, String, {String? room, ThreadRef? thread})
+    required (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
     super.argument,
   }) : super(
          retry: null,
@@ -362,12 +362,12 @@ final class ReplyLinesProvider
   IMap<RowKey, RowReply> create(Ref ref) {
     final argument =
         this.argument
-            as (LoomSession, String, {String? room, ThreadRef? thread});
+            as (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread});
     return replyLines(
       ref,
       argument.$1,
       argument.$2,
-      room: argument.room,
+      rooms: argument.rooms,
       thread: argument.thread,
     );
   }
@@ -391,13 +391,13 @@ final class ReplyLinesProvider
   }
 }
 
-String _$replyLinesHash() => r'0e3c3595009c79039f8e9f5d697bd6ad3fbafb3b';
+String _$replyLinesHash() => r'eaf56d158288c7607b941db9958d36c2825aa7b4';
 
 final class ReplyLinesFamily extends $Family
     with
         $FunctionalFamilyOverride<
           IMap<RowKey, RowReply>,
-          (LoomSession, String, {String? room, ThreadRef? thread})
+          (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
         > {
   ReplyLinesFamily._()
     : super(
@@ -411,10 +411,10 @@ final class ReplyLinesFamily extends $Family
   ReplyLinesProvider call(
     LoomSession session,
     String personId, {
-    String? room,
+    ISet<String>? rooms,
     ThreadRef? thread,
   }) => ReplyLinesProvider._(
-    argument: (session, personId, room: room, thread: thread),
+    argument: (session, personId, rooms: rooms, thread: thread),
     from: this,
   );
 

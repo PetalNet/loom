@@ -81,7 +81,7 @@ final class TimelineRowsProvider
   /// reuses the maps and changes only the rows it touches.
   TimelineRowsProvider._({
     required TimelineRowsFamily super.from,
-    required (LoomSession, String, {String? room, ThreadRef? thread})
+    required (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
     super.argument,
   }) : super(
          retry: null,
@@ -111,12 +111,12 @@ final class TimelineRowsProvider
   IMap<RowKey, TimelineRow> create(Ref ref) {
     final argument =
         this.argument
-            as (LoomSession, String, {String? room, ThreadRef? thread});
+            as (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread});
     return timelineRows(
       ref,
       argument.$1,
       argument.$2,
-      room: argument.room,
+      rooms: argument.rooms,
       thread: argument.thread,
     );
   }
@@ -140,7 +140,7 @@ final class TimelineRowsProvider
   }
 }
 
-String _$timelineRowsHash() => r'6a364a5c04eb7dbcf92968f46f0f7c3b7d920711';
+String _$timelineRowsHash() => r'7f69ba361422a64267d494a4899205804235294b';
 
 /// Every row of a person's merged timeline, by key (#291). It combines the
 /// snapshot's derived maps with the view state, so a jump's flash
@@ -150,7 +150,7 @@ final class TimelineRowsFamily extends $Family
     with
         $FunctionalFamilyOverride<
           IMap<RowKey, TimelineRow>,
-          (LoomSession, String, {String? room, ThreadRef? thread})
+          (LoomSession, String, {ISet<String>? rooms, ThreadRef? thread})
         > {
   TimelineRowsFamily._()
     : super(
@@ -168,10 +168,10 @@ final class TimelineRowsFamily extends $Family
   TimelineRowsProvider call(
     LoomSession session,
     String personId, {
-    String? room,
+    ISet<String>? rooms,
     ThreadRef? thread,
   }) => TimelineRowsProvider._(
-    argument: (session, personId, room: room, thread: thread),
+    argument: (session, personId, rooms: rooms, thread: thread),
     from: this,
   );
 

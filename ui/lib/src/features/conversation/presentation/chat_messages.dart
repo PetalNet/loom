@@ -45,7 +45,7 @@ const _edge = 8.0;
 @Dependencies([
   currentChat,
   chatRooms,
-  shownRoom,
+  shownRooms,
   shownTimeline,
   chatOffline,
   chatControls,
@@ -99,7 +99,7 @@ class ChatMessages extends HookConsumerWidget {
         thread: thread,
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
-    final (room: String? shown, :IList<Event> events) = ref.watch(
+    final (rooms: ISet<String>? shown, :IList<Event> events) = ref.watch(
       shownTimelineProvider,
     );
     final List<Event> list = events.unlockView;
@@ -265,7 +265,7 @@ class ChatMessages extends HookConsumerWidget {
                         @Dependencies([
                           currentChat,
                           chatRooms,
-                          shownRoom,
+                          shownRooms,
                           chatOffline,
                           ChatHistory,
                           Composer,

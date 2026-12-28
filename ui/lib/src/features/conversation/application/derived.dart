@@ -27,13 +27,13 @@ IList<Event> timelineList(
   Ref ref,
   LoomSession session,
   String personId, {
-  String? room,
+  ISet<String>? rooms,
   ThreadRef? thread,
 }) {
-  if (room != null) {
+  if (rooms != null) {
     return ref
         .watch(timelineListProvider(session, personId, thread: thread))
-        .where((e) => e.roomId == room)
+        .where((e) => rooms.contains(e.roomId))
         .toIList();
   }
   final ISet<RowKey> hidden = ref.watch(
@@ -84,7 +84,7 @@ TimelineReaders timelineReaders(
   Ref ref,
   LoomSession session,
   String personId, {
-  String? room,
+  ISet<String>? rooms,
   ThreadRef? thread,
 }) {
   final Contact? person = ref
@@ -94,7 +94,7 @@ TimelineReaders timelineReaders(
       .firstOrNull;
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, room: room, thread: thread),
+        timelineListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final ISet<String> groups = ref.watch(
@@ -171,12 +171,12 @@ IMap<RowKey, RowReply> replyLines(
   Ref ref,
   LoomSession session,
   String personId, {
-  String? room,
+  ISet<String>? rooms,
   ThreadRef? thread,
 }) {
   final List<Event> list = ref
       .watch(
-        timelineListProvider(session, personId, room: room, thread: thread),
+        timelineListProvider(session, personId, rooms: rooms, thread: thread),
       )
       .unlockView;
   final ISet<String> groups = ref.watch(

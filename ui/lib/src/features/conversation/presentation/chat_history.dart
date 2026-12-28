@@ -87,7 +87,7 @@ abstract class ChatHistoryState with _$ChatHistoryState {
   dependencies: [
     currentChat,
     searchMatches,
-    shownRoom,
+    shownRooms,
     shownTimeline,
     chatControls,
     Composer,
@@ -146,12 +146,12 @@ class ChatHistory extends _$ChatHistory {
       });
     final LoomSession session = ref.read(currentSessionProvider);
     final (:Contact person, room: _, thread: _) = ref.read(currentChatProvider);
-    final (:String? room, :IList<Event> events) = ref.read(
+    final (:ISet<String>? rooms, :IList<Event> events) = ref.read(
       shownTimelineProvider,
     );
     final Set<String> ids = {
       for (final r in person.routes)
-        if (room == null || r.roomId == room) r.roomId,
+        if (rooms?.contains(r.roomId) ?? true) r.roomId,
     };
     var unread = 0;
     for (final RoomSummary r
@@ -292,7 +292,7 @@ class ChatHistory extends _$ChatHistory {
   /// scrolled up, and checks the unread pill once the rows are laid out.
   void _onTimeline(ShownTimeline? prev, ShownTimeline next) {
     final List<Event> list = next.events.unlockView;
-    if (prev != null && prev.room != next.room) return _onRoom(list);
+    if (prev != null && prev.rooms != next.rooms) return _onRoom(list);
     if (prev != null) {
       final List<Event> was = prev.events.unlockView;
       final Set<(String, String)> came = anchors.arrive(was, list);
@@ -428,14 +428,14 @@ class ChatHistory extends _$ChatHistory {
     final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
       currentChatProvider,
     );
-    final String? shown = ref.read(shownRoomProvider);
+    final ISet<String>? shown = ref.read(shownRoomsProvider);
     final NetworkRegistry registry = ref.read(networkRegistryProvider(session));
     state = state.copyWith(paging: true);
     bool atStart = state.atStart;
     try {
       final List<bool> done = await Future.wait([
         for (final r in person.routes)
-          if (shown == null || shown == r.roomId)
+          if (shown?.contains(r.roomId) ?? true)
             registry.chatIn(r.roomId, thread?.root).older(r.roomId),
       ]);
       atStart = done.every((d) => d);
@@ -747,12 +747,9 @@ class ChatHistory extends _$ChatHistory {
     }
   }
 
-  /// Whether [room]'s messages are in the shown timeline: all of them in a
-  /// combined chat, else those of the network picked.
-  bool _shows(String room) {
-    final String? shown = ref.read(shownRoomProvider);
-    return shown == null || shown == room;
-  }
+  /// Whether [room]'s messages are in the shown timeline.
+  bool _shows(String room) =>
+      ref.read(shownRoomsProvider)?.contains(room) ?? true;
 
   /// A chat showing one network at a time moves to the hit's. False when it
   /// cannot just now (an edit, upload or recording holds the chat where it

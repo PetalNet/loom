@@ -1,10 +1,45 @@
 // What a chat with several routes says about them, apart from the settings
 // page that lists them, which the web app downloads later (#73).
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
+
 import "../../session/domain/session.dart";
 import "control.dart";
 
-/// Whether a person's chats on every network share one timeline.
-bool combinedChat(Control prefs) => prefs.value("combined", true);
+/// Settings > Chats > Combine networks, and which of one chat's networks are
+/// combined, saved on each of its rooms.
+const String combinedKey = "combined";
+
+/// Whether the app combines a person's networks into one timeline.
+bool combinedChat(Control prefs) => prefs.value(combinedKey, true);
+
+/// The rooms of a person's [routes] that share one timeline. A network with no
+/// choice of its own, such as one linked later, follows the app.
+ISet<String> combinedRooms(Control prefs, Iterable<Endpoint> routes) => ISet({
+  for (final r in routes)
+    if (prefs.value(combinedKey, true, scope: roomScope(r.roomId))) r.roomId,
+});
+
+/// The first of [routes] with a choice of its own, or null when the whole
+/// chat follows the app.
+String? ownCombinedRoom(Control prefs, Iterable<Endpoint> routes) => routes
+    .map((r) => r.roomId)
+    .where((id) => prefs.local(combinedKey, roomScope(id)) != null)
+    .firstOrNull;
+
+/// Saves the [rooms] that share a timeline as the chat's own choice for each
+/// of its [routes], or with null goes back to the app's.
+Future<void> setCombinedRooms(
+  Control prefs,
+  Iterable<Endpoint> routes,
+  ISet<String>? rooms,
+) => Future.wait([
+  for (final r in routes)
+    prefs.set(
+      combinedKey,
+      rooms?.contains(r.roomId),
+      scope: roomScope(r.roomId),
+    ),
+]);
 
 /// These labels are only for presentation. Two chats on one network are told
 /// apart by what is known about each, never by a number in front (#427):
