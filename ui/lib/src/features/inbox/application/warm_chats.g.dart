@@ -63,7 +63,7 @@ final class WarmChatsProvider extends $NotifierProvider<WarmChats, void> {
   }
 }
 
-String _$warmChatsHash() => r'ed2f6dce4801284e3e215bfa33101346b38c84d7';
+String _$warmChatsHash() => r'54cb2d1286b9fcaf65a82871dce7f3678bb6ccda';
 
 /// Keeps the newest chats' timelines loaded while the inbox is up, so that
 /// opening one paints its messages at once (#525).

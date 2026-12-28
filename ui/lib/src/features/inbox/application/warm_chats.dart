@@ -2,6 +2,7 @@ import "dart:async";
 
 import "package:collection/collection.dart" show IterableExtension;
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
+import "package:flutter/widgets.dart" show AppLifecycleListener;
 import "package:hooks_riverpod/hooks_riverpod.dart"
     show AsyncData, AsyncValue, ProviderListenableSelect, ProviderSubscription;
 import "package:riverpod_annotation/riverpod_annotation.dart";
@@ -20,6 +21,10 @@ const warmRooms = 12;
 /// The inbox has the start of the app to itself for this long.
 const warmAfter = Duration(seconds: 1);
 
+/// The rooms start one at a time, this far apart: on the web the core shares
+/// the page's thread, and a tap must not wait behind all of them.
+const warmStep = Duration(milliseconds: 100);
+
 /// How many pressed chats' rooms are kept beyond those.
 const _pressed = 4;
 
@@ -37,9 +42,29 @@ class WarmChats extends _$WarmChats {
 
   List<String> _newest = const [];
 
+  /// The next of [_newest] waiting its turn.
+  Timer? _next;
+
+  /// The app is out of sight: nothing is kept loaded, so nothing is worked out
+  /// for every message that arrives meanwhile.
+  bool _away = false;
+
   @override
   void build(LoomSession session) {
     Timer? start;
+    final lifecycle = AppLifecycleListener(
+      onHide: () {
+        _away = true;
+        _next?.cancel();
+        // A closed chat keeps its streams a while, so a quick look elsewhere
+        // costs nothing.
+        _close((_) => true);
+      },
+      onShow: () {
+        _away = false;
+        _keep();
+      },
+    );
     ref
       ..listen(
         unifiedRoomsProvider(session).select(
@@ -71,12 +96,10 @@ class WarmChats extends _$WarmChats {
         fireImmediately: true,
       )
       ..onDispose(() {
+        lifecycle.dispose();
         start?.cancel();
-        for (final ProviderSubscription<AsyncValue<IList<Event>>> held
-            in _held.values) {
-          held.close();
-        }
-        _held.clear();
+        _next?.cancel();
+        _close((_) => true);
       });
   }
 
@@ -105,30 +128,48 @@ class WarmChats extends _$WarmChats {
     while (_recent.length > _pressed) {
       _recent.removeAt(0);
     }
-    _keep();
+    if (!ref.mounted) return;
+    // These alone: the rest wait their turn.
+    _drop();
+    _recent.forEach(_hold);
   }
 
   void _keep() {
-    if (!ref.mounted) return;
-    final Set<String> wanted = {..._newest, ..._recent};
-    _held.removeWhere((room, held) {
-      if (wanted.contains(room)) return false;
-      held.close();
-      return true;
-    });
-    for (final room in wanted) {
-      _held[room] ??= ref.listen(
-        timelineProvider(session, room),
-        (_, timeline) {
-          if (timeline case AsyncData(:final value)
-              when value.isEmpty && _paged.add(room)) {
-            unawaited(_page(room));
-          }
-        },
-        // The chat says so when it is opened.
-        onError: (_, _) {},
-      );
-    }
+    if (!ref.mounted || _away) return;
+    _drop();
+    _next?.cancel();
+    _warm();
+  }
+
+  void _warm() {
+    final String? room = _newest.firstWhereOrNull((r) => !_held.containsKey(r));
+    if (room == null) return;
+    _hold(room);
+    _next = Timer(warmStep, _warm);
+  }
+
+  void _drop() =>
+      _close((room) => !_newest.contains(room) && !_recent.contains(room));
+
+  void _close(bool Function(String room) which) =>
+      _held.removeWhere((room, held) {
+        if (!which(room)) return false;
+        held.close();
+        return true;
+      });
+
+  void _hold(String room) {
+    _held[room] ??= ref.listen(
+      timelineProvider(session, room),
+      (_, timeline) {
+        if (timeline case AsyncData(:final value)
+            when value.isEmpty && _paged.add(room)) {
+          unawaited(_page(room));
+        }
+      },
+      // The chat says so when it is opened.
+      onError: (_, _) {},
+    );
   }
 
   /// One page for a chat with nothing to show yet.

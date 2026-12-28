@@ -1032,9 +1032,9 @@ class _InboxTile extends HookConsumerWidget {
 
     // The ghost wash and the row's own fill stay put under the swipe, so
     // the revealed action and the filled row read as one shape (#425).
-    return Listener(
+    return _Pressed(
       // The chat starts loading as the finger lands (#525).
-      onPointerDown: (_) =>
+      onPressed: () =>
           ref.read(warmChatsProvider(session).notifier).press(person),
       child: GhostRowEffect(
         contact: person,
@@ -1248,9 +1248,9 @@ class _PinTile extends HookConsumerWidget {
       unawaited(unpin());
     }
 
-    return Listener(
+    return _Pressed(
       // As a row does (#525).
-      onPointerDown: (_) =>
+      onPressed: () =>
           ref.read(warmChatsProvider(session).notifier).press(person),
       child: PinDrag(
         id: id,
@@ -1465,5 +1465,55 @@ class _SelectionBar extends ConsumerWidget {
       onClear: ref.read(inboxPicksProvider.notifier).clear,
       child: child,
     );
+  }
+}
+
+/// Calls [onPressed] once a pointer on [child] has stayed put a moment, or
+/// lifted: not for one that only starts a scroll or a swipe there.
+class _Pressed extends HookWidget {
+  const new({required this.onPressed, required this.child});
+  final VoidCallback onPressed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ObjectRef<({Timer timer, Offset at})?> down = useRef(null);
+    useEffect(() => () => down.value?.timer.cancel(), const []);
+    void cancel() {
+      down.value?.timer.cancel();
+      down.value = null;
+    }
+
+    return Listener(
+      onPointerDown: (event) {
+        cancel();
+        down.value = (
+          timer: Timer(kPressTimeout, () {
+            down.value = null;
+            onPressed();
+          }),
+          at: event.position,
+        );
+      },
+      onPointerMove: (event) {
+        if (down.value case final from?
+            when (event.position - from.at).distance > kTouchSlop) {
+          cancel();
+        }
+      },
+      onPointerUp: (_) {
+        if (down.value == null) return;
+        cancel();
+        onPressed();
+      },
+      onPointerCancel: (_) => cancel(),
+      child: child,
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed));
   }
 }

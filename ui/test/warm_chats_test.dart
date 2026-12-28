@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
@@ -18,12 +19,27 @@ class _Session extends MockLoom {
 
   static const wait = Duration(milliseconds: 500);
   final asked = <String>{};
+  final live = <String>{};
 
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
+  Stream<List<TimelineEntry>> timeline({required String roomId}) {
     asked.add(roomId);
-    await Future<void>.delayed(wait);
-    yield* super.timeline(roomId: roomId);
+    final Stream<List<TimelineEntry>> inner = super.timeline(roomId: roomId);
+    Timer? coming;
+    StreamSubscription<List<TimelineEntry>>? sub;
+    late final StreamController<List<TimelineEntry>> out;
+    out = StreamController(
+      onListen: () {
+        live.add(roomId);
+        coming = Timer(wait, () => sub = inner.listen(out.add));
+      },
+      onCancel: () {
+        live.remove(roomId);
+        coming?.cancel();
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
   }
 }
 
@@ -45,7 +61,7 @@ void main() {
   testWidgets("the newest chats are loaded before one is tapped", (t) async {
     final _Session session = await inbox(t);
     check(session.asked).isEmpty();
-    await t.pump(const Duration(seconds: 2));
+    await t.pump(const Duration(seconds: 3));
     check(session.asked)
       ..contains("!ines-chat:example.org")
       // Both networks of a merged chat.
@@ -53,11 +69,64 @@ void main() {
     check(session.asked.length).isLessOrEqual(12);
   });
 
+  testWidgets("chats are loaded one after another, not all at once", (
+    t,
+  ) async {
+    final _Session session = await inbox(t);
+    await t.pump(const Duration(milliseconds: 1010));
+    check(session.asked.length).isLessOrEqual(2);
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 2));
+    check(session.asked.length).isGreaterThan(4);
+  });
+
+  testWidgets("a scroll that starts on a chat loads nothing", (t) async {
+    final _Session session = await inbox(t);
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.text("Inés").first),
+    );
+    await t.pump(const Duration(milliseconds: 16));
+    await finger.moveBy(const Offset(0, -80));
+    await t.pump(const Duration(milliseconds: 200));
+    check(session.asked).isEmpty();
+    await finger.up();
+    await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets("an app out of sight keeps no chats loaded", (t) async {
+    final _Session session = await inbox(t);
+    await t.pump(const Duration(seconds: 2));
+    await t.pump(const Duration(seconds: 2));
+    check(session.live).isNotEmpty();
+    for (final AppLifecycleState state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
+    // Past the time a closed chat keeps its streams.
+    await t.pump(const Duration(seconds: 31));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 1));
+    }
+    check(session.live).isEmpty();
+    for (final AppLifecycleState state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      t.binding.handleAppLifecycleStateChanged(state);
+    }
+    await t.pump(const Duration(seconds: 3));
+    check(session.live).contains("!ines-chat:example.org");
+  });
+
   testWidgets("a chat starts loading as the finger lands on it", (t) async {
     final _Session session = await inbox(t);
     final TestGesture finger = await t.startGesture(
       t.getCenter(find.text("Inés").first),
     );
+    // A moment, to tell a press from the start of a scroll.
+    await t.pump(kPressTimeout);
     check(session.asked)
       ..contains("!ines-chat:example.org")
       ..contains("!ines-discord:example.org");

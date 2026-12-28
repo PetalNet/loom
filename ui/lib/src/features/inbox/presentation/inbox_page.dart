@@ -21,7 +21,7 @@ import "package:flutter/foundation.dart"
         mapEquals,
         visibleForTesting;
 import "package:flutter/gestures.dart"
-    show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kTouchSlop;
+    show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kPressTimeout, kTouchSlop;
 import "package:flutter/physics.dart";
 import "package:flutter/rendering.dart"
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
