@@ -29,6 +29,7 @@ import "../../../components/identity.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/section.dart";
 import "../../../components/unfold.dart";
+import "../../../shared/keep_awake.dart";
 import "../../../shared/shown_id.dart";
 import "../../composer/application/room_drafts.dart" show isReplyById;
 import "../../composer/application/send.dart";
@@ -45,6 +46,8 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
+import "../../transcripts/application/transcripts.dart";
+import "../../transcripts/presentation/voice_note_settings.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -57,6 +60,8 @@ import "chat_controls.dart";
 import "chat_history.dart";
 import "chat_visuals.dart";
 import "composer_text.dart";
+import "dictation_light.dart";
+import "hold_option.dart";
 import "mention_menu.dart";
 import "message_parts.dart";
 import "network_swipe.dart";
@@ -105,6 +110,19 @@ class ComposerBar extends HookConsumerWidget {
     final ComposerText text = controls.text;
     final ComposerState state = ref.watch(composerProvider);
     final Composer composer = ref.watch(composerProvider.notifier);
+    // Null where there is no speech engine: the web and all but arm64.
+    final Transcripts? speech = ref.watch(transcriptsProvider);
+    useKeepAwake(on: state.recording || state.dictating);
+    Future<void> dictate() async {
+      if (speech == null) return;
+      // Without the model there is nothing to listen with yet.
+      if (!await speech.checkModel()) {
+        if (c.mounted) await c.openPage<void>(const VoiceNoteSettings());
+      } else if (c.mounted) {
+        await composer.dictate(speech);
+      }
+    }
+
     final bool popovers = c.canHover;
     // Whether "@room" can be sent is asked as the chat opens and kept while
     // it is open, so the @ picker never opens without the row and then
@@ -151,7 +169,11 @@ class ComposerBar extends HookConsumerWidget {
     );
     final bool sending = command is MutationPending || state.uploading;
     final bool busy =
-        sending || state.capturing || state.recording || state.voice != null;
+        sending ||
+        state.capturing ||
+        state.recording ||
+        state.dictating ||
+        state.voice != null;
     // The gap under the composer matches the 12 dp at its sides (#393). A
     // system inset below the chat already supplies part of it, unless the
     // keyboard is over that.
@@ -194,6 +216,8 @@ class ComposerBar extends HookConsumerWidget {
         controls.emojiMenu.close();
       } else if (state.panel || state.attaching) {
         composer.closePanels();
+      } else if (state.dictating) {
+        unawaited(composer.stopDictating());
       } else if (state.editing != null) {
         composer.cancelEdit();
       } else if (state.reply != null) {
@@ -374,6 +398,12 @@ class ComposerBar extends HookConsumerWidget {
                               Symbols.stop_rounded,
                               composer.record,
                             )
+                          : state.dictating
+                          ? (
+                              "Stop dictating",
+                              Symbols.stop_rounded,
+                              composer.stopDictating,
+                            )
                           : state.voice != null
                           ? (
                               "Send voice note",
@@ -397,11 +427,25 @@ class ComposerBar extends HookConsumerWidget {
                                   ? null
                                   : composer.record,
                             );
-                      return composerButton(
-                        c,
-                        tip: tip,
-                        icon: icon,
-                        action: action,
+                      return HoldOption(
+                        label: "Dictate",
+                        icon: Symbols.speech_to_text_rounded,
+                        onPick:
+                            speech == null ||
+                                state.recording ||
+                                state.dictating ||
+                                state.capturing ||
+                                state.voice != null ||
+                                sending
+                            ? null
+                            : () => unawaited(dictate()),
+                        onFeel: ref.read(preferencesProvider.notifier).tick,
+                        child: composerButton(
+                          c,
+                          tip: tip,
+                          icon: icon,
+                          action: action,
+                        ),
                       );
                     },
                   ),
@@ -433,7 +477,9 @@ class ComposerBar extends HookConsumerWidget {
                         onKeyEvent: (_, k) => text.mentionKey(k, mentioned()),
                         child: composerField(
                           c,
-                          hint: state.picks.isNotEmpty
+                          hint: state.dictating
+                              ? "Listening…"
+                              : state.picks.isNotEmpty
                               ? "Add a caption"
                               : c.hasRail
                               ? "Message on ${names[route.roomId] ?? routeName(c, route)}"
@@ -441,6 +487,7 @@ class ComposerBar extends HookConsumerWidget {
                           controller: text.draft,
                           readOnly:
                               state.uploading ||
+                              state.dictating ||
                               state.recording ||
                               state.capturing ||
                               state.voice != null,
@@ -510,109 +557,115 @@ class ComposerBar extends HookConsumerWidget {
                               // add_circle (stock2, threads4).
                               child: SizedBox(
                                 height: 48,
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    fixedSize: const Size.square(48),
-                                  ),
-                                  tooltip: state.attaching && !popovers
-                                      ? "Keyboard"
-                                      : "Attachments",
-                                  color: state.attaching
-                                      ? Theme.of(c).colorScheme.primary
-                                      : Theme.of(c)
-                                            .colorScheme
-                                            .onSurfaceVariant,
-                                  disabledColor: Theme.of(c).disabledColor,
-                                  onPressed: busy || state.editing != null
-                                      ? null
-                                      : composer.attach,
-                                  icon: Badge.count(
-                                    count: state.picks.length,
-                                    isLabelVisible: state.picks.isNotEmpty,
-                                    child: Icon(
-                                      state.attaching && !popovers
-                                          ? Symbols.keyboard_rounded
-                                          : Symbols.add_circle_rounded,
-                                      size: 24,
+                                child: DictationLight(
+                                  on: state.dictating,
+                                  child: IconButton(
+                                    style: IconButton.styleFrom(
+                                      fixedSize: const Size.square(48),
+                                    ),
+                                    tooltip: state.attaching && !popovers
+                                        ? "Keyboard"
+                                        : "Attachments",
+                                    color: state.attaching
+                                        ? Theme.of(c).colorScheme.primary
+                                        : Theme.of(c)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                    disabledColor: Theme.of(c).disabledColor,
+                                    onPressed: busy || state.editing != null
+                                        ? null
+                                        : composer.attach,
+                                    icon: Badge.count(
+                                      count: state.picks.length,
+                                      isLabelVisible: state.picks.isNotEmpty,
+                                      child: Icon(
+                                        state.attaching && !popovers
+                                            ? Symbols.keyboard_rounded
+                                            : Symbols.add_circle_rounded,
+                                        size: 24,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                          actions: popovers
-                              ? MenuAnchor(
-                                  controller: controls.emojiMenu,
-                                  alignmentOffset: Offset(
-                                    -emojiPopoverSize.width,
-                                    -emojiPopoverSize.height - 8,
-                                  ),
-                                  reservedPadding: const EdgeInsets.all(12),
-                                  clipBehavior: Clip.antiAlias,
-                                  style: const MenuStyle(
-                                    alignment: AlignmentDirectional.topEnd,
-                                    shape: WidgetStatePropertyAll(
-                                      RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.all(
-                                          Radius.circular(16),
-                                        ),
-                                      ),
+                          actions: _Unheard(
+                            hidden: state.dictating,
+                            child: popovers
+                                ? MenuAnchor(
+                                    controller: controls.emojiMenu,
+                                    alignmentOffset: Offset(
+                                      -emojiPopoverSize.width,
+                                      -emojiPopoverSize.height - 8,
                                     ),
-                                    padding: WidgetStatePropertyAll(
-                                      EdgeInsets.zero,
-                                    ),
-                                  ),
-                                  menuChildren: [
-                                    // Esc closes the picker first; see
-                                    // openEmoji.
-                                    CallbackShortcuts(
-                                      bindings: {
-                                        const SingleActivator(
-                                          LogicalKeyboardKey.escape,
-                                        ): emoji,
-                                      },
-                                      child: Focus(
-                                        focusNode: controls.emojiFocus,
-                                        child: SizedBox(
-                                          width: emojiPopoverSize.width,
-                                          child: EmojiPanel(
-                                            popover: true,
-                                            onPick: pickEmoji,
+                                    reservedPadding: const EdgeInsets.all(12),
+                                    clipBehavior: Clip.antiAlias,
+                                    style: const MenuStyle(
+                                      alignment: AlignmentDirectional.topEnd,
+                                      shape: WidgetStatePropertyAll(
+                                        RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.all(
+                                            Radius.circular(16),
                                           ),
                                         ),
                                       ),
+                                      padding: WidgetStatePropertyAll(
+                                        EdgeInsets.zero,
+                                      ),
                                     ),
-                                  ],
-                                  child: IconButton(
-                                    key: controls.emojiButton,
-                                    tooltip: "Emoji",
+                                    menuChildren: [
+                                      // Esc closes the picker first; see
+                                      // openEmoji.
+                                      CallbackShortcuts(
+                                        bindings: {
+                                          const SingleActivator(
+                                            LogicalKeyboardKey.escape,
+                                          ): emoji,
+                                        },
+                                        child: Focus(
+                                          focusNode: controls.emojiFocus,
+                                          child: SizedBox(
+                                            width: emojiPopoverSize.width,
+                                            child: EmojiPanel(
+                                              popover: true,
+                                              onPick: pickEmoji,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    child: IconButton(
+                                      key: controls.emojiButton,
+                                      tooltip: "Emoji",
+                                      color: c.muted,
+                                      onPressed: sending ? null : emoji,
+                                      icon: const Icon(
+                                        Symbols.mood_rounded,
+                                        size: 22,
+                                      ),
+                                    ),
+                                  )
+                                : IconButton(
+                                    tooltip: "Camera",
                                     color: c.muted,
-                                    onPressed: sending ? null : emoji,
+                                    // An edit takes no attachments.
+                                    onPressed: busy || state.editing != null
+                                        ? null
+                                        : () {
+                                            ref
+                                                .read(
+                                                  preferencesProvider.notifier,
+                                                )
+                                                .tick();
+                                            unawaited(composer.takePhoto());
+                                          },
                                     icon: const Icon(
-                                      Symbols.mood_rounded,
+                                      Symbols.photo_camera_rounded,
                                       size: 22,
                                     ),
                                   ),
-                                )
-                              : IconButton(
-                                  tooltip: "Camera",
-                                  color: c.muted,
-                                  // An edit takes no attachments.
-                                  onPressed: busy || state.editing != null
-                                      ? null
-                                      : () {
-                                          ref
-                                              .read(
-                                                preferencesProvider.notifier,
-                                              )
-                                              .tick();
-                                          unawaited(composer.takePhoto());
-                                        },
-                                  icon: const Icon(
-                                    Symbols.photo_camera_rounded,
-                                    size: 22,
-                                  ),
-                                ),
+                          ),
                         ),
                       ),
                     ],
@@ -742,6 +795,33 @@ class ComposerBar extends HookConsumerWidget {
       ..add(DoubleProperty("padding", padding))
       ..add(DoubleProperty("keyboard", keyboard))
       ..add(ObjectFlagProperty.has("onReact", onReact));
+  }
+}
+
+/// The field's trailing button, out of the way while dictating: a photo or an
+/// emoji would land in the middle of what is being typed.
+class _Unheard extends StatelessWidget {
+  const new({required this.hidden, required this.child});
+  final bool hidden;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) => IgnorePointer(
+    ignoring: hidden,
+    child: ExcludeSemantics(
+      excluding: hidden,
+      child: AnimatedOpacity(
+        opacity: hidden ? 0 : 1,
+        duration: c.motion,
+        child: child,
+      ),
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(FlagProperty("hidden", value: hidden, ifTrue: "hidden"));
   }
 }
 

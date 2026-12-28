@@ -1,3 +1,6 @@
+import "dart:async";
+
+import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_ui/material_ui.dart";
 
@@ -19,12 +22,17 @@ String describeTiming(SpeechTiming t) => [
   "app memory up to ${t.peakMemoryMb} MB",
 ].join(" · ");
 
-class VoiceNoteSettings extends ConsumerWidget {
+class VoiceNoteSettings extends HookConsumerWidget {
   const new({super.key});
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final Transcripts? t = ref.watch(transcriptsProvider);
+    // Turned off, the model can still be here, for dictation.
+    useEffect(() {
+      if (t != null) unawaited(t.checkModel());
+      return null;
+    }, [t]);
     return Scaffold(
       appBar: AppBar(title: const Text("Read voice notes")),
       body: SafeArea(
@@ -63,53 +71,59 @@ class VoiceNoteSettings extends ConsumerWidget {
             onChanged: (auto) => t.setAuto(auto: auto),
           ),
       ]),
-      if (t.on || t.model == ModelState.ready)
-        SettingsGroup("Speech model", [
-          switch (t.model) {
-            ModelState.downloading => Padding(
-              padding: const EdgeInsets.fromLTRB(16, 13, 8, 13),
-              child: Row(
-                spacing: 14,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 8,
-                      children: [
-                        Text("Downloading ${_mb(t.receivedBytes)} of $size"),
-                        LinearProgressIndicator(
-                          value: t.receivedBytes / t.modelBytes,
-                          semanticsLabel: "Speech model download",
-                        ),
-                      ],
-                    ),
+      SettingsGroup("Speech model", [
+        switch (t.model) {
+          ModelState.downloading => Padding(
+            padding: const EdgeInsets.fromLTRB(16, 13, 8, 13),
+            child: Row(
+              spacing: 14,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 8,
+                    children: [
+                      Text("Downloading ${_mb(t.receivedBytes)} of $size"),
+                      LinearProgressIndicator(
+                        value: t.receivedBytes / t.modelBytes,
+                        semanticsLabel: "Speech model download",
+                      ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: t.cancelDownload,
-                    child: const Text("Cancel"),
-                  ),
-                ],
-              ),
+                ),
+                TextButton(
+                  onPressed: t.cancelDownload,
+                  child: const Text("Cancel"),
+                ),
+              ],
             ),
-            ModelState.ready => SettingsRow(
-              "Remove speech model",
-              detail: "Frees $size and deletes saved transcripts",
-              onTap: t.remove,
-            ),
-            ModelState.absent => SettingsRow(
-              "Download speech model",
-              detail: size,
-              onTap: t.startDownload,
-            ),
-            ModelState.failed => SettingsRow(
-              "Download didn’t finish",
-              detail: "Tap to carry on from where it stopped",
-              onTap: t.startDownload,
-            ),
-          },
-          if (t.timing case final timing?)
-            SettingsRow("Last voice note", detail: describeTiming(timing)),
-        ]),
+          ),
+          ModelState.ready => SettingsRow(
+            "Remove speech model",
+            detail: "Frees $size and deletes saved transcripts",
+            onTap: t.remove,
+          ),
+          ModelState.absent => SettingsRow(
+            "Download speech model",
+            detail: size,
+            onTap: t.startDownload,
+          ),
+          ModelState.failed => SettingsRow(
+            "Download didn’t finish",
+            detail: "Tap to carry on from where it stopped",
+            onTap: t.startDownload,
+          ),
+        },
+        if (t.timing case final timing?)
+          SettingsRow("Last voice note", detail: describeTiming(timing)),
+      ]),
+      const Padding(
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Text(
+          "The same model types what you say: hold the microphone beside "
+          "the message field and slide up to Dictate.",
+        ),
+      ),
     ];
   }
 }
