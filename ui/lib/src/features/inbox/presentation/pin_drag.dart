@@ -7,7 +7,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/touch_hold.dart";
 import "../../../shared/browser_menu.dart";
-import "carried.dart";
+import "../../../shared/carried.dart";
 
 /// Distance (logical pixels) a finger must travel after a long press before
 /// pin reordering starts. Above `kTouchSlop` (18 dp) so natural thumb roll on

@@ -124,6 +124,8 @@ Future<void> openLightbox(
   ValueChanged<Event>? onReact,
 }) => Navigator.of(c, rootNavigator: true).push(
   PageRouteBuilder<void>(
+    // The viewer's swipe to close shows the page under it through its black.
+    opaque: false,
     transitionDuration: c.motion,
     reverseTransitionDuration: c.motion,
     pageBuilder: (_, _, _) => Deferred(

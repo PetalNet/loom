@@ -41,6 +41,7 @@ import "../data/share_files.dart"
 import "../data/video_source.dart";
 import "attachment_row.dart";
 import "photo_problem.dart";
+import "swipe_away.dart";
 
 /// Lightbox A (stock2, 8) with the locked extras (lightbox2): black, the
 /// sender and time up top, swipe between the chat's photos, a thumbnail
@@ -48,8 +49,9 @@ import "photo_problem.dart";
 /// the device can share files) and Save
 /// in the reaction-bar pill.
 /// Pinch, Ctrl and the wheel, or double-tap zooms; the chrome hides and a
-/// minimap and the zoom level show. On Android, tap a photo to toggle the controls. Swipe up
-/// (or Info in the menu) opens the Info dialog (lbinfo).
+/// minimap and the zoom level show. On Android, tap a photo to toggle the
+/// controls. Swipe up or down to close, unless zoomed ([SwipeAway]). Info in
+/// the menu opens the Info dialog (lbinfo).
 class Lightbox extends HookConsumerWidget {
   const new({
     required this.items,
@@ -129,6 +131,12 @@ class Lightbox extends HookConsumerWidget {
     // pinch where one finger stays still. A page already moving keeps its drag.
     final ObjectRef<int> fingers = useRef(0);
     final ValueNotifier<bool> pinching = useState(false);
+    // How far a swipe has taken the photo, in screen heights.
+    final AnimationController away = useAnimationController(
+      initialValue: 0,
+      lowerBound: double.negativeInfinity,
+      upperBound: double.infinity,
+    );
     void lift(PointerEvent _) {
       if (--fingers.value < 2) pinching.value = false;
     }
@@ -164,65 +172,14 @@ class Lightbox extends HookConsumerWidget {
       child: Focus(
         autofocus: true,
         child: Scaffold(
-          backgroundColor: Colors.black,
-          body: SafeArea(
-            child: Stack(
+          // The black is SwipeAway's, which fades it.
+          backgroundColor: Colors.transparent,
+          body: SwipeAway(
+            away: away,
+            enabled: !still,
+            onGone: () => _leave(c),
+            chrome: Stack(
               children: [
-                Positioned.fill(
-                  child: Listener(
-                    onPointerDown: (_) {
-                      if (++fingers.value > 1 &&
-                          zooms &&
-                          pager.page == page.value) {
-                        pinching.value = true;
-                      }
-                    },
-                    onPointerUp: lift,
-                    onPointerCancel: lift,
-                    child: GestureDetector(
-                      onVerticalDragEnd: still
-                          ? null
-                          : (d) {
-                              if ((d.primaryVelocity ?? 0) < -300) info();
-                              if ((d.primaryVelocity ?? 0) > 600) close();
-                            },
-                      child: PageView.builder(
-                        controller: pager,
-                        physics: still
-                            ? const NeverScrollableScrollPhysics()
-                            : null,
-                        itemCount: items.length,
-                        onPageChanged: (i) {
-                          page.value = i;
-                          scale.value = 1;
-                          view.value = null;
-                        },
-                        itemBuilder: (_, i) => isVideo(items[i])
-                            ? _Video(
-                                key: ValueKey(items[i].id),
-                                media: items[i].media!,
-                                bottom: clear.bottom,
-                              )
-                            : _Photo(
-                                key: ValueKey(items[i].id),
-                                media: items[i].media!,
-                                clear: clear,
-                                still: still,
-                                onTap: android && !zoomed
-                                    ? toggleControls
-                                    : null,
-                                onZoom: (s, r) {
-                                  // One that is no longer the open photo may
-                                  // still be coming to rest.
-                                  if (i != page.value) return;
-                                  scale.value = s;
-                                  view.value = r;
-                                },
-                              ),
-                      ),
-                    ),
-                  ),
-                ),
                 // Header: close, sender and time, menu.
                 Positioned(
                   top: 0,
@@ -430,10 +387,63 @@ class Lightbox extends HookConsumerWidget {
                 ),
               ],
             ),
+            child: Listener(
+              onPointerDown: (_) {
+                if (++fingers.value > 1 &&
+                    zooms &&
+                    away.value == 0 &&
+                    pager.page == page.value) {
+                  pinching.value = true;
+                }
+              },
+              onPointerUp: lift,
+              onPointerCancel: lift,
+              child: PageView.builder(
+                controller: pager,
+                physics: still ? const NeverScrollableScrollPhysics() : null,
+                itemCount: items.length,
+                onPageChanged: (i) {
+                  page.value = i;
+                  scale.value = 1;
+                  view.value = null;
+                },
+                itemBuilder: (_, i) => isVideo(items[i])
+                    ? _Video(
+                        key: ValueKey(items[i].id),
+                        media: items[i].media!,
+                        bottom: clear.bottom,
+                      )
+                    : _Photo(
+                        key: ValueKey(items[i].id),
+                        media: items[i].media!,
+                        clear: clear,
+                        still: still,
+                        onTap: android && !zoomed ? toggleControls : null,
+                        onZoom: (s, r) {
+                          // One that is no longer the open photo may
+                          // still be coming to rest.
+                          if (i != page.value) return;
+                          scale.value = s;
+                          view.value = r;
+                        },
+                      ),
+              ),
+            ),
           ),
         ),
       ),
     );
+  }
+
+  /// Takes down the viewer that was swiped away, even from under something
+  /// that opened over it while it left.
+  void _leave(BuildContext c) {
+    final ModalRoute<Object?> route = ModalRoute.of(c)!;
+    if (route.isCurrent) {
+      Navigator.pop(c);
+    } else if (route.isActive) {
+      Navigator.of(c).removeRoute(route);
+    }
   }
 
   Future<Uint8List> _bytes(WidgetRef ref, Event e) async {
