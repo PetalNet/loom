@@ -21,6 +21,26 @@ class _Session extends MockLoom {
   final asked = <String>{};
   final live = <String>{};
 
+  /// What the account was told or sent.
+  final said = <String>[];
+
+  @override
+  Future<void> markRead({
+    required String roomId,
+    bool private = false,
+    String? upTo,
+  }) async => said.add("read $roomId");
+
+  @override
+  Future<void> sendText({required String roomId, required String body}) async =>
+      said.add("text $roomId");
+
+  @override
+  Future<void> sendTyping({
+    required String roomId,
+    required bool typing,
+  }) async => said.add("typing $roomId");
+
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) {
     asked.add(roomId);
@@ -98,24 +118,20 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     await t.pump(const Duration(seconds: 2));
     check(session.live).isNotEmpty();
-    for (final AppLifecycleState state in [
+    [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
-    ]) {
-      t.binding.handleAppLifecycleStateChanged(state);
-    }
+    ].forEach(t.binding.handleAppLifecycleStateChanged);
     // Past the time a closed chat keeps its streams.
     await t.pump(const Duration(seconds: 31));
     for (var i = 0; i < 5; i++) {
       await t.pump(const Duration(milliseconds: 1));
     }
     check(session.live).isEmpty();
-    for (final AppLifecycleState state in [
+    [
       AppLifecycleState.inactive,
       AppLifecycleState.resumed,
-    ]) {
-      t.binding.handleAppLifecycleStateChanged(state);
-    }
+    ].forEach(t.binding.handleAppLifecycleStateChanged);
     await t.pump(const Duration(seconds: 3));
     check(session.live).contains("!ines-chat:example.org");
   });
@@ -149,6 +165,18 @@ void main() {
     await t.pumpAndSettle();
     return waited;
   }
+
+  testWidgets("loading ahead marks nothing read and sends nothing", (t) async {
+    final _Session session = await inbox(t);
+    await t.pump(const Duration(seconds: 3));
+    final TestGesture finger = await t.startGesture(
+      t.getCenter(find.text("Inés").first),
+    );
+    await t.pump(kPressTimeout);
+    await finger.cancel();
+    await t.pump(const Duration(seconds: 3));
+    check(session.said).isEmpty();
+  });
 
   testWidgets("a warm chat opens with its messages up", (t) async {
     await inbox(t);
