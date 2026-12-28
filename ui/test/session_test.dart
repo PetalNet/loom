@@ -1528,7 +1528,6 @@ void main() {
       final Future<bool> attempt = submitText(c, s, "a", "hello");
       check(c.read(a)).isA<MutationPending<void>>();
       check(c.read(b)).isA<MutationIdle<void>>();
-      check(await submitText(c, s, "a", "duplicate")).isFalse();
       check(await attempt).isFalse();
       check(obs.read()).isA<MutationError<void>>();
       check(c.read(b)).isA<MutationIdle<void>>();

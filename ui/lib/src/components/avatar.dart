@@ -12,6 +12,7 @@ import "../features/session/application/account.dart";
 import "../features/session/domain/session.dart";
 import "../features/settings/application/control.dart";
 import "../features/settings/application/preferences.dart";
+import "agent_badge.dart";
 import "identity.dart";
 import "network_mark.dart";
 import "photo.dart";
@@ -241,7 +242,7 @@ class Avatar extends ConsumerWidget {
             )
           : _initial(p, size, icon),
     );
-    return SizedBox(
+    final Widget drawn = SizedBox(
       width: size,
       height: size,
       child: Stack(
@@ -344,6 +345,7 @@ class Avatar extends ConsumerWidget {
         ],
       ),
     );
+    return AgentBadged(agent: p.agent, size: size, child: drawn);
   }
 
   @override
@@ -447,7 +449,7 @@ String? initials(String name, int count) =>
 ///
 /// Small avatars take one letter so it stays clear of the badge.
 Widget _initial(Contact p, double size, IconData? icon) =>
-    p.kind == Kind.chats && initials(p.name, 1) != null
+    p.kind != Kind.channels && initials(p.name, 1) != null
     ? Text(
         initials(p.name, size >= 56 ? 2 : 1)!,
         textAlign: TextAlign.center,

@@ -167,7 +167,8 @@ class ComposerBar extends HookConsumerWidget {
     final MutationState<void> command = ref.watch(
       sendMessage(sendKey(session, route.roomId, thread?.root)),
     );
-    final bool sending = command is MutationPending || state.uploading;
+    // A message on its way holds nothing up: the next can follow at once.
+    final bool sending = state.uploading;
     final bool busy =
         sending ||
         state.capturing ||
@@ -763,7 +764,9 @@ class ComposerBar extends HookConsumerWidget {
             ref
                 .read(contactsProvider(session))
                 .value
-                ?.where((p) => p.kind == Kind.chats && p.routes.isNotEmpty) ??
+                ?.where(
+                  (p) => p.kind != Kind.channels && p.routes.isNotEmpty,
+                ) ??
             const [];
         final String? handle = await showDialog<String>(
           context: c,

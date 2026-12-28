@@ -15,11 +15,14 @@ Object sendKey(LoomSession session, String room, [String? thread]) =>
 /// Edits, keyed by (session, room, item).
 final editMessage = Mutation<void>();
 
-/// Returns false while the same route already has a send in flight, or when
-/// the core rejects it; the mutation state carries the error for the UI.
+/// Returns false when the core rejects the send; the mutation state carries
+/// the latest send's error for the UI. Messages can follow one another before
+/// the first is queued: the session keeps each chat's sends in order, and the
+/// composer clears its field as it sends, so nothing is submitted twice.
 ///
 /// [via] takes the place of the plain send, for a message with conditions of
-/// its own, such as a command to a bridge's bot.
+/// its own, such as a command to a bridge's bot. Its answer is read one at a
+/// time, so it is also refused while the route has a send in flight.
 Future<bool> submitText(
   MutationTarget target,
   LoomSession session,
@@ -30,7 +33,9 @@ Future<bool> submitText(
   Future<void> Function()? via,
 }) async {
   final Mutation<void> mutation = sendMessage(sendKey(session, roomId, thread));
-  if (target.container.read(mutation) is MutationPending) return false;
+  if (via != null && target.container.read(mutation) is MutationPending) {
+    return false;
+  }
   try {
     await mutation.run(
       target,

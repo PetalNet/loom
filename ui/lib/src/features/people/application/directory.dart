@@ -21,7 +21,7 @@ final ProviderFamily<DirectoryPeople, LoomSession> directoryProvider = Provider
       final saved = <Contact>[];
       final fromChats = <Contact>[];
       for (final Contact p in book.cards) {
-        if (p.kind != Kind.chats) continue;
+        if (p.kind == Kind.channels) continue;
         if (p.routes.any((r) => invites.contains(r.roomId))) continue;
         if (!book.isPerson(p)) continue;
         (book.store.saved(p.id) ? saved : fromChats).add(p);
