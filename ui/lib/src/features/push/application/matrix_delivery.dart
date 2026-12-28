@@ -8,6 +8,7 @@ import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:path_provider/path_provider.dart";
 
+import "../../../shared/error_reports.dart";
 import "../../openbubbles/application/alerts.dart";
 import "../../openbubbles/application/network.dart";
 import "../../session/data/live_session.dart";
@@ -213,7 +214,8 @@ Future<void> runMatrixDelivery(
       },
     );
     sync = deliverySync(session, report);
-  } on Object {
+  } on Object catch (error, stack) {
+    reports.capture(error, stack);
     await report("failed");
   }
 }

@@ -3070,19 +3070,22 @@ pub struct CoreFault {
 
 /// Starts handing the core's faults to `sink`, for error reports the person
 /// has turned on (#96). Until this is called nothing is collected.
-pub fn core_faults(sink: StreamSink<CoreFault>) {
+// Async, like every function here: on the web a plain one runs on FRB's
+// thread pool, which panics on a page without cross-origin isolation.
+pub async fn core_faults(sink: StreamSink<CoreFault>) {
     loom_core::faults::listen(move |f| {
-        let _ = sink.add(CoreFault {
+        sink.add(CoreFault {
             level: f.level.to_owned(),
             target: f.target,
             file: f.file,
             line: f.line,
-        });
+        })
+        .is_ok()
     });
 }
 
 /// Stops what `core_faults` started.
-pub fn stop_core_faults() {
+pub async fn stop_core_faults() {
     loom_core::faults::stop();
 }
 

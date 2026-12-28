@@ -184,8 +184,15 @@ platform. It never holds the text of an error or log line, which is where
 messages, names, Matrix and room IDs and keys would be, so there is nothing to
 scrub. Keep it that way: add to a report only what is compiled into the app
 (`ui/lib/src/shared/error_reports.dart`, `core/src/faults.rs`). Each fault is
-sent once a run, at most 30 a run. Stacks from the web build are not mapped
-back to source yet.
+sent once a run, at most 30 a run.
+
+The setting covers the app, and on Android also the starts with no UI (push,
+background delivery, notification actions). A Java or Kotlin crash is written
+down by `LoomApplication.kt` as classes, methods and lines, and a native crash
+as its signal alone; the next start sends it. Not covered: the web page's own
+JavaScript and service worker, and the separate `:openbubbles` process. Stacks
+from the web build are not mapped back to source yet. The server records the
+address a report came from, shortened as its settings say.
 
 ### Load times of the web build
 
