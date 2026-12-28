@@ -125,7 +125,7 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// record is saved. See `LoomClient::abandon`.
   Future<void> abandon();
 
-  /// Joins a room this account was invited to. Loom never joins unasked.
+  /// Joins a room this account was invited to, for the user's own tap.
   Future<void> acceptInvite({required String roomId});
 
   /// Lets in someone who asks to join, by inviting them. False, with
@@ -158,6 +158,10 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<String> via,
     String? reason,
   });
+
+  /// Joins `room_id` without a tap, if it is still an invite from
+  /// `inviter`. False when it may not be joined.
+  Future<bool> autoJoin({required String roomId, required String inviter});
 
   /// Removes someone and keeps them out until the ban is lifted.
   Future<void> ban({
@@ -330,6 +334,12 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   /// Leaves the room, and no other room its state names.
   Future<void> leaveRoom({required String roomId});
+
+  /// Every room this account left or declined, here or in another client:
+  /// now and as it grows. None of them is joined without a tap.
+  Stream<List<String>> leftRooms({
+    required SubscriptionCancellation cancellation,
+  });
 
   Future<void> logoutHere();
 

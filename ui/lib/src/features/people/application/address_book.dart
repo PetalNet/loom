@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:convert";
 
+import "package:clock/clock.dart";
 import "package:crypto/crypto.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show defaultTargetPlatform, kIsWeb;
@@ -24,6 +25,7 @@ import "../../settings/application/control.dart";
 import "../domain/agents.dart";
 import "../domain/app_profile.dart";
 import "../domain/people_book.dart";
+import "auto_join.dart";
 
 final ChangeNotifierProviderFamily<AddressBook, LoomSession>
 addressBookProvider = ChangeNotifierProvider.autoDispose
@@ -79,6 +81,11 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
 
       book.addListener(follow);
       follow();
+      // Only where the app's own sync runs: a push that starts Loom in the
+      // background builds no provider, and joins nothing (#336).
+      if (session case final RoomInvites invites) {
+        ref.onDispose(AutoJoiner(book, invites).dispose);
+      }
       book.start();
       return book;
     });
@@ -494,6 +501,7 @@ class AddressBook extends ChangeNotifier {
 
   bool pending = false;
   bool ready = false;
+  int _reads = 0;
   bool _busy = false;
   bool _resync = false;
   String? _pendingRecoveryKey;
@@ -604,6 +612,7 @@ class AddressBook extends ChangeNotifier {
       pending,
       locked,
     );
+    var first = false;
     try {
       if (recoveryKey != null) await remote.unlockContacts(key: recoveryKey);
       final String? remoteData = await remote.readContacts();
@@ -613,6 +622,7 @@ class AddressBook extends ChangeNotifier {
       if (_closed) return;
       locked = false;
       if (remoteData != null) store.merge(remoteData);
+      first = _reads++ == 0;
       // The book is published only once Beeper's pins are in it, which
       // waits for a synced room snapshot. A cleared list keeps the marker.
       update(rooms, notify: false);
@@ -639,7 +649,8 @@ class AddressBook extends ChangeNotifier {
           ? "Unlock with recovery key"
           : "Pending";
     } finally {
-      if (!_closed && previous != (store.revision, status, pending, locked)) {
+      if (!_closed &&
+          (first || previous != (store.revision, status, pending, locked))) {
         if (previous.$1 != store.revision || previous.$3 != pending) {
           await _persist();
         }
@@ -758,6 +769,7 @@ class AddressBook extends ChangeNotifier {
         if (!byHandle.containsKey(key)) byHandle[key] = {owner};
       }
     }
+    final int known = local.length;
     for (final RoomSummary r in rooms) {
       // An invite is nobody yet (#242): it is no saved person's room, and
       // nothing it says about itself is written to the contacts.
@@ -791,6 +803,8 @@ class AddressBook extends ChangeNotifier {
         );
       }
     }
+    // Which rooms this device has been in is kept: see [_inviter].
+    if (local.length != known) unawaited(_persist());
     if (ready && legacy != null && !store.has("migrated")) {
       for (final PeopleLinks links in [legacy!, deviceLinks]) {
         links.apart.map((r) => sources[r]).nonNulls.forEach(store.unlink);
@@ -878,6 +892,20 @@ class AddressBook extends ChangeNotifier {
       for (final String rule in store.ids("agentRule"))
         if (store.get("agentRule/$rule") == true && validAgentRule(rule)) rule,
     ].lock.sort();
+    joinRules = ISet({
+      for (final String rule in agentRules)
+        if (store.get("agentJoin/$rule") case final int added
+            when added == store.stamp("agentRule/$rule"))
+          rule,
+    });
+    joinUsers = ISet({
+      for (final String user in store.ids("agentJoinUser"))
+        if (store.get("agentJoinUser/$user") == true) user,
+    });
+    agentKept = IMap({
+      for (final String room in store.ids("agentKept"))
+        if (store.get("agentKept/$room") case final int at) room: at,
+    });
     _indexAccounts();
     _marked = _marks(groups);
     _rememberAgents();
@@ -1102,6 +1130,11 @@ class AddressBook extends ChangeNotifier {
     for (final String member in {id, ...?members[id]}) {
       store.put(_agentField(member), on);
     }
+    // By account too: a mark outlasts the chat it was made in, so that an
+    // account marked as no agent is not joined once that chat is left.
+    for (final String user in [if (card != null) ...accountsOfContact(card)]) {
+      _markAccount(user, on: on);
+    }
     await commit();
   }
 
@@ -1109,11 +1142,19 @@ class AddressBook extends ChangeNotifier {
   Future<void> setAgentAccount(String userId, {required bool on}) async {
     final Contact? card = cardOf(userId);
     if (card != null) return await setAgent(card.id, on: on);
+    _markAccount(userId, on: on);
+    await commit();
+  }
+
+  void _markAccount(String userId, {required bool on}) {
     final String id = ContactStore.key(session.userId(), userId);
     store
       ..put("agentAccount/$id", userId)
       ..put(_agentField(id), on);
-    await commit();
+    // Unmarking takes back what was granted to the agent.
+    if (!on && store.has("agentJoinUser/$userId")) {
+      store.put("agentJoinUser/$userId", false);
+    }
   }
 
   /// The contact whose own account [userId] is.
@@ -1131,6 +1172,140 @@ class AddressBook extends ChangeNotifier {
         .firstOrNull;
   }
 
+  /// The rules whose invites are joined without a tap.
+  ISet<String> joinRules = const ISet.empty();
+
+  /// The accounts whose invites are joined without a tap, by hand.
+  ISet<String> joinUsers = const ISet.empty();
+
+  /// When the user last took an agent's chat out of the archive, by room.
+  IMap<String, int> agentKept = const IMapConst({});
+
+  bool ruleJoins(String rule) => joinRules.contains(rule);
+
+  /// Whether the contact book has been read on this device, so that what was
+  /// left on the others is known here. Nothing is joined before.
+  bool get joinsSynced => _remote == null || _reads > 0;
+
+  /// Reads the book again. False when it can't be.
+  Future<bool> refresh() async {
+    if (_remote == null) return true;
+    final int before = _reads;
+    await sync();
+    return _reads > before;
+  }
+
+  /// Switches joining on or off for [rule]. It holds for the rule as it is
+  /// now: one removed and added again, also by an app that knows nothing of
+  /// this switch, starts with it off.
+  Future<void> setRuleJoins(String rule, {required bool on}) async {
+    final int? added = store.stamp("agentRule/$rule");
+    if (added == null) return;
+    store.put("agentJoin/$rule", on ? added : false);
+    await commit();
+  }
+
+  /// Switches joining on or off for exactly these accounts.
+  Future<void> setJoinsUsers(Iterable<String> users, {required bool on}) async {
+    for (final user in users) {
+      store.put("agentJoinUser/$user", on);
+    }
+    await commit();
+  }
+
+  /// Whether [room] was left or declined, on any device.
+  bool blocked(String room) => store.get("no_auto_join/$room") == true;
+
+  /// Keeps [rooms] from being joined without a tap, on every device.
+  Future<void> block(Iterable<String> rooms) async {
+    final List<String> news = [
+      for (final String room in rooms)
+        if (!isLocalRoom(room) && !blocked(room)) room,
+    ];
+    if (news.isEmpty) return;
+    for (final room in news) {
+      store.put("no_auto_join/$room", true);
+    }
+    await commit();
+  }
+
+  /// Who sent [r], an invite that may be joined by itself. An invite that
+  /// does not say who sent it never may, nor a space, nor a chat that was left
+  /// or that this device has been in before: someone removed and asked back
+  /// waits for a tap, so that nobody can be joined over and over.
+  String? _inviter(RoomSummary r) =>
+      r.invite &&
+          !r.asked &&
+          !r.isSpace &&
+          !isLocalRoom(r.id) &&
+          !blocked(r.id) &&
+          !local.containsKey(r.id)
+      ? r.inviter
+      : null;
+
+  bool _notRefused(String user) =>
+      user != session.userId() && _marked[user] != false;
+
+  /// The rule that joins the invites of [user].
+  String? joiningRule(String user) => _notRefused(user)
+      ? agentRules
+            .where(
+              (rule) =>
+                  joinRules.contains(rule) && matchesAgentRule(rule, user),
+            )
+            .firstOrNull
+      : null;
+
+  /// Whether an invite from [user] is joined without a tap.
+  bool joinsFrom(String user) =>
+      _notRefused(user) &&
+      (joiningRule(user) != null ||
+          joinUsers.contains(user) && isAgentUser(user));
+
+  /// The invites to join now.
+  Iterable<({String roomId, String inviter})> get joinable sync* {
+    if (!ready || joinRules.isEmpty && joinUsers.isEmpty) return;
+    for (final RoomSummary r in rooms) {
+      if (_inviter(r) case final String by when joinsFrom(by)) {
+        yield (roomId: r.id, inviter: by);
+      }
+    }
+  }
+
+  /// How many of the invites waiting now would be joined if the accounts
+  /// [match] takes were let in.
+  int waitingFor(bool Function(String user) match) => rooms.where((r) {
+    final String? by = _inviter(r);
+    return by != null && _notRefused(by) && match(by);
+  }).length;
+
+  /// [room] has just been joined for an invite from [by]: it is listed with
+  /// the agents from the start, not once its members have arrived.
+  void joinedFrom(String room, String by) {
+    local[_membersKey(room)] = jsonEncode([by]);
+    unawaited(_persist());
+  }
+
+  /// The accounts of the contact [p].
+  List<String> accountsOfContact(Contact p) {
+    final Set<String> chats = {for (final e in p.routes) e.roomId};
+    return {
+      ..._accountsOf(p.id, [
+        for (final r in rooms)
+          if (chats.contains(r.id) && !r.isBridgeBot) r,
+      ]),
+    }.where((user) => user != session.userId()).toList()..sort();
+  }
+
+  /// Restarts the 72 hours before an agent's chat in [rooms] is archived.
+  Future<void> keepAgent(Iterable<String> rooms) async {
+    final int now = clock.now().millisecondsSinceEpoch;
+    for (final room in rooms) {
+      store.put("agentKept/$room", now);
+    }
+    await commit();
+  }
+
   Future<void> addAgentRule(String rule) async {
     if (!validAgentRule(rule)) return;
     store.put("agentRule/$rule", true);
@@ -1138,6 +1313,7 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> removeAgentRule(String rule) async {
+    if (store.has("agentJoin/$rule")) store.put("agentJoin/$rule", false);
     store.put("agentRule/$rule", false);
     await commit();
   }

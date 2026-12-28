@@ -1802,10 +1802,17 @@ impl LoomSession {
         .await
     }
 
-    /// Joins a room this account was invited to. Loom never joins unasked.
+    /// Joins a room this account was invited to, for the user's own tap.
     pub async fn accept_invite(&self, room_id: String) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.accept_invite(&room_id).await }).await
+    }
+
+    /// Joins `room_id` without a tap, if it is still an invite from
+    /// `inviter`. False when it may not be joined.
+    pub async fn auto_join(&self, room_id: String, inviter: String) -> Result<bool> {
+        let c = self.inner.clone();
+        on_rt(async move { c.auto_join(&room_id, &inviter).await }).await
     }
 
     /// Declines an invite: leaves the room and forgets it.
@@ -2189,6 +2196,22 @@ impl LoomSession {
     /// (`@<glob>:<server>`) or are one of `users`.
     pub async fn watch_agents(&self, rules: Vec<String>, users: Vec<String>) {
         self.inner.watch_agents(rules, users);
+    }
+
+    /// Every room this account left or declined, here or in another client:
+    /// now and as it grows. None of them is joined without a tap.
+    pub async fn left_rooms(
+        &self,
+        cancellation: &SubscriptionCancellation,
+        sink: StreamSink<Vec<String>>,
+    ) -> Result<()> {
+        let stop = cancellation.0.clone();
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.subscribe_left_rooms_until(stop, move |v| sink.add(v).is_ok())
+                .await
+        })
+        .await
     }
 
     /// The Matrix user IDs this account ignores (`m.ignored_user_list`),

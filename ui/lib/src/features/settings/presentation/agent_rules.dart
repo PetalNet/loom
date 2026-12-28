@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -9,6 +11,7 @@ import "../../../components/settings_rows.dart";
 import "../../../components/unfold.dart";
 import "../../people/application/address_book.dart";
 import "../../people/domain/agents.dart";
+import "../../people/presentation/agent_join.dart";
 import "../../session/application/account.dart";
 
 /// Settings › Chats › Agents (#439): the MXID rules that make accounts
@@ -36,6 +39,19 @@ class AgentRules extends HookConsumerWidget {
       await book.addAgentRule(rule);
     }
 
+    Future<void> join(String rule, {required bool on}) async {
+      if (on &&
+          !await confirmJoins(
+            c,
+            who: whoMatches(rule),
+            waiting: book.waitingFor((user) => matchesAgentRule(rule, user)),
+            warning: broadRuleWarning(rule),
+          )) {
+        return;
+      }
+      await book.setRuleJoins(rule, on: on);
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text("Agents")),
       body: SafeArea(
@@ -49,7 +65,8 @@ class AgentRules extends HookConsumerWidget {
                 "the Agents tab. A rule is matched against the whole Matrix "
                 "ID, never a name. * stands for any part of what comes before "
                 "the colon; the server has to match exactly. A mark you set on "
-                "a contact wins over every rule.",
+                "a contact wins over every rule. Invites are only joined by "
+                "themselves where you switch that on.",
                 style: type(13, FontWeight.w400, cs.onSurfaceVariant),
               ),
             ),
@@ -88,33 +105,37 @@ class AgentRules extends HookConsumerWidget {
                 ],
               ),
             ),
-            UnfoldSlot(
-              child: rules.isEmpty
-                  ? null
-                  : SettingsGroup(null, [
-                      for (final rule in rules)
-                        Padding(
-                          key: ValueKey(rule),
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            16,
-                            6,
-                            8,
-                            6,
-                          ),
-                          child: Row(
-                            spacing: 12,
-                            children: [
-                              Expanded(child: Text(rule)),
-                              IconButton(
-                                tooltip: "Remove $rule",
-                                onPressed: () => book.removeAgentRule(rule),
-                                icon: const Icon(Symbols.close_rounded),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ]),
-            ),
+            if (book.joinRules.isNotEmpty && !book.joinsSynced)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                child: Text(
+                  joinsUnsynced,
+                  style: type(13, FontWeight.w400, cs.error),
+                ),
+              ),
+            for (final rule in rules)
+              UnfoldSlot(
+                key: ValueKey(rule),
+                child: SettingsGroup(null, [
+                  SettingsRow(
+                    rule,
+                    detail: "Agents: ${whoMatches(rule)}",
+                    trailing: IconButton(
+                      tooltip: "Remove $rule",
+                      onPressed: () => book.removeAgentRule(rule),
+                      icon: const Icon(Symbols.close_rounded),
+                    ),
+                  ),
+                  SettingsRow(
+                    "Join their invites",
+                    detail: book.ruleJoins(rule)
+                        ? "Without asking, while Loom is open"
+                        : "You answer each invite",
+                    value: book.ruleJoins(rule),
+                    onChanged: (on) => unawaited(join(rule, on: on)),
+                  ),
+                ]),
+              ),
           ],
         ),
       ),

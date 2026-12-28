@@ -1036,6 +1036,22 @@ class LiveSession
   Future<void> declineInvite({required String roomId}) =>
       ready.then((h) => h.declineInvite(roomId: roomId));
   @override
+  Future<bool> autoJoin({required String roomId, required String inviter}) =>
+      ready.then((h) => h.autoJoin(roomId: roomId, inviter: inviter));
+
+  @override
+  Stream<List<String>> leftRooms() async* {
+    final rust.LoomSession session = await ready;
+    final rust.SubscriptionCancellation stop =
+        await rust.SubscriptionCancellation.create();
+    try {
+      yield* session.leftRooms(cancellation: stop);
+    } finally {
+      unawaited(stop.cancel());
+    }
+  }
+
+  @override
   Future<FoundRoom> findRoom({
     required String address,
     required List<String> via,

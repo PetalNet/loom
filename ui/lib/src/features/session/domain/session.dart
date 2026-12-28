@@ -1083,13 +1083,23 @@ abstract interface class DeviceVerification {
   });
 }
 
-/// Answering a room invite (#242). Loom never accepts one itself.
+/// Answering a room invite (#242). Loom accepts one by itself only for the
+/// accounts the user's agent rules say to, through [autoJoin].
 abstract interface class RoomInvites {
   /// Joins the room.
   Future<void> acceptInvite({required String roomId});
 
   /// Leaves the room and forgets it.
   Future<void> declineInvite({required String roomId});
+
+  /// Joins a room nobody tapped, if it is still an invite from [inviter].
+  /// False when it was not joined because it may not be: the invite is gone or
+  /// from someone else, the account is ignored or this account left the room.
+  Future<bool> autoJoin({required String roomId, required String inviter});
+
+  /// Every room this account is known to have left or declined, here or in
+  /// another client: now and as it grows.
+  Stream<List<String>> leftRooms();
 }
 
 /// Joining a room by its address (#260), and asking to join one that lets

@@ -192,4 +192,63 @@ void main() {
     check(lit("Agents")).equals(1);
     check(lit("Channels")).equals(0);
   });
+
+  testWidgets("joining is switched on only after saying whom it lets in", (
+    t,
+  ) async {
+    const rule = "@*:example.org";
+    final session = MockLoom(
+      invites: const [
+        (
+          roomId: "!allotment:example.org",
+          name: "Allotment rota",
+          inviter: "@juno:example.org",
+          space: false,
+        ),
+      ],
+    );
+    await open(t, session);
+    await t.tap(find.byTooltip("Account and Settings"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Chats").last);
+    await t.pumpAndSettle();
+    await pick(t, "Agents");
+    await t.enterText(find.byType(TextField).last, rule);
+    await t.tap(find.byTooltip("Add rule"));
+    await t.pumpAndSettle();
+    check(find.textContaining("any account on example.org")).findsOne();
+    check(session.autoJoined).isEmpty();
+
+    await pick(t, "Join their invites");
+    check(find.textContaining("1 invite waiting now")).findsOne();
+    check(find.textContaining("everyone with an account")).findsOne();
+    await pick(t, "Cancel");
+    check(session.autoJoined).isEmpty();
+
+    await pick(t, "Join their invites");
+    await pick(t, "Join");
+    check([for (final j in session.autoJoined) j.inviter])
+        .deepEquals(["@juno:example.org"]);
+  });
+
+  testWidgets("an agent's read chat is archived after 72 quiet hours", (
+    t,
+  ) async {
+    final session = MockLoom();
+    await open(t, session);
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    await window(t, "Agents");
+    check(find.text(name).hitTestable()).findsOne();
+    await t.pump(const Duration(days: 4));
+    await t.pumpAndSettle();
+    check(find.text(name).hitTestable()).findsNothing();
+    await pick(t, "Archived");
+    check(find.text(name).hitTestable()).findsOne();
+    // Unarchived, it stays for another 72 hours.
+    await hold(t, find.text(name), more: false);
+    await pick(t, "Unarchive");
+    check(find.text("Archived")).findsNothing();
+    check(find.text(name).hitTestable()).findsOne();
+  });
 }
