@@ -6,11 +6,11 @@ import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/components/tick.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
-import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 void main() {
@@ -145,7 +145,7 @@ void main() {
     await t.pumpAndSettle();
     final Finder box = find.descendant(
       of: remy,
-      matching: find.byIcon(Symbols.check_box_outline_blank_rounded),
+      matching: find.byKey(Tick.emptyRing),
     );
     check(opacityOver(t, box)).equals(0);
     final TestGesture mouse = await t.createGesture(
