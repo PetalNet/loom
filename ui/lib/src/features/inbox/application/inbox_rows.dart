@@ -36,7 +36,16 @@ class SelectedChat extends _$SelectedChat {
 /// the Channels tab says. Rows are made for the channels alone, and only a
 /// change of the answer reaches the dot.
 @riverpod
-bool channelsUnread(Ref ref, LoomSession session) {
+bool channelsUnread(Ref ref, LoomSession session) =>
+    _unreadAmong(ref, session, Kind.channels);
+
+/// Whether an agent's chat that isn't muted has something unread: what the
+/// dot on the Agents tab says. Chats' Unread leaves those out.
+@riverpod
+bool agentsUnread(Ref ref, LoomSession session) =>
+    _unreadAmong(ref, session, Kind.agents);
+
+bool _unreadAmong(Ref ref, LoomSession session, Kind kind) {
   final IList<RoomSummary>? rooms = ref
       .watch(unifiedRoomsProvider(session))
       .value;
@@ -48,7 +57,7 @@ bool channelsUnread(Ref ref, LoomSession session) {
         session.userId(),
         rooms.unlockView,
         readRooms: reads.keys.toSet(),
-        people: book.contacts.where((p) => p.kind == Kind.channels),
+        people: book.contacts.where((p) => p.kind == kind),
       )
       .any((r) => r.folder == Folder.inbox && !r.muted && r.unread > 0);
 }
@@ -66,11 +75,14 @@ DateTime codesTuckedBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
 ).subtract(codeShelfLife);
 
 /// Whether anything waits to be read, which the web tab's icon says: a chat
-/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-/// muted one doesn't count.
+/// that Chats' Unread lists, or one that lights the dot on Channels or on
+/// Agents. A muted one doesn't count.
 @riverpod
 bool anyUnread(Ref ref, LoomSession session) {
-  if (ref.watch(channelsUnreadProvider(session))) return true;
+  if (ref.watch(channelsUnreadProvider(session)) ||
+      ref.watch(agentsUnreadProvider(session))) {
+    return true;
+  }
   final List<ThreadRow> unread = [
     for (final ThreadRow r
         in ref.watch(inboxRowsProvider(session, all: true)).value ??

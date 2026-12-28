@@ -9,6 +9,7 @@
 
 pub mod account;
 pub mod actions;
+mod agents;
 pub mod beeper;
 pub mod bridge_bots;
 pub mod bridged;
@@ -343,6 +344,11 @@ pub struct RoomSummary {
     pub poll_max_answers: u32,
     pub poll_answer_length: u32,
     pub poll_repeats: bool,
+    /// Joined members who may be agents by what [`LoomClient::watch_agents`]
+    /// was last told: never this account, a service member or a bridge's bot.
+    /// None while that cannot be said, because nothing has been told yet or
+    /// the room's members have not all come.
+    pub agent_members: Option<Vec<String>>,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -1471,6 +1477,8 @@ pub struct LoomClient {
     /// out of every timeline. Read from the store once, then kept by /sync
     /// and by this device's own changes.
     pub(crate) ignored: tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+    /// What the room list looks for among members; None until it is told.
+    pub(crate) agents: tokio::sync::watch::Sender<Option<agents::Watch>>,
     pub(crate) ignored_loaded: tokio::sync::OnceCell<()>,
     /// One ignore-list change at a time: each sends the whole list, so two
     /// at once would each leave the other's change out.
@@ -2116,6 +2124,7 @@ impl LoomClient {
             marked: Default::default(),
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
+            agents: tokio::sync::watch::channel(None).0,
             ignored: tokio::sync::watch::channel(Default::default()).0,
             ignored_loaded: Default::default(),
             ignore_lock: Default::default(),
@@ -2784,6 +2793,7 @@ impl LoomClient {
         let mut ignored = self.ignored.subscribe();
         self.load_hidden().await;
         let mut hidden_changes = self.hidden.subscribe();
+        let mut agents = self.agents.subscribe();
         let fill = self.fill.clone();
         let unread = self.unread.clone();
         let sync_from = self.sync_from.clone();
@@ -2840,6 +2850,8 @@ impl LoomClient {
             let mut full_at = started;
             let mut stale = Stale { all: true, ..Default::default() };
             let mut spaces = Spaces::default();
+            // Set when what is watched for among members changes.
+            let mut rewatched = true;
             loop {
                 let Stale { all, rooms: mut touched, rewritten, gapped, unsure } = std::mem::take(&mut stale);
                 if all {
@@ -2884,6 +2896,8 @@ impl LoomClient {
                 // An ignored person's message never names a row (#252).
                 let muted = ignored.borrow_and_update().clone();
                 let hidden = hidden_changes.borrow_and_update().clone();
+                let watched = agents.borrow_and_update().clone();
+                let rewatch = std::mem::take(&mut rewatched);
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
@@ -2902,6 +2916,7 @@ impl LoomClient {
                     });
                     let fresh = !all && !touched.contains(&id);
                     let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
+                    let watched = &watched;
                     let (spaces, unread, rewritten) = (&spaces, &unread, &rewritten);
                     async move {
                         let listening = listening
@@ -2915,7 +2930,8 @@ impl LoomClient {
                                 }
                                 None => false,
                             };
-                        let (row, of) = match cached {
+                        let kept = fresh && cached.is_some();
+                        let (mut row, of) = match cached {
                             Some((row, of, _)) if fresh => (row, of),
                             before => {
                                 let before = before.as_ref().filter(|_| !missed);
@@ -2924,6 +2940,12 @@ impl LoomClient {
                                     .await
                             }
                         };
+                        // A change of what is watched for reads members only:
+                        // the rows themselves still hold.
+                        if rewatch || !kept {
+                            row.agent_members =
+                                agents::members(&room, &row, watched.as_ref()).await;
+                        }
                         (room, row, of, listening, had)
                     }
                 });
@@ -3006,6 +3028,11 @@ impl LoomClient {
                         // The ignore list changed, here or on another device.
                         changed = ignored.changed() => match changed {
                             Ok(()) => stale.all = true,
+                            Err(_) => return,
+                        },
+                        // The rules or marks for agents changed.
+                        changed = agents.changed() => match changed {
+                            Ok(()) => rewatched = true,
                             Err(_) => return,
                         },
                         // A message was deleted for this account only.
@@ -7812,6 +7839,8 @@ async fn summarize_in(
         poll_max_answers: features.poll_max_answers,
         poll_answer_length: features.poll_answer_length,
         poll_repeats: features.poll_repeats,
+        // Filled in by the room list, which knows what is watched for.
+        agent_members: None,
     };
     if !row.invite {
         return (row, of);

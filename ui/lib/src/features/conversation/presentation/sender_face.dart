@@ -5,6 +5,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/photo.dart";
+import "../../people/presentation/account_agent_badge.dart";
 import "../../session/domain/session.dart";
 import "../domain/sender_label.dart";
 import "message_parts.dart";
@@ -31,9 +32,12 @@ Widget withFace({
           shown
               ? SizedBox(
                   key: faceKey,
-                  child: SenderFace(
-                    name: eventSenderLabel(e),
-                    avatar: e.senderAvatar,
+                  child: _agentFace(
+                    e.sender,
+                    SenderFace(
+                      name: eventSenderLabel(e),
+                      avatar: e.senderAvatar,
+                    ),
                   ),
                 )
               : const SizedBox(width: 28),
@@ -41,6 +45,10 @@ Widget withFace({
         )
       : child,
 );
+
+Widget _agentFace(String? sender, Widget face) => sender == null
+    ? face
+    : AccountAgentBadged(userId: sender, size: 28, child: face);
 
 /// [child] with the 28 dp [face] at its start, bottom aligned.
 Widget faceRow(Widget? face, Widget child) => face == null

@@ -96,7 +96,7 @@ Future<void> openAccountProfile(
     card = book.cards
         .where(
           (c) =>
-              c.kind == Kind.chats &&
+              c.kind != Kind.channels &&
               c.routes.any((r) => chats.contains(r.roomId)),
         )
         .firstOrNull;
@@ -117,6 +117,9 @@ enum _TopAction {
   editBanner,
   manageChannels,
   toggleSaved,
+
+  /// Mark as an agent, or unmark (#439).
+  toggleAgent,
 
   /// Ignore this person's Matrix account, or stop (#252).
   toggleIgnored,
@@ -688,8 +691,14 @@ class _ProfileState extends ConsumerState<_Profile> {
     final Map<String, RoomSummary> rooms =
         ref.watch(roomMapProvider(session)).value ?? const {};
     final String id = book.store.root(widget.initial.id);
-    final Contact p =
-        book.cards.where((card) => card.id == id).firstOrNull ?? widget.initial;
+    final Contact p = switch (widget.account) {
+      // An account on no card has only its ID to be judged by.
+      (:final String userId, avatar: _) => widget.initial.copyWith(
+        agent: book.isAgentUser(userId),
+      ),
+      null =>
+        book.cards.where((card) => card.id == id).firstOrNull ?? widget.initial,
+    };
     final IList<String> labels = ref.watch(
       controlProvider(session).select(
         (policy) => [
@@ -1417,6 +1426,12 @@ class _ProfileState extends ConsumerState<_Profile> {
                               holds: (now) => now.saved,
                             );
                           }
+                        case _TopAction.toggleAgent:
+                          unawaited(switch (widget.account) {
+                            (:final String userId, avatar: _) =>
+                              book.setAgentAccount(userId, on: !p.agent),
+                            null => book.setAgent(p.id, on: !p.agent),
+                          });
                         case _TopAction.toggleIgnored:
                           if (matrixUser != null) {
                             unawaited(_setIgnored(matrixUser, on: !isIgnored));
@@ -1565,14 +1580,25 @@ class _ProfileState extends ConsumerState<_Profile> {
                           ],
                         ];
                       }
-                      // An account on no card can only be shared (#401).
+                      final agentItem = RoundedMenuItem<_TopAction>.icon(
+                        p.agent
+                            ? Symbols.person_rounded
+                            : Symbols.smart_toy_rounded,
+                        p.agent ? "Unmark as agent" : "Mark as agent",
+                        value: _TopAction.toggleAgent,
+                        first: bare,
+                        last: bare && widget.account == null,
+                      );
+                      // An account on no card can only be shared (#401), and
+                      // marked.
                       if (bare) {
                         return [
+                          if (widget.account != null) agentItem,
                           CopyMenuItem(
                             Symbols.share_rounded,
                             "Share contact",
                             copy: () => _shareContact(p, channels),
-                            first: true,
+                            first: widget.account == null,
                             last: true,
                           ),
                         ];
@@ -1599,6 +1625,10 @@ class _ProfileState extends ConsumerState<_Profile> {
                           "Share contact",
                           copy: () => _shareContact(p, channels),
                         ),
+                        if (!p.routes.any(
+                          (r) => rooms[r.roomId]?.isBridgeBot ?? false,
+                        ))
+                          agentItem,
                         roundedMenuDivider,
                         if (matrixUser != null)
                           RoundedMenuItem.icon(

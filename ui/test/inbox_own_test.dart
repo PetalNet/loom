@@ -274,7 +274,7 @@ void main() {
     }
 
     testWidgets("a chat, with its menu below", (t) async {
-      await app(t, const Size(412, 1000));
+      await app(t, const Size(412, 1060));
       await holds(t, find.text("Remy Diaz"), above: false, paged: false);
     });
 

@@ -27,6 +27,12 @@ enum ChatAction {
 
   /// Send a chat to Channels, or bring one back to Chats (#426).
   moveChannel,
+
+  /// Send a chat to Agents, or bring one back to Chats.
+  moveAgent,
+
+  /// Mark a contact as an agent, or unmark one (#439).
+  agent,
 }
 
 /// Runs the inbox's chat actions. Its state is the contact whose last action
@@ -115,6 +121,10 @@ class InboxActions extends _$InboxActions {
           person.id,
           on: person.kind != Kind.channels,
         );
+      case ChatAction.moveAgent:
+        return await book.moveAgent(person, agents: person.kind != Kind.agents);
+      case ChatAction.agent:
+        return await book.setAgent(person.id, on: !person.agent);
       case ChatAction.split:
         return await book.split(r.contact);
       case ChatAction.ghost:

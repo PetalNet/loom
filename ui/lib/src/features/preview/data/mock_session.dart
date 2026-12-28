@@ -8,6 +8,7 @@ import "package:http/http.dart" as http;
 import "package:loom_contacts/loom_contacts.dart";
 
 import "../../auth/application/sign_in.dart";
+import "../../people/domain/agents.dart";
 import "../../session/domain/session.dart";
 
 /// The offline preview's sign-in: the emailed-code screen with the fixed
@@ -63,6 +64,7 @@ final class MockSignIn implements SignIn {
     }
     _request = null;
     return MockLoom(
+      agents: true,
       typingDemo: true,
       longMessages: true,
       invites: previewInvites,
@@ -160,6 +162,9 @@ class MockLoom
     this.spaces = const {},
     this.placed = const {},
     this.avatars = const {},
+    this.roomMembers = const {},
+    this.dmUsers = const {},
+    this.agents = false,
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
   }) : _invites = [...invites] {
@@ -611,6 +616,12 @@ class MockLoom
         ),
       ];
     }
+    // A pin is a pin to Chats, so no agent starts with one there.
+    _pins.removeAll([
+      for (final p in _people)
+        if (p.kind == Kind.agents) p.id,
+    ]);
+    if (!agents) _people.removeWhere((p) => p.kind == Kind.agents);
   }
 
   /// A message arrives in [roomId] at [at], as from the other side.
@@ -1116,6 +1127,39 @@ echo "$sheets sheets written to $out"''';
   };
   final _muted = <String>{};
 
+  /// Who else is in a room, by room ID, as far as agents go.
+  final Map<String, List<String>> roomMembers;
+
+  /// Whether the agents are in the preview (#439). Without them it is the
+  /// account of someone who has none.
+  final bool agents;
+
+  /// The other person's account in a direct chat, by room ID.
+  final Map<String, String> dmUsers;
+
+  /// What [watchAgents] was last asked for.
+  ({List<String> rules, List<String> users}) watchedAgents = (
+    rules: const [],
+    users: const [],
+  );
+
+  @override
+  Future<void> watchAgents({
+    required List<String> rules,
+    required List<String> users,
+  }) async {
+    watchedAgents = (rules: rules, users: users);
+    _updates.add(null);
+  }
+
+  /// The members of [room] the core would name.
+  List<String> _agentMembers(String room) => [
+    for (final String user in roomMembers[room] ?? const <String>[])
+      if (watchedAgents.users.contains(user) ||
+          watchedAgents.rules.any((r) => matchesAgentRule(r, user)))
+        user,
+  ];
+
   /// The people the preview is made of, before the address book has them.
   ({List<Contact> contacts, Set<String> pins, Map<String, Folder> folders})
   get book => (contacts: _people, pins: _pins, folders: _folders);
@@ -1491,7 +1535,9 @@ echo "$sheets sheets written to $out"''';
               final Network n => n.name,
             },
             dmIdentifiers: [r.handle],
-            isDirect: p.kind == Kind.chats && !placed.containsKey(r.roomId),
+            isDirect: p.kind != Kind.channels && !placed.containsKey(r.roomId),
+            dmUser: dmUsers[r.roomId],
+            agentMembers: _agentMembers(r.roomId),
             markedUnread: false,
             invite: false,
             isSpace: false,

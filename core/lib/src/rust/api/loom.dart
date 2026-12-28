@@ -756,6 +756,13 @@ abstract class LoomSession implements RustOpaqueInterface {
 
   Future<VerificationSnapshot> verificationState({required String flowId});
 
+  /// Has every room's row name the members that match one of `rules`
+  /// (`@<glob>:<server>`) or are one of `users`.
+  Future<void> watchAgents({
+    required List<String> rules,
+    required List<String> users,
+  });
+
   /// Takes back a request to join, and forgets that room.
   Future<void> withdrawRequest({required String roomId});
 
@@ -2184,6 +2191,10 @@ class RoomSummary {
   final int pollAnswerLength;
   final bool pollRepeats;
 
+  /// Joined members who may be agents by what `watch_agents` was last
+  /// told. None while that cannot be said.
+  final List<String>? agentMembers;
+
   const RoomSummary({
     required this.id,
     required this.name,
@@ -2236,6 +2247,7 @@ class RoomSummary {
     this.pollMaxAnswers = 20,
     this.pollAnswerLength = 200,
     this.pollRepeats = true,
+    this.agentMembers,
   });
 
   @override
@@ -2290,7 +2302,8 @@ class RoomSummary {
       hiddenPolls.hashCode ^
       pollMaxAnswers.hashCode ^
       pollAnswerLength.hashCode ^
-      pollRepeats.hashCode;
+      pollRepeats.hashCode ^
+      agentMembers.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2347,7 +2360,8 @@ class RoomSummary {
           hiddenPolls == other.hiddenPolls &&
           pollMaxAnswers == other.pollMaxAnswers &&
           pollAnswerLength == other.pollAnswerLength &&
-          pollRepeats == other.pollRepeats;
+          pollRepeats == other.pollRepeats &&
+          agentMembers == other.agentMembers;
 }
 
 class RoomTrust {

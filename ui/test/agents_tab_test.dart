@@ -1,0 +1,195 @@
+import "package:checks/checks.dart";
+import "package:flutter_checks/flutter_checks.dart";
+import "package:flutter_test/flutter_test.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/components/agent_badge.dart";
+import "package:loom_ui_shell/src/components/unread_dot.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
+import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
+
+/// #439: the Agents tab, the badge, and pinning an agent to Chats.
+void main() {
+  const name = "Remy Diaz";
+
+  /// The preview as someone with no agents has it.
+  MockLoom plain() => MockLoom();
+
+  Future<MockLoom> open(WidgetTester t, MockLoom session) async {
+    t.view.physicalSize = const Size(420, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: const LoomApp(),
+      ),
+    );
+    await t.pumpAndSettle();
+    return session;
+  }
+
+  Future<void> window(WidgetTester t, String tab) async {
+    await t.tap(find.byTooltip(tab));
+    await t.pumpAndSettle();
+  }
+
+  Future<void> hold(WidgetTester t, Finder on, {bool more = true}) async {
+    await t.ensureVisible(on);
+    await t.pumpAndSettle();
+    await t.longPress(on);
+    await t.pumpAndSettle();
+    if (more) {
+      await t.tap(find.text("More"));
+      await t.pumpAndSettle();
+    }
+  }
+
+  Future<void> pick(WidgetTester t, String entry) async {
+    await t.tap(find.text(entry));
+    await t.pumpAndSettle();
+  }
+
+  Finder badge() => find.byWidgetPredicate(
+    (w) => w is Semantics && w.properties.label == "Agent",
+  );
+
+  testWidgets("nothing of agents shows until one is marked", (t) async {
+    await open(t, plain());
+    check(find.byTooltip("Channels")).findsOne();
+    check(find.byTooltip("Agents")).findsNothing();
+    check(badge()).findsNothing();
+    await hold(t, find.text(name));
+    check(find.text("Mark as agent")).findsOne();
+    check(find.text("Move to Agents")).findsNothing();
+  });
+
+  testWidgets("a marked contact's chat is under Agents, badged", (t) async {
+    await open(t, plain());
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    check(find.text(name), because: "it left Chats").findsNothing();
+    await window(t, "Agents");
+    check(find.text(name)).findsOne();
+    check(badge()).findsOne();
+
+    // Unmarking the last agent takes the tab away, and Chats is back.
+    await hold(t, find.text(name));
+    await pick(t, "Unmark as agent");
+    check(find.byTooltip("Agents")).findsNothing();
+    check(find.text(name)).findsOne();
+    check(badge()).findsNothing();
+    check(find.byType(AgentBadged)).findsAtLeast(1);
+  });
+
+  testWidgets("an agent's chat moves to Chats and back", (t) async {
+    await open(t, plain());
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    await window(t, "Agents");
+    await hold(t, find.text(name));
+    await pick(t, "Move to Chats");
+    check(find.text(name), because: "it left Agents").findsNothing();
+    await window(t, "Chats");
+    check(find.text(name)).findsOne();
+    check(badge(), because: "still an agent").findsOne();
+    await hold(t, find.text(name));
+    await pick(t, "Move to Agents");
+    check(find.text(name)).findsNothing();
+  });
+
+  testWidgets("pinned to Chats, an agent is on its board and not in its "
+      "list", (t) async {
+    await open(t, plain());
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    await window(t, "Agents");
+    await hold(t, find.text(name), more: false);
+    await pick(t, "Pin to Chats");
+    check(find.text(name), because: "still listed under Agents").findsOne();
+    await window(t, "Chats");
+    // It joins the end of the board, past the preview's pins. The board shows
+    // a person's first name; the list the whole one.
+    await pick(t, "Expand (+1)");
+    check(find.text("Remy")).findsOne();
+    check(find.text(name)).findsNothing();
+    await hold(t, find.text("Remy"), more: false);
+    check(find.text("Unpin from Chats")).findsOne();
+  });
+
+  testWidgets("an archived agent chat waits at the foot of Agents", (t) async {
+    await open(t, plain());
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    await window(t, "Agents");
+    await hold(t, find.text(name), more: false);
+    await pick(t, "Archive");
+    check(find.text(name).hitTestable()).findsNothing();
+    await pick(t, "Archived");
+    check(find.text(name).hitTestable()).findsOne();
+  });
+
+  testWidgets("a rule made in Settings brings the tab", (t) async {
+    const room = "!remy-chat:example.org";
+    final session = MockLoom(
+      dmUsers: const {room: "@remy-agent:agents.example.org"},
+    );
+    check(
+      session.book.contacts
+          .expand((p) => p.routes)
+          .map((r) => r.roomId)
+          .toList(),
+    ).contains(room);
+    await open(t, session);
+    check(find.byTooltip("Agents")).findsNothing();
+    await t.tap(find.byTooltip("Account and Settings"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Chats").last);
+    await t.pumpAndSettle();
+    await pick(t, "Agents");
+    await t.enterText(find.byType(TextField).last, "@*-agent");
+    await t.tap(find.byTooltip("Add rule"));
+    await t.pumpAndSettle();
+    check(find.textContaining("Use @name:server")).findsOne();
+    await t.enterText(
+      find.byType(TextField).last,
+      "@*-agent:agents.example.org",
+    );
+    await t.tap(find.byTooltip("Add rule"));
+    await t.pumpAndSettle();
+    check(find.text("@*-agent:agents.example.org")).findsOne();
+    check(session.watchedAgents.rules)
+        .deepEquals(["@*-agent:agents.example.org"]);
+  });
+
+  testWidgets("only the Agents dot says an agent's chat is unread", (t) async {
+    final session = MockLoom(agents: true);
+    // Read everything but Marquee, an agent with one unread message.
+    for (final Contact p in session.book.contacts) {
+      if (p.name == "Marquee") continue;
+      for (final Endpoint e in p.routes) {
+        await session.markRead(roomId: e.roomId);
+      }
+    }
+    await open(t, session);
+
+    Finder dot(String tab) => find.descendant(
+      of: find.descendant(
+        of: find.byTooltip(tab),
+        matching: find.byType(Stack),
+      ),
+      matching: find.byType(UnreadDot),
+    );
+    double lit(String tab) => t
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(of: dot(tab), matching: find.byType(AnimatedOpacity))
+              .first,
+        )
+        .opacity;
+    check(lit("Agents")).equals(1);
+    check(lit("Channels")).equals(0);
+  });
+}
