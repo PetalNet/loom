@@ -16,8 +16,8 @@ import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../shared/carried.dart";
 import "../../settings/presentation/chat_preferences.dart";
-import "carried.dart";
 
 /// Physical directions are independent of the language's writing direction.
 /// A horizontal recognizer yields to the vertical inbox scroll gesture.
