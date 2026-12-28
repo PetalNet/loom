@@ -1,0 +1,14 @@
+# Coverage shows which code no test reaches. It can't say that a test checks
+# anything (docs/testing.md), so it informs a pull request and never fails it.
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+ignore:
+  - "**/*.g.dart"
+  - "**/*.freezed.dart"
