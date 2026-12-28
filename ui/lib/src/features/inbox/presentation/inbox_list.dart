@@ -854,6 +854,10 @@ Future<void> _openMenu(
   final IMap<String, bool> moves = book.channelMoves;
   final InboxEntry(row: r, :person) = entry;
   // The page, which outlives a row that moves or leaves while its menu is up.
+  // Only a person, or a chat already marked, can be marked.
+  final bool markable =
+      (book.isPerson(person) || person.agent) &&
+      !person.routes.any((e) => rooms[e.roomId]?.isBridgeBot ?? false);
   final BuildContext page = Scaffold.of(at).context;
   final box = at.findRenderObject()! as RenderBox;
   final Offset origin = box.localToGlobal(Offset.zero);
@@ -879,13 +883,16 @@ Future<void> _openMenu(
     // What the user sent to Channels, or Loom put there itself, can come
     // back (#42). A Discord or Slack server's own channels stay (#426).
     underAgents: person.kind == Kind.agents,
-    toAgents: book.agentsShown ? person.kind != Kind.agents : null,
-    // Only a person, or a chat already marked, can be marked.
-    agent:
-        (book.isPerson(person) || person.agent) &&
-            !person.routes.any((e) => rooms[e.roomId]?.isBridgeBot ?? false)
-        ? person.agent
-        : null,
+    // Someone who can be marked as an agent is moved there by marking them,
+    // so Move to Agents is for a marked one, or a chat that can't be marked.
+    toAgents: !book.agentsShown
+        ? null
+        : person.kind == Kind.agents
+        ? false
+        : markable && !person.agent
+        ? null
+        : true,
+    agent: markable ? person.agent : null,
     toChannels: switch (person.kind) {
       Kind.chats || Kind.agents => true,
       Kind.channels

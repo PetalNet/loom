@@ -97,12 +97,16 @@ curve.
 | **What a list is filtered by** (a chip in Search, a server in Channels) | One fade | As a view of Chats. The chips stay where they are and show the choice at once; typing a search does not fade | At once |
 | **Pin drag** | The finger, then one value | The tile lifts to 1.05 over `c.motion`, `swift`, and follows the finger exactly. The others slide aside as in a reorder. Let go, it travels from the finger to its slot on `moveSpring` with the finger's speed while it shrinks back | It follows the finger; lift, slots and drop are at once |
 | **Pane change** (another chat in a wide window) | One fade | The two chats cross over `c.motion`: `easeEnter` in, `easeLeave` out. The sidebar does not move. Never more than two are there | At once |
+| **A face flying to or from the header** | The route's animation | The network's mark shrinks away at one corner of the face by halfway and grows at the other, since the header's lock has the lower right one | No flight |
 | **Chat header** | How far messages have gone under it | From the page's colour to `surfaceContainer` over the first 16 dp, with what sits between it and the messages | The same: it follows the scroll |
 | **The thread's word** | One value, 0 to 1 | The old word runs out to the right and the new one follows it from the left, on one smooth curve over 1.3 to 2.8 s by its length. [Below](#the-thread) | At once |
 | **What a word does**, and a pluck | One clock | 2 to 3.4 s, once. Starts and ends exactly where the thread lies | Nothing |
 | **The network switcher** | The marker's position, and how far it is taken up | The marker holds on to its network and gives up to 0.3 of the way to the next; past 0.64 of the finger's 54 dp it leaps there on a spring, and once let go it springs home with the finger's speed, a touch past its place. The name opens and the pill's width follow the marker. In hand, the marks near it grow by up to a fifth. Past the last network it stretches | A finger still moves the marker; the rest is at once |
 | **A network's knot** | One value, 0 to 1 | Pulls tight, or comes loose, over 700 ms, `Curves.easeInOut` | At once |
 | **Page open** | The route's animation | Fades in while it grows from 0.97, over 220 ms in and `c.motion` back | At once |
+| **A shared post opening** | The route's animation | The viewer grows out of the card with `easeEnter` over 1.2 `c.motion`, and goes back into it over `c.motion`. Once another post is on screen, or the card has gone, it fades where it is | At once |
+| **The next shared post** | The page's position | Follows the finger, then lands one page on or back on `pageSpring`. The wheel and arrows move one over `c.enterMotion`, `easeEnter`. The glow behind a reel holds still | The page follows the finger and lands as it lifts; a wheel or arrow moves at once |
+| **Holding a reel** | One fade | The words and buttons go, and come back on letting go, over `c.motion` | At once |
 
 Pressing something is not a change of this kind: ink ripples and M3's own state
 layers keep their Material timing.

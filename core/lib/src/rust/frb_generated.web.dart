@@ -227,6 +227,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove dco_decode_box_autoadd_room_move(dynamic raw);
 
   @protected
+  SharedPost dco_decode_box_autoadd_shared_post(dynamic raw);
+
+  @protected
   ThreadReply dco_decode_box_autoadd_thread_reply(dynamic raw);
 
   @protected
@@ -417,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove? dco_decode_opt_box_autoadd_room_move(dynamic raw);
 
   @protected
+  SharedPost? dco_decode_opt_box_autoadd_shared_post(dynamic raw);
+
+  @protected
   ThreadReply? dco_decode_opt_box_autoadd_thread_reply(dynamic raw);
 
   @protected
@@ -532,6 +538,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedAs dco_decode_saved_as(dynamic raw);
+
+  @protected
+  ShareKind dco_decode_share_kind(dynamic raw);
+
+  @protected
+  SharedPost dco_decode_shared_post(dynamic raw);
 
   @protected
   SsoProvider dco_decode_sso_provider(dynamic raw);
@@ -809,6 +821,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove sse_decode_box_autoadd_room_move(SseDeserializer deserializer);
 
   @protected
+  SharedPost sse_decode_box_autoadd_shared_post(SseDeserializer deserializer);
+
+  @protected
   ThreadReply sse_decode_box_autoadd_thread_reply(SseDeserializer deserializer);
 
   @protected
@@ -1031,6 +1046,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RoomMove? sse_decode_opt_box_autoadd_room_move(SseDeserializer deserializer);
 
   @protected
+  SharedPost? sse_decode_opt_box_autoadd_shared_post(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ThreadReply? sse_decode_opt_box_autoadd_thread_reply(
     SseDeserializer deserializer,
   );
@@ -1164,6 +1184,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedAs sse_decode_saved_as(SseDeserializer deserializer);
+
+  @protected
+  ShareKind sse_decode_share_kind(SseDeserializer deserializer);
+
+  @protected
+  SharedPost sse_decode_shared_post(SseDeserializer deserializer);
 
   @protected
   SsoProvider sse_decode_sso_provider(SseDeserializer deserializer);
@@ -1507,6 +1533,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_shared_post(
+    SharedPost self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_thread_reply(
     ThreadReply self,
     SseSerializer serializer,
@@ -1801,6 +1833,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_shared_post(
+    SharedPost? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_thread_reply(
     ThreadReply? self,
     SseSerializer serializer,
@@ -1950,6 +1988,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_saved_as(SavedAs self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_share_kind(ShareKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shared_post(SharedPost self, SseSerializer serializer);
 
   @protected
   void sse_encode_sso_provider(SsoProvider self, SseSerializer serializer);

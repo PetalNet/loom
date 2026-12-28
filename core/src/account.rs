@@ -1847,7 +1847,7 @@ mod tests {
         .unwrap();
         let of = crate::Previewed {
             id: Some("$m3".to_owned()),
-            edited: None,
+            ..Default::default()
         };
         for (sender, kept) in [(Some("@friend:loom.test"), Some("hi")), (None, None)] {
             row.last_sender = sender.map(ToOwned::to_owned);
@@ -2500,6 +2500,7 @@ mod tests {
                 revealed: true,
                 ended: false,
             }),
+            share: None,
         };
         // A list another client wrote may name this account.
         let muted = ["@pest:loom.test", "@me:loom.test"]

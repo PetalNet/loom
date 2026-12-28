@@ -6,6 +6,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
+import "corner_badge.dart";
 
 /// [child], an agent's face [size] across, with the small badge that says so
 /// (#439) at its lower start corner; the networks' marks have the other one.
@@ -41,16 +42,9 @@ class AgentBadged extends StatelessWidget {
             child: agent
                 ? Semantics(
                     label: "Agent",
-                    child: Container(
-                      width: badge,
-                      height: badge,
-                      decoration: BoxDecoration(
-                        color: cs.tertiaryContainer,
-                        shape: BoxShape.circle,
-                        // A ring in the surface's colour sets it off.
-                        border: Border.all(color: cs.surface, width: 1.5),
-                      ),
-                      alignment: Alignment.center,
+                    child: CornerBadge(
+                      size: badge,
+                      color: cs.tertiaryContainer,
                       child: Icon(
                         Symbols.smart_toy_rounded,
                         size: badge * .66,

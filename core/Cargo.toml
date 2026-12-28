@@ -9,6 +9,8 @@ repository = "https://github.com/PetalNet/loom"
 publish = false
 
 [dependencies]
+# A shared post's link (`src/shares.rs`); matrix-sdk already brings it.
+url = "2"
 anyhow = "1"
 futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }

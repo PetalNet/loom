@@ -40,6 +40,7 @@ class Avatar extends ConsumerWidget {
     this.photoSource,
     this.shownAt,
     this.unread = 0,
+    this.raised = 0,
     super.key,
   });
   final Contact p;
@@ -59,6 +60,12 @@ class Avatar extends ConsumerWidget {
   /// The chat's unread count where the avatar stands for a chat row: its
   /// marks bump when it rises.
   final int unread;
+
+  /// Where the networks' marks are: 0 in the lower right corner, 1 in the
+  /// upper left, for a face whose lower right carries something else. In
+  /// between they shrink away from one and grow at the other.
+  final double raised;
+
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final AvatarArt? art = ref.watch(avatarArtProvider);
@@ -263,81 +270,86 @@ class Avatar extends ConsumerWidget {
           // any later one.
           if (badges)
             Positioned(
-              bottom: 0,
-              right: 0,
-              // The marks swell together when a message arrives unread.
-              child: MarkBump(
-                count: unread,
-                child: SizedBox(
-                  width: nets.isEmpty
-                      ? 0
-                      : mark + 2 * ring + (shown.length - 1) * step + chip,
-                  height: mark + 2 * ring,
-                  child: Stack(
-                    // The shadow reaches past the marks' own box.
-                    clipBehavior: Clip.none,
-                    children: [
-                      // The +N chip tucks behind the last mark, with its
-                      // count centred in the part left showing.
-                      if (extra > 0)
-                        Positioned(
-                          key: const ValueKey("more"),
-                          left: 0,
-                          top: 0,
-                          child: MarkAppear(
-                            child: MarkWrap(
-                              size: mark,
-                              ring: ring,
-                              child: Container(
-                                width: mark,
-                                height: mark,
-                                alignment: Alignment.centerLeft,
-                                decoration: BoxDecoration(
-                                  color: Theme.of(c)
-                                      .colorScheme
-                                      .surfaceContainerHighest,
-                                  borderRadius: BorderRadius.circular(
-                                    markRadius(mark),
+              top: raised < .5 ? null : 0,
+              left: raised < .5 ? null : 0,
+              bottom: raised < .5 ? 0 : null,
+              right: raised < .5 ? 0 : null,
+              child: Transform.scale(
+                scale: (1 - 2 * raised).abs(),
+                // The marks swell together when a message arrives unread.
+                child: MarkBump(
+                  count: unread,
+                  child: SizedBox(
+                    width: nets.isEmpty
+                        ? 0
+                        : mark + 2 * ring + (shown.length - 1) * step + chip,
+                    height: mark + 2 * ring,
+                    child: Stack(
+                      // The shadow reaches past the marks' own box.
+                      clipBehavior: Clip.none,
+                      children: [
+                        // The +N chip tucks behind the last mark, with its
+                        // count centred in the part left showing.
+                        if (extra > 0)
+                          Positioned(
+                            key: const ValueKey("more"),
+                            left: 0,
+                            top: 0,
+                            child: MarkAppear(
+                              child: MarkWrap(
+                                size: mark,
+                                ring: ring,
+                                child: Container(
+                                  width: mark,
+                                  height: mark,
+                                  alignment: Alignment.centerLeft,
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(c)
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    borderRadius: BorderRadius.circular(
+                                      markRadius(mark),
+                                    ),
                                   ),
-                                ),
-                                child: SizedBox(
-                                  width: chip - ring,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      "+$extra",
-                                      style: type(
-                                        mark * .55,
-                                        FontWeight.w700,
-                                        Theme.of(c).colorScheme.onSurface,
-                                      ).copyWith(height: 1),
+                                  child: SizedBox(
+                                    width: chip - ring,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        "+$extra",
+                                        style: type(
+                                          mark * .55,
+                                          FontWeight.w700,
+                                          Theme.of(c).colorScheme.onSurface,
+                                        ).copyWith(height: 1),
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      // A mark the chat gains grows in while the ones
-                      // before it slide over to make room, in one move.
-                      for (final (i, n) in shown.indexed)
-                        AnimatedPositioned(
-                          key: ValueKey(n.roomId),
-                          duration: MediaQuery.disableAnimationsOf(c)
-                              ? Duration.zero
-                              : const Duration(milliseconds: 200),
-                          curve: swift,
-                          right: (shown.length - 1 - i) * step,
-                          top: 0,
-                          child: MarkAppear(
-                            child: MarkWrap(
-                              size: mark,
-                              ring: ring,
-                              child: badge(n),
+                        // A mark the chat gains grows in while the ones
+                        // before it slide over to make room, in one move.
+                        for (final (i, n) in shown.indexed)
+                          AnimatedPositioned(
+                            key: ValueKey(n.roomId),
+                            duration: MediaQuery.disableAnimationsOf(c)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 200),
+                            curve: swift,
+                            right: (shown.length - 1 - i) * step,
+                            top: 0,
+                            child: MarkAppear(
+                              child: MarkWrap(
+                                size: mark,
+                                ring: ring,
+                                child: badge(n),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -358,6 +370,7 @@ class Avatar extends ConsumerWidget {
       ..add(StringProperty("photoSource", photoSource))
       ..add(DoubleProperty("shownAt", shownAt))
       ..add(IntProperty("unread", unread))
+      ..add(DoubleProperty("raised", raised))
       ..add(StringProperty("onlyBadge", onlyBadge))
       ..add(StringProperty("active", active));
   }
