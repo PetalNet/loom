@@ -1124,13 +1124,16 @@ class LiveSession
     required AlertLevel level,
   }) => ready.then((h) => h.setDefaultAlerts(direct: direct, level: level));
   @override
+  Future<void> setQuietSenders(List<String> senders) =>
+      ready.then((h) => h.setQuietSenders(senders: senders));
+  @override
   Future<AlertRules> addAlertKeyword(String word) =>
       ready.then((h) => h.addAlertKeyword(word: word));
   @override
   Future<AlertRules> removeAlertKeyword(String word) =>
       ready.then((h) => h.removeAlertKeyword(word: word));
   @override
-  Future<bool> mentionsOnly({required String roomId}) =>
+  Future<bool?> mentionsOnly({required String roomId}) =>
       ready.then((h) => h.mentionsOnly(roomId: roomId));
   @override
   Future<void> openImessage({
@@ -1177,7 +1180,7 @@ class LiveSession
   @override
   Future<void> eraseImessage() => ready.then((h) => h.eraseImessage());
   @override
-  Future<void> setMentionsOnly({required String roomId, required bool on}) =>
+  Future<void> setMentionsOnly({required String roomId, required bool? on}) =>
       ready.then((h) => h.setMentionsOnly(roomId: roomId, on_: on));
   @override
   Future<void> markUnread({required String roomId}) =>

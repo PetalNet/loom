@@ -9,6 +9,7 @@
 
 pub mod account;
 pub mod actions;
+mod agent_alerts;
 mod agents;
 mod auto_join;
 pub mod beeper;

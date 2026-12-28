@@ -22,6 +22,7 @@ import "../../../shared/storage.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../openbubbles/application/alerts.dart";
 import "../../openbubbles/application/network.dart";
+import "../../people/application/address_book.dart";
 import "../../session/application/account.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
@@ -825,12 +826,12 @@ bool alertKeywordFits(String word) =>
 /// alert like a mention. They are saved to the account, so Element and
 /// every other client follow them; nothing here is a setting of this
 /// device.
-class AccountAlertControls extends StatefulWidget {
+class AccountAlertControls extends ConsumerStatefulWidget {
   const new({required this.account, super.key});
   final AccountAlerts account;
 
   @override
-  State<AccountAlertControls> createState() => _AccountAlertState();
+  ConsumerState<AccountAlertControls> createState() => _AccountAlertState();
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
@@ -839,7 +840,7 @@ class AccountAlertControls extends StatefulWidget {
   }
 }
 
-class _AccountAlertState extends State<AccountAlertControls> {
+class _AccountAlertState extends ConsumerState<AccountAlertControls> {
   AlertRules? _rules;
 
   /// Every keyword on show, the ones on their way out included, so a chip
@@ -847,6 +848,9 @@ class _AccountAlertState extends State<AccountAlertControls> {
   final _words = <String>[];
   final _word = TextEditingController();
   String? _failure;
+
+  /// The agents switch did not save.
+  bool _agentsFailed = false;
 
   /// What the account last answered, and how many changes it has yet to
   /// answer. A change that did not save goes back to this, never to what
@@ -925,6 +929,15 @@ class _AccountAlertState extends State<AccountAlertControls> {
     );
   }
 
+  Future<void> _quietAgents(AddressBook book, bool on) async {
+    setState(() => _agentsFailed = false);
+    try {
+      await book.setAgentQuiet(on: on);
+    } on Object {
+      if (mounted) setState(() => _agentsFailed = true);
+    }
+  }
+
   void _add() {
     final String word = _word.text.trim();
     if (word.isEmpty) return;
@@ -974,6 +987,9 @@ class _AccountAlertState extends State<AccountAlertControls> {
     final ThemeData theme = Theme.of(context);
     final ColorScheme s = theme.colorScheme;
     final Duration motion = context.motion;
+    final AddressBook agents = ref.watch(
+      addressBookProvider(ref.watch(currentSessionProvider)),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -989,6 +1005,21 @@ class _AccountAlertState extends State<AccountAlertControls> {
             icon: Symbols.group_rounded,
             level: rules?.groups,
             onChanged: (level) => _level(false, level),
+          ),
+          // Only once there is an agent for it to quiet.
+          SettingsReveal(
+            show: agents.agentsShown || agents.agentQuiet,
+            child: SettingsRow(
+              "Agents: mentions only",
+              detail: _agentsFailed
+                  ? "Couldn’t save to your Matrix account. Try again."
+                  : "Agents alert only when they mention you or use a keyword. "
+                        "People still alert as above, and a chat’s own setting wins.",
+              failed: _agentsFailed,
+              leading: const Icon(Symbols.smart_toy_rounded),
+              value: agents.agentQuiet,
+              onChanged: (on) => unawaited(_quietAgents(agents, on)),
+            ),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),

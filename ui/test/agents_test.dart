@@ -69,6 +69,56 @@ void main() {
     room(team, "Launch", members: [ada]),
   ];
 
+  group("agents kept to mentions", () {
+    Future<(MockLoom, AddressBook)> quiet([
+      List<RoomSummary> rooms = const [],
+    ]) async {
+      final session = MockLoom();
+      final book = AddressBook(session, null, noLinks)
+        ..ready = true
+        ..update(rooms);
+      addTearDown(book.dispose);
+      await book.addAgentRule(rule);
+      return (session, book);
+    }
+
+    test("a rule is sent as it is, to take in agents that come later", () async {
+      final (MockLoom session, AddressBook book) = await quiet(two());
+      await book.setAgentQuiet(on: true);
+      check(session.quietSenders).deepEquals([rule]);
+    });
+
+    test("an account marked by hand is sent by its ID", () async {
+      final (MockLoom session, AddressBook book) = await quiet();
+      await book.setAgentQuiet(on: true);
+      await book.setAgentAccount(petra, on: true);
+      check(session.quietSenders).deepEquals([rule, petra]);
+    });
+
+    test("a rule with an exception is spelled out without it", () async {
+      const bea = "@bea-agent:agents.example.org";
+      final (MockLoom session, AddressBook book) = await quiet([
+        ...two(),
+        room("!bea:example.org", "Bea", dm: bea),
+      ]);
+      await book.setAgentQuiet(on: true);
+      await book.setAgentAccount(bea, on: false);
+      check(session.quietSenders).deepEquals([ada]);
+    });
+
+    test("switched off, nobody is quiet", () async {
+      final (MockLoom session, AddressBook book) = await quiet(two());
+      await book.setAgentQuiet(on: true);
+      await book.setAgentQuiet(on: false);
+      check(session.quietSenders).isEmpty();
+    });
+
+    test("an account that never chose has no rules written", () async {
+      final (MockLoom session, _) = await quiet(two());
+      check(session.quietAsked).equals(0);
+    });
+  });
+
   test("a rule is a glob over the localpart and one exact server", () {
     check(validAgentRule(rule)).isTrue();
     check(validAgentRule("@*:agents.example.org")).isTrue();

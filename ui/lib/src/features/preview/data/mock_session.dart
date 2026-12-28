@@ -1339,7 +1339,19 @@ echo "$sheets sheets written to $out"''';
     groups: AlertLevel.all,
     keywords: [],
   );
-  final _mentionsOnly = <String>{};
+  final _mentionsOnly = <String, bool>{};
+
+  /// What [setQuietSenders] was last asked for.
+  List<String> quietSenders = const [];
+
+  /// How often [setQuietSenders] was called.
+  int quietAsked = 0;
+
+  @override
+  Future<void> setQuietSenders(List<String> senders) async {
+    quietAsked++;
+    quietSenders = senders;
+  }
 
   @override
   Future<AlertRules> alertRules() async => _alerts;
@@ -1373,14 +1385,16 @@ echo "$sheets sheets written to $out"''';
       );
 
   @override
-  Future<bool> mentionsOnly({required String roomId}) async =>
-      _mentionsOnly.contains(roomId);
+  Future<bool?> mentionsOnly({required String roomId}) async =>
+      _mentionsOnly[roomId];
 
   @override
   Future<void> setMentionsOnly({
     required String roomId,
-    required bool on,
-  }) async => on ? _mentionsOnly.add(roomId) : _mentionsOnly.remove(roomId);
+    required bool? on,
+  }) async => on == null
+      ? _mentionsOnly.remove(roomId)
+      : _mentionsOnly[roomId] = on;
 
   @override
   Future<void> setMuted({required String roomId, required bool on}) async {
