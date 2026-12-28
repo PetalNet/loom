@@ -858,6 +858,10 @@ Future<void> _openMenu(
     await page.openPage<void>(contactLinkPage(person));
     return;
   }
+  if (action == ChatAction.networks) {
+    await page.openPage<void>(combineNetworksPage(person));
+    return;
+  }
   await actions.apply(entry, action);
 }
 

@@ -56,6 +56,12 @@ Widget bridgeDownPage() => Deferred(
   builder: (_) => settings.BridgeDownPage(),
 );
 
+/// Which of [person]'s networks share a timeline.
+Widget combineNetworksPage(Contact person) => Deferred(
+  library: chatSettingsLibrary,
+  builder: (_) => route_settings.CombineNetworksPage(person: person),
+);
+
 /// The settings of [person]'s chats, open at the one in [selected].
 Widget routeSettingsPage({required Contact person, required String selected}) =>
     Deferred(

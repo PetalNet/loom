@@ -5,20 +5,19 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        IterableProperty,
         ObjectFlagProperty,
         StringProperty;
-import "package:flutter/rendering.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 
-/// Desktop: hovering a bubble, or tabbing to it, shows React, Reply and More beside it, since
-/// a mouse has no long-press. Touch never hovers, so phones are unchanged.
-///
-/// Where the pane is too [narrow] to keep room for them they float, over the
-/// bubble if it leaves no space beside it.
+/// Desktop: hovering a bubble, or tabbing to it, shows quick reactions, React,
+/// Reply and More in a pill over its top corner, gchat-style, since a mouse has no
+/// long-press. Touch never hovers, so phones are unchanged. [narrow] only
+/// tightens the pill's inset from the edge.
 class HoverActions extends HookWidget {
   const new({
     super.key,
@@ -29,11 +28,18 @@ class HoverActions extends HookWidget {
     required this.onMore,
     required this.child,
     required this.narrow,
+    this.off = false,
     this.onThread,
     this.onLeave,
+    this.quick = const [],
+    this.onQuick,
   });
   final bool own;
   final bool narrow;
+
+  /// No actions at all, as while messages are being ticked. The pill is in the
+  /// overlay, out of reach of what stops the row from acting.
+  final bool off;
 
   /// The mouse left the row.
   final VoidCallback? onLeave;
@@ -52,6 +58,10 @@ class HoverActions extends HookWidget {
   /// Opens the message's thread. Null where there can be none (#236).
   final VoidCallback? onThread;
 
+  /// Reactions one click away, ahead of the buttons.
+  final List<String> quick;
+  final ValueChanged<String>? onQuick;
+
   /// Gets the More button's global rect, for the menu to open beside.
   final ValueChanged<Rect> onMore;
   final Widget child;
@@ -62,6 +72,10 @@ class HoverActions extends HookWidget {
 
   @override
   Widget build(BuildContext c) {
+    final OverlayPortalController portal = useMemoized(
+      () => OverlayPortalController()..show(),
+    );
+    final ObjectRef<bool> leaving = useRef(false);
     final ValueNotifier<bool> hover = useState(false);
     final ObjectRef<Timer?> resting = useRef(null);
     useEffect(
@@ -70,7 +84,18 @@ class HoverActions extends HookWidget {
       const [],
     );
     final ValueNotifier<bool> focused = useState(false);
-    final bool shown = hover.value || focused.value;
+    useEffect(() {
+      if (!off) return null;
+      // A removed pill reports no exit, so what showed it is forgotten here.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!c.mounted) return;
+        resting.value?.cancel();
+        hover.value = false;
+        focused.value = false;
+      });
+      return null;
+    }, [off]);
+    final bool shown = !off && (hover.value || focused.value);
     final ColorScheme cs = Theme.of(c).colorScheme;
     // On a phone the bar never shows, and room for it would narrow every
     // bubble (Parker 12-08).
@@ -83,10 +108,10 @@ class HoverActions extends HookWidget {
               final box = b.findRenderObject()! as RenderBox;
               onTap(box.localToGlobal(Offset.zero) & box.size);
             },
-            iconSize: 18,
+            iconSize: 20,
             visualDensity: VisualDensity.compact,
             style: IconButton.styleFrom(foregroundColor: cs.onSurfaceVariant),
-            icon: Icon(icon),
+            icon: Icon(icon, weight: 600),
           ),
         );
     final stamp = Padding(
@@ -102,6 +127,21 @@ class HoverActions extends HookWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (own) stamp,
+        if (onQuick case final put?)
+          for (final emoji in quick)
+            IconButton(
+              tooltip: "React $emoji",
+              onPressed: () => put(emoji),
+              visualDensity: VisualDensity.compact,
+              icon: Text(
+                emoji,
+                style: const TextStyle(
+                  fontFamily: emojiFamily,
+                  fontSize: 18,
+                  height: 1,
+                ),
+              ),
+            ),
         if (onReact case final react?)
           action(Symbols.add_reaction_rounded, "React", react),
         if (onReply case final reply?)
@@ -117,13 +157,12 @@ class HoverActions extends HookWidget {
       duration: c.motion,
       child: IgnorePointer(
         ignoring: !shown,
-        child: narrow
-            ? Material(
-                color: cs.surfaceContainerHighest,
-                shape: const StadiumBorder(),
-                child: buttons,
-              )
-            : buttons,
+        child: Material(
+          color: cs.surfaceContainerHighest,
+          shape: const StadiumBorder(),
+          elevation: 2,
+          child: buttons,
+        ),
       ),
     );
     // Tab reaches the buttons too, so they show while one has the focus.
@@ -143,27 +182,58 @@ class HoverActions extends HookWidget {
       },
       child: bar,
     );
-    final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
-    return MouseRegion(
-      onEnter: (_) => resting.value = Timer(_rest, () => hover.value = true),
-      onExit: (_) {
+    // The row and its bar are two regions. A move from one to the other
+    // leaves and enters in the same frame, so leaving waits for that.
+    void enter() {
+      leaving.value = false;
+      if (!hover.value && !(resting.value?.isActive ?? false)) {
+        resting.value = Timer(_rest, () => hover.value = true);
+      }
+    }
+
+    void exit() {
+      leaving.value = true;
+      scheduleMicrotask(() {
+        if (!leaving.value || !c.mounted) return;
+        leaving.value = false;
         resting.value?.cancel();
         hover.value = false;
         onLeave?.call();
-      },
-      child: narrow
-          ? _Floating(
-              barLeft: own == (Directionality.of(c) == TextDirection.ltr),
-              children: [bubble, reachable],
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (own) reachable,
-                Flexible(child: bubble),
-                if (!own) reachable,
-              ],
+      });
+    }
+
+    final bubble = MouseRegion(cursor: SystemMouseCursors.click, child: child);
+    final ltr = Directionality.of(c) == TextDirection.ltr;
+    // The bar sticks out of its row, where a row takes no clicks, so it is
+    // drawn and hit in the overlay.
+    return OverlayPortal.overlayChildLayoutBuilder(
+      controller: portal,
+      overlayChildBuilder: (_, info) => off
+          ? const SizedBox.shrink()
+          : CustomSingleChildLayout(
+              delegate: _OnCorner(
+                bubble: MatrixUtils.transformRect(
+                  info.childPaintTransform,
+                  Offset.zero & info.childSize,
+                ),
+                right: own == ltr,
+                inset: narrow ? 4 : 8,
+              ),
+              // Hidden, it must not take clicks from the message under it.
+              child: IgnorePointer(
+                ignoring: !shown,
+                child: MouseRegion(
+                  onEnter: (_) => enter(),
+                  onExit: (_) => exit(),
+                  child: reachable,
+                ),
+              ),
             ),
+      child: MouseRegion(
+        onEnter: (_) => enter(),
+        onExit: (_) => exit(),
+        child: bubble,
+      ),
     );
   }
 
@@ -173,7 +243,10 @@ class HoverActions extends HookWidget {
     properties
       ..add(DiagnosticsProperty<bool>("own", own))
       ..add(DiagnosticsProperty<bool>("narrow", narrow))
+      ..add(DiagnosticsProperty<bool>("off", off))
       ..add(StringProperty("time", time))
+      ..add(IterableProperty<String>("quick", quick))
+      ..add(ObjectFlagProperty<ValueChanged<String>?>.has("onQuick", onQuick))
       ..add(ObjectFlagProperty<ValueChanged<Rect>?>.has("onReact", onReact))
       ..add(ObjectFlagProperty<VoidCallback>.has("onReply", onReply))
       ..add(ObjectFlagProperty<VoidCallback?>.has("onThread", onThread))
@@ -182,93 +255,33 @@ class HoverActions extends HookWidget {
   }
 }
 
-/// A bubble, then its bar: beside it while both fit, else the bar covers as
-/// much of the bubble's far end as it must. The bubble's width is its own
-/// either way.
-class _Floating extends MultiChildRenderObjectWidget {
-  const new({required this.barLeft, required super.children});
-  final bool barLeft;
+/// The bar's middle on the bubble's top edge, ending [inset] short of the
+/// bubble's far corner. Someone else's short message has no room for that
+/// before the pane's edge, so there the bar starts where the bubble does.
+class _OnCorner extends SingleChildLayoutDelegate {
+  const new({required this.bubble, required this.right, required this.inset});
+  final Rect bubble;
+
+  /// Whether the bubble sits against the right of the pane.
+  final bool right;
+  final double inset;
 
   @override
-  RenderObject createRenderObject(BuildContext c) => _RenderFloating(barLeft);
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      constraints.loosen();
 
   @override
-  void updateRenderObject(BuildContext c, _RenderFloating box) =>
-      box.barLeft = barLeft;
+  Offset getPositionForChild(Size size, Size child) => Offset(
+    right
+        ? bubble.right - inset - child.width
+        : math.max(bubble.right - inset - child.width, bubble.left),
+    // Held at the list's top while any of the bubble still shows.
+    bubble.bottom > 0
+        ? math.max(bubble.top - child.height / 2, 0)
+        : bubble.top - child.height / 2,
+  );
 
   @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<bool>("barLeft", barLeft));
-  }
-}
-
-class _FloatingData extends ContainerBoxParentData<RenderBox>;
-
-class _RenderFloating extends RenderBox
-    with
-        ContainerRenderObjectMixin<RenderBox, _FloatingData>,
-        RenderBoxContainerDefaultsMixin<RenderBox, _FloatingData> {
-  new(this._barLeft);
-
-  bool _barLeft;
-  bool get barLeft => _barLeft;
-  set barLeft(bool value) {
-    if (_barLeft == value) return;
-    _barLeft = value;
-    markNeedsLayout();
-  }
-
-  @override
-  void setupParentData(RenderBox child) {
-    if (child.parentData is! _FloatingData) child.parentData = _FloatingData();
-  }
-
-  Size _fit(BoxConstraints constraints, Size bubble, Size bar) =>
-      constraints.constrain(
-        Size(bubble.width + bar.width, math.max(bubble.height, bar.height)),
-      );
-
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    final BoxConstraints loose = constraints.loosen();
-    return _fit(
-      constraints,
-      firstChild!.getDryLayout(loose),
-      lastChild!.getDryLayout(loose),
-    );
-  }
-
-  @override
-  void performLayout() {
-    final BoxConstraints loose = constraints.loosen();
-    final RenderBox bubble = firstChild!..layout(loose, parentUsesSize: true);
-    final RenderBox bar = lastChild!..layout(loose, parentUsesSize: true);
-    size = _fit(constraints, bubble.size, bar.size);
-    final double bubbleRoom = size.width - bubble.size.width;
-    final double barRoom = size.width - bar.size.width;
-    (bubble.parentData! as _FloatingData).offset = Offset(
-      _barLeft ? bubbleRoom : 0,
-      (size.height - bubble.size.height) / 2,
-    );
-    (bar.parentData! as _FloatingData).offset = Offset(
-      _barLeft ? 0 : barRoom,
-      // In the middle of one line, at the top of more.
-      math.min((size.height - bar.size.height) / 2, 4),
-    );
-  }
-
-  @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
-
-  @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<bool>("barLeft", barLeft));
-  }
+  bool shouldRelayout(_OnCorner old) =>
+      bubble != old.bubble || right != old.right || inset != old.inset;
 }

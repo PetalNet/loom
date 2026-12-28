@@ -235,7 +235,7 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Ghost").evaluate().length).equals(1);
       final IMap<RowKey, TimelineRow> rows = container.read(
-        timelineRowsProvider(session, person.id, room: a),
+        timelineRowsProvider(session, person.id, rooms: ISet({a})),
       );
       check(rows.isNotEmpty).isTrue();
       for (final TimelineRow r in rows.values) {

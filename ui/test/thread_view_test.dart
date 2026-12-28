@@ -247,7 +247,7 @@ RoomSummary _roomWith(
   Receipts,
   currentChat,
   chatRoute,
-  shownRoom,
+  shownRooms,
   shownTimeline,
   chatRooms,
   chatConnection,

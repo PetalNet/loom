@@ -27,15 +27,18 @@ import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-/** Local incoming messages only. No phone numbers, Apple IDs or message text
- * are written to preferences, notification keys or launch intents. The names
+/** Local incoming messages only: one notification per chat, under the ID the
+ * app's own notifications use for the room ([NoticeIds]), so that the app
+ * fills this one in while it runs instead of adding a second (#510).
+ *
+ * No phone numbers, Apple IDs or message text are written to preferences,
+ * notification keys or launch intents. The names
  * and pictures of saved contacts are, each under a salted hash of its handle:
  * this runs in the worker's process, which has no address book. */
 internal object IMessageAlerts {
-    private const val ACTION = "dev.petalnet.loom.LOCAL_MESSAGE"
+    const val ACTION = "dev.petalnet.loom.LOCAL_MESSAGE"
+    const val ROOM = "room"
     private const val CHANNEL = "messages"
-    private const val TAG = "loom-local"
-    private const val ID = 212
     private const val LIMIT = 128
 
     // Same single bridge instance as the private adapter. The registration
@@ -62,10 +65,10 @@ internal object IMessageAlerts {
         } else null
     }
 
-    /** Sign-out, once the worker has ended: takes the last message out of the
-     * shade, whatever the settings are, and forgets which chat it was from. */
+    /** Sign-out, once the worker has ended: takes the messages out of the
+     * shade, whatever the settings are, and forgets which chats they were
+     * from. */
     fun signedOut(context: Context) {
-        context.getSystemService(NotificationManager::class.java).cancel(TAG, ID)
         // Only salted hashes are left. An unreadable file must not keep the
         // login from being erased.
         runCatching { run(context, MethodCall("alertsSignedOut", null)) }
@@ -105,6 +108,19 @@ internal object IMessageAlerts {
                     hash.update(state.getString("salt").toByteArray())
                     hash.update(JSONArray(values.toList()).toString().toByteArray())
                     return hex(hash.digest())
+                }
+
+                // The chats that may have a notification up: each one's route,
+                // with the notification's ID and the chat's mute key.
+                fun shown() = state.optJSONObject("shown") ?: JSONObject().also { state.put("shown", it) }
+                fun dismiss(which: (String, JSONObject) -> Boolean = { _, _ -> true }) {
+                    val all = shown()
+                    for (route in all.keys().asSequence().toList()) {
+                        val entry = all.getJSONObject(route)
+                        if (!which(route, entry)) continue
+                        manager.cancel(entry.getInt("id"))
+                        all.remove(route)
+                    }
                 }
 
                 fun route(): String? {
@@ -176,22 +192,16 @@ internal object IMessageAlerts {
                                 muted.put(digest("mute", room), true)
                             }
                             state.put("mutedRooms", muted)
-                            if (muted.has(state.optString("postedRoom"))) {
-                                manager.cancel(TAG, ID)
-                                state.remove("posted")
-                                state.remove("postedRoom")
-                            }
+                            dismiss { _, entry -> muted.has(entry.getString("mute")) }
                         }
                         val after = settings()
-                        if (before != after) {
-                            manager.cancel(TAG, ID)
-                            state.remove("posted")
-                        }
+                        if (before != after) dismiss()
                         persist()
                         after
                     }
                     "alertsSignedOut" -> {
-                        for (key in listOf("posted", "postedRoom", "visible")) state.remove(key)
+                        dismiss()
+                        state.remove("visible")
                         persist()
                         null
                     }
@@ -226,16 +236,13 @@ internal object IMessageAlerts {
                             visible == prevVisible &&
                             currentBoot == prevBoot &&
                             (!foreground || (now - prevSeen in 0L..10_000L)) &&
-                            (visible == null || visible != state.optString("posted"))) {
+                            (visible == null || !shown().has(visible))) {
                             return@locked null
                         }
                         state.put("seenAt", if (foreground) now else -1L)
                         state.put("boot", currentBoot)
                         state.put("visible", visible)
-                        if (visible != null && visible == state.optString("posted")) {
-                            manager.cancel(TAG, ID)
-                            state.remove("posted")
-                        }
+                        if (visible != null) dismiss { route, _ -> route == visible }
                         persist()
                         null
                     }
@@ -252,23 +259,30 @@ internal object IMessageAlerts {
                         val boot = boot()
                         val foreground = boot >= 0 && boot == state.optInt("boot", -1) &&
                             foreground(now, state.optLong("seenAt", -1L))
-                        val room = digest("mute", requireNotNull(call.argument<String>("room")))
-                        val muted = state.optJSONObject("mutedRooms")?.has(room) == true
+                        val room = requireNotNull(call.argument<String>("room"))
+                        val mute = digest("mute", room)
+                        val muted = state.optJSONObject("mutedRooms")?.has(mute) == true
                         val notify = !muted && shouldPost(
                             enabled = state.optBoolean("enabled", true),
                             permitted = allowed(),
-                            background = effective(),
                             foreground = foreground,
                             visible = route == state.optString("visible"),
                         )
-                        if (notify) state.put("posted", route).put("postedRoom", room)
+                        val chat = NoticeIds.localRoom(room)
+                        val notice = NoticeIds.of(chat)
+                        if (notify) {
+                            val all = shown()
+                            if (all.length() >= LIMIT && !all.has(route)) all.remove(all.keys().next())
+                            all.put(route, JSONObject().put("id", notice).put("mute", mute))
+                        }
                         persist()
                         if (notify) {
                             val sender = call.argument<String>("sender")
                             val person = known(sender)
                             val preview = state.optString("preview", "private")
                             val (title, text) = content(preview, person?.first ?: sender, call.argument("text"))
-                            post(context, manager, title, text, person?.second, named = preview != "private")
+                            post(context, manager, notice, chat, title, text, person?.second,
+                                named = preview != "private")
                         }
                         notify
                     }
@@ -290,9 +304,10 @@ internal object IMessageAlerts {
 
     internal fun foreground(now: Long, seenAt: Long) = seenAt >= 0 && now - seenAt in 0L..45_000L
 
-    internal fun shouldPost(enabled: Boolean, permitted: Boolean, background: Boolean,
-                            foreground: Boolean, visible: Boolean) =
-        enabled && permitted && (foreground || background) && !(foreground && visible)
+    // A message that arrives is announced whether or not the background
+    // connection is on: with it off, Loom is running if this is.
+    internal fun shouldPost(enabled: Boolean, permitted: Boolean, foreground: Boolean, visible: Boolean) =
+        enabled && permitted && !(foreground && visible)
 
     internal fun content(preview: String, sender: String?, body: String?): Pair<String, String> {
         val title = sender?.trim()?.removePrefix("tel:")?.removePrefix("mailto:")
@@ -305,8 +320,8 @@ internal object IMessageAlerts {
     }
 
     @Suppress("DEPRECATION")
-    private fun post(context: Context, manager: NotificationManager, title: String, text: String,
-                     face: String?, named: Boolean) {
+    private fun post(context: Context, manager: NotificationManager, id: Int, chat: String,
+                     title: String, text: String, face: String?, named: Boolean) {
         if (Build.VERSION.SDK_INT >= 26) {
             if (manager.getNotificationChannel(CHANNEL) == null) manager.createNotificationChannel(NotificationChannel(
                 CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH
@@ -315,8 +330,10 @@ internal object IMessageAlerts {
         val open = Intent(context, MainActivity::class.java).apply {
             action = ACTION
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(ROOM, chat)
         }
-        val tap = PendingIntent.getActivity(context, ID, open, PendingIntent.FLAG_IMMUTABLE)
+        val tap = PendingIntent.getActivity(context, id, open,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         fun builder() = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL)
                          else Notification.Builder(context))
             .setCategory(Notification.CATEGORY_MESSAGE)
@@ -339,6 +356,6 @@ internal object IMessageAlerts {
                 )
             }
         }
-        manager.notify(TAG, ID, notification.build())
+        manager.notify(id, notification.build())
     }
 }

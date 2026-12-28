@@ -14,8 +14,8 @@ import "../application/inbox_actions.dart";
 
 extension ChatMenu on BuildContext {
   /// A chat's menu: Pin, Mute, Mark as read or unread, Archive and Ghost Mode,
-  /// with More holding the rest: Low, and for a person, Combine and Split
-  /// (#111). A right-click at [pointer] opens it there as a context menu.
+  /// with More holding the rest: Low, and for a person, Combine, Combine
+  /// networks (#504) and Split (#111). A right-click at [pointer] opens it there as a context menu.
   /// A hold (stock1, 4) lifts the row like a message, over the same blur and
   /// scrim, in [HeldActions].
   ///
@@ -106,6 +106,12 @@ extension ChatMenu on BuildContext {
           Symbols.person_add_rounded,
           "Combine with…",
           ChatAction.combine,
+        ),
+      if (row.contact.routes.length > 1)
+        const MenuEntry(
+          Symbols.call_merge_rounded,
+          "Combine networks",
+          ChatAction.networks,
         ),
       // Also once someone else has joined one of the chats.
       if (row.contact.routes.length > 1)

@@ -24,6 +24,7 @@ import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/presentation/chat_preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -105,7 +106,7 @@ Rect _onScreen(BuildContext c) {
 @Dependencies([
   currentChat,
   currentRowKey,
-  shownRoom,
+  shownRooms,
   chatRooms,
   chatOffline,
   ChatHistory,
@@ -128,7 +129,7 @@ class MessageRow extends ConsumerWidget {
       timelineRowsProvider(
         session,
         personId,
-        room: ref.watch(shownRoomProvider),
+        rooms: ref.watch(shownRoomsProvider),
         thread: thread,
       ).select((rows) => rows[key]),
     );
@@ -188,6 +189,24 @@ class _MessageRow extends ConsumerWidget {
     final RowAnchors anchors = history.anchors;
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
+    // The menu's quick reactions, as far as three fit on the hover bar.
+    final List<String> saved = reactionsFor(
+      ref.watch(controlProvider(session)),
+      roomScope(e.roomId),
+    ).quick;
+    final List<String>? choices = actions
+        .chat(e.roomId)
+        .reactions(actions.network(e.roomId));
+    final List<String> quick =
+        r.reactions == false ||
+            e.delivery == Delivery.queued ||
+            !actions.reacts(e)
+        ? const []
+        : (choices == null
+                  ? saved
+                  : {...saved.where(choices.contains), ...choices})
+              .take(3)
+              .toList();
     final bool emoji = isEmojiOnly(e);
     final (String, String) key = (e.roomId, e.id);
     final List<MessageLink> links = messageLinks(e, actions.chat(e.roomId));
@@ -265,6 +284,9 @@ class _MessageRow extends ConsumerWidget {
       for (final m in stack ?? [e])
         if (selectable(m)) m,
     ];
+    final bool selecting = ref.watch(
+      messageSelectionProvider.select((s) => s.isNotEmpty),
+    );
     return SelectableRow(
       events: picks,
       child: Padding(
@@ -320,10 +342,15 @@ class _MessageRow extends ConsumerWidget {
                       child: Builder(
                         builder: (bubble) => HoverActions(
                           own: own,
+                          off: selecting,
                           narrow: TimelinePane.widthOf(c) < 600,
                           time: status == null
                               ? writtenClock(e)
                               : "${writtenClock(e)} · $status",
+                          quick: quick,
+                          onQuick: (emoji) => unawaited(
+                            actions.react(aim?.photo ?? whole, emoji),
+                          ),
                           onReact: r.reactions == false
                               ? null
                               : (at) => dialogs.openEmoji(

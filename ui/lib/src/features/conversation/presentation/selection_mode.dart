@@ -80,7 +80,7 @@ class MessageSelectionBar extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final ISet<MessageKey> picks = ref.watch(messageSelectionProvider);
-    final (room: _, :IList<Event> events) = ref.watch(shownTimelineProvider);
+    final (rooms: _, :IList<Event> events) = ref.watch(shownTimelineProvider);
     final List<Event> chosen = [
       if (picks.isNotEmpty)
         for (final e in events)
