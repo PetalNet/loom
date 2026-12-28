@@ -4,6 +4,8 @@ import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart" show mapEquals;
 import "package:flutter/widgets.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart"
+    show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../ghost/ghost_store.dart";
@@ -15,6 +17,7 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "chat.dart";
+import "history.dart";
 import "new_messages.dart";
 import "seen.dart";
 import "timeline.dart";
@@ -104,6 +107,12 @@ class Receipts extends _$Receipts {
         _seen.release(r.roomId);
       }
       _count();
+      // A merged chat can reach a room's start with fewer messages there
+      // than were counted unread.
+      ref.listen(
+        historyReachProvider(session, person.id).select((r) => r.atStart),
+        (_, _) => _schedule(),
+      );
       unawaited(_loadMarkers());
     }
     final lifecycle = AppLifecycleListener(onResume: _schedule);
@@ -161,6 +170,25 @@ class Receipts extends _$Receipts {
         if (here.length >= owed.unread) _owed.remove(e.roomId);
       }
     }
+  }
+
+  /// Whether [room] still has unread messages that may be held back. At its
+  /// start, with all it has [listed], there are none.
+  bool _owes(String room, IList<Event> listed, List<Event> loaded) {
+    if (!_owed.containsKey(room)) return false;
+    final LoomSession session = ref.read(currentSessionProvider);
+    final String person = ref.read(currentChatProvider).person.id;
+    int of(Iterable<Event> events) =>
+        events.where((e) => e.roomId == room).length;
+    if (!ref
+            .read(historyReachProvider(session, person))
+            .atStart
+            .contains(room) ||
+        of(listed) != of(loaded)) {
+      return true;
+    }
+    _owed.remove(room);
+    return false;
   }
 
   Future<void> _loadMarkers() async {
@@ -361,7 +389,7 @@ class Receipts extends _$Receipts {
       }
       if (unseen.contains(room)) continue;
       // Not counted yet, it may have unread messages that are held back.
-      if (merged && (!_counted.contains(room) || _owed.containsKey(room))) {
+      if (merged && (!_counted.contains(room) || _owes(room, listed, all))) {
         continue;
       }
       final String? id = newest[room];
