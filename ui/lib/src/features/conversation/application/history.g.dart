@@ -196,7 +196,7 @@ final class HistoryListProvider
   }
 }
 
-String _$historyListHash() => r'8a3fe66359319b206df73988078dea59f3cb0da9';
+String _$historyListHash() => r'f6c90256f0f7b78751ba582cebca297762cfb0b5';
 
 /// What a chat of [rooms] shows of [timelineListProvider]: everything, but in
 /// a merged chat only back to where every network's messages are loaded.

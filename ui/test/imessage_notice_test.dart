@@ -10,7 +10,13 @@ import "package:shared_preferences/shared_preferences.dart";
 
 class _Session extends Fake implements rust.LoomSession;
 
-class _None extends FlutterLocalNotificationsPlatform;
+/// Left behind for the files bundled after this one, where notifications stay
+/// started: an app they open asks whether a notice launched it.
+class _None extends FlutterLocalNotificationsPlatform {
+  @override
+  Future<NotificationAppLaunchDetails?>
+  getNotificationAppLaunchDetails() async => null;
+}
 
 /// The plugin takes only a top-level function.
 void _ignore(NotificationResponse _) {}
