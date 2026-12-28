@@ -61,12 +61,9 @@ class AgentRules extends HookConsumerWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
               child: Text(
-                "Accounts that match a rule are agents: their chats move to "
-                "the Agents tab. A rule is matched against the whole Matrix "
-                "ID, never a name. * stands for any part of what comes before "
-                "the colon; the server has to match exactly. A mark you set on "
-                "a contact wins over every rule. Invites are only joined by "
-                "themselves where you switch that on.",
+                "Chats with matching accounts move to the Agents tab. "
+                "Rules match Matrix IDs, not names; * stands for anything "
+                "before the colon. A mark on a contact wins.",
                 style: type(13, FontWeight.w400, cs.onSurfaceVariant),
               ),
             ),

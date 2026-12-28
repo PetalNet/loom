@@ -818,14 +818,14 @@ void main() {
       await mouse.addPointer(location: Offset.zero);
       await mouse.moveTo(t.getCenter(cells.first));
       await t.pumpAndSettle();
-      // More is on the stack's top edge: the pointer leaves the photo for it.
+      // More is just above the stack: the pointer leaves the photo for it.
       final Rect block = t.getRect(find.byType(PhotoStack));
       final Finder more = find.byElementPredicate(
         (e) =>
             e.widget is IconButton &&
             (e.widget as IconButton).tooltip == "More" &&
             block.inflate(400).contains(t.getCenter(find.byWidget(e.widget))) &&
-            t.getCenter(find.byWidget(e.widget)).dy >= block.top - 1 &&
+            t.getCenter(find.byWidget(e.widget)).dy >= block.top - 48 &&
             t.getCenter(find.byWidget(e.widget)).dy < block.bottom,
       );
       await mouse.moveTo(t.getCenter(more));

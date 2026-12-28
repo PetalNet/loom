@@ -150,7 +150,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Quick actions and reactions"
             : "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks merge merged texting group split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
+        aliases: "combined combine networks network groups merge merged texting group split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
       ),
       (
         id: "notifications",
@@ -477,14 +477,14 @@ class SettingsPage extends HookConsumerWidget {
             onChanged: (enabled) => controls.set("combined", enabled),
           ),
           SettingsRow(
-            "Merged networks",
+            "Network groups",
             detail: switch ([
               for (final MapEntry(:key, :value) in networkMerges(
                 controls,
               ).entries)
                 if (value.length > 1) mergeName(controls, key),
             ]) {
-              [] => "Show two networks as one",
+              [] => "Show several networks as one",
               final List<String> names => names.join(", "),
             },
             onTap: () => open("merges"),

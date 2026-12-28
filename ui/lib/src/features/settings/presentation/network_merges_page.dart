@@ -1,6 +1,3 @@
-import "dart:async";
-
-import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
@@ -14,112 +11,98 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/network_merges.dart";
+import "network_groups.dart";
 
-/// The networks merged across the app: which are in each merge, and what it
-/// is called and shown as. The one place merges are made.
-class NetworkMergesPage extends ConsumerStatefulWidget {
+/// The groups of networks across the app: what is in each, and what it is
+/// called and shown as. The one place they are made.
+class NetworkMergesPage extends ConsumerWidget {
   const new({super.key});
 
   @override
-  ConsumerState<NetworkMergesPage> createState() => _NetworkMergesPageState();
-}
-
-class _NetworkMergesPageState extends ConsumerState<NetworkMergesPage> {
-  /// A merge just started, which no network is in yet.
-  int? _draft;
-
-  @override
-  Widget build(BuildContext c) {
+  Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final Control prefs = ref.watch(controlProvider(session));
-    final IMap<int, ISet<Network>> merges = networkMerges(prefs);
-    // What the account's chats are on. Unknown bridges can't be merged.
+    // A group is two networks or more.
+    final Map<int, Set<Network>> groups = {
+      for (final MapEntry(:key, :value) in networkMerges(prefs).entries)
+        if (value.length > 1) key: value.unlockView,
+    };
+    String? named(int id) => prefs.local("name", mergeScope(id)) as String?;
+    // Those without a name of their own, lettered apart when there are two.
+    final List<int> unnamed = [
+      for (final int id in groups.keys)
+        if (named(id) == null) id,
+    ]..sort();
+    // What the account's chats are on. Unknown bridges can't be grouped.
     final Set<Network> present = {
       for (final r
           in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network),
+      for (final g in groups.values) ...g,
     }..remove(Network.bridge);
-    final List<Network> free = [
-      for (final n in Network.values)
-        if (present.contains(n) && mergeOf(prefs, n) == null) n,
-    ];
-    final List<int> ids = {...merges.keys, ?_draft}.toList()..sort();
     return Scaffold(
-      appBar: AppBar(title: const Text("Merged networks")),
+      appBar: AppBar(title: const Text("Network groups")),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            for (final id in ids) _merge(c, prefs, id, merges[id], free),
-            if (free.length > 1 && ids.every(merges.containsKey))
-              SettingsGroup(null, [
-                SettingsRow(
-                  "New merged network",
-                  leading: const Icon(Symbols.add_rounded),
-                  onTap: () {
-                    final int id = ids.isEmpty ? 1 : ids.last + 1;
-                    // One emptied by its switches can have left these.
-                    unawaited(prefs.clear(mergeScope(id)));
-                    setState(() => _draft = id);
-                  },
+            NetworkGroupCards<Network>(
+              all: [
+                for (final n in Network.values)
+                  if (present.contains(n)) n,
+              ],
+              groups: groups,
+              heading: (id) =>
+                  named(id) ??
+                  groupHeading("Group", unnamed.indexOf(id), unnamed.length),
+              look: (n) =>
+                  (title: n.label, detail: null, leading: Mark(n, size: 24)),
+              identity: (id) => SettingsRow(
+                "Name and icon",
+                leading: ExcludeSemantics(
+                  child: MergeMark(
+                    networks: groups[id]!,
+                    icon: mergeIcon(prefs, id),
+                  ),
                 ),
-              ]),
+                onTap: () => editIdentity(
+                  c,
+                  prefs,
+                  mergeScope(id),
+                  groups[id]!.first,
+                  title: "Network group",
+                  unnamedAs: unnamedMerge(prefs, id),
+                  // However many there are, they take one icon's height and
+                  // leave the name room.
+                  original: (size) => SizedBox(
+                    width: size * 1.5,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: MergeMark(networks: groups[id]!, size: size),
+                    ),
+                  ),
+                ),
+              ),
+              onAdd: (group, networks) async {
+                final int id = group ?? freeGroup(groups.keys);
+                // A group of one can have left its name and icon here.
+                if (group == null) await unmerge(prefs, id);
+                await Future.wait([
+                  for (final n in networks) setMerge(prefs, n, id),
+                ]);
+              },
+              onRemove: (id, n) => groups[id]!.length > 2
+                  ? setMerge(prefs, n, null)
+                  : unmerge(prefs, id),
+              onUngroup: (id) => unmerge(prefs, id),
+            ),
             const SettingsNote(
               Symbols.call_merge_rounded,
-              "Merged networks show as one at the top of chats and in Search, and share a timeline. The line above the message field still picks which one a message goes to. A chat's own Combine networks choice comes first.",
+              "A group shows as one chip in chats and in Search, with one timeline. You still pick which network to send on. A chat's own Combine networks choice comes first.",
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _merge(
-    BuildContext c,
-    Control prefs,
-    int id,
-    ISet<Network>? merged,
-    List<Network> free,
-  ) {
-    final ISet<Network> members = merged ?? const ISetConst({});
-    return SettingsGroup(
-      members.length > 1 ? mergeName(prefs, id) : "New merged network",
-      [
-        for (final n in Network.values)
-          if (members.contains(n) || free.contains(n))
-            SettingsRow(
-              n.label,
-              leading: Mark(n, size: 24),
-              value: members.contains(n),
-              onChanged: (on) => setMerge(prefs, n, on ? id : null),
-            ),
-        if (members.length > 1)
-          SettingsRow(
-            "Name and icon",
-            leading: switch (mergeIcon(prefs, id)) {
-              "" => const Icon(Symbols.edit_rounded),
-              final String icon => customMark(icon, members.first, 24),
-            },
-            onTap: () => editIdentity(
-              c,
-              prefs,
-              mergeScope(id),
-              members.first,
-              title: "Merged network",
-              unnamedAs: unnamedMerge(prefs, id),
-              original: (size) => MergeMark(networks: members, size: size),
-            ),
-          ),
-        if (members.isNotEmpty)
-          SettingsRow(
-            "Unmerge",
-            leading: const Icon(Symbols.call_split_rounded),
-            onTap: () async {
-              if (_draft == id) setState(() => _draft = null);
-              await unmerge(prefs, id);
-            },
-          ),
-      ],
     );
   }
 }

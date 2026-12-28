@@ -6,7 +6,7 @@ import "package:material_ui/material_ui.dart";
 import "../app/theme.dart";
 
 /// The round checkbox of anything picked out of a list: a chat, a message, a
-/// chat to forward to. The tick, and the empty box of [offered], each fade and
+/// chat to forward to. The tick, and the empty ring of [offered], each fade and
 /// grow in place, so nothing around them moves.
 class Tick extends StatelessWidget {
   const new({
@@ -17,6 +17,9 @@ class Tick extends StatelessWidget {
   });
   final double size;
   final bool ticked;
+
+  /// The ring of an [offered] box, for tests.
+  static const ValueKey<String> emptyRing = ValueKey("empty tick");
 
   /// Unticked, but showing that it can be.
   final bool offered;
@@ -33,8 +36,12 @@ class Tick extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final ColorScheme cs = Theme.of(c).colorScheme;
-    Widget face(Color fill, Color ink, IconData icon, {required bool on}) =>
-        AnimatedOpacity(
+    Widget face(
+      BoxDecoration decoration, {
+      required bool on,
+      Widget? mark,
+      Key? key,
+    }) => AnimatedOpacity(
           opacity: on ? 1 : 0,
           duration: c.motion,
           curve: Curves.easeOutCubic,
@@ -43,10 +50,11 @@ class Tick extends StatelessWidget {
             duration: c.motion,
             curve: Curves.easeOutCubic,
             child: Container(
+              key: key,
               width: size,
               height: size,
-              decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-              child: Icon(icon, size: size * 0.55, color: ink),
+              decoration: decoration,
+              child: mark,
             ),
           ),
         );
@@ -54,13 +62,26 @@ class Tick extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
+          // Material's empty round box: a ring, on the surface's colour so it
+          // shows over a photo too.
           face(
-            cs.surfaceContainerHighest,
-            cs.onSurfaceVariant,
-            Symbols.check_box_outline_blank_rounded,
+            key: emptyRing,
+            BoxDecoration(
+              color: cs.surface,
+              shape: BoxShape.circle,
+              border: Border.all(color: cs.onSurfaceVariant, width: 2),
+            ),
             on: offered && !ticked,
           ),
-          face(cs.primary, cs.onPrimary, Symbols.check_rounded, on: ticked),
+          face(
+            BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+            on: ticked,
+            mark: Icon(
+              Symbols.check_rounded,
+              size: size * 0.55,
+              color: cs.onPrimary,
+            ),
+          ),
         ],
       ),
     );

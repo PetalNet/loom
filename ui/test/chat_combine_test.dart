@@ -134,6 +134,16 @@ Future<void> _tap(WidgetTester t, String title) async {
   await t.pumpAndSettle();
 }
 
+Future<void> _remove(WidgetTester t, String network) async {
+  await t.tap(find.byTooltip("Remove $network"));
+  await t.pumpAndSettle();
+}
+
+Future<void> _tick(WidgetTester t, String network) async {
+  await t.tap(find.widgetWithText(CheckboxListTile, network));
+  await t.pumpAndSettle();
+}
+
 Map<String, Object?> _saved(Control prefs) => {
   for (final id in [_chat, _discord, _matrix])
     id: prefs.local("combined", roomScope(id)),
@@ -275,35 +285,58 @@ void main() {
   testWidgets("a network can be put in a second group", (t) async {
     final _App app = await _open(t, four: true);
     await _openPicker(t);
-    for (final row in ["Discord", "Discord (2)"]) {
-      await _tap(t, row);
-      await t.tap(find.widgetWithText(RadioListTile<String>, "Combined B"));
-      await t.pumpAndSettle();
-    }
+    await _remove(t, "Discord");
+    await _remove(t, "Discord (2)");
+    await _tap(t, "New group");
+    await _tick(t, "Discord");
+    check(find.text("Create group")).findsNothing();
+    await _tick(t, "Discord (2)");
+    await t.tap(find.text("Create group"));
+    await t.pumpAndSettle();
     check(app.prefs.local("combined", roomScope(_discord))).equals(2);
     check(app.prefs.local("combined", roomScope(_other))).equals(2);
     check(app.prefs.local("combined", roomScope(_chat))).equals(true);
+    check(find.text("Combined A")).findsOne();
+    check(find.text("Combined B")).findsOne();
   });
 
-  testWidgets("switching one network off saves the chat's choice and leaves "
-      "the app's", (t) async {
+  testWidgets("removing one network saves the chat's choice and leaves the "
+      "app's", (t) async {
     final _App app = await _open(t);
     await _openPicker(t);
     check(find.text("Follows Settings › Chats")).findsOne();
-    await _tap(t, "Matrix");
+    await _remove(t, "Matrix");
     check(_saved(app.prefs))
         .deepEquals({_chat: true, _discord: true, _matrix: false});
     check(app.prefs.local("combined", null)).equals(true);
     check(find.text("Only this chat")).findsOne();
   });
 
-  testWidgets("All networks switches every network at once", (t) async {
+  testWidgets("removing one of two networks leaves no group", (t) async {
     final _App app = await _open(t, own: {_matrix: false});
     await _openPicker(t);
-    await _tap(t, "All networks");
+    await _remove(t, "Discord");
+    check(_saved(app.prefs))
+        .deepEquals({_chat: false, _discord: false, _matrix: false});
+    check(find.text("Combined")).findsNothing();
+  });
+
+  testWidgets("a network is added back to its group", (t) async {
+    final _App app = await _open(t, own: {_matrix: false});
+    await _openPicker(t);
+    await _tap(t, "Add network");
+    await _tick(t, "Matrix");
+    await t.tap(find.text("Add"));
+    await t.pumpAndSettle();
     check(_saved(app.prefs))
         .deepEquals({_chat: true, _discord: true, _matrix: true});
-    await _tap(t, "All networks");
+    check(find.text("Separate")).findsNothing();
+  });
+
+  testWidgets("a group is taken apart at once", (t) async {
+    final _App app = await _open(t);
+    await _openPicker(t);
+    await _tap(t, "Ungroup");
     check(_saved(app.prefs))
         .deepEquals({_chat: false, _discord: false, _matrix: false});
   });
@@ -335,7 +368,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text("Combine networks"));
     await t.pumpAndSettle();
-    check(_row("All networks")).findsOne();
+    check(_row("Ungroup")).findsOne();
   });
 
   testWidgets("a chat on one network has no Combine networks in its menu", (

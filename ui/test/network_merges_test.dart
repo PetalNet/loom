@@ -131,7 +131,15 @@ List<String> _shown() => [
 Future<void> _openMerges(WidgetTester t) async {
   await _press(t, find.byTooltip("Account and Settings"));
   await _press(t, find.text("Chats").last);
-  await _press(t, find.text("Merged networks"));
+  await _press(t, find.text("Network groups"));
+}
+
+Future<void> _newGroup(WidgetTester t, List<String> networks) async {
+  await _press(t, find.text("New group"));
+  for (final network in networks) {
+    await _press(t, find.widgetWithText(CheckboxListTile, network));
+  }
+  await _press(t, find.text("Create group"));
 }
 
 void main() {
@@ -190,12 +198,10 @@ void main() {
     check(find.text("Texting")).findsOne();
   });
 
-  testWidgets("two networks are merged from Settings", (t) async {
+  testWidgets("two networks are grouped from Settings", (t) async {
     final Control prefs = await _app(t, merged: false);
     await _openMerges(t);
-    await _press(t, find.text("New merged network"));
-    await _press(t, find.text("Google Chat"));
-    await _press(t, find.text("Matrix"));
+    await _newGroup(t, ["Google Chat", "Matrix"]);
     check(prefs.local("merge", "network:chat")).equals(1);
     check(prefs.local("merge", "network:matrix")).equals(1);
   });
@@ -219,10 +225,23 @@ void main() {
   testWidgets("a merge can be taken apart", (t) async {
     final Control prefs = await _app(t);
     await _openMerges(t);
-    await _press(t, find.text("Unmerge"));
+    await _press(t, find.text("Ungroup"));
     check(prefs.local("merge", "network:chat")).isNull();
     check(prefs.local("merge", "network:matrix")).isNull();
     check(prefs.local("name", "merge:1")).isNull();
+  });
+
+  testWidgets("a third network joins a group and leaves it again", (t) async {
+    final Control prefs = await _app(t);
+    await _openMerges(t);
+    await _press(t, find.text("Add network"));
+    await _press(t, find.widgetWithText(CheckboxListTile, "Discord"));
+    await _press(t, find.text("Add"));
+    check(prefs.local("merge", "network:discord")).equals(1);
+    await _press(t, find.byTooltip("Remove Discord"));
+    check(prefs.local("merge", "network:discord")).isNull();
+    check(prefs.local("merge", "network:chat")).equals(1);
+    check(prefs.local("name", "merge:1")).equals("Texting");
   });
 
   testWidgets("two logins on one network of a merge keep their own chips", (
@@ -265,14 +284,28 @@ void main() {
     check(find.text("Theo")).findsOne();
   });
 
-  testWidgets("a merge emptied by its switches forgets its name", (t) async {
+  testWidgets("a group left with one network forgets its name", (t) async {
     final Control prefs = await _app(t);
     await _openMerges(t);
-    await _press(t, find.text("Google Chat"));
-    await _press(t, find.text("Matrix"));
-    await _press(t, find.text("New merged network"));
-    await _press(t, find.text("Google Chat"));
-    await _press(t, find.text("Matrix"));
+    await _press(t, find.byTooltip("Remove Matrix"));
+    check(prefs.local("merge", "network:chat")).isNull();
+    await _newGroup(t, ["Google Chat", "Matrix"]);
+    check(prefs.local("merge", "network:chat")).equals(1);
+    check(prefs.local("name", "merge:1")).isNull();
+  });
+
+  testWidgets("a group of one left by the last build is a network to group", (
+    t,
+  ) async {
+    final Control prefs = await _app(t, merged: false);
+    await prefs.set("merge", 1, scope: "network:${Network.discord.name}");
+    await prefs.set("name", "Old", scope: "merge:1");
+    await t.pumpAndSettle();
+    await _openMerges(t);
+    check(find.text("Ungroup")).findsNothing();
+    await _newGroup(t, ["Google Chat", "Matrix"]);
+    check(prefs.local("merge", "network:discord")).isNull();
+    check(prefs.local("merge", "network:chat")).equals(1);
     check(prefs.local("name", "merge:1")).isNull();
   });
 }
