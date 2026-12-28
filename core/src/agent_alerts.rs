@@ -12,20 +12,14 @@
 //! rules are applied to them once decrypted, here and by other clients.
 use super::{LoomClient, SdkResult};
 use anyhow::Result;
-use matrix_sdk::{
-    Room,
-    ruma::{
-        api::client::push::{delete_pushrule, get_pushrules_all, set_pushrule},
-        api::error::ErrorKind,
-        push::{
-            EventMatchConditionData, NewConditionalPushRule, NewPushRule, PushCondition, RuleKind,
-        },
-        serde::Raw,
-    },
+use matrix_sdk::ruma::{
+    api::client::push::{delete_pushrule, get_pushrules_all, set_pushrule},
+    api::error::ErrorKind,
+    push::{EventMatchConditionData, NewConditionalPushRule, NewPushRule, PushCondition, RuleKind},
 };
 use std::collections::BTreeMap;
 
-const PREFIX: &str = "dev.petalnet.loom.agent.";
+pub(crate) const PREFIX: &str = "dev.petalnet.loom.agent.";
 
 /// The kinds of message that alert on their own, and their part of a rule ID.
 const KINDS: [(&str, &str); 3] = [
@@ -109,21 +103,6 @@ impl LoomClient {
             }
         }
         Ok(())
-    }
-
-    /// Whether one of these rules is what decides `event`, as decrypted. The
-    /// homeserver pushes an encrypted message without having seen it.
-    pub(crate) async fn quieted<T>(&self, room: &Room, event: &Raw<T>) -> bool {
-        let Ok(rules) = self.client.account().push_rules().await else {
-            return false;
-        };
-        let Ok(Some(context)) = room.push_condition_room_ctx().await else {
-            return false;
-        };
-        rules
-            .get_match(event, &context)
-            .await
-            .is_some_and(|r| r.rule_id().starts_with(PREFIX))
     }
 }
 
