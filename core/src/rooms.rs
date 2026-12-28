@@ -11,6 +11,7 @@ use std::{collections::HashSet, time::Duration};
 use anyhow::{Result, bail, ensure};
 use matrix_sdk::{
     Room, RoomState,
+    deserialized_responses::RawAnySyncOrStrippedState as RawState,
     ruma::{
         OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UserId,
         api::{
@@ -18,7 +19,7 @@ use matrix_sdk::{
             error::ErrorKind,
         },
         events::{
-            InitialStateEvent,
+            InitialStateEvent, StateEventType,
             direct::{DirectEventContent, DirectUserIdentifier},
             room::{avatar::RoomAvatarEventContent, encryption::RoomEncryptionEventContent},
         },
@@ -28,7 +29,7 @@ use matrix_sdk::{
 use matrix_sdk_common::timeout::timeout;
 
 use crate::{
-    Instant, LoomClient, SdkResult, avatar_source, bridge_accounts, own_bridge_bot,
+    BRIDGE_STATE, Instant, LoomClient, SdkResult, avatar_source, bridge_accounts, own_bridge_bot,
     pins::{clean_line, name_beside_id},
 };
 
@@ -157,6 +158,27 @@ pub(crate) async fn only_with(
     Ok(found)
 }
 
+/// Whether the synced state has `room` as a bridge's portal, where what is
+/// written reaches the bridged chat.
+async fn portal(room: &Room) -> Result<bool> {
+    for kind in BRIDGE_STATE {
+        let events = room
+            .get_state_events(StateEventType::from(kind))
+            .await
+            .sdk()?;
+        for event in events {
+            let raw = match &event {
+                RawState::Sync(raw) => raw.get_field::<serde_json::Value>("content"),
+                RawState::Stripped(raw) => raw.get_field::<serde_json::Value>("content"),
+            };
+            if raw?.is_some_and(|c| c.as_object().is_some_and(|c| !c.is_empty())) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 impl LoomClient {
     /// Stops a chat that was just created from being used unless it is
     /// encrypted. Encryption is asked for in the creation itself, and the SDK
@@ -204,7 +226,7 @@ impl LoomClient {
         let rooms = listed.chain(started.iter().filter_map(|id| self.client.get_room(id)));
         let mut left = Vec::new();
         for room in rooms {
-            if room.state() != RoomState::Joined || room.is_tombstoned() {
+            if room.state() != RoomState::Joined || room.is_tombstoned() || portal(&room).await? {
                 continue;
             }
             let Ok(here) = crate::members::on_server(&room).await else {
@@ -424,6 +446,9 @@ impl LoomClient {
         for room in self.client.get_dm_rooms(&user) {
             // Sync lists it now, so it is a chat like any other.
             started.retain(|id| id != room.room_id());
+            if guarded && portal(&room).await? {
+                continue;
+            }
             if only_with(&room, &user, &accounts).await?
                 && self.reopens(&room, &user, guarded).await?
             {

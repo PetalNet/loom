@@ -14,6 +14,7 @@ use matrix_sdk::{
     Room, RoomState,
     ruma::{
         UserId,
+        api::client::state::get_state_events,
         events::{StateEventType, room::message::RoomMessageEventContent},
     },
 };
@@ -21,7 +22,8 @@ use matrix_sdk_common::timeout::timeout;
 use serde_json::Value;
 
 use crate::{
-    LoomClient, Roster, SdkResult, bot_protocol, bridge_accounts, bridge_host_in, bridge_info,
+    BRIDGE_STATE, LoomClient, Roster, SdkResult, bot_protocol, bridge_accounts, bridge_host_in,
+    bridge_info,
     rooms::{full_user_id, only_with},
 };
 
@@ -52,8 +54,8 @@ pub struct OwnBridgeBot {
 pub enum BotCommand {
     /// The server has it.
     Sent,
-    /// The chat is not between this account and the bot alone, so nothing
-    /// was sent.
+    /// The chat is not between this account and the bot alone, or it is a
+    /// bridged one, so nothing was sent.
     NotAlone,
     /// The chat was shown as encrypted and is not, so nothing was sent.
     NotEncrypted,
@@ -67,19 +69,14 @@ pub enum BotCommand {
 
 /// The one other member of a chat this account has joined, joined or
 /// invited, by the membership events' state keys: who a bot's chat is with.
-/// None when anyone else is there, and in a bridge's portal, where a command
-/// would act on the bridged chat; `bot` says the room is known to be a
-/// bridge bot's own chat whatever bridge event it holds.
+/// None when anyone else is there, and in a bridge's portal, where what is
+/// written reaches the bridged chat. A portal can look like a chat with the
+/// bot alone: a bridge need not put the people of a group in its room.
 ///
 /// It is what the synced state says, for showing. Before anything is sent the
 /// server is asked ([`only_with`]).
-pub(crate) async fn lone_member(
-    room: &Room,
-    roster: &Roster,
-    bot: bool,
-    portal: bool,
-) -> Option<String> {
-    if (portal && !bot) || roster.count(room).await?.active() != 2 {
+pub(crate) async fn lone_member(room: &Room, roster: &Roster, portal: bool) -> Option<String> {
+    if portal || roster.count(room).await?.active() != 2 {
         return None;
     }
     let me = room.own_user_id().as_str();
@@ -246,10 +243,11 @@ impl LoomClient {
     }
 
     /// Whether the server has nobody but this account and `user_id` in the
-    /// room, invited people included. Fails when it does not say.
+    /// room, invited people included, and the room is no bridge's portal.
+    /// Fails when it does not say.
     pub async fn only_bot_in(&self, room_id: &str, user_id: &str) -> Result<bool> {
         let (room, user) = (self.room(room_id)?, user(user_id)?);
-        Ok(room.state() == RoomState::Joined && alone_with(&room, &user).await?)
+        Ok(room.state() == RoomState::Joined && self.private_with(&room, &user).await?)
     }
 
     /// The chat with the bot `user_id` alone: the one this account has, an
@@ -271,20 +269,21 @@ impl LoomClient {
             let listed = room.direct_targets().iter().any(|t| *t == user);
             let roster = Roster::default();
             // Cheap first: most rooms are not with this bot.
-            if !listed
-                && lone_member(&room, &roster, true, false).await.as_deref() != Some(user.as_str())
+            if !listed && lone_member(&room, &roster, false).await.as_deref() != Some(user.as_str())
             {
                 continue;
             }
             let bridge = bridge_info(&room, &accounts, &roster).await;
-            if bridge.bot || !bridge.portal {
+            if !bridge.portal {
                 let encrypted = room.latest_encryption_state().await.sdk()?.is_encrypted();
                 fitting.push((!encrypted, room));
             }
         }
         fitting.sort_by_key(|(plain, _)| *plain);
         for (plain, room) in fitting {
-            if alone_with(&room, &user).await? && !(plain && self.open_to_others(&room).await?) {
+            if self.private_with(&room, &user).await?
+                && !(plain && self.open_to_others(&room).await?)
+            {
                 return Ok(room.room_id().to_string());
             }
         }
@@ -350,8 +349,27 @@ impl LoomClient {
                 return Ok(Some(BotCommand::Open));
             }
         }
-        let alone = room.state() == RoomState::Joined && alone_with(room, user).await?;
+        let alone = room.state() == RoomState::Joined && self.private_with(room, user).await?;
         Ok((!alone).then_some(BotCommand::NotAlone))
+    }
+
+    /// Whether what is written in `room` reaches `user` and nobody else, by
+    /// what the server says now: nobody else is there, and it is no bridge's
+    /// portal. The members alone don't tell: the people of a bridged group
+    /// need not be among them.
+    async fn private_with(&self, room: &Room, user: &UserId) -> Result<bool> {
+        let request = get_state_events::v3::Request::new(room.room_id().to_owned());
+        for event in self.client.send(request).await.sdk()?.room_state {
+            // One that can't be read could be the bridge's.
+            let event: Value = event.deserialize_as_unchecked()?;
+            if BRIDGE_STATE.iter().any(|kind| event["type"] == *kind)
+                && event["content"].as_object().is_some_and(|c| !c.is_empty())
+            {
+                return Ok(false);
+            }
+        }
+        // Who is there is asked last, so that it is the newest answer.
+        alone_with(room, user).await
     }
 
     /// Whether someone who is not in `room`, and whom nobody in it lets in,
@@ -476,10 +494,22 @@ mod tests {
         let loom = LoomClient::new(client.clone(), std::env::temp_dir());
         let mine = member(client.user_id().unwrap().as_str(), "join");
         let mut join = json!({});
+        let mut states = std::collections::HashMap::new();
         for (room, mut state) in rooms {
             state.push(mine.clone());
+            states.insert(room.to_owned(), state.clone());
             join[room] = json!({"state": {"events": state}});
         }
+        // Unless a test has the server hold something else ([`server_holds`]).
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/[^/]+/state$"))
+            .respond_with(move |req: &Request| {
+                let room = req.url.path().split('/').rev().nth(1).unwrap();
+                let room = room.replace("%21", "!").replace("%3A", ":");
+                ResponseTemplate::new(200).set_body_json(states.get(&room).unwrap_or(&vec![]))
+            })
+            .mount(server.server())
+            .await;
         server
             .mock_sync()
             .respond_with_code_and_json(
@@ -500,6 +530,16 @@ mod tests {
             .await;
         client.sync_once(Default::default()).await.unwrap();
         (client, loom)
+    }
+
+    /// Has the server answer a request for a room's whole state with
+    /// `events`, before any answer mounted later.
+    async fn server_holds(server: &MatrixMockServer, events: Vec<Value>) {
+        Mock::given(method("GET"))
+            .and(path_regex(r"/rooms/[^/]+/state$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(events))
+            .mount(server.server())
+            .await;
     }
 
     /// A room this account only asks to join is no bot's chat, even one that
@@ -717,6 +757,18 @@ mod tests {
             ),
             // A bridged chat everyone else has left.
             (vec![member(BOT, "join"), portal()], None),
+            // One where the bridge has put only its bot, which says it is one.
+            (
+                vec![
+                    {
+                        let mut bot = member(BOT, "join");
+                        bot["content"]["com.beeper.bridge.is_bridge_bot"] = json!(true);
+                        bot
+                    },
+                    portal(),
+                ],
+                None,
+            ),
         ] {
             let server = MatrixMockServer::new().await;
             let (client, _) = account(&server, state.clone(), &[], vec![]).await;
@@ -1154,5 +1206,84 @@ mod tests {
             let encrypts = created[0]["initial_state"].as_array().unwrap();
             assert!(encrypts.iter().any(|e| e["type"] == "m.room.encryption"));
         }
+    }
+
+    /// A Telegram group this account's bridge brought over, where the bridge
+    /// has put nobody but its bot: everyone else is only on Telegram. It
+    /// looks like a chat with the bot alone, and what is written there goes
+    /// to the group.
+    fn silent_group() -> (Vec<Value>, Value) {
+        let bot = "@sh-telegrambot:beeper.local";
+        let mut joined = member(bot, "join");
+        joined["content"]["com.beeper.bridge.is_bridge_bot"] = json!(true);
+        let state = vec![
+            joined,
+            json!({
+                "type": "m.bridge", "state_key": "group", "sender": bot, "room_id": ROOM,
+                "event_id": "$bridge", "origin_server_ts": 1,
+                "content": {"bridgebot": bot, "com.beeper.bridge_name": "sh-telegram",
+                    "protocol": {"id": "telegram"}, "channel": {"id": "channel:42"}},
+            }),
+        ];
+        let accounts = json!({"bridges": {"sh-telegram":
+            {"bridgeState": {"bridgeType": "telegram", "isSelfHosted": true}}}});
+        (state, accounts)
+    }
+
+    #[tokio::test]
+    async fn a_portal_with_only_the_bridge_bot_is_not_its_chat() {
+        let bot = "@sh-telegrambot:beeper.local";
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        access(&server, Some("invite"), Some("shared")).await;
+        let (state, accounts) = silent_group();
+        server_holds(&server, state.clone()).await;
+        let data = json!({"type": "com.beeper.bridge_state", "content": accounts});
+        let direct = json!({"type": "m.direct", "content": {bot: [ROOM]}});
+        let (client, loom) =
+            account(&server, state, &[member(bot, "join")], vec![data, direct]).await;
+        let sent = sends(&server).await;
+        let created = creates(&server).await;
+
+        let room = client
+            .get_room(matrix_sdk::ruma::room_id!("!bot:loom.test"))
+            .unwrap();
+        let row = crate::summarize(&room, &accounts).await;
+        assert!(!row.is_bridge_bot, "offered as the bot's chat");
+        assert_eq!(row.lone_member, None);
+        assert!(!loom.only_bot_in(ROOM, bot).await.unwrap());
+        assert_eq!(
+            loom.send_bot_command(ROOM, bot, "login", false)
+                .await
+                .unwrap(),
+            BotCommand::NotAlone
+        );
+        assert!(sent.lock().unwrap().is_empty());
+        // A chat of its own is started instead.
+        let _ = loom.bot_chat(bot).await;
+        assert_eq!(created.lock().unwrap().len(), 1);
+    }
+
+    /// The bridge state is asked of the server too: sync may not have
+    /// brought it yet.
+    #[tokio::test]
+    async fn a_command_is_not_sent_into_a_room_the_server_says_is_bridged() {
+        let bot = "@sh-telegrambot:beeper.local";
+        let server = MatrixMockServer::new().await;
+        server.mock_room_state_encryption().plain().mount().await;
+        access(&server, Some("invite"), Some("shared")).await;
+        server_holds(&server, silent_group().0).await;
+        let there = [member(bot, "join")];
+        let (_, loom) = account(&server, there.to_vec(), &there, vec![]).await;
+        let sent = sends(&server).await;
+
+        assert!(!loom.only_bot_in(ROOM, bot).await.unwrap());
+        assert_eq!(
+            loom.send_bot_command(ROOM, bot, "login", false)
+                .await
+                .unwrap(),
+            BotCommand::NotAlone
+        );
+        assert!(sent.lock().unwrap().is_empty());
     }
 }
