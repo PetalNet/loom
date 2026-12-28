@@ -341,11 +341,15 @@ class ChatPage extends HookConsumerWidget {
                         Expanded(
                           child: Stack(
                             children: [
+                              // Its own overlay, so a message's hover
+                              // actions never draw over the header.
                               Positioned.fill(
-                                child: ChatMessages(
-                                  behind: behind,
-                                  keyboard: keyboard,
-                                  over: floating ? NetworkChips.room : 0,
+                                child: Overlay.wrap(
+                                  child: ChatMessages(
+                                    behind: behind,
+                                    keyboard: keyboard,
+                                    over: floating ? NetworkChips.room : 0,
+                                  ),
                                 ),
                               ),
                               // Messages pass behind it, on both sides.

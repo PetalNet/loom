@@ -1,6 +1,8 @@
 import "dart:ui" show CheckedState;
 
 import "package:checks/checks.dart";
+import "package:flutter/foundation.dart";
+import "package:flutter/gestures.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
@@ -9,6 +11,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "fixed_clock.dart";
@@ -228,5 +231,48 @@ void main() {
     await t.tap(find.byTooltip("Forward"));
     await t.pumpAndSettle();
     check(find.text("Forward 2 messages to")).findsOne();
+  });
+
+  testWidgets("the hover actions stay away while ticking", (t) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await open(t);
+    final Finder more = find.byIcon(Symbols.more_vert_rounded).hitTestable();
+    final Finder reply = find.byTooltip("Reply").hitTestable();
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: Offset.zero);
+    Future<void> rest(String words) async {
+      await mouse.moveTo(t.getCenter(message(words)));
+      await t.pump(const Duration(milliseconds: 200));
+      await t.pumpAndSettle();
+    }
+
+    await rest("seed trays");
+    check(reply).findsOne();
+    await t.tap(
+      find.descendant(
+        of: find.ancestor(of: reply, matching: find.byType(Row)).first,
+        matching: more,
+      ),
+    );
+    await t.pumpAndSettle();
+    // The pill's More opens the menu, which keeps Select under its own More.
+    await t.tap(find.text("More"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Select"));
+    await t.pumpAndSettle();
+    check(find.text("1 selected")).findsOne();
+    // Not merely unseen: nothing is left for Tab to reach.
+    check(find.byTooltip("Reply")).findsNothing();
+    await rest("the hose");
+    check(reply).findsNothing();
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    await mouse.moveTo(Offset.zero);
+    await rest("the hose");
+    check(reply).findsOne();
+    debugDefaultTargetPlatformOverride = null;
   });
 }
