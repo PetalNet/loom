@@ -363,6 +363,9 @@ typedef InboxRowSpec = ({
   bool tagged,
   bool compact,
   bool hash,
+
+  /// It is listed under its server's own heading.
+  bool grouped,
 });
 
 @Riverpod(dependencies: [])

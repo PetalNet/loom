@@ -236,6 +236,7 @@ class _ChannelsView extends HookConsumerWidget {
           tagged: false,
           compact: true,
           hash: g.server,
+          grouped: g.server,
         )),
     ];
 
@@ -359,6 +360,7 @@ class _ChannelsView extends HookConsumerWidget {
                           tagged: false,
                           compact: true,
                           hash: false,
+                          grouped: true,
                         )),
                       Align(
                         alignment: AlignmentDirectional.centerEnd,
@@ -452,6 +454,7 @@ class _ChannelsView extends HookConsumerWidget {
                           tagged: true,
                           compact: false,
                           hash: false,
+                          grouped: false,
                         )),
                       );
                     }
