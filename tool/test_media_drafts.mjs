@@ -4,17 +4,37 @@
 // Needs Chrome or Chromium; LOOM_CHROME names another binary.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { findChrome } from "./load_report.mjs";
+const chrome =
+  process.env.LOOM_CHROME ??
+  process.env.CHROME_BIN ??
+  [
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].find((path) => existsSync(path));
 
 // Runs in the page. What it returns is compared below.
 async function exercise() {
-  const drafts = window.loomMediaDrafts;
+  const { otherTab, loomMediaDrafts: drafts } = window;
+  // Neither tab stores its key before both have made one.
+  const make = crypto.subtle.generateKey;
+  let made = 0;
+  let bothMade;
+  const both = new Promise((done) => (bothMade = done));
+  crypto.subtle.generateKey = async (...how) => {
+    const key = await make.apply(crypto.subtle, how);
+    if (++made === 2) bothMade();
+    await both;
+    return key;
+  };
   const id = (scope) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
   const raw = (use) =>
     new Promise((done, fail) => {
@@ -30,21 +50,37 @@ async function exercise() {
         tx.onabort = () => fail(tx.error);
       };
     });
-  // Puts something of this size that no key opens in the draft's place.
-  const damage = async (scope, size) => {
+  const row = async (scope) => {
     const key = await id(scope);
-    await raw((store) => store.put({ iv: new Uint8Array(12), body: new Uint8Array(size).buffer }, key));
+    return raw((store) => store.get(key));
   };
+  const put = async (scope, sealed) => {
+    const key = await id(scope);
+    await raw((store) => store.put(sealed, key));
+  };
+  // Puts something of this size that no key opens in the draft's place.
+  const damage = (scope, size) => put(scope, { iv: new Uint8Array(12), body: new Uint8Array(size).buffer });
   const read = async (scope) => {
     const found = await drafts.read(scope);
     return found ? [...found] : found;
   };
   const seen = {};
-  await drafts.write("a", new Uint8Array([1, 2]), false);
-  await drafts.write("b", new Uint8Array([3]), false);
+  await Promise.all([
+    drafts.write("a", new Uint8Array([1, 2]), false),
+    otherTab.write("b", new Uint8Array([3]), false),
+  ]);
   seen.saved = [await read("a"), await read("b"), await read("c")];
   const sealed = await raw((store) => store.getAll());
   seen.sealed = sealed.filter((row) => row.body).map((row) => row.body.byteLength).sort();
+  seen.exportable = (await raw((store) => store.get("key"))).extractable;
+  // Sealed again, the same draft is sealed differently.
+  const [first, b] = [await row("a"), await row("b")];
+  await drafts.write("a", new Uint8Array([1, 2]), false);
+  seen.sameNonce = String(first.iv) === String((await row("a")).iv);
+  // One chat's draft in another's place.
+  await put("b", first);
+  seen.moved = await read("b");
+  await put("b", b);
   await damage("a", 21);
   seen.damaged = await read("a");
   await drafts.write("a", new Uint8Array([9]), true);
@@ -52,9 +88,8 @@ async function exercise() {
   // Only the first damaged one is kept apart.
   await damage("a", 22);
   await drafts.write("a", new Uint8Array([8]), true);
-  const aside = await id("a aside");
   seen.again = [await read("a"), await read("b"), await drafts.count()];
-  seen.apart = (await raw((store) => store.get(aside))).body.byteLength;
+  seen.apart = (await row("a aside")).body.byteLength;
   await drafts.write("a", null, false);
   seen.cleared = [await read("a"), await drafts.count()];
   await drafts.discardAll();
@@ -63,7 +98,6 @@ async function exercise() {
 }
 
 test("saved attachments are sealed, and a damaged one is kept apart", { timeout: 60000 }, async (t) => {
-  const chrome = findChrome();
   assert.ok(chrome, "Chrome was not found; set LOOM_CHROME to its binary");
   const page = await readFile(new URL("../ui/web/index.html", import.meta.url), "utf8");
   const source = /window\.loomMediaDrafts = \(\(\) => \{[\s\S]*?\n    \}\)\(\);/.exec(page)?.[0];
@@ -80,6 +114,8 @@ test("saved attachments are sealed, and a damaged one is kept apart", { timeout:
     }
     response.setHeader("content-type", "text/html");
     response.end(`<!doctype html><script>${source}
+      window.otherTab = window.loomMediaDrafts;
+      ${source}
       (${exercise})().catch((error) => String(error)).then((seen) =>
         fetch("/", { method: "POST", body: JSON.stringify(seen) }));</script>`);
   });
@@ -113,6 +149,9 @@ test("saved attachments are sealed, and a damaged one is kept apart", { timeout:
     saved: [[1, 2], [3], null],
     // AES-GCM adds 16 bytes to each.
     sealed: [17, 18],
+    exportable: false,
+    sameNonce: false,
+    moved: false,
     damaged: false,
     replaced: [[9], 3],
     again: [[8], [3], 3],

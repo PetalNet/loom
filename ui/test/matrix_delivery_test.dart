@@ -40,6 +40,33 @@ void main() {
       check(stopped).isTrue();
     },
   );
+  testWidgets("a delivery Android has shut down reports nothing more", (
+    t,
+  ) async {
+    const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    for (final shutDown in [false, true]) {
+      final reports = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == "report") {
+          reports.add(call.arguments);
+          return true;
+        }
+        if (shutDown) {
+          await messenger.handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(const MethodCall("shutdown")),
+            (_) {},
+          );
+        }
+        throw PlatformException(code: "gone");
+      });
+      await runMatrixDelivery((_) {});
+      check(reports).deepEquals([if (!shutDown) "failed"]);
+    }
+  });
   testWidgets("restore, explicit choice and sign-out use distinct operations", (
     t,
   ) async {

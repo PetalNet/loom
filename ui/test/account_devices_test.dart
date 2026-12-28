@@ -558,6 +558,55 @@ void main() {
     check(find.widgetWithText(SettingsRow, "Contacts").evaluate()).isNotEmpty();
   });
 
+  testWidgets("sync details show whole on a small phone", (t) async {
+    await t.binding.setSurfaceSize(const Size(360, 560));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final MockLoom session = (await _phone(t)).session;
+    ProviderScope.containerOf(t.element(find.byType(AccountDevices)))
+        .read(addressBookProvider(session))
+      ..pending = false
+      ..status = "Synced"
+      ..notifyListeners();
+    await t.pumpAndSettle();
+    await t.tap(find.text("Synced"));
+    await t.pumpAndSettle();
+    final Finder sheet = find.byType(BottomSheet);
+    for (final row in ["Messages", "Contacts", "iMessage"]) {
+      check(find.descendant(of: sheet, matching: find.text(row)).hitTestable())
+          .findsOne();
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets("Back leaves the account page", (t) async {
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => _Stored())],
+        child: MaterialApp(
+          home: Builder(
+            builder: (c) => TextButton(
+              onPressed: () => Navigator.of(c).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => AccountDevices(service: _Account()),
+                ),
+              ),
+              child: const Text("Account"),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Its indicator may spin, so nothing here waits for the page to rest.
+    await t.tap(find.text("Account"));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    check(find.byType(AccountDevices)).findsOne();
+    await t.binding.handlePopRoute();
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    check(find.byType(AccountDevices)).findsNothing();
+  });
+
   /// Taps sign out on the page and waits for its confirmation.
   Future<void> askToSignOut(WidgetTester t) async {
     // The drafts' queue may still hold the last test's work, whose clock has
@@ -1348,6 +1397,24 @@ void main() {
     "session": "proof",
     "page": approval,
   };
+
+  testWidgets("the devices page shows it is loading until they are there", (
+    t,
+  ) async {
+    final account = _Account()..slow = Completer<void>();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [accountProvider.overrideWithBuild((_, _) => MockLoom())],
+        child: MaterialApp(home: AccountSessions(service: account)),
+      ),
+    );
+    await t.pump();
+    check(find.byType(LinearProgressIndicator)).findsOne();
+    account.slow!.complete();
+    await t.pumpAndSettle();
+    check(find.byType(LinearProgressIndicator)).findsNothing();
+    check(find.text("Desk laptop")).findsOne();
+  });
 
   testWidgets("a device is signed out once that was approved in the browser", (
     t,

@@ -1,0 +1,15 @@
+{
+  "input": {
+    "self_signing_private_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+    "self_signing_public_key": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+    "user_id": "@alice:example.org",
+    "room_id": "!lobby:example.org"
+  },
+  "plaintext": "{\"body\":\"Running ten minutes late\",\"m.relates_to\":{\"m.in_reply_to\":{\"event_id\":\"$original:example.org\"}},\"replaces\":0,\"ts\":1766707200000}",
+  "event": {
+    "algorithm": "dev.petalnet.draft.v1.xchacha20-poly1305",
+    "key_id": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+    "nonce": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZX",
+    "ciphertext": "rsVxiTugk6jGSiUmwLbSHNDSnfIKniafZg1xIehqFBZ4BCJxCxCGURhmQvRJqa99zQ1yt0IP+aF1v90YjB6d/qPoNQgHryOVdob5ASx6DzfScZqJtsz8SgyfPdBVZIvZ0dBbaIExDjq/O6XgaCQuLlYoOz7aNhozmKfh0e9AoSfeMIsu+GGqNgp+D3fvTcvC26D9PUy68w/2g4YwJ3xHbwrB08l2hMnMDlc59VRkecyrq6IjR0r7clkrtxm0imOHLHPCulbVV6GbCQgPZ/aRDR9bA4GV9o+FcHhhnI9AKLid/7vwChvP2VHY1ahnn2AJueWWsPMHL0QxNzSlLf5DD1ft62lOZzzPZxifnIZi738"
+  }
+}

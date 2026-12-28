@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:typed_data";
 
+import "package:clock/clock.dart";
 import "package:flutter/services.dart" show rootBundle;
 import "package:http/http.dart" as http;
 import "package:loom_contacts/loom_contacts.dart";
@@ -50,7 +51,7 @@ final class MockSignIn implements SignIn {
 
   @override
   Future<String> requestCode(String email) async =>
-      _request = "preview-${DateTime.now().microsecondsSinceEpoch}";
+      _request = "preview-${clock.now().microsecondsSinceEpoch}";
 
   @override
   Future<LoomSession> code({
@@ -161,7 +162,7 @@ class MockLoom
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
   }) : _invites = [...invites] {
-    final DateTime base = now ?? DateTime.now();
+    final DateTime base = now ?? clock.now();
     day = DateTime(base.year, base.month, base.day);
     void add(
       String id,

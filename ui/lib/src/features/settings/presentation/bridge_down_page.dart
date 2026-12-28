@@ -1,5 +1,6 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -252,7 +253,7 @@ class _Down extends HookConsumerWidget {
             detail: [
               ?bridge.code,
               if (since != null)
-                "${dayLabel(since, DateTime.now())} · ${DateFormat.jm().format(since)}",
+                "${dayLabel(since, clock.now())} · ${DateFormat.jm().format(since)}",
               shownId(bridge.bot),
             ].join("\n"),
             leading: const Icon(Symbols.smart_toy_rounded),

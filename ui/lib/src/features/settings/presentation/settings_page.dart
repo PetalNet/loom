@@ -1,3 +1,4 @@
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, StringProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -512,7 +513,7 @@ class SettingsPage extends HookConsumerWidget {
             "Ghost Mode everywhere",
             leading: const Icon(Symbols.visibility_off_rounded),
             detail: ghostGlobal
-                ? switch (ghostRemaining(ghostUntil, DateTime.now())) {
+                ? switch (ghostRemaining(ghostUntil, clock.now())) {
                     final String left? => "On · $left left",
                     null => "On until turned off",
                   }

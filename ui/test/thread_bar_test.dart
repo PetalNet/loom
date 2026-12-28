@@ -280,12 +280,24 @@ void main() {
       word(t).say(Line(text));
       await t.pump();
       var both = 0;
+      Offset? tip;
       for (var i = 0; i < 400 && (i < 4 || thread(t).moving); i++) {
         await t.pump(_frame);
         whole(t, "$text, frame $i");
         final List<List<Offset>> d = thread(t).drawn;
-        if (d.length < 2) continue;
+        if (d.length < 2) {
+          if (tip case final Offset before) {
+            expect(
+              (d.single.last - before).distance,
+              lessThan(3.6),
+              reason: "$text, frame $i: it jumps into place",
+            );
+          }
+          tip = null;
+          continue;
+        }
         both++;
+        tip = d[1].last;
         bool above(Offset p) => p.dy < _inset + 56 && p.dx < 330;
         final List<double> left = [
           for (final p in d[0])

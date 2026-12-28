@@ -42,7 +42,7 @@ lands on one platform only names the issue that tracks the other.
 | [`vendor/`](vendor/) | Third-party crates with Loom's patches, applied through `[patch.crates-io]` in the root `Cargo.toml`. |
 | [`ui/`](ui/) | The Loom app for Android and the web. See [`ui/README.md`](ui/README.md) for its architecture, state management and design notes. |
 | [`tool/`](tool/) | Build and release tooling, including the F-Droid importer. |
-| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), how [drafts](docs/drafts.md) sync and the [format proposed for them](docs/draft-sync-msc.md), and the original [architecture spike report](docs/spike-report.md). |
+| [`docs/`](docs/) | Design and engineering notes: how the [Channels tab](docs/channels.md) and [threads](docs/threads.md) work, how [things move](docs/motion.md), how to [write tests](docs/testing.md), how [drafts](docs/drafts.md) sync and the [format proposed for them](docs/draft-sync-msc.md), and the original [architecture spike report](docs/spike-report.md). |
 
 ## Building from source
 
@@ -80,8 +80,15 @@ cd ui && flutter test
 ```
 
 ```bash
-cd core && cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo nextest run --locked
+cd core && cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo nextest run --locked --workspace
 ```
+
+```bash
+cd ui && dart tool/check_assets.dart
+```
+
+[`docs/testing.md`](docs/testing.md) says what makes a test worth having, with
+the mistakes to avoid.
 
 Use made-up people, messages, numbers and addresses in tests, fixtures, goldens,
 screenshots and issues. Never copy them from a real account, even a first name.
@@ -229,13 +236,13 @@ build that is no slower failed at most about 1 time in 5,000.
   commit, only the 14 days help.
 
 The runner has no account, so its loads end on the sign-in screen. To time a
-signed-in inbox, or a deployed site, run the same tool yourself (Node 22 or
-newer, and Chrome):
+signed-in inbox, or a deployed site, run the same tool yourself. It needs
+Chrome:
 
 ```bash
-node tool/load_report.mjs --site ui/build/web                     # a local build
-node tool/load_report.mjs --url https://loom.example/ --profile ~/loom-perf
-node tool/load_report.mjs --site ui/build/web --baseline ../before --launches 10   # two builds
+dart tool/load_report/load_report.dart --site ui/build/web                     # a local build
+dart tool/load_report/load_report.dart --url https://loom.example/ --profile ~/loom-perf
+dart tool/load_report/load_report.dart --site ui/build/web --baseline ../before --launches 10   # two builds
 ```
 
 `--profile` keeps Chrome's profile in that folder. Sign in once by opening

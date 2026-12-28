@@ -67,7 +67,7 @@ final class ThreadWordProvider
   }
 }
 
-String _$threadWordHash() => r'eb0e4fd7782adc8f66e0e8bc2b5d62fb054556f1';
+String _$threadWordHash() => r'92dbf677f0052506c26ed8f773f2c7f2b3a25067';
 
 /// What the Loom thread says. It changes as Loom opens and as someone comes
 /// back to it after [_awayFor], and never while they are looking, except that

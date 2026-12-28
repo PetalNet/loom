@@ -484,7 +484,7 @@ class _MessageRow extends ConsumerWidget {
                       readAt: (id) => switch (names[id]?.receipt.ts) {
                         null => null,
                         final BigInt ts =>
-                          "Read ${clock(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
+                          "Read ${clockTime(DateTime.fromMillisecondsSinceEpoch(ts.toInt()))}",
                       },
                       room: actions.chat(e.roomId).members ? e.roomId : null,
                       known: {

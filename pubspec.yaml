@@ -11,10 +11,12 @@ workspace:
   - core
   - ui
   - ui/packages/loom_conversations
+  - tool/loom_lints
 
-# For the tests beside the scripts in tool/.
+# For the scripts in tool/ and the tests beside them.
 dev_dependencies:
   test: ^1.32.0
+  yaml: ^3.1.4
 
 # A workspace takes overrides only here. unifiedpush_linux 1.1 pulls
 # window_manager -> nativeapi, whose native assets need GTK on the build host

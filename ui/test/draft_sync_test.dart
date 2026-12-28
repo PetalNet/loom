@@ -4,8 +4,9 @@ import "dart:io";
 import "dart:math" as math;
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter/services.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/composer/application/room_drafts.dart";
@@ -21,6 +22,7 @@ import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
+import "fixed_clock.dart";
 import "imessage_fake.dart";
 
 /// An account whose server can be made unreachable, and that counts writes.
@@ -87,7 +89,7 @@ class _Account extends MockLoom {
   }
 }
 
-int _now() => DateTime.now().millisecondsSinceEpoch;
+int _now() => clock.now().millisecondsSinceEpoch;
 
 /// Another device's settings.
 Future<SharedPreferences> _device() async => _Settings();
@@ -240,7 +242,7 @@ void main() {
 
   /// Another device signed in to the same account saves [text].
   void elsewhere(String text) {
-    final int ts = DateTime.now().millisecondsSinceEpoch + 60000;
+    final int ts = clock.now().millisecondsSinceEpoch + 60000;
     account.accountDrafts[room] = jsonEncode({"body": text, "ts": ts});
   }
 
@@ -279,7 +281,7 @@ void main() {
         ..accountDrafts[own] = jsonEncode({
           "text": "From elsewhere",
           "reply": null,
-          "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+          "ts": clock.now().millisecondsSinceEpoch + 60000,
         })
         // Reading it would wait for good.
         ..restoring = Completer();
@@ -616,7 +618,7 @@ void main() {
     await drafts.push(account, chat);
     account.accountDrafts[chat] = jsonEncode({
       "body": "Bring the folding chairs and a tarp",
-      "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+      "ts": clock.now().millisecondsSinceEpoch + 60000,
     });
     account.restoring = Completer<void>();
     await tester.pumpWidget(
@@ -696,7 +698,7 @@ void main() {
     void over(String text) => account.accountDrafts[room] = jsonEncode({
       "body": text,
       "replaces": 0,
-      "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+      "ts": clock.now().millisecondsSinceEpoch + 60000,
     });
     over("Is Thursday still good?");
     const both = "Bring the folding chairs\nIs Thursday still good?";
@@ -1420,7 +1422,8 @@ void main() {
         {"body": "On my way", "ts": 8640000000000000},
         {
           "body": "On my way",
-          "ts": DateTime.now()
+          "ts": clock
+              .now()
               .add(const Duration(days: 36501))
               .millisecondsSinceEpoch,
         },
@@ -1518,7 +1521,7 @@ void main() {
     Future<void> arrives(WidgetTester tester, String text) async {
       account.accountDrafts[chat] = jsonEncode({
         "body": text,
-        "ts": DateTime.now().millisecondsSinceEpoch + 60000,
+        "ts": clock.now().millisecondsSinceEpoch + 60000,
       });
       account.draftNews.add(chat);
       await tester.pumpAndSettle();

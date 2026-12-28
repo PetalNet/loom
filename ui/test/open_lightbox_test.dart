@@ -82,25 +82,22 @@ Widget _opener(Event item) => MaterialApp(
 /// A player that can't make sense of what it is given.
 class _Undecodable extends FakePlayer {
   @override
-  Widget buildView(int playerId) => const SizedBox();
-
-  @override
   Stream<VideoEvent> videoEventsFor(int playerId) => Stream.error(
     PlatformException(code: "VideoError", message: "Source error"),
   );
 }
 
 void main() {
-  testWidgets("a video that can't be played says so", (t) async {
+  /// Opens the viewer on a video, and gives it time to load.
+  Future<void> openVideo(WidgetTester t) async {
     final session = _Bytes();
-    _Undecodable();
     await t.pumpWidget(
       ProviderScope(
         overrides: [accountProvider.overrideWithBuild((_, _) => session)],
         child: _opener(
           _photo.copyWith(
             media: const MediaInfo(
-              source: "undecodable",
+              source: "open-lightbox-video",
               filename: "tide.mp4",
               mimetype: "video/mp4",
             ),
@@ -115,6 +112,19 @@ void main() {
       );
       await t.pump(const Duration(milliseconds: 100));
     }
+  }
+
+  testWidgets("a video's length has hours only when it lasts one", (t) async {
+    FakePlayer().length = const Duration(hours: 1, minutes: 2, seconds: 9);
+    await openVideo(t);
+    check(find.text("0:00")).findsOne();
+    check(find.text("1:02:09")).findsOne();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a video that can't be played says so", (t) async {
+    _Undecodable();
+    await openVideo(t);
     check(find.text("Could not play this video.")).findsOne();
     check(find.byType(CircularProgressIndicator)).findsNothing();
     await t.pumpWidget(const SizedBox());

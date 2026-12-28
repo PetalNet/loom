@@ -1,6 +1,7 @@
 import "dart:js_interop";
 import "dart:js_interop_unsafe";
 
+import "package:clock/clock.dart";
 import "package:web/web.dart" as web;
 
 bool get _supported => web.window.has("Notification");
@@ -52,7 +53,7 @@ String? showNotice({
         icon: artwork ?? "icons/Icon-192.png",
       ),
     );
-    (_open[room] ??= {})[n] = DateTime.now().millisecondsSinceEpoch;
+    (_open[room] ??= {})[n] = clock.now().millisecondsSinceEpoch;
     n.onclose = (web.Event _) {
       _open[room]?.remove(n);
       if (_open[room]?.isEmpty ?? false) _open.remove(room);

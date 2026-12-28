@@ -128,6 +128,15 @@ void main() {
     check(bar(t)).deepEquals(["Theo Ellis", "It should be dry by Saturday."]);
   });
 
+  testWidgets("a screen reader hears the reply bar as a button", (t) async {
+    await open(t, "weekenders");
+    await replyTo(t, "It should be dry by Saturday.");
+    expect(
+      find.semantics.byHint("Go to message"),
+      isSemantics(isButton: true, hasTapAction: true),
+    );
+  });
+
   testWidgets("without a sender the reply bar shows only the preview", (
     t,
   ) async {

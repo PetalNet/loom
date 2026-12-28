@@ -6,12 +6,12 @@ import pf.Ci
 import pf.Plan
 
 # The core shares its directory with the bridge and a Flutter package. Its tests
-# also read core/testdata and the draft MSC.
+# also read core/testdata.
 core : Cargo.Member
 core = {
 	name: "//core",
 	root: "",
-	sources: ["core/Cargo.toml", "core/src", "core/examples", "core/testdata", "docs/draft-sync-msc.md"],
+	sources: ["core/Cargo.toml", "core/src", "core/examples", "core/testdata"],
 	member: "loom-core",
 	features: [],
 	settings: [
@@ -42,7 +42,7 @@ plan = {
 					Ci.job("clippy", [Cargo.clippy(core), Cargo.clippy(bridge), Cargo.clippy(preview)]),
 					# Most tests wait on timeouts rather than the CPU, so more run at
 					# once than the runner has cores.
-					Ci.job("test", [Cargo.test_with(core, { threads: 8 })]),
+					Ci.job("test", [Cargo.test_with(core, { threads: 8 }), Cargo.test_with(preview, { threads: 8 })]),
 				],
 			},
 		),

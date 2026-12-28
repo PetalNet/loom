@@ -461,7 +461,7 @@ class ChatMessages extends HookConsumerWidget {
                         if (unread > 0)
                           if (history.unreadIn(list).first case final i?)
                             JumpPill(
-                              "$unread unread since ${clock(list[i].time)}",
+                              "$unread unread since ${clockTime(list[i].time)}",
                               down: unreadBelow,
                               onTap: () => unawaited(history.jumpToUnread()),
                             ),

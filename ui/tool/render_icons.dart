@@ -14,7 +14,7 @@
 // an icon share one drawing. The notification icon has a lighter thread of its
 // own, for the reason given at silhouetteNotification.
 //
-// test/icons_test.dart checks the files committed against these numbers.
+// check_icons.dart checks the files committed against these numbers.
 import "dart:io";
 import "dart:math" as math;
 import "dart:typed_data";

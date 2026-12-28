@@ -189,6 +189,8 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
       final Map<String, Endpoint> targets = Map.of(routes);
       final bool? ok = await showDialog<bool>(
         context: context,
+        // It holds the routes to read.
+        // ignore: loom_lints/shared_confirm
         builder: (c) => AlertDialog(
           title: const Text("All current routes"),
           content: SingleChildScrollView(

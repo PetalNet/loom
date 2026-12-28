@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/widgets.dart";
 import "package:freezed_annotation/freezed_annotation.dart";
@@ -213,7 +214,7 @@ class ChatHistory extends _$ChatHistory {
   /// Newest event seen; only a newer one (not older history) lights the dot.
   String? _seen;
 
-  final DateTime _opened = DateTime.now();
+  final DateTime _opened = clock.now();
 
   /// Ticks once when someone else's message comes in live. Older history, the
   /// first load and a catch-up are never felt: those are not among [came], or
@@ -223,7 +224,7 @@ class ChatHistory extends _$ChatHistory {
     if (came.isEmpty) return;
     final AppLifecycleState? app = WidgetsBinding.instance.lifecycleState;
     if (app != null && app != AppLifecycleState.resumed) return;
-    final DateTime since = DateTime.now().subtract(_live);
+    final DateTime since = clock.now().subtract(_live);
     if (list.any(
       (e) =>
           e.delivery == Delivery.received &&

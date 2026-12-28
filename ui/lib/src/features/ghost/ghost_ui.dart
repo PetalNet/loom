@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:collection/collection.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
@@ -64,7 +65,7 @@ class _GhostLabel extends ConsumerWidget {
     final bool timed = until != null && until! < ghostForever;
     final DateTime now = timed
         ? ref.watch(nowProvider(Tick.minute))
-        : DateTime.now();
+        : clock.now();
     final String? left = timed ? ghostRemaining(until, now) : null;
     return Text(
       ["Ghost", ?left, ?suffix].join(" · "),
@@ -125,7 +126,7 @@ class _Popover extends ConsumerWidget {
     final Size size = MediaQuery.sizeOf(c);
     final ColorScheme cs = Theme.of(c).colorScheme;
     final TextTheme text = Theme.of(c).textTheme;
-    final now = DateTime.now();
+    final DateTime now = clock.now();
     final double width = math.min<double>(320, size.width - 24);
     final Rect anchor =
         from ??

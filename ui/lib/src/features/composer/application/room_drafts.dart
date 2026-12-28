@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:math" show max;
 
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
@@ -241,7 +242,7 @@ class RoomDrafts {
     final _Entry now = (
       text: e.text,
       reply: e.reply,
-      ts: DateTime.now().millisecondsSinceEpoch,
+      ts: clock.now().millisecondsSinceEpoch,
       synced: false,
       remote: true,
       replaces: 0,
@@ -257,7 +258,7 @@ class RoomDrafts {
   /// Whether [ts] is further ahead than any clock is wrong: 36500 days. A
   /// draft with such a time is none, or there might be no later one.
   static bool _tooLate(int ts) =>
-      ts - DateTime.now().millisecondsSinceEpoch > 36500 * 24 * 60 * 60 * 1000;
+      ts - clock.now().millisecondsSinceEpoch > 36500 * 24 * 60 * 60 * 1000;
 
   static _Entry _decode(Map<String, Object?> m) {
     final reply = m["reply"] as Map<String, Object?>?;
@@ -465,7 +466,7 @@ class RoomDrafts {
       reply: reply,
       // Strictly later than the copy it replaces, whatever the clock says.
       ts: max(
-        DateTime.now().millisecondsSinceEpoch,
+        clock.now().millisecondsSinceEpoch,
         max(old?.ts ?? 0, cleared) + 1,
       ),
       synced: false,

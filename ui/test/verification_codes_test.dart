@@ -1,8 +1,9 @@
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/application/codes.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/code_view.dart";
@@ -13,6 +14,8 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
+
+import "fixed_clock.dart";
 
 // #443: sign-in codes in the chat list and the chat. The numbers, services
 // and codes here are made up.
@@ -202,19 +205,19 @@ void main() {
     session.receive(
       _freshRoom,
       "Your Fernhill verification code is 660218.",
-      DateTime.now(),
+      clock.now(),
     );
     await t.pumpAndSettle();
     check(clipboard).isEmpty();
 
     await scope(t).read(autoCopyCodesProvider.notifier).turn(on: true);
-    session.receive(_freshRoom, "On our way!", DateTime.now());
+    session.receive(_freshRoom, "On our way!", clock.now());
     await t.pumpAndSettle();
     check(clipboard).isEmpty();
     session.receive(
       _freshRoom,
       "Your Fernhill verification code is 904417.",
-      DateTime.now(),
+      clock.now(),
     );
     await t.pumpAndSettle();
     check(clipboard).deepEquals(["904417"]);
@@ -222,7 +225,7 @@ void main() {
     session.receive(
       _freshRoom,
       "Your Fernhill verification code is 118530.",
-      DateTime.now().subtract(const Duration(hours: 1)),
+      clock.now().subtract(const Duration(hours: 1)),
     );
     await t.pumpAndSettle();
     check(clipboard).deepEquals(["904417"]);
@@ -240,7 +243,7 @@ void main() {
     session.receive(
       _freshRoom,
       "Your Fernhill verification code is 904417.",
-      DateTime.now(),
+      clock.now(),
     );
     await t.pumpAndSettle();
     check(clipboard).deepEquals(["904417"]);
@@ -269,7 +272,7 @@ void main() {
     final MockLoom session = await open(t);
     await scope(t).read(autoCopyCodesProvider.notifier).turn(on: true);
     Future<void> arrives(String room, String body) async {
-      session.receive(room, body, DateTime.now());
+      session.receive(room, body, clock.now());
       await t.pumpAndSettle();
     }
 
@@ -294,7 +297,7 @@ void main() {
     final MockLoom session = await open(t);
     await useOne(t);
     await scope(t).read(autoCopyCodesProvider.notifier).turn(on: true);
-    final now = DateTime.now();
+    final DateTime now = clock.now();
     final String milo = session.book.contacts
         .singleWhere((p) => p.name == "Milo Reyes")
         .routes
@@ -317,7 +320,7 @@ void main() {
     session.receive(
       _freshRoom,
       "[Milo Reyes] Your verification code is 904417.",
-      DateTime.now(),
+      clock.now(),
     );
     await t.pumpAndSettle();
     await t.tap(find.text("+1 555 0142"));
@@ -374,7 +377,7 @@ void main() {
     final MockLoom session = await open(t);
     await useOne(t);
     await scope(t).read(autoCopyCodesProvider.notifier).turn(on: true);
-    session.receive(_freshRoom, "Here's your door code: 4821", DateTime.now());
+    session.receive(_freshRoom, "Here's your door code: 4821", clock.now());
     await t.pumpAndSettle();
     check(clipboard).isEmpty();
     check(find.text("Here's your door code: 4821")).findsOne();

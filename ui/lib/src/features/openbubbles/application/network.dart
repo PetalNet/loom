@@ -4,6 +4,7 @@ import "dart:io" show Platform;
 import "dart:math";
 import "dart:typed_data" show BytesBuilder;
 
+import "package:clock/clock.dart";
 import "package:crypto/crypto.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
@@ -370,7 +371,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           "type": type,
           "sender": fields["sender"],
           "recipient": fields["recipient"],
-          "at": DateTime.now().millisecondsSinceEpoch,
+          "at": clock.now().millisecondsSinceEpoch,
           "share": true,
           if (type == "typing") ...{
             "id": fields["id"],

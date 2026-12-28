@@ -1,6 +1,7 @@
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter/widgets.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/app/theme.dart" show theme;
@@ -10,6 +11,8 @@ import "package:loom_ui_shell/src/features/session/domain/session.dart"
     show Contact;
 import "package:loom_ui_shell/src/shared/tab_icon.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "fixed_clock.dart" show testWidgets;
 
 /// The unread dot on the web tab's icon, over the offline preview.
 void main() {
@@ -89,7 +92,7 @@ void main() {
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
 
-    session.receive(room(session, "milo"), "Are you there?", DateTime.now());
+    session.receive(room(session, "milo"), "Are you there?", clock.now());
     await t.pump(const Duration(seconds: 1));
     await t.pump(const Duration(seconds: 1));
     check(said.last).isTrue();
@@ -148,7 +151,7 @@ void main() {
     session.receive(
       milo,
       "Your Fernbank verification code is 418220",
-      DateTime.now().subtract(const Duration(days: 3)),
+      clock.now().subtract(const Duration(days: 3)),
     );
     await t.pumpAndSettle();
     check(said.last).isFalse();
@@ -156,7 +159,7 @@ void main() {
     session.receive(
       milo,
       "Your Fernbank verification code is 902114",
-      DateTime.now(),
+      clock.now(),
     );
     await t.pumpAndSettle();
     check(said.last).isTrue();

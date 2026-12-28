@@ -9,6 +9,8 @@ import "package:uuid/uuid.dart";
 /// values so merging a stale replica cannot restore a deleted association.
 class ContactStore {
   new({int Function()? clock})
+    // The default of the clock a test passes in.
+    // ignore: loom_lints/injected_clock
     : _clock = clock ?? (() => DateTime.now().microsecondsSinceEpoch);
   final int Function() _clock;
   final String _device = const Uuid().v4();
