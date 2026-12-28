@@ -63,6 +63,20 @@ class ChatControls {
         ?.go(Uri(pathSegments: ["", "room", route.roomId]).toString());
   }
 
+  /// How far below the timeline's centre there has to stay room to scroll,
+  /// so that a reader just above the newest message stays put as the message
+  /// bar gets shorter under them, before what they sent is there to fill it.
+  /// Null once they scroll.
+  double? floor;
+
+  /// Keeps a reader who is not at the newest message where they are, through
+  /// what a send takes from under the timeline.
+  void hold() {
+    if (!scroll.hasClients) return;
+    final ScrollPosition p = scroll.position;
+    if (p.pixels > p.minScrollExtent + 1) floor = -p.pixels;
+  }
+
   void toBottom(Duration duration) {
     if (!scroll.hasClients) return;
     final double bottom = scroll.position.minScrollExtent;

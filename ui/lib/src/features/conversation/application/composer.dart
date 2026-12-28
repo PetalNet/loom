@@ -13,7 +13,7 @@ import "package:flutter/foundation.dart"
 import "package:flutter/gestures.dart" show kDoubleTapTimeout;
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart"
-    show AppLifecycleListener, FocusNode, TextEditingController, WidgetsBinding;
+    show AppLifecycleListener, FocusNode, TextEditingController;
 import "package:freezed_annotation/freezed_annotation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show ProviderFamily;
@@ -1274,6 +1274,7 @@ class Composer extends _$Composer {
       final GeoPoint point = await currentLocation();
       if (!ref.mounted) return;
       if (!await confirm(point, route) || !ref.mounted) return;
+      _controls.hold();
       final String? issue = await _chat(route.roomId)
           .location(route.roomId, "Location: ${coords(point)}", geoUri(point));
       if (!ref.mounted) return;
@@ -1294,6 +1295,7 @@ class Composer extends _$Composer {
     if (!chat.canPoll(ref.read(roomMapProvider(_session)).value?[room])) {
       return false;
     }
+    _controls.hold();
     try {
       await chat.poll(room, poll);
     } on Object {
@@ -1673,6 +1675,7 @@ class Composer extends _$Composer {
       return report("Choose the original network to reply.");
     }
     final ChatAdapter chat = _chat(target.roomId);
+    _controls.hold();
     // The field stays editable during a send (#120): clear it now, so text
     // typed meanwhile starts the next message, and put it back on failure.
     _setReply(null);
@@ -1691,24 +1694,10 @@ class Composer extends _$Composer {
     // Only now, as a network that keeps a copy of what waits to go out has
     // taken it over (#447).
     saveDraft();
-    // Where the message shows before the network answers, follow it down
-    // now, on the frame its row comes in, not when the answer lands (#447).
-    if (chat.showsBeforeConfirmed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _followSent(target));
-    }
     final String? issue = await answer;
     if (issue != null) {
       _putBack(target.roomId, raw, quoted);
       _bars.at(target.roomId)?.report(issue);
-    } else if (!chat.showsBeforeConfirmed) {
-      _followSent(target);
-    }
-  }
-
-  /// Brings the newest message into view after a send to [target].
-  void _followSent(Endpoint target) {
-    if (ref.mounted && _route == target) {
-      _controls.toBottom(const Duration(milliseconds: 150));
     }
   }
 
@@ -1951,6 +1940,7 @@ class Composer extends _$Composer {
     final List<DraftPick> batch = staged();
     final remaining = [...batch];
     final List<VoiceDraft?> voices = batch.map(_voiceOf).toList();
+    _controls.hold();
     saveDraft();
     _sending = remaining;
     _bars
@@ -1997,9 +1987,6 @@ class Composer extends _$Composer {
               voice: voices[i],
               failed: true,
             ), () => adapter.handedBackFile(target.roomId, file)),
-          );
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) => _followSent(target),
           );
         } else if (await answer case final problem?) {
           report(problem);

@@ -324,10 +324,20 @@ class ChatMessages extends HookConsumerWidget {
                                         slivers: [
                                           // The newest message sits clear of the controls and
                                           // of the eased edge above them.
-                                          SliverToBoxAdapter(
-                                            child: SizedBox(
-                                              height: under + _edge,
-                                            ),
+                                          // Laid out after what is below
+                                          // the centre, so it knows how
+                                          // much that is.
+                                          SliverLayoutBuilder(
+                                            builder: (_, at) =>
+                                                SliverToBoxAdapter(
+                                                  child: SizedBox(
+                                                    height: math.max(
+                                                      under + _edge,
+                                                      (controls.floor ?? 0) -
+                                                          at.precedingScrollExtent,
+                                                    ),
+                                                  ),
+                                                ),
                                           ),
                                           // Typing is watched here, so it
                                           // rebuilds this sliver alone.
