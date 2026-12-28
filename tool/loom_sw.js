@@ -30,6 +30,20 @@ const BASE = new URL("./", self.location).pathname;
 // A same-origin path relative to BASE, or null outside it.
 const local = (p) => (p.startsWith(BASE) ? p.slice(BASE.length) : null);
 
+// Errors go to a page, which reports them if error reports are on (its
+// index.html): this worker can't read the setting.
+async function fault(e) {
+  const [page] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  page?.postMessage({ loomFault: { name: e?.name, message: e?.message, stack: e?.stack } });
+}
+self.addEventListener("error", (event) => fault(event.error));
+self.addEventListener("unhandledrejection", (event) => fault(event.reason));
+// A failed install or activation reaches neither of those.
+const reported = (work) => work.catch(async (e) => {
+  await fault(e);
+  throw e;
+});
+
 // Takes a pathname or a URL relative to this worker.
 const hashed = (p) =>
   /^(app|pkg)\/[0-9a-f]{64}\//.test(local(new URL(p, self.location).pathname) ?? "");
@@ -70,7 +84,7 @@ function needed(path, renderer) {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil((async () => {
+  event.waitUntil(reported((async () => {
     const renderer = await selectedRenderer();
     const cache = await caches.open(CACHE);
     for (const url of PRECACHE) {
@@ -92,11 +106,11 @@ self.addEventListener("install", (event) => {
       if (!keepable(res)) throw new Error(`precache ${url}: HTTP ${res.status}`);
       await cache.put(url, res);
     }
-  })());
+  })()));
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil((async () => {
+  event.waitUntil(reported((async () => {
     // Newest first: this release, then the one it replaces.
     const meta = await caches.open(RELEASES);
     const seen = await meta.match(BASE + "releases");
@@ -117,7 +131,7 @@ self.addEventListener("activate", (event) => {
       }
     }
     await self.clients.claim();
-  })());
+  })()));
 });
 
 self.addEventListener("message", (event) => {

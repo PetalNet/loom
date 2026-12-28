@@ -20,7 +20,8 @@ import "package:http/http.dart" as http;
 import "package:shared_preferences/shared_preferences.dart";
 import "package:stack_trace/stack_trace.dart";
 
-import "crash_file_stub.dart" if (dart.library.io) "crash_file.dart";
+import "fault_store_stub.dart" if (dart.library.io) "fault_store.dart";
+import "kept_faults.dart";
 import "storage.dart";
 
 /// Where reports go: `--dart-define=LOOM_REPORT_DSN=…`, which
@@ -169,9 +170,39 @@ Map<String, Object?>? coreReport(CoreFault fault) {
   };
 }
 
-/// The report for an Android crash that LoomApplication.kt wrote down, or
-/// null if [crash] isn't one. A Java crash holds each cause's class and
-/// frames; a native one only its signal. Neither holds a message.
+/// What the `:openbubbles` process writes down for a Dart [error]: the same
+/// shape as LoomApplication.kt's crashes, for [androidReport] to read.
+Map<String, Object?> workerFault(Object error, StackTrace? stack) {
+  final Map<String, Object?> report = dartReport(error, stack);
+  final value = ((report["exception"]! as Map)["values"] as List).single as Map;
+  return {
+    "version": appBuildName ?? "dev",
+    "process": "openbubbles",
+    "level": "error",
+    "causes": [
+      {
+        "type": value["type"],
+        "frames": [
+          for (final Object? f
+              in (value["stacktrace"] as Map)["frames"] as List)
+            if (f case {
+              "function": final String function,
+              "filename": final String filename,
+            })
+              {
+                "function": function,
+                "filename": filename,
+                "lineno": f["lineno"] ?? 0,
+              },
+        ],
+      },
+    ],
+  };
+}
+
+/// The report for a fault written down on Android, or null if [crash] isn't
+/// one. A Java crash or a Dart error holds classes and frames; a native crash
+/// only its signal. None holds a message.
 Map<String, Object?>? androidReport(Object? crash) {
   if (crash case {
     "version": final String version,
@@ -208,10 +239,13 @@ Map<String, Object?>? androidReport(Object? crash) {
     }
     return {
       "platform": "other",
-      "level": "fatal",
+      "level": crash["level"] == "error" ? "error" : "fatal",
       "logger": "android",
       "release": "loom@${_code(version, 40)}",
-      "tags": const <String, Object?>{},
+      "tags": {
+        if (crash["process"] case final String process)
+          "process": _code(process, 40),
+      },
       "exception": {"values": values},
     };
   }
@@ -225,6 +259,7 @@ final class ErrorReporter {
     http.Client Function() client = http.Client.new,
     String? release,
     String? os,
+    this._store = const FaultStore(),
   }) : _endpoint = reportEndpoint(dsn),
        _newClient = client,
        _release =
@@ -237,6 +272,7 @@ final class ErrorReporter {
   /// and a run that keeps finding new ones has said enough.
   static const limit = 30;
 
+  final KeptFaults _store;
   final Uri? _endpoint;
   final http.Client Function() _newClient;
   final String _release;
@@ -264,11 +300,9 @@ final class ErrorReporter {
 
   /// Turns reports on or off as the device's stored choice says. Every start
   /// calls this: the app's, and those for push, background delivery and
-  /// notification actions, which run no UI. Also sends what an Android crash
-  /// left behind, or drops it if reports are off.
-  Future<void> followStoredChoice({
-    Future<String?> Function() takeCrash = takeStoredCrash,
-  }) async {
+  /// notification actions, which run no UI. Also sends what Android wrote
+  /// down, or drops it if reports are off.
+  Future<void> followStoredChoice() async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       enabled = prefs.getBool(errorReportsKey) ?? false;
@@ -276,14 +310,41 @@ final class ErrorReporter {
         await reloadPrefs(prefs);
         return prefs.getBool(errorReportsKey) ?? false;
       };
-      // Taken either way: what happened while off is never sent later.
-      final String? crash = await takeCrash();
-      if (crash != null && enabled) {
-        final Map<String, Object?>? report = androidReport(jsonDecode(crash));
-        if (report != null) _send(crash, report);
-      }
+      await _store.mark(on: enabled);
+      await sendStored();
     } on Object {
       // Reporting must never be what breaks a start.
+    }
+  }
+
+  /// Sends what a crash or the `:openbubbles` process left behind. Taken
+  /// either way: what happened while reports were off is never sent.
+  Future<void> sendStored() async {
+    try {
+      for (final String kept in await _store.take()) {
+        if (!enabled) continue;
+        try {
+          final Map<String, Object?>? report = androidReport(jsonDecode(kept));
+          if (report != null) _send(kept, report);
+        } on FormatException {
+          // A half-written file is not a report.
+        }
+      }
+    } on Object {
+      // As above.
+    }
+  }
+
+  /// The person turned reports on or off. Anything written down meanwhile is
+  /// dropped, so none of it can go out later.
+  Future<void> choose({required bool on}) async {
+    enabled = on;
+    try {
+      await _store.mark(on: false);
+      await _store.take();
+      if (on) await _store.mark(on: true);
+    } on Object {
+      // The setting holds whatever becomes of the files.
     }
   }
 
@@ -401,7 +462,10 @@ class ErrorReportsChoice extends Notifier<bool> {
 
   Future<void> change({required bool enabled}) async {
     state = enabled;
-    ref.read(errorReporterProvider).enabled = enabled;
+    final Future<void> followed = ref
+        .read(errorReporterProvider)
+        .choose(on: enabled);
     await ref.read(deviceSettingsProvider)?.setBool(errorReportsKey, enabled);
+    await followed;
   }
 }

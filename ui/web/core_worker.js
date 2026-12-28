@@ -7,7 +7,12 @@
 //
 // From the page: {glue, module, search} once, then [name, args] calls.
 // To the page: {names, hash} when the core is up (or {error}), then
-// [port, value] for each async call's result.
+// [port, value] for each async call's result, and {loomFault} for an error,
+// which the page reports if error reports are on (index.html).
+const fault = (e) => postMessage({loomFault: {name: e?.name, message: e?.message, stack: e?.stack}});
+// A wasm trap or an error in a call's own task ends up here.
+self.addEventListener("error", (event) => fault(event.error));
+self.addEventListener("unhandledrejection", (event) => fault(event.reason));
 self.onmessage = async ({data: {glue, module, search}}) => {
   try {
     // web_logging.rs reads ?debug=1 and ?debugRust=1 from the page's URL.
@@ -25,6 +30,7 @@ self.onmessage = async ({data: {glue, module, search}}) => {
     const names = Object.keys(wasm_bindgen).filter((name) => typeof wasm_bindgen[name] === 'function');
     postMessage({names, hash: wasm_bindgen.frb_get_rust_content_hash()});
   } catch (e) {
+    fault(e);
     postMessage({error: String(e?.stack ?? e)});
   }
 };

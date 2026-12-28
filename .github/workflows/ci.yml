@@ -171,7 +171,7 @@ jobs:
           node-version: 22
 
       - name: Test the service worker and the web's drafts
-        run: node --test tool/test_loom_sw.mjs tool/test_media_drafts.mjs
+        run: node --test tool/test_loom_sw.mjs tool/test_media_drafts.mjs tool/test_web_reports.mjs
 
       - uses: actions/cache@v4
         with:
@@ -207,7 +207,7 @@ jobs:
             "$main/petalcat/loom/openbubbles/NoticeIds.kt" "$tests/NoticeIdsTest.kt"
           java -cp "$RUNNER_TEMP/notices.jar" dev.petalcat.loom.openbubbles.NoticeIdsTestKt
           kotlinc -nowarn -include-runtime -cp "$json:$sdk" -d "$RUNNER_TEMP/crashes.jar" \
-            "$main/petalnet/loom_ui_shell/CrashReport.kt" tool/crash_reports/test/CrashReportTest.kt
+            "$main"/petalnet/loom_ui_shell/{CrashReport,FaultSpool}.kt tool/crash_reports/test/CrashReportTest.kt
           java -cp "$RUNNER_TEMP/crashes.jar:$json:$sdk" dev.petalnet.loom_ui_shell.CrashReportTestKt
 
       - uses: actions/cache@v4

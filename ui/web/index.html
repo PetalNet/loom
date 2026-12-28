@@ -3,6 +3,97 @@
 <head>
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
+  <!-- Where the reports below go and which build they are from, filled in by
+       tool/build_web.dart. Empty, the page reports nothing. -->
+  <meta name="loom-reports" content="" data-release="">
+  <!-- Error reports for the page's own scripts and, forwarded by them, the
+       core's worker and the service worker (#96). Dart has its own
+       (lib/src/shared/error_reports.dart); this is for what it can't see.
+       First in the page, so it hears the rest of it fail. -->
+  <script id="loom-report">
+    {
+      const meta = document.querySelector('meta[name="loom-reports"]');
+      // The scripts Loom ships. Any other address on this site is the page
+      // itself, whose URL can hold a room, so it is never sent.
+      const ours = /^(flutter_bootstrap\.js|core_worker\.js|sw\.js|rust_lib_loom_spike(\.js|_bg\.wasm)|main\.dart[\w.]*\.(js|mjs|wasm)|(canvaskit|skwasm|skwasm_heavy)\.(js|wasm))$/;
+      const kinds = ["AbortError", "DataCloneError", "DataError", "Error", "EvalError", "InvalidStateError",
+        "LinkError", "CompileError", "NetworkError", "NotAllowedError", "NotFoundError", "NotReadableError",
+        "QuotaExceededError", "RangeError", "ReferenceError", "RuntimeError", "SecurityError", "SyntaxError",
+        "TimeoutError", "TransactionInactiveError", "TypeError", "URIError", "UnknownError", "VersionError"];
+      const sent = new Set();
+      let started = false;
+      window.addEventListener("loom-app-ready", () => { started = true; }, {once: true});
+
+      // The same setting Dart reads, asked each time, so turning it off holds
+      // at once.
+      const chosen = () => {
+        try {
+          return localStorage.getItem("flutter.preferences.errorReports") === "true";
+        } catch {
+          return false;
+        }
+      };
+
+      // Where each line of a stack was, and nothing else it says.
+      const frames = (stack, message) => {
+        // An error's message heads its stack in some browsers, and can hold
+        // lines that look like frames.
+        if (message) stack = stack.split(message).join("");
+        const out = [];
+        for (const line of stack.split("\n")) {
+          const at = /(https?:\/\/[^\s()@]+?)(?::(\d+):(\d+)|:wasm-function\[(\d+)\]:0x([0-9a-f]+))\)?\s*$/.exec(line);
+          if (!at || !at[1].startsWith(location.origin + "/")) continue;
+          const name = at[1].split(/[?#]/)[0].split("/").pop();
+          const file = ours.test(name) ? name : "page";
+          const before = line.slice(0, at.index);
+          const call = /^\s*at (?:async )?([\w$.<>]{1,80}) /.exec(before) ?? /^([\w$.<>]{1,80})@/.exec(before);
+          out.push(at[4] === undefined
+            ? {function: call?.[1] ?? "", filename: file, lineno: +at[2], colno: +at[3], in_app: true}
+            : {function: `wasm-function[${at[4]}]`, filename: file, lineno: 1, colno: parseInt(at[5], 16) + 1, in_app: true});
+        }
+        return out.slice(0, 40).reverse();
+      };
+
+      // [from] is which of Loom's scripts heard it; [fault] an error's name,
+      // message and stack, of which the message only serves to be removed.
+      window.loomReportFault = (from, fault) => {
+        try {
+          const dsn = meta?.content;
+          if (!dsn || !chosen() || typeof fault?.stack !== "string") return;
+          const trace = frames(fault.stack, typeof fault.message === "string" ? fault.message : "");
+          if (!trace.length) return;
+          // Once Dart is up it reports the errors that pass through its code.
+          if (started && from === "web-page" && trace.some((f) => f.filename.startsWith("main.dart"))) return;
+          const type = kinds.includes(fault.name) ? fault.name : "Error";
+          const same = JSON.stringify([from, type, trace]);
+          if (sent.size >= 10 || sent.has(same)) return;
+          sent.add(same);
+          const to = new URL(dsn);
+          const project = to.pathname.split("/").filter(Boolean);
+          const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            (b) => b.toString(16).padStart(2, "0")).join("");
+          const event = JSON.stringify({event_id: id, release: meta.dataset.release, platform: "other",
+            level: "error", logger: from, tags: {os: "web"},
+            exception: {values: [{type, stacktrace: {frames: trace}}]}});
+          const url = `${to.origin}/${[...project.slice(0, -1), "api", project.at(-1), "envelope"].join("/")}/` +
+            `?sentry_key=${to.username}&sentry_version=7`;
+          fetch(url, {method: "POST", keepalive: true, headers: {"content-type": "text/plain;charset=UTF-8"},
+            body: `${JSON.stringify({event_id: id})}\n` +
+              `${JSON.stringify({type: "event", length: new TextEncoder().encode(event).length})}\n${event}\n`,
+          }).catch(() => {});
+        } catch {
+          // Reporting must never be what breaks.
+        }
+      };
+      // An error with no object is another script's, or a worker's passed up.
+      window.addEventListener("error", (e) => e.error && window.loomReportFault("web-page", e.error));
+      window.addEventListener("unhandledrejection", (e) => window.loomReportFault("web-page", e.reason));
+      // The service worker has no settings to read, so it asks the page.
+      navigator.serviceWorker?.addEventListener("message", ({data}) =>
+        data?.loomFault && window.loomReportFault("service-worker", data.loomFault));
+      navigator.serviceWorker?.startMessages?.();
+    }
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Loom, a unified chat client.">
   <!-- The versioned Rust core, filled in by tool/build_web.dart. -->
@@ -121,14 +212,19 @@
         const worker = new Worker(early ? early.replace(/[^/]*$/, 'core_worker.js') : 'core_worker.js');
         const {names, hash} = await new Promise((resolve, reject) => {
           worker.onerror = (e) => reject(new Error('Could not start the Loom core: ' + e.message));
-          worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data);
+          worker.onmessage = ({data}) => {
+            if (data.loomFault) return window.loomReportFault("core-worker", data.loomFault);
+            data.error ? reject(new Error(data.error)) : resolve(data);
+          };
           worker.postMessage({glue: new URL(root + '.js', document.baseURI).href, module,
             search: location.search});
         }).catch((e) => { worker.terminate(); throw e; });
         // An async call's reply comes back here and on to the port Dart waits on.
         const ports = new Map();
         let lastPort = 0;
-        worker.onmessage = ({data: [id, value]}) => {
+        worker.onmessage = ({data}) => {
+          if (data.loomFault) return window.loomReportFault("core-worker", data.loomFault);
+          const [id, value] = data;
           ports.get(id)?.postMessage(value);
           ports.delete(id);
         };
