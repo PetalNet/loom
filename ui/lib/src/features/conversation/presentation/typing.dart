@@ -1,3 +1,4 @@
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DoubleProperty, IterableProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
@@ -27,7 +28,7 @@ String typingLine(List<String> names) => switch (names) {
   WidgetRef ref,
   List<Endpoint> personRoutes,
   List<Endpoint> chips,
-  String? shown,
+  ISet<String>? shown,
 ) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final Profiles profiles = ref.watch(profilesProvider(session));
@@ -42,7 +43,7 @@ String typingLine(List<String> names) => switch (names) {
     routes: routes,
     typers: {
       for (final r in routes)
-        if (shown == null || shown == r.roomId)
+        if (shown?.contains(r.roomId) ?? true)
           ...?byRoom[r.roomId]?.map(profiles.typer),
     }.toList(),
   );

@@ -5,6 +5,7 @@ import "../../../components/settings_rows.dart";
 import "../../networks/reaction_catalog.dart";
 import "../../session/domain/session.dart" show Network;
 import "../application/control.dart";
+import "../application/sender_labels.dart";
 
 /// The six quick reactions of the app, an account or a chat.
 const String quickKey = "reaction.quick";
@@ -12,6 +13,7 @@ const String quickKey = "reaction.quick";
 /// The Settings page that holds the app-wide value of each setting a chat
 /// account or chat can override.
 const Map<String, String> _home = {
+  combinedKey: "Chats",
   "typing": "Privacy",
   "privateReceipts": "Privacy",
   "notifications": "Notifications",

@@ -48,7 +48,7 @@ import "typing.dart";
 @Dependencies([
   currentChat,
   chatRoute,
-  shownRoom,
+  shownRooms,
   chatRooms,
   chatConnection,
   networkNames,
@@ -81,10 +81,10 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         .watch(networkRegistryProvider(session))
         .forRoom(route.roomId)
         .chat;
-    final String? shown = ref.watch(shownRoomProvider);
-    final List<String> shownRooms = [
+    final ISet<String>? shown = ref.watch(shownRoomsProvider);
+    final List<String> onScreen = [
       for (final r in p.routes)
-        if (shown == null || shown == r.roomId) r.roomId,
+        if (shown?.contains(r.roomId) ?? true) r.roomId,
     ];
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
     return ValueListenableBuilder(
@@ -92,7 +92,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       builder: (c, behind, _) => AppBar(
         toolbarHeight: _height,
         backgroundColor: headerSurface(c, behind),
-        flexibleSpace: GhostHeaderTint(target: p.id, rooms: shownRooms),
+        flexibleSpace: GhostHeaderTint(target: p.id, rooms: onScreen),
         actions: [
           if (ChatNetworks.inHeader(c) && p.routes.length > 1)
             ConstrainedBox(
@@ -103,7 +103,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
               ),
               child: const ChatNetworks(compact: true),
             ),
-          GhostHeaderPill(target: p.id, rooms: shownRooms),
+          GhostHeaderPill(target: p.id, rooms: onScreen),
           // What protects the chat on show: the network in use, not the
           // person as a whole (#414).
           TrustLock(
@@ -134,6 +134,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                         )
                         .catchError((Object _) {}),
                   );
+                case _MenuAction.networks:
+                  unawaited(c.openPage<void>(combineNetworksPage(p)));
                 case _MenuAction.settings:
                   unawaited(
                     c.openPage<void>(
@@ -196,6 +198,12 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                     ],
                   ),
                 ),
+                if (p.routes.length > 1)
+                  RoundedMenuItem.icon(
+                    Symbols.call_merge_rounded,
+                    "Combine networks",
+                    value: _MenuAction.networks,
+                  ),
                 RoundedMenuItem.icon(
                   Symbols.tune_rounded,
                   "Chat settings",
@@ -275,7 +283,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
 @Dependencies([
   currentChat,
   chatRoute,
-  shownRoom,
+  shownRooms,
   chatRooms,
   networkNames,
   Composer,
@@ -317,7 +325,7 @@ class ChatNetworks extends ConsumerWidget {
         ref,
         person.routes,
         chips,
-        ref.watch(shownRoomProvider),
+        ref.watch(shownRoomsProvider),
       ).routes,
       unread: {
         for (final r in chips)
@@ -342,7 +350,7 @@ class ChatNetworks extends ConsumerWidget {
 @Dependencies([
   currentChat,
   chatRoute,
-  shownRoom,
+  shownRooms,
   chatRooms,
   chatConnection,
   networkNames,
@@ -358,7 +366,7 @@ class _HeaderStatus extends ConsumerWidget {
       currentChatProvider,
     );
     final Endpoint route = ref.watch(chatRouteProvider);
-    final String? shownRoom = ref.watch(shownRoomProvider);
+    final ISet<String>? shown = ref.watch(shownRoomsProvider);
     final List<Endpoint> chips = ref
         .watch(chipOrderProvider(session, p.id))
         .unlockView;
@@ -375,7 +383,7 @@ class _HeaderStatus extends ConsumerWidget {
       ref,
       p.routes,
       chips,
-      shownRoom,
+      shown,
     );
     final List<Typer> typers = typing.typers;
     // The mocks' second line (stock2, msgstates2): who is in a group, else
@@ -409,8 +417,8 @@ class _HeaderStatus extends ConsumerWidget {
     }
     if (typers.isNotEmpty) {
       return Text(
-        direct && p.routes.length > 1 && shownRoom == null
-            ? "Typing on ${ref.watch(networkNamesProvider)[typing.routes.first.roomId]}…"
+        direct && p.routes.length > 1 && (shown == null || shown.length > 1)
+            ? "Typing on ${ref.watch(networkNamesProvider)[typing.routes.firstWhere((r) => shown?.contains(r.roomId) ?? true).roomId]}…"
             : typingLine([for (final t in typers) t.name]),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -485,7 +493,7 @@ class _HeaderStatus extends ConsumerWidget {
   }
 }
 
-enum _MenuAction { media, ghost, settings }
+enum _MenuAction { media, ghost, networks, settings }
 
 class _CallButton extends ConsumerWidget {
   const new({required this.person, required this.current});

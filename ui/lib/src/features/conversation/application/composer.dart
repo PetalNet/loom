@@ -209,7 +209,7 @@ final ProviderFamily<_Bars, (LoomSession, String?)> _barsProvider = Provider
 /// The open chat's composer: its draft in the network being sent on, what is
 /// staged beside it, and sending. In a thread, that thread's.
 @Riverpod(
-  dependencies: [currentChat, PickedRoute, chatRoute, shownRoom, chatControls],
+  dependencies: [currentChat, PickedRoute, chatRoute, shownRooms, chatControls],
 )
 class Composer extends _$Composer {
   late LoomSession _session;
@@ -456,19 +456,22 @@ class Composer extends _$Composer {
   // contact, on this device and then in the account, which may only hear of
   // them later. A user interaction always wins over a delayed storage read.
   Future<void> _preferDraft() async {
-    final List<Endpoint> routes = ref.read(currentChatProvider).person.routes;
+    final ISet<String>? shown = ref.read(shownRoomsProvider);
+    final List<Endpoint> routes = [
+      for (final r in ref.read(currentChatProvider).person.routes)
+        if (shown?.contains(r.roomId) ?? true) r,
+    ];
     if (_touched > 0 ||
-        ref.read(shownRoomProvider) != null ||
         routes.length < 2 ||
         _now.reply != null ||
         _draft.text.isNotEmpty) {
       return;
     }
-    @Dependencies([shownRoom])
+    @Dependencies([shownRooms])
     bool untouched() =>
         ref.mounted &&
         _touched == 0 &&
-        ref.read(shownRoomProvider) == null &&
+        ref.read(shownRoomsProvider) == shown &&
         !_field.hasFocus &&
         _now.editing == null &&
         _draft.text.isEmpty &&

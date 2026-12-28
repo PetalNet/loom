@@ -68,34 +68,39 @@ Network networkIn(Contact person, Endpoint route, String room) => person.routes
     .firstWhere((r) => r.roomId == room, orElse: () => route)
     .network;
 
-/// The one room the chat shows, or null when it shows all of the person's.
+/// The rooms the chat shows, or null when it shows all of the person's: those
+/// combined for this chat, or alone the one picked when it is not one of them.
 @Riverpod(dependencies: [currentChat, chatRoute])
-String? shownRoom(Ref ref) {
+ISet<String>? shownRooms(Ref ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final (:Contact person, room: _, thread: _) = ref.watch(currentChatProvider);
-  return person.routes.length > 1 &&
-          !ref.watch(controlProvider(session).select(combinedChat))
-      ? ref.watch(chatRouteProvider).roomId
-      : null;
+  final List<Endpoint> routes = person.routes;
+  if (routes.length < 2) return null;
+  final ISet<String> combined = ref.watch(
+    controlProvider(session).select((prefs) => combinedRooms(prefs, routes)),
+  );
+  if (routes.every((r) => combined.contains(r.roomId))) return null;
+  final String picked = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  return combined.contains(picked) ? combined : ISet({picked});
 }
 
-/// What the chat shows, oldest first: `room`'s messages, or those of all of
-/// the person's rooms.
-typedef ShownTimeline = ({String? room, IList<Event> events});
+/// What the chat shows, oldest first: the messages of `rooms`, or those of all
+/// of the person's.
+typedef ShownTimeline = ({ISet<String>? rooms, IList<Event> events});
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
-@Riverpod(dependencies: [currentChat, shownRoom])
+@Riverpod(dependencies: [currentChat, shownRooms])
 ShownTimeline shownTimeline(Ref ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final (String id, ThreadRef? thread) = ref.watch(
     currentChatProvider.select((c) => (c.person.id, c.thread)),
   );
-  final String? room = ref.watch(shownRoomProvider);
+  final ISet<String>? rooms = ref.watch(shownRoomsProvider);
   return (
-    room: room,
+    rooms: rooms,
     events: ref.watch(
-      timelineListProvider(session, id, room: room, thread: thread),
+      timelineListProvider(session, id, rooms: rooms, thread: thread),
     ),
   );
 }
@@ -210,16 +215,16 @@ IMap<String, String> networkNames(Ref ref) {
 }
 
 /// Their latest message here.
-@Riverpod(dependencies: [currentChat, shownRoom])
+@Riverpod(dependencies: [currentChat, shownRooms])
 Event? heard(Ref ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final (:Contact person, room: _, :ThreadRef? thread) = ref.watch(
     currentChatProvider,
   );
-  final String? room = ref.watch(shownRoomProvider);
+  final ISet<String>? rooms = ref.watch(shownRoomsProvider);
   return ref
       .watch(
-        timelineListProvider(session, person.id, room: room, thread: thread),
+        timelineListProvider(session, person.id, rooms: rooms, thread: thread),
       )
       .where((e) => e.delivery == Delivery.received)
       .lastOrNull;

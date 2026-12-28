@@ -31,6 +31,8 @@ import "../application/sender_labels.dart";
 import "chat_preferences.dart";
 import "inherited.dart";
 
+export "combine_networks_page.dart" show CombineNetworksPage;
+
 const _keys = [
   "typing",
   "reaction.favorite",

@@ -23,6 +23,9 @@ enum ChatAction {
   ghost,
   low,
   combine,
+
+  /// Choose which of a person's networks share a timeline (#504).
+  networks,
   split,
 
   /// Send a chat to Channels, or bring one back to Chats (#426).
@@ -120,7 +123,7 @@ class InboxActions extends _$InboxActions {
       case ChatAction.ghost:
         return await _toggleGhost(person, felt: felt);
       // Combining picks the other contact on a page of its own.
-      case ChatAction.combine:
+      case ChatAction.combine || ChatAction.networks:
         return;
       case ChatAction.mute ||
           ChatAction.low ||

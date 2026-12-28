@@ -164,7 +164,7 @@ class Conversation extends HookConsumerWidget {
   searchMatches,
   heard,
   chatRoute,
-  shownRoom,
+  shownRooms,
   shownTimeline,
   chatRooms,
   chatOffline,
@@ -281,7 +281,7 @@ class ChatPage extends HookConsumerWidget {
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
-    final String? shown = ref.watch(shownRoomProvider);
+    final ISet<String>? shown = ref.watch(shownRoomsProvider);
     // The networks float over the messages, unless the header has them.
     final bool floating =
         thread == null && person.routes.length > 1 && !ChatNetworks.inHeader(c);
@@ -323,7 +323,7 @@ class ChatPage extends HookConsumerWidget {
                           const _MatchBar(),
                           const _RoomBanners(),
                           for (final r in person.routes)
-                            if (shown == null || shown == r.roomId)
+                            if (shown?.contains(r.roomId) ?? true)
                               ?registry
                                   .forRoom(r.roomId)
                                   .chat
@@ -404,7 +404,7 @@ class ChatPage extends HookConsumerWidget {
 
 /// Whether the rooms on screen were upgraded (#246), and what is pinned in
 /// them (#247).
-@Dependencies([currentChat, shownRoom, ChatHistory, Composer])
+@Dependencies([currentChat, shownRooms, ChatHistory, Composer])
 class _RoomBanners extends ConsumerWidget {
   const new();
 
@@ -413,10 +413,10 @@ class _RoomBanners extends ConsumerWidget {
     final (:Contact person, room: _, thread: _) = ref.watch(
       currentChatProvider,
     );
-    final String? shown = ref.watch(shownRoomProvider);
+    final ISet<String>? shown = ref.watch(shownRoomsProvider);
     final List<String> rooms = [
       for (final r in person.routes)
-        if (shown == null || shown == r.roomId) r.roomId,
+        if (shown?.contains(r.roomId) ?? true) r.roomId,
     ];
 
     @Dependencies([ChatHistory, Composer])
