@@ -903,7 +903,8 @@ void main() {
     await t.tap(find.text("Log in"));
     await t.pumpAndSettle();
     check(session.sent).isEmpty();
-    check(find.textContaining("someone else is in this chat").evaluate()).length
+    check(find.textContaining("isn’t a chat with the bot alone").evaluate())
+        .length
         .equals(1);
     check(find.byType(Conversation).evaluate()).isEmpty();
   });

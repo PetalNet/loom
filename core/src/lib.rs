@@ -5782,6 +5782,9 @@ fn protocol_id(content: &serde_json::Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && !(id.len() == 36 && id.matches('-').count() == 4))
 }
 
+/// The state events that make a room a bridge's portal.
+pub(crate) const BRIDGE_STATE: [&str; 3] = ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"];
+
 async fn bridge_info(
     room: &matrix_sdk::Room,
     accounts: &serde_json::Value,
@@ -5799,6 +5802,7 @@ async fn bridge_info(
     let mut legacy_dm = false;
     let mut legacy_peer = None;
     let mut excluded = std::collections::HashSet::new();
+    let mut portal_bots = std::collections::HashSet::new();
     let mut local_ids = Vec::new();
     let mut bridged = false;
     // The bridge bot's ID names its network (@sh-gmessagesbot, @whatsappbot),
@@ -5816,7 +5820,7 @@ async fn bridge_info(
     let mut host_icon = None;
     let mut owners = std::collections::BTreeSet::new();
     let mut login_network = None;
-    for kind in ["m.bridge", "uk.half-shot.bridge", "com.beeper.bridge"] {
+    for kind in BRIDGE_STATE {
         let Ok(events) = sourced_state(room, kind).await else {
             // Not known to be plain Matrix, so it is not read as that.
             bridged = true;
@@ -5936,6 +5940,7 @@ async fn bridge_info(
                     .filter(|u| u.is_valid());
             }
             if let Some(bot) = c["bridgebot"].as_str() {
+                portal_bots.insert(bot.to_owned());
                 excluded.insert(bot.to_owned());
                 let Some((local, server)) = bot.split_once(':') else {
                     continue;
@@ -6075,7 +6080,19 @@ async fn bridge_info(
                 joined: others + 1,
                 invited: 0,
             });
-    let bot = classify_roster && !dm && !channel && complete && others > 0 && bots == others;
+    // A bot's own portal is not its management chat, however few are in it:
+    // the bridge may have put nobody there but its bot, and what is written
+    // there still reaches the people on the other network. Whatever bridge
+    // state a room holds, [`bridge_bots::lone_member`] names nobody in it,
+    // so nothing is sent there as to a bot.
+    let own_portal = manager.as_ref().is_some_and(|m| portal_bots.contains(m));
+    let bot = classify_roster
+        && !dm
+        && !channel
+        && !own_portal
+        && complete
+        && others > 0
+        && bots == others;
     let mut manages = None;
     if let Some(user) = manager.filter(|_| bot) {
         // This account's own entry for the bot's bridge says what it
@@ -7649,7 +7666,7 @@ async fn summarize_in(
     let lone_member = if room.is_space() || local_bridge {
         None
     } else {
-        bridge_bots::lone_member(room, &roster, bridge.bot, bridge.portal).await
+        bridge_bots::lone_member(room, &roster, bridge.portal).await
     };
     let dm_user = is_direct
         .then(|| match &bridge.peer {
@@ -8023,7 +8040,7 @@ async fn is_unlisted_direct(room: &matrix_sdk::Room, bridge: &Bridge, roster: &R
         && room.name().is_none_or(|name| name.trim().is_empty())
         && room.canonical_alias().is_none()
         && matches!(room.join_rule(), Some(JoinRule::Invite))
-        && bridge_bots::lone_member(room, roster, false, false)
+        && bridge_bots::lone_member(room, roster, false)
             .await
             .is_some()
 }
