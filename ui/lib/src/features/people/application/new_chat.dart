@@ -61,7 +61,7 @@ final ProviderFamily<IList<Typer>, LoomSession> matrixContactsProvider =
       for (final Contact p
           in ref.watch(contactsProvider(session)).value ??
               const IListConst<Contact>([])) {
-        if (p.kind != Kind.chats) continue;
+        if (p.kind == Kind.channels) continue;
         final Set<String> ids = {
           if (book.isPerson(p)) ?matrixUserOf(p, rooms),
           ...book.handles(p.id).map(matrixId).nonNulls,

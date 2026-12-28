@@ -21,7 +21,8 @@ extension ChatMenu on BuildContext {
   ///
   /// [ghosted] is this chat's own Ghost Mode flag. [toChannels] true offers
   /// "Move to Channels", false "Move back to Chats"; null offers neither, as
-  /// for a Discord or Slack server's own channels.
+  /// for a Discord or Slack server's own channels. [toAgents] does the same
+  /// for Agents, and is null until Loom shows agents at all.
   Future<ChatAction?> showChatMenu({
     required ThreadRow row,
     required Widget lifted,
@@ -32,11 +33,23 @@ extension ChatMenu on BuildContext {
     bool canRead = true,
     bool ghosted = false,
     bool? toChannels,
+    bool? toAgents,
+
+    /// Whether the chat is marked as an agent, for someone who can be.
+    bool? agent,
+
+    /// The chat is listed under Agents, so its pin is one on Chats.
+    bool underAgents = false,
   }) {
     final entries = <MenuEntry<ChatAction>>[
       MenuEntry(
         row.pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
-        row.pinned ? "Unpin" : "Pin",
+        switch ((row.pinned, underAgents)) {
+          (true, false) => "Unpin",
+          (false, false) => "Pin",
+          (true, true) => "Unpin from Chats",
+          (false, true) => "Pin to Chats",
+        },
         ChatAction.pin,
       ),
       MenuEntry(
@@ -75,6 +88,18 @@ extension ChatMenu on BuildContext {
           to ? Symbols.tag_rounded : Symbols.chat_bubble_rounded,
           to ? "Move to Channels" : "Move back to Chats",
           ChatAction.moveChannel,
+        ),
+      if (toAgents case final to?)
+        MenuEntry(
+          to ? Symbols.smart_toy_rounded : Symbols.chat_bubble_rounded,
+          to ? "Move to Agents" : "Move to Chats",
+          ChatAction.moveAgent,
+        ),
+      if (agent case final marked?)
+        MenuEntry(
+          marked ? Symbols.person_rounded : Symbols.smart_toy_rounded,
+          marked ? "Unmark as agent" : "Mark as agent",
+          ChatAction.agent,
         ),
       if (canCombine)
         const MenuEntry(

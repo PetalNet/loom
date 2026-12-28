@@ -243,7 +243,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     final List<Contact> candidates = [
       for (final c in book.cards)
         if (c.id != id &&
-            c.kind == Kind.chats &&
+            c.kind != Kind.channels &&
             !c.routes.any((r) => invites.contains(r.roomId)) &&
             book.canCombine(c))
           c,

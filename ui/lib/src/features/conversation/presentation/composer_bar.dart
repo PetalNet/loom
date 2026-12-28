@@ -763,7 +763,9 @@ class ComposerBar extends HookConsumerWidget {
             ref
                 .read(contactsProvider(session))
                 .value
-                ?.where((p) => p.kind == Kind.chats && p.routes.isNotEmpty) ??
+                ?.where(
+                  (p) => p.kind != Kind.channels && p.routes.isNotEmpty,
+                ) ??
             const [];
         final String? handle = await showDialog<String>(
           context: c,
