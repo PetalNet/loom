@@ -12,12 +12,22 @@ const String combinedKey = "combined";
 /// Whether the app combines a person's networks into one timeline.
 bool combinedChat(Control prefs) => prefs.value(combinedKey, true);
 
-/// The rooms of a person's [routes] that share one timeline. A network with no
-/// choice of its own, such as one linked later, follows the app.
-ISet<String> combinedRooms(Control prefs, Iterable<Endpoint> routes) => ISet({
-  for (final r in routes)
-    if (prefs.value(combinedKey, true, scope: roomScope(r.roomId))) r.roomId,
-});
+/// Which group each of a person's [routes] is in, by room. Those with the same
+/// number share a timeline; 0 is on its own. A network with no choice of its
+/// own, such as one linked later, follows the app: all in the first group, or
+/// each on its own.
+///
+/// A room holds false for on its own, true for the first group, or the number
+/// of another.
+IMap<String, int> networkGroups(Control prefs, Iterable<Endpoint> routes) =>
+    IMap({
+      for (final r in routes)
+        r.roomId: switch (prefs.local(combinedKey, roomScope(r.roomId))) {
+          final int group => group,
+          final bool combined => combined ? 1 : 0,
+          _ => combinedChat(prefs) ? 1 : 0,
+        },
+    });
 
 /// The first of [routes] with a choice of its own, or null when the whole
 /// chat follows the app.
@@ -26,20 +36,45 @@ String? ownCombinedRoom(Control prefs, Iterable<Endpoint> routes) => routes
     .where((id) => prefs.local(combinedKey, roomScope(id)) != null)
     .firstOrNull;
 
-/// Saves the [rooms] that share a timeline as the chat's own choice for each
-/// of its [routes], or with null goes back to the app's.
-Future<void> setCombinedRooms(
+/// Saves [groups], as [networkGroups] gives them, as the chat's own choice for
+/// each of its [routes], or with null goes back to the app's.
+Future<void> setNetworkGroups(
   Control prefs,
   Iterable<Endpoint> routes,
-  ISet<String>? rooms,
+  IMap<String, int>? groups,
 ) => Future.wait([
   for (final r in routes)
-    prefs.set(
-      combinedKey,
-      rooms?.contains(r.roomId),
-      scope: roomScope(r.roomId),
-    ),
+    prefs.set(combinedKey, switch (groups?[r.roomId]) {
+      null => null,
+      0 => false,
+      1 => true,
+      final int other => other,
+    }, scope: roomScope(r.roomId)),
 ]);
+
+/// The chips of a chat, each as the networks it stands for, in the order of
+/// [routes]. A group the chat was given is one chip. A chat that only follows
+/// the app keeps a chip for each network, which picks where to send, but while
+/// combined has no network's chip twice.
+List<List<Endpoint>> chipGroups(Control prefs, List<Endpoint> routes) {
+  final own = ownCombinedRoom(prefs, routes) != null;
+  final IMap<String, int> groups = networkGroups(prefs, routes);
+  final chips = <Object, List<Endpoint>>{};
+  for (final r in routes) {
+    final int group = groups[r.roomId]!;
+    // Bridges Loom doesn't know may be different networks, and split chats
+    // are read apart, so each of those is its own chip.
+    final Object chip = group == 0
+        ? r.roomId
+        : own
+        ? group
+        : r.network == Network.bridge
+        ? r.roomId
+        : r.network;
+    (chips[chip] ??= []).add(r);
+  }
+  return chips.values.toList();
+}
 
 /// These labels are only for presentation. Two chats on one network are told
 /// apart by what is known about each, never by a number in front (#427):
