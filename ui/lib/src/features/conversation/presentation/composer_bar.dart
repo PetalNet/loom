@@ -46,7 +46,6 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
-import "../../settings/application/sender_labels.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_note_settings.dart";
 import "../application/chat.dart";
@@ -106,11 +105,6 @@ class ComposerBar extends HookConsumerWidget {
       currentChatProvider,
     );
     final Endpoint route = ref.watch(chatRouteProvider);
-    final bool grouped = ref.watch(
-      controlProvider(
-        session,
-      ).select((prefs) => chipGroups(prefs, p.routes).any((g) => g.length > 1)),
-    );
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
     final ComposerText text = controls.text;
@@ -294,9 +288,8 @@ class ComposerBar extends HookConsumerWidget {
         // Keep the sender visible when the selected chip scrolls off
         // screen. The picker grows from this label (hold3).
         // Beside a rail the header's chips never scroll off, and the field
-        // names the network. A group's chip can't pick within it, so this
-        // does there too.
-        if (p.routes.length > 1 && (!c.hasRail || grouped))
+        // names the network.
+        if (p.routes.length > 1 && !c.hasRail)
           Align(
             alignment: AlignmentDirectional.centerStart,
             // Each room's newest message, watched here: the label

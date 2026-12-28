@@ -69,20 +69,20 @@ Network networkIn(Contact person, Endpoint route, String room) => person.routes
     .firstWhere((r) => r.roomId == room, orElse: () => route)
     .network;
 
-/// The rooms the chat shows, or null when it shows all of the person's: those in
-/// the group of the one picked, or that one alone when it is in none.
+/// The rooms the chat shows, or null when it shows all of the person's: those
+/// combined for this chat, or alone the one picked when it is not one of them.
 @Riverpod(dependencies: [currentChat, chatRoute])
 ISet<String>? shownRooms(Ref ref) {
   final LoomSession session = ref.watch(currentSessionProvider);
   final (:Contact person, room: _, thread: _) = ref.watch(currentChatProvider);
   final List<Endpoint> routes = person.routes;
   if (routes.length < 2) return null;
-  final String picked = ref.watch(chatRouteProvider.select((r) => r.roomId));
   final ISet<String> combined = ref.watch(
-    controlProvider(session)
-        .select((prefs) => combinedWith(prefs, routes, picked)),
+    controlProvider(session).select((prefs) => combinedRooms(prefs, routes)),
   );
-  return routes.every((r) => combined.contains(r.roomId)) ? null : combined;
+  if (routes.every((r) => combined.contains(r.roomId))) return null;
+  final String picked = ref.watch(chatRouteProvider.select((r) => r.roomId));
+  return combined.contains(picked) ? combined : ISet({picked});
 }
 
 /// What the chat shows, oldest first: the messages of `rooms`, or those of all

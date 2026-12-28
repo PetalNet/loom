@@ -11,7 +11,6 @@ import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
 import "../../../components/empty_state.dart";
 import "../../../components/loom_dialog.dart";
-import "../../../components/pick_one.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/shown_id.dart";
 import "../../session/application/account.dart";
@@ -140,7 +139,7 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   Future<void> _pickJoinRule(RoomPowers powers, String current) async {
     final LoomSession session = ref.read(currentSessionProvider);
     final RoomModerator? moderator = session.moderator;
-    final String? rule = await pickOne(
+    final String? rule = await _pick(
       context,
       title: "Who can join",
       current: current,
@@ -205,7 +204,7 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
   Future<void> _pickHistory(String current) async {
     final LoomSession session = ref.read(currentSessionProvider);
     final RoomModerator? moderator = session.moderator;
-    final String? visibility = await pickOne(
+    final String? visibility = await _pick(
       context,
       title: "Who can read history",
       current: current,
@@ -336,6 +335,48 @@ class _RoomSettingsState extends ConsumerState<RoomSettingsPage> {
     );
   }
 }
+
+/// One of [choices], or null when dismissed.
+Future<String?> _pick(
+  BuildContext context, {
+  required String title,
+  required String current,
+  required List<String> choices,
+  required String Function(String) label,
+  required String? Function(String) detail,
+}) => showLoomDialog<String>(
+  context: context,
+  builder: (c) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      LoomDialogHeader(title: title),
+      Flexible(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: RadioGroup<String>(
+            groupValue: current,
+            onChanged: (v) => Navigator.pop(c, v),
+            child: Column(
+              children: [
+                for (final choice in choices)
+                  RadioListTile<String>(
+                    value: choice,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                    title: Text(label(choice)),
+                    subtitle: switch (detail(choice)) {
+                      final String d? => Text(d),
+                      null => null,
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ],
+  ),
+);
 
 /// Types the room's address. Pops the name typed, or "" to remove the
 /// address; null when dismissed.

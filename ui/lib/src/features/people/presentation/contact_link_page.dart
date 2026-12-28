@@ -6,7 +6,6 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         FlagProperty,
-        IterableProperty,
         StringProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -15,7 +14,6 @@ import "package:material_ui/material_ui.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/avatar.dart";
-import "../../../components/merge_mark.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
 import "../../../shared/shown_id.dart";
@@ -29,7 +27,6 @@ import "../../networks/registry.dart"
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
-import "../../settings/application/network_merges.dart";
 import "../application/address_book.dart";
 import "../domain/group_people.dart";
 import "../domain/people_book.dart";
@@ -58,9 +55,7 @@ class ContactLinkPage extends ConsumerStatefulWidget {
 class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
   final _search = TextEditingController();
   String _query = "";
-
-  /// The networks shown, one or a merge's, or null for all.
-  ISet<Network>? _networkFilter;
+  Network? _networkFilter;
 
   /// Existing route roomIds that the user unchecked (pending unlink).
   final Set<String> _unlinkedRooms = {};
@@ -279,30 +274,10 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
       for (final m in met) networkOf(m.room.network),
     }.toList();
 
-    // One pill for each network, but one for those merged.
-    final filters =
-        <String, ({String label, ISet<Network> networks, String? icon})>{};
-    for (final n in allNetworks) {
-      final int? merge = mergeOf(policy, n);
-      final ISet<Network> networks = {
-        for (final other in allNetworks)
-          if (merge != null && mergeOf(policy, other) == merge) other,
-      }.lock;
-      if (networks.length > 1) {
-        filters[mergeScope(merge!)] = (
-          label: mergeName(policy, merge),
-          networks: networks,
-          icon: mergeIcon(policy, merge),
-        );
-      } else {
-        filters[n.name] = (label: n.label, networks: ISet({n}), icon: null);
-      }
-    }
-
     final String needle = _query.trim().toLowerCase();
 
     bool routeMatches(Endpoint r) {
-      if (!(_networkFilter?.contains(r.network) ?? true)) return false;
+      if (_networkFilter != null && r.network != _networkFilter) return false;
       if (needle.isEmpty) return true;
       final String label = policy
           .label(r.roomId, r.network.label)
@@ -315,8 +290,8 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
     }
 
     bool candidateMatches(Contact c) {
-      if (_networkFilter case final only?
-          when !c.routes.any((r) => only.contains(r.network))) {
+      if (_networkFilter != null &&
+          !c.routes.any((r) => r.network == _networkFilter)) {
         return false;
       }
       if (needle.isEmpty) return true;
@@ -334,7 +309,8 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
 
     final List<GroupPerson> metFiltered = [
       for (final m in met)
-        if ((_networkFilter?.contains(networkOf(m.room.network)) ?? true) &&
+        if ((_networkFilter == null ||
+                networkOf(m.room.network) == _networkFilter) &&
             [
               m.person.name,
               m.person.userId,
@@ -494,7 +470,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               ],
                             ),
                           ),
-                          if (filters.length > 1)
+                          if (allNetworks.length > 1)
                             SizedBox(
                               height: 34,
                               child: ListView(
@@ -506,16 +482,14 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                     onTap: () =>
                                         setState(() => _networkFilter = null),
                                   ),
-                                  for (final f in filters.values) ...[
+                                  for (final net in allNetworks) ...[
                                     const SizedBox(width: 6),
                                     _FilterChipPill(
-                                      label: f.label,
-                                      networks: f.networks,
-                                      icon: f.icon,
-                                      selected: _networkFilter == f.networks,
-                                      onTap: () => setState(
-                                        () => _networkFilter = f.networks,
-                                      ),
+                                      label: net.label,
+                                      network: net,
+                                      selected: _networkFilter == net,
+                                      onTap: () =>
+                                          setState(() => _networkFilter = net),
                                     ),
                                   ],
                                 ],
@@ -940,15 +914,11 @@ class _FilterChipPill extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
-    this.networks,
-    this.icon,
+    this.network,
   });
 
   final String label;
-  final ISet<Network>? networks;
-
-  /// A merge's own icon, empty when it has none. Null for one network.
-  final String? icon;
+  final Network? network;
   final bool selected;
   final VoidCallback onTap;
 
@@ -967,8 +937,7 @@ class _FilterChipPill extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: 6,
             children: [
-              if (networks case final of?)
-                MergeMark(networks: of, icon: icon ?? "", size: 16),
+              if (network case final net?) Mark(net, size: 16),
               Text(
                 label,
                 style: type(
@@ -989,8 +958,7 @@ class _FilterChipPill extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("label", label))
-      ..add(IterableProperty<Network>("networks", networks))
-      ..add(StringProperty("icon", icon))
+      ..add(DiagnosticsProperty<Network?>("network", network))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(DiagnosticsProperty<VoidCallback>("onTap", onTap));
   }
