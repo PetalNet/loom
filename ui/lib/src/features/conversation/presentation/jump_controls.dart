@@ -2,6 +2,7 @@ import "package:flutter/foundation.dart"
     show
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
+        EnumProperty,
         FlagProperty,
         IntProperty,
         ObjectFlagProperty,
@@ -29,24 +30,30 @@ class JumpControls extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final ({int count, bool up}) jump = ref.watch(
+    final ({int count, Delivery? mine, bool up}) jump = ref.watch(
       timelineViewProvider(
         session,
         personId,
         thread: thread,
       ).select((v) => v.jump),
     );
+    // Also near the bottom, where a message just sent is out of sight.
+    final bool shown = jump.up || jump.mine != null;
     return IgnorePointer(
-      ignoring: !jump.up,
+      ignoring: !shown,
       child: ExcludeSemantics(
-        excluding: !jump.up,
+        excluding: !shown,
         child: AnimatedOpacity(
-          opacity: jump.up ? 1 : 0,
+          opacity: shown ? 1 : 0,
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : const Duration(milliseconds: 150),
           curve: Curves.easeOut,
-          child: JumpDown(count: _forceDot ? 3 : jump.count, onTap: onTap),
+          child: JumpDown(
+            count: _forceDot ? 3 : jump.count,
+            mine: jump.mine,
+            onTap: onTap,
+          ),
         ),
       ),
     );
@@ -68,11 +75,57 @@ final bool _forceDot = Uri.base.queryParameters["debug"] == "j2dot";
 
 /// The jump-down button: a small round tonal button with stock2b's double
 /// chevron, as Beeper sizes it (Eli 12-08 23:45), and a small badge on its
-/// corner counting what came in below.
+/// corner counting what came in below. With nothing to count, the badge says
+/// how a message sent from further up stands; one that failed says so over
+/// any count.
 class JumpDown extends StatelessWidget {
-  const new({required this.count, required this.onTap, super.key});
+  const new({required this.count, required this.onTap, this.mine, super.key});
   final int count;
+  final Delivery? mine;
   final VoidCallback onTap;
+
+  Widget? _badge(ColorScheme s) {
+    final failed = mine == Delivery.failed;
+    final Color ink = failed ? s.onError : s.onPrimary;
+    final Widget label;
+    if (!failed && count > 0) {
+      label = Text(
+        count > 99 ? "99+" : "$count",
+        style: type(10, FontWeight.w600, ink),
+      );
+    } else if (mine case final mine?) {
+      label = Icon(
+        switch (mine) {
+          Delivery.failed => Symbols.priority_high_rounded,
+          Delivery.queued => Symbols.schedule_rounded,
+          _ => Symbols.check_rounded,
+        },
+        size: 12,
+        weight: 700,
+        color: ink,
+        semanticLabel: switch (mine) {
+          Delivery.failed => "Not sent",
+          Delivery.queued => "Sending",
+          _ => "Sent",
+        },
+      );
+    } else {
+      return null;
+    }
+    return Container(
+      // A new mark fades over the old one.
+      key: ValueKey((failed, count > 0 ? count : mine)),
+      constraints: const BoxConstraints(minWidth: 16),
+      height: 16,
+      padding: EdgeInsets.symmetric(horizontal: label is Icon ? 2 : 4),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: failed ? s.error : s.primary,
+        borderRadius: const BorderRadius.all(Radius.circular(8)),
+      ),
+      child: label,
+    );
+  }
 
   @override
   Widget build(BuildContext c) {
@@ -101,25 +154,14 @@ class JumpDown extends StatelessWidget {
               ),
             ),
           ),
-          if (count > 0)
-            Positioned(
-              top: -4,
-              right: -4,
-              child: Container(
-                constraints: const BoxConstraints(minWidth: 16),
-                height: 16,
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: s.primary,
-                  borderRadius: const BorderRadius.all(Radius.circular(8)),
-                ),
-                child: Text(
-                  count > 99 ? "99+" : "$count",
-                  style: type(10, FontWeight.w600, s.onPrimary),
-                ),
-              ),
+          Positioned(
+            top: -4,
+            right: -4,
+            child: AnimatedSwitcher(
+              duration: c.motion,
+              child: _badge(s) ?? const SizedBox.shrink(),
             ),
+          ),
         ],
       ),
     );
@@ -130,6 +172,7 @@ class JumpDown extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IntProperty("count", count))
+      ..add(EnumProperty<Delivery?>("mine", mine))
       ..add(ObjectFlagProperty<VoidCallback>.has("onTap", onTap));
   }
 }

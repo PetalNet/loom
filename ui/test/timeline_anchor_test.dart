@@ -125,7 +125,7 @@ void main() {
     ).equals(1);
     await t.tap(latest);
     await t.pumpAndSettle();
-    check(scope.read(view).jump).equals((up: false, count: 0));
+    check(scope.read(view).jump).equals((up: false, count: 0, mine: null));
 
     // At the newest message: the next one comes into view.
     scroll.jumpTo(scroll.position.minScrollExtent);

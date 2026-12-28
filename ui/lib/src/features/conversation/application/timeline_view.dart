@@ -20,7 +20,7 @@ typedef NewLine = ({RowKey above, bool shown, Arrival? opens});
 typedef TimelineViewState = ({
   RowKey? flash,
   ISet<RowKey> hidden,
-  ({bool up, int count}) jump,
+  ({bool up, int count, Delivery? mine}) jump,
   NewLine? newLine,
 });
 
@@ -34,28 +34,41 @@ class TimelineView extends _$TimelineView {
   }) => (
     flash: null,
     hidden: const ISetConst({}),
-    jump: (up: false, count: 0),
+    jump: (up: false, count: 0, mine: null),
     newLine: null,
   );
 
   void scroll({required bool up}) {
-    if (up != state.jump.up) _jump(up: up, count: 0);
+    if (up != state.jump.up) _jump(up: up, count: 0, mine: state.jump.mine);
   }
 
   void received(int count) {
     if (state.jump.up && count > 0) {
-      _jump(up: true, count: state.jump.count + count);
+      _jump(up: true, count: state.jump.count + count, mine: state.jump.mine);
     }
   }
 
   void clearCount() {
-    if (state.jump.count > 0) _jump(up: state.jump.up, count: 0);
+    if (state.jump.count > 0) {
+      _jump(up: state.jump.up, count: 0, mine: state.jump.mine);
+    }
   }
 
-  void _jump({required bool up, required int count}) => state = (
+  /// How this account's messages that came in below the reader stand, the
+  /// worst of them; null when none did.
+  void below(Delivery? mine) {
+    if (mine == state.jump.mine) return;
+    _jump(up: state.jump.up, count: state.jump.count, mine: mine);
+  }
+
+  void _jump({
+    required bool up,
+    required int count,
+    required Delivery? mine,
+  }) => state = (
     flash: state.flash,
     hidden: state.hidden,
-    jump: (up: up, count: count),
+    jump: (up: up, count: count, mine: mine),
     newLine: state.newLine,
   );
 
@@ -83,8 +96,22 @@ class TimelineView extends _$TimelineView {
     newLine: (above: key, shown: true, opens: opens),
   );
 
-  /// Sending, or leaving the chat, makes everything in it read.
+  /// Whether the reader is up from the newest message, and whether the line
+  /// is waiting for them to come back to fold away.
+  bool _away = false;
+  bool _answered = false;
+
+  void reading({required bool away}) {
+    _away = away;
+    if (!away && _answered) clearNew();
+  }
+
+  /// Sending, or leaving the chat, makes everything in it read. Up in history
+  /// the line stays until the reader is back at the newest message: folding
+  /// it away would move what they are reading by its height.
   void clearNew() {
+    _answered = _away;
+    if (_away) return;
     final NewLine? line = state.newLine;
     if (line == null || !line.shown) return;
     state = (
