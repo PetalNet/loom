@@ -11,6 +11,7 @@ class UnfadedScrollbar extends StatelessWidget {
     required this.controller,
     required this.child,
     this.overhang = 0,
+    this.scrolls = true,
     super.key,
   });
   final ScrollController controller;
@@ -19,6 +20,10 @@ class UnfadedScrollbar extends StatelessWidget {
   /// How far the scroll view runs past the stack's bottom edge, where the
   /// scrollbar stops.
   final double overhang;
+
+  /// Whether [child] has its scroll view now. A scrollbar left over one that
+  /// is gone would have nothing to draw, and asserts as it fades.
+  final bool scrolls;
 
   /// The scroll view's behavior, without the scrollbar.
   static ScrollBehavior none(BuildContext context) =>
@@ -29,11 +34,13 @@ class UnfadedScrollbar extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(DiagnosticsProperty<ScrollController>("controller", controller))
-      ..add(DoubleProperty("overhang", overhang));
+      ..add(DoubleProperty("overhang", overhang))
+      ..add(FlagProperty("scrolls", value: scrolls, ifFalse: "no scroll view"));
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!scrolls) return child;
     final MediaQueryData media = MediaQuery.of(context);
     // The scrollbar takes its insets from the media padding.
     return MediaQuery(

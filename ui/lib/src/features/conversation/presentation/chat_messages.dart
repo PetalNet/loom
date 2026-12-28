@@ -184,6 +184,12 @@ class ChatMessages extends HookConsumerWidget {
             return UnfadedScrollbar(
               controller: scroll,
               overhang: under,
+              // A chat loading, failed or with nothing to show has no
+              // history to scroll.
+              scrolls:
+                  s.hasValue &&
+                  !s.hasError &&
+                  !(list.isEmpty && atStart && !paging),
               child: Stack(
                 key: history.area,
                 // History paints on under the controls, which paint after it.
@@ -328,16 +334,15 @@ class ChatMessages extends HookConsumerWidget {
                                           // the centre, so it knows how
                                           // much that is.
                                           SliverLayoutBuilder(
-                                            builder: (_, at) =>
-                                                SliverToBoxAdapter(
-                                                  child: SizedBox(
-                                                    height: math.max(
-                                                      under + _edge,
-                                                      (controls.floor ?? 0) -
-                                                          at.precedingScrollExtent,
-                                                    ),
-                                                  ),
+                                            builder: (_, at) => SliverToBoxAdapter(
+                                              child: SizedBox(
+                                                height: math.max(
+                                                  under + _edge,
+                                                  (controls.floor ?? 0) -
+                                                      at.precedingScrollExtent,
                                                 ),
+                                              ),
+                                            ),
                                           ),
                                           // Typing is watched here, so it
                                           // rebuilds this sliver alone.
