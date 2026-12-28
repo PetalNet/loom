@@ -25,8 +25,12 @@ class Dictation {
     required Transcripts speech,
     required TextEditingController draft,
     required void Function(bool failed) onEnd,
+    void Function(MicEvent)? onMic,
   }) async {
-    final Stream<Uint8List>? audio = await mic.listen(dictationRate);
+    final Stream<Uint8List>? audio = await mic.listen(
+      dictationRate,
+      onEvent: onMic,
+    );
     if (audio == null) return null;
     final dictation = Dictation._(mic, draft, onEnd);
     dictation._words = speech

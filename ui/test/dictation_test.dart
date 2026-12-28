@@ -29,8 +29,10 @@ class _Mic extends VoiceRecorder {
   StreamController<Uint8List>? open;
 
   @override
-  Future<Stream<Uint8List>?> listen(int rate) async =>
-      (open = StreamController<Uint8List>()).stream;
+  Future<Stream<Uint8List>?> listen(
+    int rate, {
+    void Function(MicEvent)? onEvent,
+  }) async => (open = StreamController<Uint8List>()).stream;
 
   @override
   Future<void> stopListening() async {

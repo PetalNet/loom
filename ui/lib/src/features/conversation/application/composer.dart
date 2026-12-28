@@ -1323,6 +1323,7 @@ class Composer extends _$Composer {
         mic: _controls.recorder,
         speech: speech,
         draft: _draft,
+        onMic: _onMic,
         onEnd: (failed) {
           _dictation = null;
           if (!ref.mounted) return;
@@ -1349,7 +1350,42 @@ class Composer extends _$Composer {
   }
 
   /// Turns the microphone off and waits for the last words.
-  Future<void> stopDictating() async => await _dictation?.stop();
+  Future<void> stopDictating() async {
+    final Dictation? dictation = _dictation;
+    if (dictation == null) return;
+    await dictation.stop();
+    if (ref.mounted && _controls.recorder.silent) report(_silentMic);
+  }
+
+  static const _silentMic = "Heard nothing from the microphone. Try again.";
+
+  /// The microphone changing on its own, which must never go unsaid: what is
+  /// being said would be lost.
+  void _onMic(MicEvent event) {
+    if (!ref.mounted) return;
+    switch (event) {
+      case MicEvent.phone:
+        report(
+          "The Bluetooth mic was silent, so this is the phone's. "
+          "Say that again.",
+        );
+      case MicEvent.lost:
+        unawaited(_lostMic());
+    }
+  }
+
+  Future<void> _lostMic() async {
+    if (_now.recording) {
+      await record();
+    } else if (_now.dictating) {
+      await stopDictating();
+    } else {
+      return;
+    }
+    if (ref.mounted && _now.error == null) {
+      report("The microphone stopped. Check what it got.");
+    }
+  }
 
   /// Starts the microphone, stops it into a draft, or drops both.
   Future<void> record({bool discard = false}) async {
@@ -1375,12 +1411,16 @@ class Composer extends _$Composer {
         if (!ref.mounted) return;
         _voiceId = newPick(voice.file).id;
         _set(_now.copyWith(voice: voice, recording: false));
-      } else if (await _controls.recorder.start()) {
+      } else if (await _controls.recorder.start(onEvent: _onMic)) {
         _set(_now.copyWith(recording: true));
       } else {
         report("Microphone permission is needed to record.");
       }
       if (ref.mounted) saveDraft();
+    } on SilentMicrophone {
+      if (ref.mounted) {
+        _set(_now.copyWith(recording: false, error: _silentMic));
+      }
     } on Object {
       _set(
         _now.copyWith(
