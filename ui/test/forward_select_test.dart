@@ -258,6 +258,9 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    // The pill's More opens the menu, which keeps Select under its own More.
+    await t.tap(find.text("More"));
+    await t.pumpAndSettle();
     await t.tap(find.text("Select"));
     await t.pumpAndSettle();
     check(find.text("1 selected")).findsOne();
