@@ -142,7 +142,24 @@ sync_room(&server, &loom, "s2", zed_joins).await;
 
 ## Share nothing
 
-Another test's leftovers must not reach yours. `MatrixMockServer::new()` takes
+Another test's leftovers must not reach yours. CI runs many of the UI's test
+files in one process (`ui/tool/test_bundled.dart`), so that goes for other files
+too: set things up in `setUp`, not in the body of `main`, which runs before any
+test. `ui/test/flutter_test_config.dart` resets the queues the app itself keeps.
+
+```dart
+// Wrong: this registers the plugin for every file in the bundle.
+void main() {
+  AndroidFlutterLocalNotificationsPlugin.registerWith();
+
+// Right: for this file's tests, and taken back after each.
+setUp(() {
+  AndroidFlutterLocalNotificationsPlugin.registerWith();
+  addTearDown(() => FlutterLocalNotificationsPlatform.instance = _None());
+});
+```
+
+`MatrixMockServer::new()` takes
 its server from a pool, so a client left over from one test could still be
 asking when the next one counted requests
 ([`743bca97`](https://github.com/PetalNet/loom/commit/743bca97),
@@ -168,10 +185,11 @@ let (_server, _, loom) = room(100, vec![]).await; // right
 In Dart, put back whatever you replace (a channel handler, a platform instance,
 the view's size) with `addTearDown`, on the line after you replace it. Give
 each test its own temporary folder and delete it the same way. To look for
-tests that lean on each other, shuffle them:
+tests that lean on each other, shuffle them, within a file or across a bundle:
 
 ```bash
 cd ui && flutter test --test-randomize-ordering-seed=random
+cd ui && dart tool/test_bundled.dart 4 --test-randomize-ordering-seed=random
 ```
 
 ## Search for text that can't be there by chance

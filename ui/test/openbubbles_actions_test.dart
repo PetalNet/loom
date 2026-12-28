@@ -416,7 +416,6 @@ final class _HeldChat extends ChatAdapter {
 
 @Dependencies([Composer])
 void main() {
-  setUp(RoomDrafts.reset);
   testWidgets(
     "choosing a new recipient opens Loom before any message is sent",
     (t) async {

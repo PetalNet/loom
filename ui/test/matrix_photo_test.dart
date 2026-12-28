@@ -21,6 +21,16 @@ Future<void> _pump(WidgetTester t, LoomSession session, Widget child) =>
       ),
     );
 
+/// Leaves the app and comes back, through each state a phone reports.
+void _reopen(WidgetTester t) => const [
+  AppLifecycleState.inactive,
+  AppLifecycleState.hidden,
+  AppLifecycleState.paused,
+  AppLifecycleState.hidden,
+  AppLifecycleState.inactive,
+  AppLifecycleState.resumed,
+].forEach(t.binding.handleAppLifecycleStateChanged);
+
 void main() {
   // A reply's pill face has no source until its original loads, then gets
   // that sender's avatar, often already downloaded for their other rows.
@@ -245,8 +255,7 @@ void main() {
     check(session.asks).equals(4);
     check(find.text("A").evaluate()).length.equals(1);
 
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _reopen(t);
     await t.pump();
     await t.pump();
     check(session.asks).equals(5);
@@ -326,8 +335,7 @@ void main() {
     check(session.asked).equals(4);
     check(find.byType(Image).evaluate()).isEmpty();
 
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _reopen(t);
     await t.pumpAndSettle();
     check(session.asked).equals(5);
     check(find.byType(Image).evaluate()).length.equals(2);
@@ -341,8 +349,7 @@ void main() {
     await _pump(t, session, const MaterialApp(home: SizedBox()));
     await t.pump(const Duration(minutes: 5));
     await _pump(t, session, const MaterialApp(home: _TwoOwnPhotos()));
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    _reopen(t);
     await t.pumpAndSettle();
     check(session.asked).equals(1);
     check(find.byIcon(Symbols.person_rounded).evaluate()).length.equals(2);

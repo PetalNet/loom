@@ -45,7 +45,6 @@ void main() {
   var failing = 0;
   final aside = <String, Uint8List>{};
   setUp(() {
-    MediaDrafts.reset();
     storage.clear();
     fail = false;
     failing = 0;

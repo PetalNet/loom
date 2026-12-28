@@ -86,7 +86,9 @@ void main() {
     final MockLoom session = await allRead();
     final List<bool> said = await start(t, session);
     addTearDown(
-      () => t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      () => t.binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed),
     );
     t.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)

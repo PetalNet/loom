@@ -230,7 +230,7 @@ jobs:
       - name: Test the UI
         working-directory: ui
         run: >-
-          flutter test --coverage --coverage-path="$RUNNER_TEMP/coverage/ui.info"
+          dart tool/test_bundled.dart 4 --coverage --coverage-path="$RUNNER_TEMP/coverage/ui.info"
           --coverage-package='^loom_(ui_shell|contacts|conversations)$'
 
       - uses: actions/upload-artifact@v7

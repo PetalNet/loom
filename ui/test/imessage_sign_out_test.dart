@@ -9,7 +9,6 @@ import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/contacts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/backup.dart";
-import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -32,9 +31,6 @@ void main() {
 
   /// A connected phone with one saved chat. Returns what the phone was asked.
   List<String> phone({bool erases = true}) {
-    // The queue of drafts is shared, and each test has a clock of its own.
-    MediaDrafts.reset();
-    HistoryStore.reset();
     final calls = <String>[];
     messenger
       ..setMockMethodCallHandler(alerts, (call) async {

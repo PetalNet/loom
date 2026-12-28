@@ -33,7 +33,6 @@ import "package:loom_ui_shell/src/features/conversation/presentation/thread_summ
 import "package:loom_ui_shell/src/features/conversation/presentation/timeline_divider.dart";
 import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/inbox/application/room_reads.dart";
-import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/presentation/shared_media.dart";
 import "package:loom_ui_shell/src/features/networks/registry.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
@@ -267,7 +266,6 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     prefs = await SharedPreferences.getInstance();
-    MediaDrafts.reset();
   });
 
   /// What the chat holds, or the thread under [root].

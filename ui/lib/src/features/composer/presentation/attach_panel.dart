@@ -224,7 +224,7 @@ class AttachPanel extends StatefulWidget {
 }
 
 /// Only phones expose a recent-photos library to Loom.
-final bool _recent =
+bool get _recent =>
     !kIsWeb &&
     (defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS);
