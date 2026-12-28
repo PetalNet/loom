@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/agent_badge.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -204,5 +205,114 @@ void main() {
         .opacity;
     check(lit("Agents")).equals(1);
     check(lit("Channels")).equals(0);
+  });
+
+  testWidgets("joining is switched on only after saying whom it lets in", (
+    t,
+  ) async {
+    const rule = "@*:example.org";
+    final session = MockLoom(
+      invites: const [
+        (
+          roomId: "!allotment:example.org",
+          name: "Allotment rota",
+          inviter: "@juno:example.org",
+          space: false,
+        ),
+      ],
+    );
+    await open(t, session);
+    await t.tap(find.byTooltip("Account and Settings"));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Chats").last);
+    await t.pumpAndSettle();
+    await pick(t, "Agents");
+    await t.enterText(find.byType(TextField).last, rule);
+    await t.tap(find.byTooltip("Add rule"));
+    await t.pumpAndSettle();
+    check(find.textContaining("any account on example.org")).findsOne();
+    check(session.autoJoined).isEmpty();
+
+    await pick(t, "Join their invites");
+    check(find.textContaining("1 invite waiting now")).findsOne();
+    check(find.textContaining("everyone with an account")).findsOne();
+    await pick(t, "Cancel");
+    check(session.autoJoined).isEmpty();
+
+    await pick(t, "Join their invites");
+    await pick(t, "Join");
+    check([for (final j in session.autoJoined) j.inviter])
+        .deepEquals(["@juno:example.org"]);
+  });
+
+  testWidgets("an agent's read chat is archived after 72 quiet hours", (
+    t,
+  ) async {
+    final session = MockLoom();
+    await open(t, session);
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    await window(t, "Agents");
+    check(find.text(name).hitTestable()).findsOne();
+    await t.pump(const Duration(days: 4));
+    await t.pumpAndSettle();
+    check(find.text(name).hitTestable()).findsNothing();
+    await pick(t, "Archived");
+    check(find.text(name).hitTestable()).findsOne();
+    // Unarchived, it stays for another 72 hours.
+    await hold(t, find.text(name), more: false);
+    await pick(t, "Unarchive");
+    check(find.text("Archived")).findsNothing();
+    check(find.text(name).hitTestable()).findsOne();
+  });
+
+  /// Remy's chat, after four quiet days with the Agents tab open.
+  Future<void> quiet(WidgetTester t) async {
+    await window(t, "Agents");
+    check(find.text(name).hitTestable()).findsOne();
+    await t.pump(const Duration(days: 4));
+    await t.pumpAndSettle();
+  }
+
+  testWidgets("a chat with a person beside the agent is never archived", (
+    t,
+  ) async {
+    const agent = "@ada-agent:agents.example.org";
+    final MockLoom probe = plain();
+    final List<String> rooms = [
+      for (final Contact p in probe.book.contacts)
+        if (p.name == name)
+          for (final Endpoint e in p.routes) e.roomId,
+    ];
+    final session = MockLoom(
+      roomMembers: {
+        for (final room in rooms) room: const [agent],
+      },
+      // This account, the agent and someone else.
+      memberCounts: {for (final room in rooms) room: 3},
+    );
+    await open(t, session);
+    await ProviderScope.containerOf(t.element(find.byType(LoomApp)))
+        .read(addressBookProvider(session))
+        .addAgentRule("@*-agent:agents.example.org");
+    await t.pumpAndSettle();
+    await quiet(t);
+    check(find.text(name).hitTestable()).findsOne();
+    check(find.text("Archived")).findsNothing();
+  });
+
+  testWidgets("a person's chat moved to Agents is never archived", (t) async {
+    final session = MockLoom(agents: true);
+    await open(t, session);
+    final AddressBook book = ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+    ).read(addressBookProvider(session));
+    await book.moveAgent(
+      book.cards.singleWhere((p) => p.name == name),
+      agents: true,
+    );
+    await t.pumpAndSettle();
+    await quiet(t);
+    check(find.text(name).hitTestable()).findsOne();
   });
 }

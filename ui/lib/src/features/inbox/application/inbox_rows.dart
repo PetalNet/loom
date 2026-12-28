@@ -1,3 +1,4 @@
+import "package:collection/collection.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
@@ -6,7 +7,9 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../../shared/clock.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
+import "../../people/domain/agents.dart";
 import "../../people/domain/people_book.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
@@ -79,6 +82,18 @@ DateTime codesTuckedBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
       Duration.millisecondsPerHour,
 ).subtract(codeShelfLife);
 
+/// An agent's chat last heard from before this has been quiet for 72 hours.
+/// It moves on the hour, as [codesTuckedBefore] does.
+@riverpod
+DateTime agentsQuietBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
+  ref.watch(
+        nowProvider(Tick.minute).select(
+          (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
+        ),
+      ) *
+      Duration.millisecondsPerHour,
+).subtract(agentQuiet);
+
 /// Whether anything waits to be read, which the web tab's icon says: a chat
 /// that Chats' Unread lists, or one that lights the dot on Channels or on
 /// Agents. A muted one doesn't count.
@@ -131,6 +146,32 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   final PeopleBook book = ref.peopleBookOf(session);
   final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
   final Map<String, RoomFlags> asked = ref.watch(roomFlagsProvider(session));
+  final DateTime quietBefore = ref.watch(agentsQuietBeforeProvider);
+  final IMap<String, int> kept = ref.watch(
+    addressBookProvider(session).select((b) => b.agentKept),
+  );
+  final ISet<String> agentChats = ref.watch(
+    addressBookProvider(session).select((b) => b.agentChats),
+  );
+  // A finished agent's chat archives itself: nobody there but agents, read,
+  // not pinned and quiet. It is only listed so, with nothing written to the
+  // room, and a new message brings it back.
+  ThreadRow tucked(ThreadRow r) =>
+      r.contact.kind == Kind.agents &&
+          r.folder == Folder.inbox &&
+          !r.pinned &&
+          r.unread == 0 &&
+          r.contact.routes.every((e) => agentChats.contains(e.roomId)) &&
+          quietSince(
+            r.latest.time,
+            before: quietBefore,
+            kept: r.contact.routes
+                .map((e) => kept[e.roomId])
+                .nonNulls
+                .maxOrNull,
+          )
+      ? r.copyWith(folder: Folder.archive)
+      : r;
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
     List<RoomSummary> list = rs.unlock;
     // Filter before aggregating. A merged person's most recent message,
@@ -170,7 +211,8 @@ AsyncValue<IList<ThreadRow>> inboxRows(
               ? ref.watch(contactsProvider(session)).value
               : null,
         )
-        .lock;
+        .map(tucked)
+        .toIList();
   }
 
   return rooms.derive(rows);

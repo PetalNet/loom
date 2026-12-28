@@ -10,6 +10,7 @@
 pub mod account;
 pub mod actions;
 mod agents;
+mod auto_join;
 pub mod beeper;
 pub mod bridge_bots;
 pub mod bridged;
@@ -1504,6 +1505,8 @@ pub struct LoomClient {
     pub(crate) ignored: tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
     /// What the room list looks for among members; None until it is told.
     pub(crate) agents: tokio::sync::watch::Sender<Option<agents::Watch>>,
+    /// What the auto-joiner knows: the rooms this account left.
+    pub(crate) auto_join: auto_join::AutoJoin,
     pub(crate) ignored_loaded: tokio::sync::OnceCell<()>,
     /// One ignore-list change at a time: each sends the whole list, so two
     /// at once would each leave the other's change out.
@@ -2153,6 +2156,7 @@ impl LoomClient {
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
             agents: tokio::sync::watch::channel(None).0,
+            auto_join: Default::default(),
             ignored: tokio::sync::watch::channel(Default::default()).0,
             ignored_loaded: Default::default(),
             ignore_lock: Default::default(),
@@ -2179,6 +2183,7 @@ impl LoomClient {
             tokens: Default::default(),
             store: None,
         };
+        loom.auto_join.watch_leaves(&loom.client);
         loom.spawn(loom.outbox.clone().run(loom.client.clone(), queue_updates));
         loom
     }

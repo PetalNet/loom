@@ -145,6 +145,12 @@ class InboxActions extends _$InboxActions {
     final Map<String, RoomSummary> rooms =
         ref.read(roomMapProvider(session)).value ?? const {};
     final RoomFlagChanges flags = ref.read(roomFlagsProvider(session).notifier);
+    // Unarchiving an agent's chat gives it another 72 quiet hours.
+    if (action == ChatAction.archive &&
+        !(on ?? r.folder != Folder.archive) &&
+        person.kind == Kind.agents) {
+      await book.keepAgent([for (final e in r.contact.routes) e.roomId]);
+    }
     final bool toRead = on ?? r.unread > 0;
     final bool markUnread = action == ChatAction.read && !toRead;
     if (markUnread) reads.forget(r.latest.roomId);
