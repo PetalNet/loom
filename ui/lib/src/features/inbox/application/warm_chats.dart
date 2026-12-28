@@ -60,8 +60,13 @@ class WarmChats extends _$WarmChats {
         ),
         (_, top) {
           _newest = _chats(top.unlockView);
-          start?.cancel();
-          start = Timer(_held.isEmpty ? warmAfter : Duration.zero, _keep);
+          // Always after a moment: a chat that has only just appeared is
+          // left to whoever is opening it. A list that keeps reordering
+          // doesn't put it off.
+          start ??= Timer(warmAfter, () {
+            start = null;
+            _keep();
+          });
         },
         fireImmediately: true,
       )
