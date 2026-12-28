@@ -213,9 +213,115 @@ void main() {
       final Size drawn = t.getRect(find.byType(MentionPill)).size;
       check(drawn.width).isCloseTo(measured.width, 0.01);
       check(drawn.height).isCloseTo(measured.height, 0.01);
-      check(measured.height).isCloseTo(23 * scale, 0.01);
+      check(measured.height).isCloseTo(21 * scale, 0.01);
       check(t.takeException()).isNull();
     }
+  });
+
+  testWidgets("pills leave lines their height, with a gap between them", (
+    t,
+  ) async {
+    const noor = '<a href="https://matrix.to/#/@noor:x">Noor</a>';
+    Future<void> show(String html, double scale) => t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(MockLoom()),
+        child: MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+            child: Scaffold(
+              body: Column(
+                children: [
+                  BodyBlocks(
+                    htmlBlocks(
+                      html,
+                      _style,
+                      link: _link,
+                      mentioned: (id) => Typer(userId: id, name: "Peggy Quill"),
+                    )!,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // Never shorter than words alone. The test font can round a pixel taller.
+    void checkHeight(double words) =>
+        check(t.getSize(find.byType(BodyBlocks)).height - words)
+          ..isGreaterOrEqual(0)
+          ..isLessOrEqual(1);
+    // The chip as drawn, inside the space the line holds for it.
+    Rect chip(int i) => t.getRect(
+      find
+          .descendant(
+            of: find.byType(MentionPill).at(i),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    for (final scale in [1.0, 1.3, 2.0]) {
+      await show("one", scale);
+      final double single = t.getSize(find.byType(BodyBlocks)).height;
+      await show(noor, scale);
+      checkHeight(single);
+      await show("one<br>two<br>three", scale);
+      final double plain = t.getSize(find.byType(BodyBlocks)).height;
+      await show("ask $noor<br>$noor<br>$noor too", scale);
+      checkHeight(plain);
+      final List<Rect> pills = [for (var i = 0; i < 3; i++) chip(i)];
+      for (var i = 1; i < 3; i++) {
+        // Not always the full 2: lines round to whole pixels.
+        check(pills[i].top - pills[i - 1].bottom).isGreaterThan(.5);
+      }
+    }
+  });
+
+  testWidgets("pills on the composer's lines don't touch or grow them", (
+    t,
+  ) async {
+    final draft = MentionController(
+      pill: (m) => MentionPill(label: m.label, avatar: m.avatar),
+    );
+    addTearDown(draft.dispose);
+    Future<double> show(String text) async {
+      draft.text = text;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(MockLoom()),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (c) => composerField(
+                  c,
+                  controller: draft,
+                  leading: const SizedBox(),
+                  actions: const SizedBox(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return t.getSize(find.byType(TextField)).height;
+    }
+
+    final double plain = await show("one\ntwo");
+    final String noor = draft.add((
+      userId: "@noor:x",
+      label: "Peggy Quill",
+      avatar: null,
+    ));
+    final String theo = draft.add((
+      userId: "@theo:x",
+      label: "Theo",
+      avatar: null,
+    ));
+    check(await show("$noor\n$theo")).equals(plain);
+    check(
+      t.getRect(find.byType(MentionPill).last).top -
+          t.getRect(find.byType(MentionPill).first).bottom,
+    ).isGreaterThan(1);
   });
 
   testWidgets("a name is as large as the text around it", (t) async {
