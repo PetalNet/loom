@@ -198,7 +198,9 @@ void main() {
     late List<bool> screen;
 
     Future<FakeSpeech?> chat(WidgetTester t, {bool speech = true}) async {
+      final RecordPlatform real = RecordPlatform.instance;
       RecordPlatform.instance = mic = _Platform();
+      addTearDown(() => RecordPlatform.instance = real);
       screen = [];
       t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel("dev.petalnet.loom/screen"),
