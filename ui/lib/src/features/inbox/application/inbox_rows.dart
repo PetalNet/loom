@@ -11,6 +11,8 @@ import "../../people/domain/people_book.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../domain/room_flags.dart";
+import "room_flags.dart";
 import "room_reads.dart";
 
 part "inbox_rows.g.dart";
@@ -42,12 +44,14 @@ bool channelsUnread(Ref ref, LoomSession session) {
       .value;
   final PeopleBook book = ref.peopleBookOf(session);
   final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
+  final Map<String, RoomFlags> asked = ref.watch(roomFlagsProvider(session));
   if (rooms == null) return false;
   return book
       .inbox(
         session.userId(),
         rooms.unlockView,
         readRooms: reads.keys.toSet(),
+        asked: asked,
         people: book.contacts.where((p) => p.kind == Kind.channels),
       )
       .any((r) => r.folder == Folder.inbox && !r.muted && r.unread > 0);
@@ -113,6 +117,7 @@ AsyncValue<IList<ThreadRow>> inboxRows(
       .$1;
   final PeopleBook book = ref.peopleBookOf(session);
   final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
+  final Map<String, RoomFlags> asked = ref.watch(roomFlagsProvider(session));
   IList<ThreadRow> rows(IList<RoomSummary> rs) {
     List<RoomSummary> list = rs.unlock;
     // Filter before aggregating. A merged person's most recent message,
@@ -131,6 +136,7 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           session.userId(),
           list,
           readRooms: reads.keys.toSet(),
+          asked: asked,
           // Only a narrowed list needs a directory of its own.
           people: list.length == rs.length
               ? ref.watch(contactsProvider(session)).value
