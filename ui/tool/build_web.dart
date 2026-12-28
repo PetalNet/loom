@@ -116,6 +116,7 @@ Future<void> build(String stage) async {
         'entrypointBaseUrl: "app/$app/", canvasKitBaseUrl: "app/$engine/canvaskit/"',
   });
   // Let the page start compiling the core before Dart asks for it (#13).
+  const attribute = HtmlEscape(HtmlEscapeMode.attribute);
   replaceIn("index.html", {
     '<meta name="loom" content="">':
         '<meta name="loom" content="pkg/$revision/$stem">',
@@ -123,7 +124,7 @@ Future<void> build(String stage) async {
     if (Platform.environment["LOOM_REPORT_DSN"] case final dsn?
         when dsn.isNotEmpty)
       '<meta name="loom-reports" content="" data-release="">':
-          '<meta name="loom-reports" content="${htmlEscape.convert(dsn)}" '
+          '<meta name="loom-reports" content="${attribute.convert(dsn)}" '
           'data-release="loom@0.1.$n+${commit.substring(0, 7)}">',
   });
   // flutter.js.map describes the standalone loader, not the assembled bootstrap.
