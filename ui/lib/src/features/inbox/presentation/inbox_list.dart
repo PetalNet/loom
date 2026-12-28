@@ -1032,55 +1032,60 @@ class _InboxTile extends HookConsumerWidget {
 
     // The ghost wash and the row's own fill stay put under the swipe, so
     // the revealed action and the filled row read as one shape (#425).
-    return GhostRowEffect(
-      contact: person,
-      child: SwipeRow(
-        left: left,
-        right: right,
-        archived: r.folder == Folder.archive,
-        run: swipe,
-        haptics: () => ref.read(preferencesProvider).haptics,
-        backdrop: _RowFill(selected: selected, ticked: ticked),
-        child: _InboxRow(
-          contact: r.contact,
-          roomId: room,
-          time: r.latest.time,
-          delivery: r.latest.delivery,
-          unread: r.unread,
-          preview: preview.whenData(
-            (body) => name == null
-                ? body
-                : body.isEmpty
-                ? name
-                : "$name · $body",
-          ),
-          media: r.latest.media,
-          query: query,
-          failed: failed,
-          selected: selected,
-          compact: compact,
-          hashTile: hash,
-          under: under,
-          ticked: ticked,
+    return Listener(
+      // The chat starts loading as the finger lands (#525).
+      onPointerDown: (_) =>
+          ref.read(warmChatsProvider(session).notifier).press(person),
+      child: GhostRowEffect(
+        contact: person,
+        child: SwipeRow(
+          left: left,
+          right: right,
           archived: r.folder == Folder.archive,
-          onPick: () {
-            // Chats waiting under a space are there to browse, not to tick.
-            if (!ref.read(inboxViewProvider).visible.contains(id)) return;
-            final InboxPicks picks = ref.read(inboxPicksProvider.notifier);
-            // Channels are not listed in the order of one run.
-            HardwareKeyboard.instance.isShiftPressed &&
-                    !ref.read(inboxFiltersProvider).channels
-                ? picks.through(id)
-                : picks.toggle(id);
-          },
-          onTap: () => _open(c, ref, entry),
-          onMenu: (row, lifted, pointer) =>
-              unawaited(_openMenu(row, ref, entry, lifted, pointer: pointer)),
-          actions: [
-            for (final a in {right, left})
-              if (a != SwipeChoice.none && a != SwipeChoice.setup) a,
-          ],
-          onAction: swipe,
+          run: swipe,
+          haptics: () => ref.read(preferencesProvider).haptics,
+          backdrop: _RowFill(selected: selected, ticked: ticked),
+          child: _InboxRow(
+            contact: r.contact,
+            roomId: room,
+            time: r.latest.time,
+            delivery: r.latest.delivery,
+            unread: r.unread,
+            preview: preview.whenData(
+              (body) => name == null
+                  ? body
+                  : body.isEmpty
+                  ? name
+                  : "$name · $body",
+            ),
+            media: r.latest.media,
+            query: query,
+            failed: failed,
+            selected: selected,
+            compact: compact,
+            hashTile: hash,
+            under: under,
+            ticked: ticked,
+            archived: r.folder == Folder.archive,
+            onPick: () {
+              // Chats waiting under a space are there to browse, not to tick.
+              if (!ref.read(inboxViewProvider).visible.contains(id)) return;
+              final InboxPicks picks = ref.read(inboxPicksProvider.notifier);
+              // Channels are not listed in the order of one run.
+              HardwareKeyboard.instance.isShiftPressed &&
+                      !ref.read(inboxFiltersProvider).channels
+                  ? picks.through(id)
+                  : picks.toggle(id);
+            },
+            onTap: () => _open(c, ref, entry),
+            onMenu: (row, lifted, pointer) =>
+                unawaited(_openMenu(row, ref, entry, lifted, pointer: pointer)),
+            actions: [
+              for (final a in {right, left})
+                if (a != SwipeChoice.none && a != SwipeChoice.setup) a,
+            ],
+            onAction: swipe,
+          ),
         ),
       ),
     );
@@ -1243,110 +1248,115 @@ class _PinTile extends HookConsumerWidget {
       unawaited(unpin());
     }
 
-    return PinDrag(
-      id: id,
-      enabled: !filtered,
-      shown: shown,
-      selected: _openChatId(c, ref) == id,
-      onMove: (id, target) =>
-          unawaited(ref.read(inboxActionsProvider.notifier).move(id, target)),
-      onDrag: onDrag,
-      onMenu: menu,
-      onOpen: () => entry != null
-          ? _open(c, ref, entry)
-          : unawaited(openContactProfile(c, person)),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
-        child: Column(
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                GhostRowEffect(
-                  contact: person,
-                  radius: 32,
-                  child: Hero(
-                    tag: id,
-                    child: Avatar(
-                      person,
-                      size: 64,
-                      active: r?.latest.roomId,
-                      onlyBadge: badge,
-                      unread: unread,
+    return Listener(
+      // As a row does (#525).
+      onPointerDown: (_) =>
+          ref.read(warmChatsProvider(session).notifier).press(person),
+      child: PinDrag(
+        id: id,
+        enabled: !filtered,
+        shown: shown,
+        selected: _openChatId(c, ref) == id,
+        onMove: (id, target) =>
+            unawaited(ref.read(inboxActionsProvider.notifier).move(id, target)),
+        onDrag: onDrag,
+        onMenu: menu,
+        onOpen: () => entry != null
+            ? _open(c, ref, entry)
+            : unawaited(openContactProfile(c, person)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 10, 6, 6),
+          child: Column(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  GhostRowEffect(
+                    contact: person,
+                    radius: 32,
+                    child: Hero(
+                      tag: id,
+                      child: Avatar(
+                        person,
+                        size: 64,
+                        active: r?.latest.roomId,
+                        onlyBadge: badge,
+                        unread: unread,
+                      ),
                     ),
                   ),
-                ),
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  child: GhostMark(contact: person, size: 18),
-                ),
-                if (unread > 0)
-                  Positioned(top: -2, right: -2, child: _Count(unread))
-                else
                   Positioned(
-                    top: -2,
-                    right: -2,
-                    child: ReadWaitingMark(contact: person, onPhoto: true),
+                    top: 0,
+                    left: 0,
+                    child: GhostMark(contact: person, size: 18),
                   ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              pinLabel(
-                person.name,
-                // The network's name is not a person's, to be cut short.
-                direct:
-                    direct &&
-                    !person.routes.any(
-                      (r) => person.name == namelessChat(r.network),
+                  if (unread > 0)
+                    Positioned(top: -2, right: -2, child: _Count(unread))
+                  else
+                    Positioned(
+                      top: -2,
+                      right: -2,
+                      child: ReadWaitingMark(contact: person, onPhoto: true),
                     ),
+                ],
               ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type(
-                13,
-                FontWeight.w500,
-                Theme.of(c).colorScheme.onSurface,
-              ),
-            ),
-            if (failed || _pinHasMessage(r))
-              Flexible(
-                child: Builder(
-                  builder: (c) {
-                    if (failed) {
-                      return Text(
-                        "Couldn’t save",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: type(12, FontWeight.w400, c.muted),
-                      );
-                    }
-                    final PreviewPresentation parsed = previewPresentation(
-                      r!.latest.body,
-                    );
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 3,
-                      children: [
-                        if (parsed.icon case final icon?)
-                          Icon(icon, size: 13, color: c.muted),
-                        Flexible(
-                          child: Text(
-                            parsed.text,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: type(12, FontWeight.w400, c.muted),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
+              const SizedBox(height: 8),
+              Text(
+                pinLabel(
+                  person.name,
+                  // The network's name is not a person's, to be cut short.
+                  direct:
+                      direct &&
+                      !person.routes.any(
+                        (r) => person.name == namelessChat(r.network),
+                      ),
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type(
+                  13,
+                  FontWeight.w500,
+                  Theme.of(c).colorScheme.onSurface,
                 ),
               ),
-          ],
+              if (failed || _pinHasMessage(r))
+                Flexible(
+                  child: Builder(
+                    builder: (c) {
+                      if (failed) {
+                        return Text(
+                          "Couldn’t save",
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: type(12, FontWeight.w400, c.muted),
+                        );
+                      }
+                      final PreviewPresentation parsed = previewPresentation(
+                        r!.latest.body,
+                      );
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 3,
+                        children: [
+                          if (parsed.icon case final icon?)
+                            Icon(icon, size: 13, color: c.muted),
+                          Flexible(
+                            child: Text(
+                              parsed.text,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: type(12, FontWeight.w400, c.muted),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

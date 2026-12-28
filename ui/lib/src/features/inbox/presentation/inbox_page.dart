@@ -90,6 +90,7 @@ import "../application/inbox_rows.dart";
 import "../application/inbox_view.dart";
 import "../application/room_reads.dart";
 import "../application/thread_word.dart";
+import "../application/warm_chats.dart";
 import "../domain/thread_lines.dart";
 import "carried.dart";
 import "chat_menu.dart";
@@ -159,6 +160,8 @@ class _InboxPage extends HookConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
+    // The chats likely to be opened next load while the list is up (#525).
+    ref.watch(warmChatsProvider(session));
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
