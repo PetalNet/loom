@@ -236,12 +236,69 @@ class ChatHistory extends _$ChatHistory {
     }
   }
 
+  /// This account's messages that came in while the reader was elsewhere.
+  /// Sending leaves them where they are, so the jump-down button says how
+  /// these stand until they get there.
+  final _below = <(String, String)>{};
+
+  void _sentBelow(
+    List<Event> was,
+    List<Event> list,
+    Set<(String, String)> came,
+  ) {
+    if (_pinned) return;
+    final Map<(String, String), Delivery> before = {
+      for (final e in was) (e.roomId, e.id): e.delivery,
+    };
+    final Map<(String, String), Delivery> now = {
+      for (final e in list) (e.roomId, e.id): e.delivery,
+    };
+    // A network may give a sent message another ID than its echo had.
+    final bool renamed = _below.any((key) => !now.containsKey(key));
+    for (final MapEntry(:key, value: delivery) in now.entries) {
+      if (delivery == Delivery.received || delivery == Delivery.system) {
+        continue;
+      }
+      if (came.contains(key) ||
+          (renamed && !before.containsKey(key)) ||
+          (delivery == Delivery.failed &&
+              before[key] != null &&
+              before[key] != Delivery.failed)) {
+        _below.add(key);
+      }
+    }
+    _below.removeWhere((key) => !now.containsKey(key));
+    final Set<Delivery?> stand = {for (final key in _below) now[key]};
+    final Delivery? mine = stand.isEmpty
+        ? null
+        : stand.contains(Delivery.failed)
+        ? Delivery.failed
+        : stand.contains(Delivery.queued)
+        ? Delivery.queued
+        : Delivery.sent;
+    // The snapshot can come while the page builds, when nothing may change.
+    scheduleMicrotask(() {
+      // The reader may have got there meanwhile.
+      if (ref.mounted) _view.below(_below.isEmpty ? null : mine);
+    });
+  }
+
+  void _seenBelow() {
+    _below.clear();
+    _view.below(null);
+  }
+
   /// A new snapshot: eases in what arrived, counts what came in below while
   /// scrolled up, and checks the unread pill once the rows are laid out.
   void _onTimeline(ShownTimeline? prev, ShownTimeline next) {
     final List<Event> list = next.events.unlockView;
     if (prev != null && prev.room != next.room) return _onRoom(list);
-    if (prev != null) _feel(list, anchors.arrive(prev.events.unlockView, list));
+    if (prev != null) {
+      final List<Event> was = prev.events.unlockView;
+      final Set<(String, String)> came = anchors.arrive(was, list);
+      _feel(list, came);
+      _sentBelow(was, list, came);
+    }
     // A change of the ignore list lets go of everything loaded in the Matrix
     // rooms, also of a chat read back to its start (#252). Another network's
     // messages beside them stay.
@@ -312,12 +369,15 @@ class ChatHistory extends _$ChatHistory {
     anchors.index(list);
     _seen = list.lastOrNull?.id;
     _unread = 0;
+    _below.clear();
+    _controls.floor = null;
     state = state.copyWith(paging: false, atStart: false, unread: 0);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _roomMoved = false;
       if (!ref.mounted) return;
       _view
         ..clearCount()
+        ..below(null)
         ..flash(null);
       if (_scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.minScrollExtent);
@@ -337,9 +397,12 @@ class ChatHistory extends _$ChatHistory {
       unawaited(_older());
     }
     _checkUnread();
+    _controls.floor = null;
     _pinned = p == null || p.pixels <= p.minScrollExtent + 1;
     ref.read(receiptsProvider.notifier).look(newest: _pinned);
     _view.scroll(up: p != null && p.pixels - p.minScrollExtent > 240);
+    if (_pinned) _seenBelow();
+    _view.reading(away: !_pinned);
   }
 
   // Paging.
@@ -609,6 +672,7 @@ class ChatHistory extends _$ChatHistory {
 
   void jumpDown() {
     _view.clearCount();
+    _seenBelow();
     _controls.toBottom(const Duration(milliseconds: 250));
   }
 
