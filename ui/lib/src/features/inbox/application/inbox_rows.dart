@@ -11,6 +11,7 @@ import "../../people/domain/people_book.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/application/network_merges.dart";
 import "../domain/room_flags.dart";
 import "room_flags.dart";
 import "room_reads.dart";
@@ -135,7 +136,22 @@ AsyncValue<IList<ThreadRow>> inboxRows(
     // Filter before aggregating. A merged person's most recent message,
     // unread badge, folder and actions must all belong to the chosen login.
     if (account != null) {
-      list = list.where((r) => control.account(r.id) == account).toList();
+      final int? merge = filteredMerge(account);
+      // A merge taken apart since it was picked narrows nothing.
+      final ISet<Network>? networks = merge == null
+          ? null
+          : networkMerges(control)[merge];
+      list = list
+          .where(
+            (r) => merge == null
+                ? control.account(r.id) == account
+                : networks?.contains(
+                        control.scopeNetwork(control.account(r.id)) ??
+                            networkOf(r.network),
+                      ) ??
+                      true,
+          )
+          .toList();
     } else if (all) {
       list = list
           .where(

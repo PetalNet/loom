@@ -15,10 +15,10 @@ import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/sender_labels.dart";
 import "inherited.dart";
+import "network_groups.dart";
 
-/// Which of one chat's networks share a timeline. Those switched on are read
-/// together and the chips pick where to send; one switched off is read and
-/// sent on its own, from its chip.
+/// Which of one chat's networks share a timeline, in one group or several.
+/// Those of a group are read together; one on its own is read by itself.
 class CombineNetworksPage extends ConsumerWidget {
   const new({required this.person, super.key});
   final Contact person;
@@ -31,7 +31,7 @@ class CombineNetworksPage extends ConsumerWidget {
       networkRegistryProvider(session),
     );
     final List<Endpoint> routes = person.routes;
-    final ISet<String> combined = combinedRooms(prefs, routes);
+    final IMap<String, int> groups = networkGroups(prefs, routes);
     final Map<String, String> names = senderLabels(
       prefs,
       routes,
@@ -42,51 +42,81 @@ class CombineNetworksPage extends ConsumerWidget {
       combinedKey,
       roomScope(ownCombinedRoom(prefs, routes) ?? routes.first.roomId),
     );
-    final ISet<String> every = ISet({for (final r in routes) r.roomId});
+    final Map<String, Endpoint> byRoom = {for (final r in routes) r.roomId: r};
+    // One left alone in a group is a network on its own.
+    final Map<int, Set<String>> combined = {
+      for (final int id in groups.values.toSet().toList()..sort())
+        if (id != 0 && groups.values.where((g) => g == id).length > 1)
+          id: {
+            for (final r in routes)
+              if (groups[r.roomId] == id) r.roomId,
+          },
+    };
+    final List<int> order = combined.keys.toList();
+    // Saves the groups as they stand, with [rooms] moved to [to].
+    Future<void> move(Iterable<String> rooms, int to) {
+      final Map<String, int> next = {
+        for (final r in routes)
+          r.roomId: combined.keys.firstWhere(
+            (id) => combined[id]!.contains(r.roomId),
+            orElse: () => 0,
+          ),
+        for (final String room in rooms) room: to,
+      };
+      final List<int> members = [...next.values];
+      return setNetworkGroups(
+        prefs,
+        routes,
+        IMap({
+          for (final MapEntry(:key, :value) in next.entries)
+            key: members.where((g) => g == value).length > 1 ? value : 0,
+        }),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text("Combine networks")),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            SettingsGroup(person.name, [
-              SettingsRow(
-                "All networks",
-                source: from.label,
-                own: from.own,
-                value: combined.containsAll(every),
-                onChanged: (on) => setCombinedRooms(
-                  prefs,
-                  routes,
-                  on ? every : const ISetConst({}),
-                ),
-              ),
-              followRow(from, () => setCombinedRooms(prefs, routes, null)),
-            ]),
             SettingsGroup(null, [
-              for (final r in routes)
-                SettingsRow(
-                  names[r.roomId]!,
-                  detail:
-                      "${prefs.networkLabel(r.roomId, r.network.label)} · ${shownHandle(r.handle)}",
-                  leading: switch (prefs.account(r.roomId)) {
+              SettingsRow(person.name, source: from.label, own: from.own),
+              followRow(from, () => setNetworkGroups(prefs, routes, null)),
+            ]),
+            NetworkGroupCards<String>(
+              all: [for (final r in routes) r.roomId],
+              groups: combined,
+              heading: (id) =>
+                  groupHeading("Combined", order.indexOf(id), order.length),
+              look: (room) {
+                final Endpoint r = byRoom[room]!;
+                final String network = prefs.networkLabel(
+                  room,
+                  r.network.label,
+                );
+                return (
+                  title: names[room]!,
+                  detail: [
+                    if (!names[room]!.startsWith(network)) network,
+                    shownHandle(r.handle),
+                  ].join(" · "),
+                  leading: switch (prefs.account(room)) {
                     final String account? => AccountMark(
                       network: r.network,
                       scope: account,
                     ),
-                    null => roomMark(prefs, r.roomId, r.network, 24),
+                    null => roomMark(prefs, room, r.network, 24),
                   },
-                  value: combined.contains(r.roomId),
-                  onChanged: (on) => setCombinedRooms(
-                    prefs,
-                    routes,
-                    on ? combined.add(r.roomId) : combined.remove(r.roomId),
-                  ),
-                ),
-            ]),
+                );
+              },
+              onAdd: (id, rooms) => move(rooms, id ?? freeGroup(combined.keys)),
+              onRemove: (_, room) => move([room], 0),
+              onUngroup: (id) => move(combined[id]!, 0),
+            ),
             const SettingsNote(
               Symbols.call_merge_rounded,
-              "Networks switched on share one chat, and its chips choose where to send. A network switched off is kept apart: pick its chip to read and send there.",
+              "Combined networks share one timeline. You still pick which one to send on.",
             ),
           ],
         ),

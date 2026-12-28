@@ -30,6 +30,7 @@ import "../../verification/application/e2ee_status.dart";
 import "../../verification/presentation/verification_page.dart";
 import "../application/account_service.dart";
 import "../application/control.dart";
+import "../application/network_merges.dart";
 import "../application/preferences.dart";
 import "account_devices.dart";
 import "agent_rules.dart";
@@ -37,6 +38,7 @@ import "bridge_manager.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
 import "ignored_people.dart";
+import "network_merges_page.dart";
 import "security_page.dart";
 import "theme_picker.dart";
 
@@ -148,7 +150,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Quick actions and reactions"
             : "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
+        aliases: "combined combine networks network groups merge merged texting group split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
       ),
       (
         id: "notifications",
@@ -462,6 +464,7 @@ class SettingsPage extends HookConsumerWidget {
       "agents" => const AgentRules(),
       "swipes" => const SwipeSettings(),
       "reactions" => const ReactionSettings(),
+      "merges" => const NetworkMergesPage(),
       "transcripts" when transcripts => const VoiceNoteSettings(),
       "chats" => section("Chats", [
         SettingsGroup(null, [
@@ -472,6 +475,19 @@ class SettingsPage extends HookConsumerWidget {
                 : "Split · Chips switch the chat and sender.",
             value: controls.value("combined", true),
             onChanged: (enabled) => controls.set("combined", enabled),
+          ),
+          SettingsRow(
+            "Network groups",
+            detail: switch ([
+              for (final MapEntry(:key, :value) in networkMerges(
+                controls,
+              ).entries)
+                if (value.length > 1) mergeName(controls, key),
+            ]) {
+              [] => "Show several networks as one",
+              final List<String> names => names.join(", "),
+            },
+            onTap: () => open("merges"),
           ),
           SettingsRow(
             swipeTitle(c),
