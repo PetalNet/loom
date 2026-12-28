@@ -239,6 +239,16 @@ abstract class LoomSession implements RustOpaqueInterface {
     required List<String> via,
   });
 
+  /// Sends a message of `room_id` to the chat `to_room`, as a new message
+  /// with no reply, thread or mentions. Its file is uploaded again, so it is
+  /// encrypted exactly when `to_room` is.
+  Future<void> forward({
+    required String roomId,
+    required String itemId,
+    required String toRoom,
+    String? thread,
+  });
+
   /// The room's `m.fully_read` marker as the server holds it: where the
   /// account last read up to, on any device (#250).
   Future<ReadMarker?> fullyRead({required String roomId});

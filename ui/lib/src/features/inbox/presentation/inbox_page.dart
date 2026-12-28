@@ -54,7 +54,9 @@ import "../../../components/preview_label.dart";
 import "../../../components/scroll_edge_fade.dart";
 import "../../../components/search_text.dart";
 import "../../../components/section.dart";
+import "../../../components/selection_bar.dart";
 import "../../../components/side_scroll.dart";
+import "../../../components/tick.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
 import "../../../components/unread_dot.dart";
@@ -715,43 +717,11 @@ class _InboxRow extends HookWidget {
     // unticked photo, the tick once it is chosen.
     Widget pickable(Widget photo, double size, {required bool live}) {
       if (onPick == null) return photo;
-      Widget face(Color fill, Color ink, IconData icon, {required bool on}) =>
-          AnimatedOpacity(
-            opacity: on ? 1 : 0,
-            duration: c.motion,
-            curve: Curves.easeOutCubic,
-            child: AnimatedScale(
-              scale: on ? 1 : 0.8,
-              duration: c.motion,
-              curve: Curves.easeOutCubic,
-              child: Container(
-                width: size,
-                height: size,
-                decoration: BoxDecoration(color: fill, shape: BoxShape.circle),
-                child: Icon(icon, size: size * 0.55, color: ink),
-              ),
-            ),
-          );
       final stack = Stack(
         alignment: Alignment.center,
         children: [
           photo,
-          IgnorePointer(
-            child: face(
-              cs.surfaceContainerHighest,
-              cs.onSurfaceVariant,
-              Symbols.check_box_outline_blank_rounded,
-              on: live && overPhoto.value && !ticked,
-            ),
-          ),
-          IgnorePointer(
-            child: face(
-              cs.primary,
-              cs.onPrimary,
-              Symbols.check_rounded,
-              on: ticked,
-            ),
-          ),
+          Tick(size: size, ticked: ticked, offered: live && overPhoto.value),
         ],
       );
       if (!live) return stack;
@@ -1315,187 +1285,6 @@ class ReadWaitingMark extends ConsumerWidget {
     properties
       ..add(DiagnosticsProperty<Contact>("contact", contact))
       ..add(FlagProperty("onPhoto", value: onPhoto, ifTrue: "on photo"));
-  }
-}
-
-/// What the selection bar would do to the ticked chats: true where at least
-/// one of them is still unread, unmuted, unpinned or out of the archive.
-typedef _Batch = ({bool? read, bool mute, bool pin, bool archive});
-
-/// The bottom bar's two faces (#423). While chats are ticked the selection
-/// bar stands where the toolbar was, in the same 52 dp, and the two trade
-/// places in one fade, so neither pops in. The selection bar is built only
-/// while some of it shows.
-class _SelectionSwap extends HookWidget {
-  const new({
-    required this.count,
-    required this.batch,
-    required this.onClear,
-    required this.onAction,
-    required this.child,
-  });
-  final int count;
-  final _Batch batch;
-  final VoidCallback onClear;
-  final void Function(ChatAction, {required bool on}) onAction;
-
-  /// The toolbar shown while nothing is ticked.
-  final Widget child;
-
-  @override
-  Widget build(BuildContext c) {
-    final ColorScheme cs = Theme.of(c).colorScheme;
-    // The bar keeps its last count and actions while it fades away.
-    final ObjectRef<({_Batch batch, int count})> last = useRef((
-      count: count,
-      batch: batch,
-    ));
-    if (count > 0) last.value = (count: count, batch: batch);
-    final (count: int n, batch: _Batch b) = last.value;
-    final bool on = count > 0;
-    final AnimationController fade = useAnimationController(
-      initialValue: on ? 1 : 0,
-    );
-    final Duration motion = c.motion;
-    useEffect(() {
-      fade.animateTo(on ? 1 : 0, duration: motion);
-      return null;
-    }, [on, motion]);
-    final double shown = Curves.easeOutCubic.transform(useAnimation(fade));
-    Widget action(
-      String tip,
-      IconData icon,
-      ChatAction a, {
-      required bool to,
-    }) => IconButton(
-      tooltip: tip,
-      onPressed: () => onAction(a, on: to),
-      iconSize: 22,
-      visualDensity: VisualDensity.compact,
-      color: cs.onSurfaceVariant,
-      icon: Icon(icon),
-    );
-    Widget face(double opacity, Widget bar, {required bool live}) =>
-        IgnorePointer(
-          ignoring: !live,
-          child: ExcludeSemantics(
-            excluding: !live,
-            child: ExcludeFocus(
-              excluding: !live,
-              child: Opacity(opacity: opacity, child: bar),
-            ),
-          ),
-        );
-    return Stack(
-      children: [
-        face(1 - shown, child, live: !on),
-        if (shown > 0)
-          Positioned.fill(
-            child: face(
-              shown,
-              live: on,
-              DecoratedBox(
-                key: const ValueKey("selection bar"),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(26),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x99000000),
-                      blurRadius: 8,
-                      offset: Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Material(
-                  color:
-                      LoomChatStyle.of(c).barSurface ?? cs.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(26),
-                  clipBehavior: Clip.antiAlias,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          tooltip: "Clear selection",
-                          onPressed: onClear,
-                          iconSize: 22,
-                          visualDensity: VisualDensity.compact,
-                          color: cs.onSurfaceVariant,
-                          icon: const Icon(Symbols.close_rounded),
-                        ),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              "$n selected",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type(
-                                14,
-                                FontWeight.w600,
-                                cs.onSurface,
-                              ).merge(figures),
-                            ),
-                          ),
-                        ),
-                        if (b.read case final read?)
-                          action(
-                            read ? "Mark as read" : "Mark as unread",
-                            read
-                                ? Symbols.mark_chat_read_rounded
-                                : Symbols.mark_chat_unread_rounded,
-                            ChatAction.read,
-                            to: read,
-                          ),
-                        action(
-                          b.mute ? "Mute" : "Unmute",
-                          b.mute
-                              ? Symbols.notifications_off_rounded
-                              : Symbols.notifications_rounded,
-                          ChatAction.mute,
-                          to: b.mute,
-                        ),
-                        action(
-                          b.pin ? "Pin" : "Unpin",
-                          b.pin
-                              ? Symbols.keep_rounded
-                              : Symbols.keep_off_rounded,
-                          ChatAction.pin,
-                          to: b.pin,
-                        ),
-                        action(
-                          b.archive ? "Archive" : "Unarchive",
-                          b.archive
-                              ? Symbols.archive_rounded
-                              : Symbols.unarchive_rounded,
-                          ChatAction.archive,
-                          to: b.archive,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
-  @override
-  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
-    super.debugFillProperties(properties);
-    properties
-      ..add(IntProperty("count", count))
-      ..add(DiagnosticsProperty<_Batch>("batch", batch))
-      ..add(ObjectFlagProperty<VoidCallback>.has("onClear", onClear))
-      ..add(
-        ObjectFlagProperty<void Function(ChatAction, {required bool on})>.has(
-          "onAction",
-          onAction,
-        ),
-      );
   }
 }
 

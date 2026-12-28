@@ -54,6 +54,12 @@ enum MessageAction implements MessageChoice {
   save,
   delete,
 
+  /// Send it on to other chats.
+  forward,
+
+  /// Tick it, and others, to act on together.
+  select,
+
   /// Hide someone else's message on this account only.
   hide,
 
@@ -208,6 +214,12 @@ Future<MessageChoice?> showMessageMenu(
   /// An open poll this account may end.
   bool endPoll = false,
   bool save = false,
+
+  /// It can be sent on to another chat.
+  bool forward = false,
+
+  /// It can be ticked with others.
+  bool select = false,
   bool moreReactions = true,
   List<String> shortcuts = quickReactions,
 }) async {
@@ -265,12 +277,22 @@ Future<MessageChoice?> showMessageMenu(
       ),
   ];
   final more = <MenuEntry<MessageAction>>[
-    const MenuEntry(Symbols.forward_rounded, "Forward", null),
+    if (forward)
+      const MenuEntry(
+        Symbols.forward_rounded,
+        "Forward",
+        MessageAction.forward,
+      ),
     if (pinned == false)
       const MenuEntry(Symbols.keep_rounded, "Pin", MessageAction.pin)
     else if (pinned == true)
       const MenuEntry(Symbols.keep_off_rounded, "Unpin", MessageAction.unpin),
-    const MenuEntry(Symbols.check_circle_rounded, "Select", null),
+    if (select)
+      const MenuEntry(
+        Symbols.check_circle_rounded,
+        "Select",
+        MessageAction.select,
+      ),
     const MenuEntry(Symbols.info_rounded, "Info", MessageAction.info),
   ];
   if (at != null) {

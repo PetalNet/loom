@@ -49,7 +49,8 @@ class LiveSession
         RoomStarter,
         BridgeBots,
         RoomModerator,
-        Threads {
+        Threads,
+        Forwarding {
   new(rust.LoomSession session, this._user)
     : resolved = session,
       ready = Future.syncValue(session),
@@ -1173,6 +1174,21 @@ class LiveSession
   }) => _inTurn(
     roomId,
     (_) => _act(roomId, itemId, rust.TimelineAction.reply(body: body)),
+  );
+  // In the destination's turn, so it keeps its place among what is sent there.
+  @override
+  Future<void> forward({
+    required String roomId,
+    required String itemId,
+    required String toRoom,
+  }) => _inTurn(
+    toRoom,
+    (h) => h.forward(
+      roomId: roomId,
+      itemId: itemId,
+      toRoom: toRoom,
+      thread: _thread,
+    ),
   );
   @override
   Future<void> redact({required String roomId, required String itemId}) =>

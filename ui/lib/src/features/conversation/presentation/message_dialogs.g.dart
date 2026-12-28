@@ -38,6 +38,7 @@ final class MessageDialogsProvider
           chatHistoryProvider,
           composerProvider,
           messageActionsProvider,
+          messageSelectionProvider,
         ],
         $allTransitiveDependencies: <ProviderOrFamily>{
           MessageDialogsProvider.$allTransitiveDependencies0,
@@ -55,6 +56,7 @@ final class MessageDialogsProvider
           MessageDialogsProvider.$allTransitiveDependencies12,
           MessageDialogsProvider.$allTransitiveDependencies13,
           MessageDialogsProvider.$allTransitiveDependencies14,
+          MessageDialogsProvider.$allTransitiveDependencies15,
         },
       );
 
@@ -82,6 +84,7 @@ final class MessageDialogsProvider
   static final $allTransitiveDependencies13 =
       ChatHistoryProvider.$allTransitiveDependencies12;
   static final $allTransitiveDependencies14 = messageActionsProvider;
+  static final $allTransitiveDependencies15 = messageSelectionProvider;
 
   @override
   String debugGetCreateSourceHash() => _$messageDialogsHash();
@@ -99,7 +102,7 @@ final class MessageDialogsProvider
   }
 }
 
-String _$messageDialogsHash() => r'4f00c73c0f2bc84a9d942baf4f3e192ef6c27b65';
+String _$messageDialogsHash() => r'7460e4589804f134982be058c9d738e81968e98b';
 
 /// What a message opens over the chat: its menu, the reaction picker, the
 /// lightbox. They belong to the page, not to the row, which may scroll away

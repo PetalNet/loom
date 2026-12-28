@@ -150,7 +150,8 @@ class MockLoom
         AccountAlerts,
         BridgeBots,
         ReadMarkers,
-        Threads {
+        Threads,
+        Forwarding {
   new({
     DateTime? now,
     this.typingDemo = false,
@@ -1650,7 +1651,7 @@ echo "$sheets sheets written to $out"''';
   }
 
   @override
-  MockThread inThread(String root) => MockThread(this, root);
+  RoomMessages inThread(String root) => MockThread(this, root);
 
   @override
   Future<String?> threadOf({
@@ -2095,6 +2096,18 @@ echo "$sheets sheets written to $out"''';
     required PollDraft poll,
   }) async => post(roomId, poll.question, poll: _pollOf(poll));
 
+  @override
+  Future<void> forward({
+    required String roomId,
+    required String itemId,
+    required String toRoom,
+  }) async {
+    final Event e = _events.values
+        .expand((events) => events)
+        .firstWhere((e) => e.roomId == roomId && e.id == itemId);
+    post(toRoom, e.body, geo: e.geo, media: e.media);
+  }
+
   /// Adds a message to the room, or to the [thread] in it: this account's, or
   /// the other person's when not [own]. Returns its ID.
   String post(
@@ -2152,10 +2165,17 @@ Poll _pollOf(PollDraft poll) => Poll(
 
 /// One thread of a [MockLoom] (#236). Its messages are the session's own, so
 /// what acts on one of them goes there.
-class MockThread implements RoomMessages {
+class MockThread implements RoomMessages, Forwarding {
   const new(this.loom, this.root);
   final MockLoom loom;
   final String root;
+
+  @override
+  Future<void> forward({
+    required String roomId,
+    required String itemId,
+    required String toRoom,
+  }) => loom.forward(roomId: roomId, itemId: itemId, toRoom: toRoom);
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) =>
