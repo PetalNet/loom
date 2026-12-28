@@ -4,7 +4,8 @@ import "dart:convert";
 import "package:clock/clock.dart";
 import "package:crypto/crypto.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:flutter/foundation.dart" show defaultTargetPlatform, kIsWeb;
+import "package:flutter/foundation.dart"
+    show defaultTargetPlatform, kIsWeb, listEquals;
 import "package:flutter/services.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -225,6 +226,9 @@ class AddressBook extends ChangeNotifier {
 
   /// What the core was last asked to look for.
   (IList<String>, ISet<String>)? _watched;
+
+  /// The senders last asked to be kept quiet, and how that went.
+  (List<String>, Future<void>)? _quieted;
 
   /// Accounts linked by hand, by contact.
   Map<String, List<LinkedAccount>> accounts = {};
@@ -574,6 +578,8 @@ class AddressBook extends ChangeNotifier {
   }
 
   Future<void> sync({String? recoveryKey}) {
+    // What could not be saved while offline is asked for again.
+    _quieted = null;
     if (_closed || _remote == null) return Future.value();
     if (_busy) {
       _resync = true;
@@ -971,6 +977,7 @@ class AddressBook extends ChangeNotifier {
             .any((id) => store.get(_agentField(id)) == true) ||
         cards.any((p) => p.kind == Kind.agents);
     _watchAgents();
+    unawaited(_quietAgents().catchError((Object _) {}));
     groupRooms =
         ISet({
           for (final r in rooms)
@@ -1336,6 +1343,82 @@ class AddressBook extends ChangeNotifier {
           if (chats.contains(r.id) && !r.isBridgeBot) r,
       ]),
     }.where((user) => user != session.userId()).toList()..sort();
+  }
+
+  /// Whether agents alert only for mentions and keywords (#537). Stored as
+  /// `agentQuiet`; the account's push rules carry it out.
+  bool get agentQuiet => store.get("agentQuiet") == true;
+
+  /// The senders [agentQuiet] keeps quiet: each rule as it is, so that it
+  /// takes in agents and chats that come later, and each account marked by
+  /// hand. A rule that matches someone marked as no agent can't be told to
+  /// leave them out, so it is spelled out as the agents known to match it.
+  List<String> get quietSenders {
+    if (!agentQuiet) return const [];
+    final Set<String> known = {
+      for (final r in rooms) ...[
+        ..._agentMembers(r),
+        if (r.isDirect && !r.invite) ?r.dmUser,
+      ],
+    };
+    final Set<String> spelled = {
+      for (final MapEntry(:key, :value) in _marked.entries)
+        if (value) key,
+    };
+    final whole = <String>[];
+    for (final String rule in agentRules) {
+      final bool excepted = _marked.entries.any(
+        (mark) => !mark.value && matchesAgentRule(rule, mark.key),
+      );
+      if (excepted) {
+        spelled.addAll(known.where((user) => matchesAgentRule(rule, user)));
+      } else {
+        whole.add(rule);
+      }
+    }
+    return {
+      ...whole,
+      for (final String user in spelled)
+        if (user.startsWith("@") &&
+            isAgentUser(user) &&
+            !whole.any((rule) => matchesAgentRule(rule, user)))
+          user,
+    }.toList()..sort();
+  }
+
+  /// Brings the account's push rules in line with [quietSenders]. Without
+  /// being [asked] it waits for the book, which says who the agents are, and
+  /// does nothing for an account that never chose.
+  Future<void> _quietAgents({bool asked = false}) {
+    final LoomSession account = session;
+    if (account is! AccountAlerts ||
+        store.get("agentQuiet") == null ||
+        !asked && !(ready && joinsSynced)) {
+      return Future.value();
+    }
+    final List<String> next = quietSenders;
+    if (_quieted case (final last, final done) when listEquals(last, next)) {
+      return done;
+    }
+    final Future<void> done = (account as AccountAlerts).setQuietSenders(next);
+    _quieted = (next, done);
+    return done;
+  }
+
+  /// Switches [agentQuiet], and throws when the account did not take it.
+  Future<void> setAgentQuiet({required bool on}) async {
+    final bool before = agentQuiet;
+    store.put("agentQuiet", on);
+    _quieted = null;
+    await commit();
+    try {
+      await _quietAgents(asked: true);
+    } on Object {
+      store.put("agentQuiet", before);
+      _quieted = null;
+      await commit();
+      rethrow;
+    }
   }
 
   /// Restarts the 72 hours before an agent's chat in [rooms] is archived.

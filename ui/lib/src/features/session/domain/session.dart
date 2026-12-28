@@ -1160,9 +1160,17 @@ abstract interface class AccountAlerts {
   Future<AlertRules> addAlertKeyword(String word);
   Future<AlertRules> removeAlertKeyword(String word);
 
-  /// Whether the room only alerts for mentions and keywords.
-  Future<bool> mentionsOnly({required String roomId});
-  Future<void> setMentionsOnly({required String roomId, required bool on});
+  /// The room's own alert level: true for mentions and keywords only, false
+  /// for every message, null when it follows the account.
+  Future<bool?> mentionsOnly({required String roomId});
+
+  /// Gives the room its own level, or with null takes it away.
+  Future<void> setMentionsOnly({required String roomId, required bool? on});
+
+  /// Keeps these senders, and no others asked for before, to mentions and
+  /// keywords in every chat without a level of its own. Each is a Matrix ID
+  /// or a pattern of them with `*` (#537).
+  Future<void> setQuietSenders(List<String> senders);
 }
 
 /// The event an account has read up to in a room, and when it was sent, if

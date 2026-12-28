@@ -1948,6 +1948,12 @@ impl LoomSession {
         on_rt(async move { Ok(c.set_default_alerts(direct, level.into()).await?.into()) }).await
     }
 
+    /// Keeps these senders, and no others, to mentions and keywords (#537).
+    pub async fn set_quiet_senders(&self, senders: Vec<String>) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.set_quiet_senders(senders).await }).await
+    }
+
     pub async fn add_alert_keyword(&self, word: String) -> Result<AlertRules> {
         let c = self.inner.clone();
         on_rt(async move { Ok(c.add_alert_keyword(&word).await?.into()) }).await
@@ -1958,13 +1964,14 @@ impl LoomSession {
         on_rt(async move { Ok(c.remove_alert_keyword(&word).await?.into()) }).await
     }
 
-    /// Whether the room only alerts for mentions and keywords.
-    pub async fn mentions_only(&self, room_id: String) -> Result<bool> {
+    /// The room's own alert level: true for mentions and keywords only,
+    /// false for every message, null when it has none.
+    pub async fn mentions_only(&self, room_id: String) -> Result<Option<bool>> {
         let c = self.inner.clone();
         on_rt(async move { c.mentions_only(&room_id).await }).await
     }
 
-    pub async fn set_mentions_only(&self, room_id: String, on: bool) -> Result<()> {
+    pub async fn set_mentions_only(&self, room_id: String, on: Option<bool>) -> Result<()> {
         let c = self.inner.clone();
         on_rt(async move { c.set_mentions_only(&room_id, on).await }).await
     }

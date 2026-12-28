@@ -898,32 +898,44 @@ impl LoomClient {
         Ok(alert_rules(&settings).await)
     }
 
-    /// Whether the room only alerts for mentions and keywords: a room push
-    /// rule of this account that does not notify.
-    pub async fn mentions_only(&self, room_id: &str) -> Result<bool> {
+    /// The room's own alert level, from a push rule of this account that
+    /// names it: true for mentions and keywords only, false for every
+    /// message. None when it has none, or is muted.
+    pub async fn mentions_only(&self, room_id: &str) -> Result<Option<bool>> {
         use matrix_sdk::notification_settings::RoomNotificationMode as M;
         let room = self.room(room_id)?;
         let settings = self.push_settings().await;
-        Ok(settings
-            .get_user_defined_room_notification_mode(room.room_id())
-            .await
-            == Some(M::MentionsAndKeywordsOnly))
+        Ok(
+            match settings
+                .get_user_defined_room_notification_mode(room.room_id())
+                .await
+            {
+                Some(M::MentionsAndKeywordsOnly) => Some(true),
+                Some(M::AllMessages) => Some(false),
+                Some(M::Mute) | None => None,
+            },
+        )
     }
 
-    /// Turns mentions-only on for the room, or puts it back on the
-    /// account's default. A muted room is left muted when turning it off.
-    pub async fn set_mentions_only(&self, room_id: &str, on: bool) -> Result<()> {
+    /// Gives the room its own level, or with none takes it back to the
+    /// account's defaults. A muted room is left muted by the latter.
+    pub async fn set_mentions_only(&self, room_id: &str, on: Option<bool>) -> Result<()> {
         use matrix_sdk::notification_settings::RoomNotificationMode as M;
         let room = self.room(room_id)?;
         anyhow::ensure!(
             !matrix_sdk::local_rooms::is_local(room.room_id()),
             "this chat has no mentions"
         );
-        if on {
-            self.set_room_rule(&room, Some(M::MentionsAndKeywordsOnly))
-                .await?;
-        } else if self.mentions_only(room_id).await? {
-            self.set_room_rule(&room, None).await?;
+        match on {
+            Some(true) => {
+                self.set_room_rule(&room, Some(M::MentionsAndKeywordsOnly))
+                    .await?
+            }
+            Some(false) => self.set_room_rule(&room, Some(M::AllMessages)).await?,
+            None if self.mentions_only(room_id).await?.is_some() => {
+                self.set_room_rule(&room, None).await?
+            }
+            None => {}
         }
         room.user_defined_notification_mode().await;
         Ok(())
@@ -1463,6 +1475,9 @@ impl LoomClient {
         // it before they were ignored (#252).
         self.show_ignored().await;
         if self.ignored.borrow().contains(parsed.sender().as_str()) {
+            return Ok(PushResult::Filtered);
+        }
+        if self.quieted(&room, ev.raw()).await {
             return Ok(PushResult::Filtered);
         }
         let result = push_result(&room, &parsed).await;
@@ -7570,7 +7585,7 @@ mod alert_rule_tests {
                 {"kind": "event_match", "key": "sender", "pattern": "@noor:loom.test"}]});
         synced(&server, &loom, "override", foreign).await;
         let id = room.as_str();
-        loom.set_mentions_only(id, true).await.unwrap();
+        loom.set_mentions_only(id, Some(true)).await.unwrap();
         loom.set_muted(id, true).await.unwrap();
         loom.set_muted(id, false).await.unwrap();
         for level in [AlertLevel::Off, AlertLevel::Mentions, AlertLevel::All] {
@@ -7610,14 +7625,48 @@ mod alert_rule_tests {
     }
 
     #[tokio::test]
+    async fn a_room_can_be_told_to_alert_for_everything() {
+        let (server, loom) = account().await;
+        let room = room_id!("!pottery:loom.test");
+        server.sync_joined_room(&loom.client, room).await;
+        sent(&server).await;
+        loom.set_mentions_only(room.as_str(), Some(false))
+            .await
+            .unwrap();
+        assert_eq!(
+            sent(&server).await,
+            vec![(
+                "PUT".to_owned(),
+                "room/!pottery:loom.test".to_owned(),
+                json!({"actions": ["notify",
+                    {"set_tweak": "sound", "value": "default"}]}),
+            )]
+        );
+        synced(
+            &server,
+            &loom,
+            "room",
+            json!({"rule_id": room, "default": false, "enabled": true,
+                "actions": ["notify"]}),
+        )
+        .await;
+        assert_eq!(
+            loom.mentions_only(room.as_str()).await.unwrap(),
+            Some(false)
+        );
+    }
+
+    #[tokio::test]
     async fn a_room_can_alert_for_mentions_only() {
         let (server, loom) = account().await;
         let room = room_id!("!pottery:loom.test");
         server.sync_joined_room(&loom.client, room).await;
         sent(&server).await;
-        assert!(!loom.mentions_only(room.as_str()).await.unwrap());
+        assert_eq!(loom.mentions_only(room.as_str()).await.unwrap(), None);
 
-        loom.set_mentions_only(room.as_str(), true).await.unwrap();
+        loom.set_mentions_only(room.as_str(), Some(true))
+            .await
+            .unwrap();
         assert_eq!(
             sent(&server).await,
             vec![(
@@ -7634,8 +7683,8 @@ mod alert_rule_tests {
             json!({"rule_id": room, "default": false, "enabled": true, "actions": []}),
         )
         .await;
-        assert!(loom.mentions_only(room.as_str()).await.unwrap());
-        loom.set_mentions_only(room.as_str(), false).await.unwrap();
+        assert_eq!(loom.mentions_only(room.as_str()).await.unwrap(), Some(true));
+        loom.set_mentions_only(room.as_str(), None).await.unwrap();
         let gone = sent(&server).await;
         assert_eq!(
             (gone[0].0.as_str(), gone[0].1.as_str()),
@@ -7651,8 +7700,8 @@ mod alert_rule_tests {
                 "conditions": [{"kind": "event_match", "key": "room_id", "pattern": room}]}),
         )
         .await;
-        assert!(!loom.mentions_only(room.as_str()).await.unwrap());
-        loom.set_mentions_only(room.as_str(), false).await.unwrap();
+        assert_eq!(loom.mentions_only(room.as_str()).await.unwrap(), None);
+        loom.set_mentions_only(room.as_str(), None).await.unwrap();
         assert!(sent(&server).await.is_empty());
     }
 }

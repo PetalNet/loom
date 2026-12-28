@@ -375,8 +375,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// People who can be @mentioned in a room, sorted by name.
   Future<List<Typer>> mentionCandidates({required String roomId});
 
-  /// Whether the room only alerts for mentions and keywords.
-  Future<bool> mentionsOnly({required String roomId});
+  /// The room's own alert level: true for mentions and keywords only,
+  /// false for every message, null when it has none.
+  Future<bool?> mentionsOnly({required String roomId});
 
   /// Everyone joined, invited, asking to join or banned in a Matrix room,
   /// highest role first. Fails for a bridged room.
@@ -631,7 +632,7 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// long-press.
   Future<void> setLowPriority({required String roomId, required bool on_});
 
-  Future<void> setMentionsOnly({required String roomId, required bool on_});
+  Future<void> setMentionsOnly({required String roomId, bool? on_});
 
   Future<void> setMuted({required String roomId, required bool on_});
 
@@ -652,6 +653,9 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? gateway,
     required String deviceName,
   });
+
+  /// Keeps these senders, and no others, to mentions and keywords (#537).
+  Future<void> setQuietSenders({required List<String> senders});
 
   /// Gives someone a role: "member", "moderator" or "admin".
   Future<void> setRole({

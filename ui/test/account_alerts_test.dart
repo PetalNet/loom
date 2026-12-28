@@ -5,6 +5,7 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/components/settings_rows.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
@@ -287,7 +288,7 @@ void main() {
     check(t.widget<SettingsRow>(row).value).equals(false);
     await press(t, row);
     await t.pumpAndSettle();
-    check(await session.mentionsOnly(roomId: id)).isTrue();
+    check(await session.mentionsOnly(roomId: id)).equals(true);
     check(t.widget<SettingsRow>(row).value).equals(true);
 
     // Mute leaves nothing to narrow: the row shuts.
@@ -299,11 +300,125 @@ void main() {
     // from mute the row says so, and turns it on again in one go.
     await press(t, find.widgetWithText(SettingsRow, "Mute chat"));
     await t.pumpAndSettle();
-    check(await session.mentionsOnly(roomId: id)).isFalse();
+    check(await session.mentionsOnly(roomId: id)).isNull();
     check(t.widget<SettingsRow>(row).value).equals(false);
     await press(t, row);
     await t.pumpAndSettle();
-    check(await session.mentionsOnly(roomId: id)).isTrue();
+    check(await session.mentionsOnly(roomId: id)).equals(true);
+    check(t.widget<SettingsRow>(row).value).equals(true);
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  const ada = "@ada-agent:agents.example.org";
+  const rule = "@*-agent:agents.example.org";
+  final Finder agents = find.widgetWithText(SettingsRow, "Agents: mentions only");
+
+  /// A preview whose first person's chat is with an account a rule may take.
+  (MockLoom, Contact, String) withAgent([MockLoom Function(String)? make]) {
+    final Contact person = MockLoom().book.contacts.first;
+    final String id = person.routes.first.roomId;
+    return ((make ?? _agentIn)(id), person, id);
+  }
+
+  Future<AddressBook> pumpWith(
+    WidgetTester t,
+    MockLoom session,
+    Widget page, {
+    bool addRule = true,
+  }) async {
+    SharedPreferences.setMockInitialValues({});
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: MaterialApp(home: page),
+      ),
+    );
+    final ProviderContainer scope = ProviderScope.containerOf(
+      t.element(find.byWidget(page)),
+    );
+    final ProviderSubscription<AddressBook> held = scope.listen(
+      addressBookProvider(session),
+      (_, _) {},
+    );
+    await t.pumpAndSettle();
+    final AddressBook book = held.read();
+    if (addRule) await book.addAgentRule(rule);
+    await t.pumpAndSettle();
+    return book;
+  }
+
+  testWidgets("one switch keeps every agent to mentions", (t) async {
+    final (MockLoom session, _, _) = withAgent();
+    await pumpWith(t, session, const NotificationSettings());
+    await press(t, agents);
+    await t.pumpAndSettle();
+    check(t.widget<SettingsRow>(agents).value).equals(true);
+    check(session.quietSenders).deepEquals([rule]);
+    await press(t, agents);
+    await t.pumpAndSettle();
+    check(session.quietSenders).isEmpty();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets("with no agents there is no agents switch", (t) async {
+    await pumpWith(
+      t,
+      MockLoom(),
+      const NotificationSettings(),
+      addRule: false,
+    );
+    await t.scrollUntilVisible(
+      find.text("Add a keyword"),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    check(find.text("Group chats")).findsOne();
+    check(agents).findsNothing();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets("a refused agents switch goes back and says so", (t) async {
+    final (MockLoom session, _, _) = withAgent(
+      (id) => _RefusingAgents(dmUsers: {id: ada}),
+    );
+    await pumpWith(t, session, const NotificationSettings());
+    await press(t, agents);
+    await t.pumpAndSettle();
+    check(t.widget<SettingsRow>(agents).value).equals(false);
+    check(t.widget<SettingsRow>(agents).failed).isTrue();
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets("a quiet agent's chat can be told to alert for everything", (
+    t,
+  ) async {
+    final (MockLoom session, Contact person, String id) = withAgent();
+    final AddressBook book = await pumpWith(
+      t,
+      session,
+      RouteSettingsPage(person: person, selected: id),
+    );
+    await book.setAgentQuiet(on: true);
+    await t.pumpAndSettle();
+    final Finder row = find.widgetWithText(
+      SettingsRow,
+      "Mentions and keywords only",
+    );
+    await t.scrollUntilVisible(
+      row,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await t.pumpAndSettle();
+    check(t.widget<SettingsRow>(row).value).equals(true);
+    await press(t, row);
+    await t.pumpAndSettle();
+    check(await session.mentionsOnly(roomId: id)).equals(false);
+    check(t.widget<SettingsRow>(row).value).equals(false);
+    // Back on, the chat follows the agents' switch again.
+    await press(t, row);
+    await t.pumpAndSettle();
+    check(await session.mentionsOnly(roomId: id)).isNull();
     check(t.widget<SettingsRow>(row).value).equals(true);
     await t.pumpWidget(const SizedBox.shrink());
   });
@@ -333,4 +448,15 @@ class _Refusing extends MockLoom {
     await gate?.future;
     throw StateError("offline");
   }
+}
+
+MockLoom _agentIn(String room) =>
+    MockLoom(dmUsers: {room: "@ada-agent:agents.example.org"});
+
+class _RefusingAgents extends MockLoom {
+  new({super.dmUsers});
+
+  @override
+  Future<void> setQuietSenders(List<String> senders) async =>
+      throw StateError("offline");
 }

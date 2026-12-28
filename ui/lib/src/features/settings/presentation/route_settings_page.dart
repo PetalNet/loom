@@ -22,6 +22,7 @@ import "../../networks/registry.dart"
         ReceiptPreference,
         networkRegistryProvider,
         roomMapProvider;
+import "../../people/application/address_book.dart";
 import "../../push/application/push.dart";
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
@@ -84,9 +85,9 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
   bool _busy = false;
   String? _result;
 
-  /// Rooms of this page that only alert for mentions and keywords, as the
-  /// account holds it (#253); a room is absent until that is read.
-  final _mentionsOnly = <String, bool>{};
+  /// The alert level each room of this page has of its own, as the account
+  /// holds it (#253): null for none. A room is absent until that is read.
+  final _mentionsOnly = <String, bool?>{};
 
   @override
   void initState() {
@@ -99,7 +100,7 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     if (account is! AccountAlerts) return;
     if (_mentionsOnly.containsKey(room) && !again) return;
     try {
-      final bool on = await account.mentionsOnly(roomId: room);
+      final bool? on = await account.mentionsOnly(roomId: room);
       if (mounted) setState(() => _mentionsOnly[room] = on);
     } on Object {
       // Without an answer the row stays out.
@@ -239,6 +240,13 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
     }
 
     final bool? muted = room?.muted;
+    // A chat of agents alone, while agents are kept to mentions (#537): that
+    // is what it does until it has a level of its own.
+    final bool quietAgents = ref.watch(
+      addressBookProvider(session)
+          .select((b) => b.agentQuiet && b.agentChats.contains(id)),
+    );
+    final bool? own = _mentionsOnly[id];
     final NoticePreview preview = NoticePreview.parse(
       values["notificationPreview"]! as String,
     );
@@ -414,13 +422,20 @@ class _RouteSettingsState extends ConsumerState<RouteSettingsPage> {
                   show: muted == false && _mentionsOnly.containsKey(id),
                   child: SettingsRow(
                     "Mentions and keywords only",
-                    detail: "Other messages in this chat stay quiet on every client",
-                    value: _mentionsOnly[id] ?? false,
+                    detail: quietAgents && own == null
+                        ? "On for all agents. Switch off to hear every message here."
+                        : "Other messages in this chat stay quiet on every client",
+                    value: own ?? quietAgents,
                     onChanged: _busy
                         ? null
                         : (on) => _run(() async {
-                            await account.setMentionsOnly(roomId: id, on: on);
-                            _mentionsOnly[id] = on;
+                            // Where agents are quiet anyway, on is no level
+                            // of its own and off has to be one.
+                            final bool? next = quietAgents
+                                ? (on ? null : false)
+                                : (on ? true : null);
+                            await account.setMentionsOnly(roomId: id, on: next);
+                            _mentionsOnly[id] = next;
                             return null;
                           }),
                   ),
