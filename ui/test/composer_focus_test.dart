@@ -193,6 +193,67 @@ void main() {
     check(session.bodies).deepEquals(["on my way", "ETA 5m"]);
   });
 
+  testWidgets("a second message goes out while the first is still on its way", (
+    t,
+  ) async {
+    final session = _SlowSend();
+    await _openWide(t, session);
+    final Finder field = find.byType(TextField);
+    await t.enterText(field, "on my way");
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    await t.enterText(field, "ETA 5m");
+    await t.pump();
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    check(session.bodies).deepEquals(["on my way", "ETA 5m"]);
+    check(t.widget<TextField>(field).controller!.text).isEmpty();
+    check(find.textContaining("Send not confirmed")).findsNothing();
+    for (final Completer<void> send in session.pending) {
+      send.complete();
+    }
+    await t.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets("Send stays on while the last message is on its way", (t) async {
+    final session = _SlowSend();
+    await _openWide(t, session);
+    final Finder field = find.byType(TextField);
+    await t.enterText(field, "on my way");
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pump();
+    await t.enterText(field, "ETA 5m");
+    await t.pump();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pump();
+    check(session.bodies).deepEquals(["on my way", "ETA 5m"]);
+    for (final Completer<void> send in session.pending) {
+      send.complete();
+    }
+    await t.pumpAndSettle();
+  });
+
+  testWidgets("a refused message comes back though a later one went", (
+    t,
+  ) async {
+    final session = _SlowSend();
+    await _openWide(t, session);
+    final Finder field = find.byType(TextField);
+    for (final body in ["on my way", "ETA 5m"]) {
+      await t.enterText(field, body);
+      await t.pump();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pump();
+    }
+    session.pending.first.completeError(StateError("refused"));
+    session.pending.last.complete();
+    await t.pumpAndSettle();
+    check(t.widget<TextField>(field).controller!.text).equals("on my way");
+    check(find.textContaining("Send not confirmed")).findsOne();
+  });
+
   testWidgets(
     "trackers are stripped as a link is typed, and Undo restores it",
     (t) async {

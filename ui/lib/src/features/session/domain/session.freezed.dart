@@ -569,7 +569,8 @@ as String,
 /// @nodoc
 mixin _$Contact {
 
- String get id; String get name; List<Endpoint> get routes; Kind get kind;
+ String get id; String get name; List<Endpoint> get routes; Kind get kind;/// Whether this is an agent, by the user's mark or a rule (#439).
+ bool get agent;
 /// Create a copy of Contact
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -581,20 +582,20 @@ $ContactCopyWith<Contact> get copyWith => _$ContactCopyWithImpl<Contact>(this as
 @override
 bool operator ==(Object other) {
   final _this = this as Contact;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Contact&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.routes, _this.routes)&&(identical(other.kind, _this.kind) || other.kind == _this.kind));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Contact&&(identical(other.id, _this.id) || other.id == _this.id)&&(identical(other.name, _this.name) || other.name == _this.name)&&const DeepCollectionEquality().equals(other.routes, _this.routes)&&(identical(other.kind, _this.kind) || other.kind == _this.kind)&&(identical(other.agent, _this.agent) || other.agent == _this.agent));
 }
 
 
 @override
 int get hashCode {
   final _this = this as Contact;
-  return Object.hash(runtimeType,_this.id,_this.name,const DeepCollectionEquality().hash(_this.routes),_this.kind);
+  return Object.hash(runtimeType,_this.id,_this.name,const DeepCollectionEquality().hash(_this.routes),_this.kind,_this.agent);
 }
 
 @override
 String toString() {
   final _this = this as Contact;
-  return 'Contact(id: ${_this.id}, name: ${_this.name}, routes: ${_this.routes}, kind: ${_this.kind})';
+  return 'Contact(id: ${_this.id}, name: ${_this.name}, routes: ${_this.routes}, kind: ${_this.kind}, agent: ${_this.agent})';
 }
 
 
@@ -605,7 +606,7 @@ abstract mixin class $ContactCopyWith<$Res>  {
   factory $ContactCopyWith(Contact value, $Res Function(Contact) _then) = _$ContactCopyWithImpl;
 @useResult
 $Res call({
- String id, String name, List<Endpoint> routes, Kind kind
+ String id, String name, List<Endpoint> routes, Kind kind, bool agent
 });
 
 
@@ -622,13 +623,14 @@ class _$ContactCopyWithImpl<$Res>
 
 /// Create a copy of Contact
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? routes = null,Object? kind = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? name = null,Object? routes = null,Object? kind = null,Object? agent = null,}) {
   return _then(Contact(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,routes: null == routes ? _self.routes : routes // ignore: cast_nullable_to_non_nullable
 as List<Endpoint>,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as Kind,
+as Kind,agent: null == agent ? _self.agent : agent // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 
@@ -713,10 +715,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  List<Endpoint> routes,  Kind kind)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String id,  String name,  List<Endpoint> routes,  Kind kind,  bool agent)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Contact() when $default != null:
-return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
+return $default(_that.id,_that.name,_that.routes,_that.kind,_that.agent);case _:
   return orElse();
 
 }
@@ -734,10 +736,10 @@ return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  List<Endpoint> routes,  Kind kind)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String id,  String name,  List<Endpoint> routes,  Kind kind,  bool agent)  $default,) {final _that = this;
 switch (_that) {
 case _Contact():
-return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
+return $default(_that.id,_that.name,_that.routes,_that.kind,_that.agent);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -754,10 +756,10 @@ return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  List<Endpoint> routes,  Kind kind)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String id,  String name,  List<Endpoint> routes,  Kind kind,  bool agent)?  $default,) {final _that = this;
 switch (_that) {
 case _Contact() when $default != null:
-return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
+return $default(_that.id,_that.name,_that.routes,_that.kind,_that.agent);case _:
   return null;
 
 }
@@ -769,13 +771,15 @@ return $default(_that.id,_that.name,_that.routes,_that.kind);case _:
 
 
 class _Contact implements Contact {
-  const _Contact({required this.id, required this.name, required this.routes, required this.kind});
+  const _Contact({required this.id, required this.name, required this.routes, required this.kind, this.agent = false});
   
 
 @override final  String id;
 @override final  String name;
 @override final  List<Endpoint> routes;
 @override final  Kind kind;
+/// Whether this is an agent, by the user's mark or a rule (#439).
+@override@JsonKey() final  bool agent;
 
 /// Create a copy of Contact
 /// with the given fields replaced by the non-null parameter values.
@@ -787,18 +791,18 @@ _$ContactCopyWith<_Contact> get copyWith => __$ContactCopyWithImpl<_Contact>(thi
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Contact&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.routes, routes)&&(identical(other.kind, kind) || other.kind == kind));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Contact&&(identical(other.id, id) || other.id == id)&&(identical(other.name, name) || other.name == name)&&const DeepCollectionEquality().equals(other.routes, routes)&&(identical(other.kind, kind) || other.kind == kind)&&(identical(other.agent, agent) || other.agent == agent));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,id,name,const DeepCollectionEquality().hash(routes),kind);
+    return Object.hash(runtimeType,id,name,const DeepCollectionEquality().hash(routes),kind,agent);
 }
 
 @override
 String toString() {
-    return 'Contact(id: $id, name: $name, routes: $routes, kind: $kind)';
+    return 'Contact(id: $id, name: $name, routes: $routes, kind: $kind, agent: $agent)';
 }
 
 
@@ -809,7 +813,7 @@ abstract mixin class _$ContactCopyWith<$Res> implements $ContactCopyWith<$Res> {
   factory _$ContactCopyWith(_Contact value, $Res Function(_Contact) _then) = __$ContactCopyWithImpl;
 @override @useResult
 $Res call({
- String id, String name, List<Endpoint> routes, Kind kind
+ String id, String name, List<Endpoint> routes, Kind kind, bool agent
 });
 
 
@@ -826,13 +830,14 @@ class __$ContactCopyWithImpl<$Res>
 
 /// Create a copy of Contact
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? routes = null,Object? kind = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? name = null,Object? routes = null,Object? kind = null,Object? agent = null,}) {
   return _then(_Contact(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,routes: null == routes ? _self.routes : routes // ignore: cast_nullable_to_non_nullable
 as List<Endpoint>,kind: null == kind ? _self.kind : kind // ignore: cast_nullable_to_non_nullable
-as Kind,
+as Kind,agent: null == agent ? _self.agent : agent // ignore: cast_nullable_to_non_nullable
+as bool,
   ));
 }
 

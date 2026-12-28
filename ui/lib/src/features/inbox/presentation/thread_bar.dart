@@ -499,6 +499,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
       for (final v in ChatsView.values)
         if (v != ChatsView.low) head(v.label).right,
       head("Channels").right,
+      head("Agents").right,
     ].reduce(math.max);
     return LayoutBuilder(
       builder: (c, box) => AnimatedBuilder(
@@ -718,7 +719,7 @@ class _Head {
       _laid(s, _font.merge(type(size, weight, color)), _scaler);
 
   /// Only Chats has views to open.
-  bool get opens => name != "Channels";
+  bool get opens => name != "Channels" && name != "Agents";
 
   /// The chevron's middle, and where the name ends, with it if it has one.
   double get mark => text.width + 28.5;

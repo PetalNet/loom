@@ -32,6 +32,7 @@ import "../application/account_service.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
 import "account_devices.dart";
+import "agent_rules.dart";
 import "bridge_manager.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
@@ -147,7 +148,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Quick actions and reactions"
             : "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard",
+        aliases: "combined combine networks split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
       ),
       (
         id: "notifications",
@@ -234,6 +235,13 @@ class SettingsPage extends HookConsumerWidget {
           detail: "Chats",
           icon: Symbols.favorite_rounded,
           aliases: "favorite double tap click tapbacks emoji quick reactions",
+        ),
+        (
+          id: "agents",
+          title: "Agents",
+          detail: "Chats",
+          icon: Symbols.smart_toy_rounded,
+          aliases: "agent bot assistant rule rules matrix id server",
         ),
         (
           id: "ignored",
@@ -451,6 +459,7 @@ class SettingsPage extends HookConsumerWidget {
       "notifications" => const NotificationSettings(),
       "verification" => const VerificationPage(),
       "ignored" => const IgnoredPeople(),
+      "agents" => const AgentRules(),
       "swipes" => const SwipeSettings(),
       "reactions" => const ReactionSettings(),
       "transcripts" when transcripts => const VoiceNoteSettings(),
@@ -475,6 +484,11 @@ class SettingsPage extends HookConsumerWidget {
             "Reactions",
             detail: "Double-${c.tap.toLowerCase()} and six quick reactions",
             onTap: () => open("reactions"),
+          ),
+          SettingsRow(
+            "Agents",
+            detail: "Which accounts are agents",
+            onTap: () => open("agents"),
           ),
           if (transcripts)
             SettingsRow(

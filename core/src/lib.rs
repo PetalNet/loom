@@ -9,6 +9,7 @@
 
 pub mod account;
 pub mod actions;
+mod agents;
 pub mod beeper;
 pub mod bridge_bots;
 pub mod bridged;
@@ -344,6 +345,11 @@ pub struct RoomSummary {
     pub poll_max_answers: u32,
     pub poll_answer_length: u32,
     pub poll_repeats: bool,
+    /// Joined members who may be agents by what [`LoomClient::watch_agents`]
+    /// was last told: never this account, a service member or a bridge's bot.
+    /// None while that cannot be said, because nothing has been told yet or
+    /// the room's members have not all come.
+    pub agent_members: Option<Vec<String>>,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -613,6 +619,8 @@ struct Stale {
     gapped: std::collections::HashSet<OwnedRoomId>,
     /// Something was missed, so any message may have been.
     unsure: bool,
+    /// Rooms a sync brought members or bridges of ([`agents::changed_by`]).
+    members: std::collections::HashSet<OwnedRoomId>,
 }
 
 impl Stale {
@@ -622,6 +630,7 @@ impl Stale {
         self.rewritten.extend(more.rewritten);
         self.gapped.extend(more.gapped);
         self.unsure |= more.unsure;
+        self.members.extend(more.members);
     }
 
     fn missed(&mut self) {
@@ -778,6 +787,12 @@ impl SyncNews {
                 .map(|(id, _)| id.clone())
                 .collect(),
             unsure: false,
+            members: rooms
+                .joined
+                .iter()
+                .filter(|(_, room)| agents::changed_by(room))
+                .map(|(id, _)| id.clone())
+                .collect(),
         };
         if stale.all || !stale.rooms.is_empty() {
             let _ = self.changes.send(stale);
@@ -1487,6 +1502,8 @@ pub struct LoomClient {
     /// out of every timeline. Read from the store once, then kept by /sync
     /// and by this device's own changes.
     pub(crate) ignored: tokio::sync::watch::Sender<std::collections::BTreeSet<String>>,
+    /// What the room list looks for among members; None until it is told.
+    pub(crate) agents: tokio::sync::watch::Sender<Option<agents::Watch>>,
     pub(crate) ignored_loaded: tokio::sync::OnceCell<()>,
     /// One ignore-list change at a time: each sends the whole list, so two
     /// at once would each leave the other's change out.
@@ -1536,6 +1553,8 @@ pub struct LoomClient {
     pub(crate) tokens: signin::TokenKeeper,
     /// Last, so that the client above is dropped before its store may go.
     store: Option<disk::OpenStore>,
+    /// [`ROOM_DEBOUNCE`], which a test can change.
+    room_debounce: std::time::Duration,
 }
 
 /// The SDK store. Native keeps it under the app's private directory; the
@@ -2125,6 +2144,7 @@ impl LoomClient {
             ignored_here: Default::default(),
             sync_lock: Default::default(),
             sync_from: Arc::new(tokio::sync::watch::channel(None).0),
+            room_debounce: ROOM_DEBOUNCE,
             timelines: Mutex::new(HashMap::new()),
             thread_replies_hidden: tokio::sync::watch::channel(false).0,
             threads_seen: Default::default(),
@@ -2132,6 +2152,7 @@ impl LoomClient {
             marked: Default::default(),
             rescued: Default::default(),
             hidden: tokio::sync::watch::channel(Default::default()).0,
+            agents: tokio::sync::watch::channel(None).0,
             ignored: tokio::sync::watch::channel(Default::default()).0,
             ignored_loaded: Default::default(),
             ignore_lock: Default::default(),
@@ -2800,6 +2821,7 @@ impl LoomClient {
         let mut ignored = self.ignored.subscribe();
         self.load_hidden().await;
         let mut hidden_changes = self.hidden.subscribe();
+        let mut agents = self.agents.subscribe();
         let fill = self.fill.clone();
         let unread = self.unread.clone();
         let sync_from = self.sync_from.clone();
@@ -2809,6 +2831,7 @@ impl LoomClient {
         let previews = self.previews();
         let state = self.sync_state.clone();
         let synced_at = self.synced_at.clone();
+        let debounce = self.room_debounce;
         self.spawn_subscription(stop.clone(), async move {
             let lost = futures_util::stream::unfold(lost, |mut lost| async {
                 Some((lost.recv().await?, lost))
@@ -2856,8 +2879,15 @@ impl LoomClient {
             let mut full_at = started;
             let mut stale = Stale { all: true, ..Default::default() };
             let mut spaces = Spaces::default();
+            // Whether an update from the SDK asked for this pass, and when
+            // the last such pass was shown.
+            let mut updated = false;
+            let mut update_shown: Option<Instant> = None;
+            // Set when what is watched for among members changes.
+            let mut rewatched = true;
             loop {
-                let Stale { all, rooms: mut touched, rewritten, gapped, unsure } = std::mem::take(&mut stale);
+                let Stale { all, rooms: mut touched, rewritten, gapped, unsure, members } =
+                    std::mem::take(&mut stale);
                 if all {
                     full_at = Instant::now();
                     spaces = Spaces::read(&client).await;
@@ -2900,6 +2930,8 @@ impl LoomClient {
                 // An ignored person's message never names a row (#252).
                 let muted = ignored.borrow_and_update().clone();
                 let hidden = hidden_changes.borrow_and_update().clone();
+                let watched = agents.borrow_and_update().clone();
+                let rewatch = std::mem::take(&mut rewatched);
                 let rooms = client
                     .joined_rooms()
                     .into_iter()
@@ -2918,6 +2950,15 @@ impl LoomClient {
                     });
                     let fresh = !all && !touched.contains(&id);
                     let (accounts, muted, hidden) = (&accounts, &muted, &hidden);
+                    let watched = &watched;
+                    // What the room's members were last found to be, while
+                    // that still holds.
+                    let named = cached
+                        .as_ref()
+                        .filter(|_| !rewatch && !unsure && !members.contains(&id))
+                        .and_then(|(row, ..)| {
+                            Some((row.agent_members.clone()?, row.invite, row.is_bridge_bot))
+                        });
                     let (spaces, unread, rewritten) = (&spaces, &unread, &rewritten);
                     async move {
                         let listening = listening
@@ -2931,7 +2972,8 @@ impl LoomClient {
                                 }
                                 None => false,
                             };
-                        let (row, of) = match cached {
+                        let kept = fresh && cached.is_some();
+                        let (mut row, of) = match cached {
                             Some((row, of, _)) if fresh => (row, of),
                             before => {
                                 let before = before.as_ref().filter(|_| !missed);
@@ -2940,6 +2982,18 @@ impl LoomClient {
                                     .await
                             }
                         };
+                        // A change of what is watched for reads members only:
+                        // the rows themselves still hold.
+                        if rewatch || !kept {
+                            row.agent_members = match named {
+                                Some((found, invite, bot))
+                                    if invite == row.invite && bot == row.is_bridge_bot =>
+                                {
+                                    Some(found)
+                                }
+                                _ => agents::members(&room, &row, watched.as_ref()).await,
+                            };
+                        }
                         (room, row, of, listening, had)
                     }
                 });
@@ -2996,6 +3050,9 @@ impl LoomClient {
                 if !on_rooms(out) {
                     break;
                 }
+                if std::mem::take(&mut updated) {
+                    update_shown = Some(Instant::now());
+                }
                 for room in losses {
                     let _ = lose.send(room);
                 }
@@ -3014,7 +3071,12 @@ impl LoomClient {
                                     && full_at.elapsed() < FULL_REFRESH {
                                     continue;
                                 }
-                                sleep(std::time::Duration::from_millis(300)).await;
+                                // At once after a quiet spell; a burst is
+                                // gathered into one pass.
+                                if let Some(at) = update_shown {
+                                    sleep(debounce.saturating_sub(at.elapsed())).await;
+                                }
+                                updated = true;
                             }
                             Err(RecvError::Lagged(_)) => stale.all = true,
                             Err(RecvError::Closed) => return,
@@ -3022,6 +3084,11 @@ impl LoomClient {
                         // The ignore list changed, here or on another device.
                         changed = ignored.changed() => match changed {
                             Ok(()) => stale.all = true,
+                            Err(_) => return,
+                        },
+                        // The rules or marks for agents changed.
+                        changed = agents.changed() => match changed {
+                            Ok(()) => rewatched = true,
                             Err(_) => return,
                         },
                         // A message was deleted for this account only.
@@ -6545,6 +6612,10 @@ async fn from_own_bridge(
     }
 }
 
+/// How often room updates from the SDK may redraw the room list. The first
+/// after a quiet spell shows at once, such as the echo of a message being
+/// sent; those that follow within this long are gathered into one.
+const ROOM_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
 const FILL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 const FILL_STALE: std::time::Duration = std::time::Duration::from_secs(10);
 const FILL_CONCURRENCY: usize = 8;
@@ -7850,6 +7921,8 @@ async fn summarize_in(
         poll_max_answers: features.poll_max_answers,
         poll_answer_length: features.poll_answer_length,
         poll_repeats: features.poll_repeats,
+        // Filled in by the room list, which knows what is watched for.
+        agent_members: None,
     };
     if !row.invite {
         return (row, of);
@@ -9502,6 +9575,94 @@ mod tests {
         assert_eq!(loom.tasks.lock().unwrap().len(), 5);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
+    }
+
+    /// A room list of one quiet chat, the messages it shows of it, and a
+    /// debounce too long to be waited out.
+    #[cfg(not(target_family = "wasm"))]
+    async fn quiet_room_list() -> (
+        matrix_sdk::test_utils::mocks::MatrixMockServer,
+        super::LoomClient,
+        tokio::sync::mpsc::UnboundedReceiver<Option<String>>,
+    ) {
+        use matrix_sdk::ruma::{event_id, room_id};
+        use std::time::Duration;
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let mut loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        loom.room_debounce = Duration::from_secs(60);
+        server
+            .sync_joined_room(&client, room_id!("!a:loom.test"))
+            .await;
+        server.mock_room_state_encryption().plain().mount().await;
+        server.mock_room_send().ok(event_id!("$sent")).mount().await;
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            let _ = tx.send(rooms.first().and_then(|r| r.last_message.clone()));
+        })
+        .await
+        .unwrap();
+        assert_eq!(rows.recv().await, Some(None));
+        (server, loom, rows)
+    }
+
+    /// Waits for the list to show `body`, far less long than the debounce.
+    #[cfg(not(target_family = "wasm"))]
+    async fn shows(
+        rows: &mut tokio::sync::mpsc::UnboundedReceiver<Option<String>>,
+        body: &str,
+    ) -> bool {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while rows.recv().await.unwrap().as_deref() != Some(body) {}
+        })
+        .await
+        .is_ok()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn room_list_shows_a_message_sent_after_a_quiet_spell_at_once() {
+        let (_server, loom, mut rows) = quiet_room_list().await;
+        loom.send_text("!a:loom.test", "one").await.unwrap();
+        assert!(shows(&mut rows, "one").await);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn room_list_gathers_the_updates_that_follow_one_shown() {
+        let (_server, loom, mut rows) = quiet_room_list().await;
+        loom.send_text("!a:loom.test", "one").await.unwrap();
+        assert!(shows(&mut rows, "one").await);
+        loom.send_text("!a:loom.test", "two").await.unwrap();
+        assert!(!shows(&mut rows, "two").await);
+        loom.stop().await;
+    }
+
+    /// Prints how long the list takes to show a message being sent.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn measure_echo() {
+        let mut took = Vec::new();
+        for _ in 0..10 {
+            let (_server, mut loom, mut rows) = quiet_room_list().await;
+            loom.stop().await;
+            loom.room_debounce = super::ROOM_DEBOUNCE;
+            let (tx, mut fresh) = tokio::sync::mpsc::unbounded_channel();
+            rows.close();
+            loom.subscribe_rooms(move |rooms| {
+                let _ = tx.send(rooms.first().and_then(|r| r.last_message.clone()));
+            })
+            .await
+            .unwrap();
+            fresh.recv().await;
+            let from = std::time::Instant::now();
+            loom.send_text("!a:loom.test", "one").await.unwrap();
+            assert!(shows(&mut fresh, "one").await);
+            took.push(from.elapsed().as_millis());
+            loom.stop().await;
+        }
+        println!("ECHO_MS {took:?}");
     }
 
     /// The SDK reports a room's changes before it has applied the whole
