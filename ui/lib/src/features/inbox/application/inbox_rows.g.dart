@@ -295,6 +295,55 @@ final class CodesTuckedBeforeProvider
 
 String _$codesTuckedBeforeHash() => r'a1e417fd00d9ab6c27a808fb32e58f56eef40a3d';
 
+/// An agent's chat last heard from before this has been quiet for 72 hours.
+/// It moves on the hour, as [codesTuckedBefore] does.
+
+@ProviderFor(agentsQuietBefore)
+final agentsQuietBeforeProvider = AgentsQuietBeforeProvider._();
+
+/// An agent's chat last heard from before this has been quiet for 72 hours.
+/// It moves on the hour, as [codesTuckedBefore] does.
+
+final class AgentsQuietBeforeProvider
+    extends $FunctionalProvider<DateTime, DateTime, DateTime>
+    with $Provider<DateTime> {
+  /// An agent's chat last heard from before this has been quiet for 72 hours.
+  /// It moves on the hour, as [codesTuckedBefore] does.
+  AgentsQuietBeforeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'agentsQuietBeforeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$agentsQuietBeforeHash();
+
+  @$internal
+  @override
+  $ProviderElement<DateTime> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  DateTime create(Ref ref) {
+    return agentsQuietBefore(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(DateTime value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<DateTime>(value),
+    );
+  }
+}
+
+String _$agentsQuietBeforeHash() => r'0d4cfe965d268d27af246faa096e281dd0cec648';
+
 /// Whether anything waits to be read, which the web tab's icon says: a chat
 /// that Chats' Unread lists, or one that lights the dot on Channels or on
 /// Agents. A muted one doesn't count.
@@ -459,7 +508,7 @@ final class InboxRowsProvider
   }
 }
 
-String _$inboxRowsHash() => r'1246afc899ac2421721f155c54409190aa917d3d';
+String _$inboxRowsHash() => r'6a3a322a21b6adc6782d2be5f19c1ac21f99c056';
 
 final class InboxRowsFamily extends $Family
     with

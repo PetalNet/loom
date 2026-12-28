@@ -640,8 +640,9 @@ impl LoomClient {
         Ok(())
     }
 
-    /// Joins a room this account was invited to (#242). Only ever called
-    /// for the user's own tap: Loom never joins on its own.
+    /// Joins a room this account was invited to (#242), for the user's own
+    /// tap. What is joined without one goes through
+    /// [`LoomClient::auto_join`].
     pub async fn accept_invite(&self, room_id: &str) -> Result<()> {
         let room = self.room(room_id)?;
         ensure!(
@@ -662,7 +663,12 @@ impl LoomClient {
     pub async fn decline_invite(&self, room_id: &str) -> Result<()> {
         use matrix_sdk::RoomState;
         let room = self.room(room_id)?;
+        // The invite was still on screen when it was joined without a tap.
+        if room.state() == RoomState::Joined && self.auto_join.joined(room.room_id()) {
+            return self.leave_room(room_id).await;
+        }
         if matches!(room.state(), RoomState::Left | RoomState::Banned) {
+            self.leaving(room.room_id()).await;
             self.declined(&room).await;
             self.room_changed(&room);
             return Ok(());
@@ -671,6 +677,7 @@ impl LoomClient {
             room.state() == RoomState::Invited,
             "You have no open invite to this chat"
         );
+        self.leaving(room.room_id()).await;
         self.withdraw(&room).await
     }
 
