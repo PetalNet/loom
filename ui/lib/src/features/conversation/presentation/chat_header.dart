@@ -31,7 +31,9 @@ import "../../people/presentation/contact_profile.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
+import "../../settings/application/network_merges.dart";
 import "../../settings/application/preferences.dart";
+import "../../settings/application/sender_labels.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
@@ -305,15 +307,44 @@ class ChatNetworks extends ConsumerWidget {
     final (:Contact person, room: _, thread: _) = ref.watch(
       currentChatProvider,
     );
-    final List<Endpoint> chips = ref
+    final List<Endpoint> routes = ref
         .watch(chipOrderProvider(session, person.id))
+        .unlockView;
+    final Endpoint current = ref.watch(chatRouteProvider);
+    // Each chip by the network it sends on: the one in use for its group, or
+    // the group's first, which has the newest message.
+    final Map<String, List<Endpoint>> members = {
+      for (final IList<Endpoint> group in ref.watch(
+        controlProvider(session).select(
+          (prefs) =>
+              IList([for (final g in chipGroups(prefs, routes)) IList(g)]),
+        ),
+      ))
+        (group.any((r) => r.roomId == current.roomId) ? current : group.first)
+                .roomId:
+            group.unlockView,
+    };
+    final List<Endpoint> chips = [
+      for (final String id in members.keys)
+        routes.firstWhere((r) => r.roomId == id),
+    ];
+    final Map<String, ({String name, String icon})> merged = ref
+        .watch(
+          controlProvider(session).select(
+            (prefs) => IMap({
+              for (final MapEntry(:key, :value) in members.entries)
+                key: ?mergeShown(prefs, value),
+            }),
+          ),
+        )
         .unlockView;
     final ISet<String> unread = ref.watch(
       chatRoomsProvider.select((r) => r.unread),
     );
     final ISet<String> reads = ref.watch(
       roomReadsProvider(session).select(
-        (read) => ISet({...chips.map((r) => r.roomId).where(read.containsKey)}),
+        (read) =>
+            ISet({...routes.map((r) => r.roomId).where(read.containsKey)}),
       ),
     );
     return NetworkChips(
@@ -321,17 +352,19 @@ class ChatNetworks extends ConsumerWidget {
       floating: !compact,
       names: ref.watch(networkNamesProvider).unlockView,
       routes: chips,
+      members: members,
+      merged: merged,
       typing: watchTyping(
         ref,
         person.routes,
-        chips,
+        routes,
         ref.watch(shownRoomsProvider),
       ).routes,
       unread: {
-        for (final r in chips)
+        for (final r in routes)
           if (!reads.contains(r.roomId) && unread.contains(r.roomId)) r.roomId,
       },
-      current: ref.watch(chatRouteProvider),
+      current: current,
       // The switcher is felt by itself.
       onPick: (r) =>
           ref.read(composerProvider.notifier).pickRoute(r, tick: false),
