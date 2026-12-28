@@ -186,6 +186,64 @@ class Transcripts extends ChangeNotifier {
     if (ready) _begin();
   }
 
+  /// Whether the model is on this device, so dictation can start. It needs
+  /// no switch of its own: asking for it is enough.
+  Future<bool> checkModel() async {
+    await _checkModel();
+    return _model == ModelState.ready;
+  }
+
+  /// Live speech into text, ahead of any voice note. See
+  /// [SpeechEngine.listen].
+  Stream<String> dictate(Stream<Uint8List> audio) {
+    _dictating++;
+    _unload?.cancel();
+    _unload = null;
+    _stop();
+    late final StreamController<String> out;
+    StreamSubscription<String>? words;
+    var over = false;
+    void end() {
+      if (over) return;
+      over = true;
+      _dictating--;
+      if (_disposed) return;
+      // Without voice notes to read, nothing else would free the model.
+      if (!_ready) _restSoon();
+      _next();
+    }
+
+    out = StreamController<String>(
+      onCancel: () async {
+        end();
+        await words?.cancel();
+      },
+    );
+    words = _platform.engine
+        .listen(audio)
+        .listen(
+          out.add,
+          onError: out.addError,
+          onDone: () {
+            end();
+            unawaited(out.close());
+          },
+        );
+    return out.stream;
+  }
+
+  int _dictating = 0;
+
+  void _restSoon() {
+    // A few seconds of peace gives the model's memory back.
+    _unload ??= Timer(const Duration(seconds: 20), () {
+      _unload = null;
+      if (_current == null && _dictating == 0) {
+        unawaited(_platform.engine.unload());
+      }
+    });
+  }
+
   void startDownload() {
     if (_model == ModelState.downloading || _model == ModelState.ready) return;
     _model = ModelState.downloading;
@@ -367,17 +425,13 @@ class Transcripts extends ChangeNotifier {
   bool _choosing = false;
 
   void _next() {
-    if (_disposed || !_ready || _hidden || _choosing) return;
+    if (_disposed || !_ready || _hidden || _choosing || _dictating > 0) return;
     if (_current case final current?) {
       if (current._viewers == 0 && _pick() != null) _stop();
       return;
     }
     if (_pick() == null) {
-      // A few seconds of peace gives the model's memory back.
-      _unload ??= Timer(const Duration(seconds: 20), () {
-        _unload = null;
-        if (_current == null) unawaited(_platform.engine.unload());
-      });
+      _restSoon();
       return;
     }
     _choosing = true;
@@ -397,7 +451,7 @@ class Transcripts extends ChangeNotifier {
     final NoteTranscript note = _pick()!;
     final bool allowed = await _allowed(note);
     _choosing = false;
-    if (_disposed || !_ready || _hidden) return;
+    if (_disposed || !_ready || _hidden || _dictating > 0) return;
     // It may have scrolled away, or another may have been asked for.
     if (_pick() != note) return _next();
     if (!allowed) {

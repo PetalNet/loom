@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
+import android.view.WindowManager
 import dev.petalcat.loom.openbubbles.IMessageAlerts
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
@@ -28,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var transcripts: VoiceTranscripts? = null
     private var wallpaper: WallpaperPalette? = null
     private var signIn: MethodChannel? = null
+    private var screen: MethodChannel? = null
     // Whether Dart is waiting for the browser. The sign-in itself waits in
     // this process, so there is nothing to keep a callback for otherwise.
     private var awaitingSignIn = false
@@ -93,6 +95,18 @@ class MainActivity : FlutterActivity() {
             it.setMethodCallHandler { call, result ->
                 if (call.method == "await") {
                     awaitingSignIn = call.arguments == true
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+        // While the microphone is on (keep_awake.dart).
+        screen = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.petalnet.loom/screen").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "keepOn") {
+                    if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     result.success(null)
                 } else {
                     result.notImplemented()
@@ -203,6 +217,8 @@ class MainActivity : FlutterActivity() {
         signIn?.setMethodCallHandler(null)
         signIn = null
         awaitingSignIn = false
+        screen?.setMethodCallHandler(null)
+        screen = null
         contacts.detach()
         engines.detach()
         MatrixDelivery.detach(flutterEngine)

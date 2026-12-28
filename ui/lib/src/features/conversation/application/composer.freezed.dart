@@ -18,7 +18,8 @@ mixin _$ComposerState {
 /// The red line above the message bar.
  String? get error;/// Picked photos waiting for a caption, in pick order.
  IList<DraftPick> get picks;/// Web and desktop: photos browsed in this chat, newest first.
- IList<XFile> get library; VoiceDraft? get voice; bool get recording;/// Starting or stopping the microphone, or finding the location.
+ IList<XFile> get library; VoiceDraft? get voice; bool get recording;/// Speech is being typed into the field.
+ bool get dictating;/// Starting or stopping the microphone, or finding the location.
  bool get capturing;/// Sending attachments, [processed] of [total] done; [retry] offers the
 /// ones that failed again.
  bool get uploading; int get processed; int get total; bool get retry;/// The attach panel (stock2b, 5) in the keyboard's place.
@@ -43,20 +44,20 @@ $ComposerStateCopyWith<ComposerState> get copyWith => _$ComposerStateCopyWithImp
 @override
 bool operator ==(Object other) {
   final _this = this as ComposerState;
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ComposerState&&(identical(other.error, _this.error) || other.error == _this.error)&&const DeepCollectionEquality().equals(other.picks, _this.picks)&&const DeepCollectionEquality().equals(other.library, _this.library)&&(identical(other.voice, _this.voice) || other.voice == _this.voice)&&(identical(other.recording, _this.recording) || other.recording == _this.recording)&&(identical(other.capturing, _this.capturing) || other.capturing == _this.capturing)&&(identical(other.uploading, _this.uploading) || other.uploading == _this.uploading)&&(identical(other.processed, _this.processed) || other.processed == _this.processed)&&(identical(other.total, _this.total) || other.total == _this.total)&&(identical(other.retry, _this.retry) || other.retry == _this.retry)&&(identical(other.attaching, _this.attaching) || other.attaching == _this.attaching)&&(identical(other.handoff, _this.handoff) || other.handoff == _this.handoff)&&(identical(other.panel, _this.panel) || other.panel == _this.panel)&&(identical(other.reactTo, _this.reactTo) || other.reactTo == _this.reactTo)&&(identical(other.reply, _this.reply) || other.reply == _this.reply)&&(identical(other.editing, _this.editing) || other.editing == _this.editing)&&(identical(other.savingEdit, _this.savingEdit) || other.savingEdit == _this.savingEdit));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ComposerState&&(identical(other.error, _this.error) || other.error == _this.error)&&const DeepCollectionEquality().equals(other.picks, _this.picks)&&const DeepCollectionEquality().equals(other.library, _this.library)&&(identical(other.voice, _this.voice) || other.voice == _this.voice)&&(identical(other.recording, _this.recording) || other.recording == _this.recording)&&(identical(other.dictating, _this.dictating) || other.dictating == _this.dictating)&&(identical(other.capturing, _this.capturing) || other.capturing == _this.capturing)&&(identical(other.uploading, _this.uploading) || other.uploading == _this.uploading)&&(identical(other.processed, _this.processed) || other.processed == _this.processed)&&(identical(other.total, _this.total) || other.total == _this.total)&&(identical(other.retry, _this.retry) || other.retry == _this.retry)&&(identical(other.attaching, _this.attaching) || other.attaching == _this.attaching)&&(identical(other.handoff, _this.handoff) || other.handoff == _this.handoff)&&(identical(other.panel, _this.panel) || other.panel == _this.panel)&&(identical(other.reactTo, _this.reactTo) || other.reactTo == _this.reactTo)&&(identical(other.reply, _this.reply) || other.reply == _this.reply)&&(identical(other.editing, _this.editing) || other.editing == _this.editing)&&(identical(other.savingEdit, _this.savingEdit) || other.savingEdit == _this.savingEdit));
 }
 
 
 @override
 int get hashCode {
   final _this = this as ComposerState;
-  return Object.hash(runtimeType,_this.error,const DeepCollectionEquality().hash(_this.picks),const DeepCollectionEquality().hash(_this.library),_this.voice,_this.recording,_this.capturing,_this.uploading,_this.processed,_this.total,_this.retry,_this.attaching,_this.handoff,_this.panel,_this.reactTo,_this.reply,_this.editing,_this.savingEdit);
+  return Object.hash(runtimeType,_this.error,const DeepCollectionEquality().hash(_this.picks),const DeepCollectionEquality().hash(_this.library),_this.voice,_this.recording,_this.dictating,_this.capturing,_this.uploading,_this.processed,_this.total,_this.retry,_this.attaching,_this.handoff,_this.panel,_this.reactTo,_this.reply,_this.editing,_this.savingEdit);
 }
 
 @override
 String toString() {
   final _this = this as ComposerState;
-  return 'ComposerState(error: ${_this.error}, picks: ${_this.picks}, library: ${_this.library}, voice: ${_this.voice}, recording: ${_this.recording}, capturing: ${_this.capturing}, uploading: ${_this.uploading}, processed: ${_this.processed}, total: ${_this.total}, retry: ${_this.retry}, attaching: ${_this.attaching}, handoff: ${_this.handoff}, panel: ${_this.panel}, reactTo: ${_this.reactTo}, reply: ${_this.reply}, editing: ${_this.editing}, savingEdit: ${_this.savingEdit})';
+  return 'ComposerState(error: ${_this.error}, picks: ${_this.picks}, library: ${_this.library}, voice: ${_this.voice}, recording: ${_this.recording}, dictating: ${_this.dictating}, capturing: ${_this.capturing}, uploading: ${_this.uploading}, processed: ${_this.processed}, total: ${_this.total}, retry: ${_this.retry}, attaching: ${_this.attaching}, handoff: ${_this.handoff}, panel: ${_this.panel}, reactTo: ${_this.reactTo}, reply: ${_this.reply}, editing: ${_this.editing}, savingEdit: ${_this.savingEdit})';
 }
 
 
@@ -67,7 +68,7 @@ abstract mixin class $ComposerStateCopyWith<$Res>  {
   factory $ComposerStateCopyWith(ComposerState value, $Res Function(ComposerState) _then) = _$ComposerStateCopyWithImpl;
 @useResult
 $Res call({
- String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
+ String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool dictating, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
 });
 
 
@@ -84,13 +85,14 @@ class _$ComposerStateCopyWithImpl<$Res>
 
 /// Create a copy of ComposerState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? error = freezed,Object? picks = null,Object? library = null,Object? voice = freezed,Object? recording = null,Object? capturing = null,Object? uploading = null,Object? processed = null,Object? total = null,Object? retry = null,Object? attaching = null,Object? handoff = null,Object? panel = null,Object? reactTo = freezed,Object? reply = freezed,Object? editing = freezed,Object? savingEdit = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? error = freezed,Object? picks = null,Object? library = null,Object? voice = freezed,Object? recording = null,Object? dictating = null,Object? capturing = null,Object? uploading = null,Object? processed = null,Object? total = null,Object? retry = null,Object? attaching = null,Object? handoff = null,Object? panel = null,Object? reactTo = freezed,Object? reply = freezed,Object? editing = freezed,Object? savingEdit = freezed,}) {
   return _then(ComposerState(
 error: freezed == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
 as String?,picks: null == picks ? _self.picks : picks // ignore: cast_nullable_to_non_nullable
 as IList<DraftPick>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
 as IList<XFile>,voice: freezed == voice ? _self.voice : voice // ignore: cast_nullable_to_non_nullable
 as VoiceDraft?,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
+as bool,dictating: null == dictating ? _self.dictating : dictating // ignore: cast_nullable_to_non_nullable
 as bool,capturing: null == capturing ? _self.capturing : capturing // ignore: cast_nullable_to_non_nullable
 as bool,uploading: null == uploading ? _self.uploading : uploading // ignore: cast_nullable_to_non_nullable
 as bool,processed: null == processed ? _self.processed : processed // ignore: cast_nullable_to_non_nullable
@@ -236,10 +238,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool dictating,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ComposerState() when $default != null:
-return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
+return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.dictating,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
   return orElse();
 
 }
@@ -257,10 +259,10 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool dictating,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)  $default,) {final _that = this;
 switch (_that) {
 case _ComposerState():
-return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
+return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.dictating,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -277,10 +279,10 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( String? error,  IList<DraftPick> picks,  IList<XFile> library,  VoiceDraft? voice,  bool recording,  bool dictating,  bool capturing,  bool uploading,  int processed,  int total,  bool retry,  bool attaching,  bool handoff,  bool panel,  Event? reactTo,  Event? reply,  Event? editing,  String? savingEdit)?  $default,) {final _that = this;
 switch (_that) {
 case _ComposerState() when $default != null:
-return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
+return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recording,_that.dictating,_that.capturing,_that.uploading,_that.processed,_that.total,_that.retry,_that.attaching,_that.handoff,_that.panel,_that.reactTo,_that.reply,_that.editing,_that.savingEdit);case _:
   return null;
 
 }
@@ -292,7 +294,7 @@ return $default(_that.error,_that.picks,_that.library,_that.voice,_that.recordin
 
 
 class _ComposerState extends ComposerState {
-  const _ComposerState({this.error, this.picks = const IListConst<DraftPick>([]), this.library = const IListConst<XFile>([]), this.voice, this.recording = false, this.capturing = false, this.uploading = false, this.processed = 0, this.total = 0, this.retry = false, this.attaching = false, this.handoff = false, this.panel = false, this.reactTo, this.reply, this.editing, this.savingEdit}): super._();
+  const _ComposerState({this.error, this.picks = const IListConst<DraftPick>([]), this.library = const IListConst<XFile>([]), this.voice, this.recording = false, this.dictating = false, this.capturing = false, this.uploading = false, this.processed = 0, this.total = 0, this.retry = false, this.attaching = false, this.handoff = false, this.panel = false, this.reactTo, this.reply, this.editing, this.savingEdit}): super._();
   
 
 /// The red line above the message bar.
@@ -303,6 +305,8 @@ class _ComposerState extends ComposerState {
 @override@JsonKey() final  IList<XFile> library;
 @override final  VoiceDraft? voice;
 @override@JsonKey() final  bool recording;
+/// Speech is being typed into the field.
+@override@JsonKey() final  bool dictating;
 /// Starting or stopping the microphone, or finding the location.
 @override@JsonKey() final  bool capturing;
 /// Sending attachments, [processed] of [total] done; [retry] offers the
@@ -339,18 +343,18 @@ _$ComposerStateCopyWith<_ComposerState> get copyWith => __$ComposerStateCopyWith
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ComposerState&&(identical(other.error, error) || other.error == error)&&const DeepCollectionEquality().equals(other.picks, picks)&&const DeepCollectionEquality().equals(other.library, library)&&(identical(other.voice, voice) || other.voice == voice)&&(identical(other.recording, recording) || other.recording == recording)&&(identical(other.capturing, capturing) || other.capturing == capturing)&&(identical(other.uploading, uploading) || other.uploading == uploading)&&(identical(other.processed, processed) || other.processed == processed)&&(identical(other.total, total) || other.total == total)&&(identical(other.retry, retry) || other.retry == retry)&&(identical(other.attaching, attaching) || other.attaching == attaching)&&(identical(other.handoff, handoff) || other.handoff == handoff)&&(identical(other.panel, panel) || other.panel == panel)&&(identical(other.reactTo, reactTo) || other.reactTo == reactTo)&&(identical(other.reply, reply) || other.reply == reply)&&(identical(other.editing, editing) || other.editing == editing)&&(identical(other.savingEdit, savingEdit) || other.savingEdit == savingEdit));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _ComposerState&&(identical(other.error, error) || other.error == error)&&const DeepCollectionEquality().equals(other.picks, picks)&&const DeepCollectionEquality().equals(other.library, library)&&(identical(other.voice, voice) || other.voice == voice)&&(identical(other.recording, recording) || other.recording == recording)&&(identical(other.dictating, dictating) || other.dictating == dictating)&&(identical(other.capturing, capturing) || other.capturing == capturing)&&(identical(other.uploading, uploading) || other.uploading == uploading)&&(identical(other.processed, processed) || other.processed == processed)&&(identical(other.total, total) || other.total == total)&&(identical(other.retry, retry) || other.retry == retry)&&(identical(other.attaching, attaching) || other.attaching == attaching)&&(identical(other.handoff, handoff) || other.handoff == handoff)&&(identical(other.panel, panel) || other.panel == panel)&&(identical(other.reactTo, reactTo) || other.reactTo == reactTo)&&(identical(other.reply, reply) || other.reply == reply)&&(identical(other.editing, editing) || other.editing == editing)&&(identical(other.savingEdit, savingEdit) || other.savingEdit == savingEdit));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,error,const DeepCollectionEquality().hash(picks),const DeepCollectionEquality().hash(library),voice,recording,capturing,uploading,processed,total,retry,attaching,handoff,panel,reactTo,reply,editing,savingEdit);
+    return Object.hash(runtimeType,error,const DeepCollectionEquality().hash(picks),const DeepCollectionEquality().hash(library),voice,recording,dictating,capturing,uploading,processed,total,retry,attaching,handoff,panel,reactTo,reply,editing,savingEdit);
 }
 
 @override
 String toString() {
-    return 'ComposerState(error: $error, picks: $picks, library: $library, voice: $voice, recording: $recording, capturing: $capturing, uploading: $uploading, processed: $processed, total: $total, retry: $retry, attaching: $attaching, handoff: $handoff, panel: $panel, reactTo: $reactTo, reply: $reply, editing: $editing, savingEdit: $savingEdit)';
+    return 'ComposerState(error: $error, picks: $picks, library: $library, voice: $voice, recording: $recording, dictating: $dictating, capturing: $capturing, uploading: $uploading, processed: $processed, total: $total, retry: $retry, attaching: $attaching, handoff: $handoff, panel: $panel, reactTo: $reactTo, reply: $reply, editing: $editing, savingEdit: $savingEdit)';
 }
 
 
@@ -361,7 +365,7 @@ abstract mixin class _$ComposerStateCopyWith<$Res> implements $ComposerStateCopy
   factory _$ComposerStateCopyWith(_ComposerState value, $Res Function(_ComposerState) _then) = __$ComposerStateCopyWithImpl;
 @override @useResult
 $Res call({
- String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
+ String? error, IList<DraftPick> picks, IList<XFile> library, VoiceDraft? voice, bool recording, bool dictating, bool capturing, bool uploading, int processed, int total, bool retry, bool attaching, bool handoff, bool panel, Event? reactTo, Event? reply, Event? editing, String? savingEdit
 });
 
 
@@ -378,13 +382,14 @@ class __$ComposerStateCopyWithImpl<$Res>
 
 /// Create a copy of ComposerState
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? error = freezed,Object? picks = null,Object? library = null,Object? voice = freezed,Object? recording = null,Object? capturing = null,Object? uploading = null,Object? processed = null,Object? total = null,Object? retry = null,Object? attaching = null,Object? handoff = null,Object? panel = null,Object? reactTo = freezed,Object? reply = freezed,Object? editing = freezed,Object? savingEdit = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? error = freezed,Object? picks = null,Object? library = null,Object? voice = freezed,Object? recording = null,Object? dictating = null,Object? capturing = null,Object? uploading = null,Object? processed = null,Object? total = null,Object? retry = null,Object? attaching = null,Object? handoff = null,Object? panel = null,Object? reactTo = freezed,Object? reply = freezed,Object? editing = freezed,Object? savingEdit = freezed,}) {
   return _then(_ComposerState(
 error: freezed == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
 as String?,picks: null == picks ? _self.picks : picks // ignore: cast_nullable_to_non_nullable
 as IList<DraftPick>,library: null == library ? _self.library : library // ignore: cast_nullable_to_non_nullable
 as IList<XFile>,voice: freezed == voice ? _self.voice : voice // ignore: cast_nullable_to_non_nullable
 as VoiceDraft?,recording: null == recording ? _self.recording : recording // ignore: cast_nullable_to_non_nullable
+as bool,dictating: null == dictating ? _self.dictating : dictating // ignore: cast_nullable_to_non_nullable
 as bool,capturing: null == capturing ? _self.capturing : capturing // ignore: cast_nullable_to_non_nullable
 as bool,uploading: null == uploading ? _self.uploading : uploading // ignore: cast_nullable_to_non_nullable
 as bool,processed: null == processed ? _self.processed : processed // ignore: cast_nullable_to_non_nullable
