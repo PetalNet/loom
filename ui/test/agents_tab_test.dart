@@ -108,7 +108,7 @@ void main() {
     await pick(t, "Mark as agent");
     check(find.byTooltip("Agents")).findsOne();
     await window(t, "Chats");
-    await hold(t, find.text("Odile Marsh"));
+    await hold(t, find.text("Nora James"));
     check(find.text("Mark as agent")).findsOne();
     check(find.text("Move to Agents")).findsNothing();
   });
