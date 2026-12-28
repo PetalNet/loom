@@ -6,6 +6,7 @@ import "../../../app/theme.dart";
 import "../../../components/photo.dart";
 import "../../../shared/shown_id.dart";
 import "../../session/domain/session.dart";
+import "account_agent_badge.dart";
 
 /// One Matrix user in a list a chat is started from (New chat's search and
 /// New group's picker): their photo, name and, always, their full Matrix
@@ -49,13 +50,17 @@ class MatrixPersonTile extends StatelessWidget {
       ),
     );
     return ListTile(
-      leading: SizedBox.square(
-        dimension: _size,
-        child: ClipOval(
-          child: MatrixPhoto(
-            source: person.avatar,
-            size: _size,
-            fallback: fallback,
+      leading: AccountAgentBadged(
+        userId: person.userId,
+        size: _size,
+        child: SizedBox.square(
+          dimension: _size,
+          child: ClipOval(
+            child: MatrixPhoto(
+              source: person.avatar,
+              size: _size,
+              fallback: fallback,
+            ),
           ),
         ),
       ),

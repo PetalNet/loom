@@ -1195,6 +1195,12 @@ class LiveSession
       _act(roomId, itemId, const rust.TimelineAction.redact());
   @override
   Future<String> peopleLinks() => ready.then((h) => h.peopleLinks());
+
+  @override
+  Future<void> watchAgents({
+    required List<String> rules,
+    required List<String> users,
+  }) => ready.then((h) => h.watchAgents(rules: rules, users: users));
   @override
   Future<String?> readDraft({required String roomId}) =>
       ready.then((h) => h.readDraft(roomId: roomId));

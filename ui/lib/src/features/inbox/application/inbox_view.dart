@@ -97,6 +97,7 @@ abstract class InboxFilter with _$InboxFilter {
   bool get searching => tab == "Search";
   bool get channels => tab == "Channels";
   bool get chats => tab == "Chats";
+  bool get agents => tab == "Agents";
 
   /// The Chats list itself, not one of its other views.
   bool get recent => chats && view == ChatsView.recent;
@@ -156,6 +157,9 @@ abstract class InboxView with _$InboxView {
     /// Chats: Channels lists them under their space so it can be browsed, and
     /// sent over in one go (#248).
     required IList<String> waiting,
+
+    /// Archived chats of agents, which the Agents tab keeps at its foot.
+    required IList<String> archived,
 
     /// Invites nobody has answered yet, whichever view shows. This account's
     /// own requests to join wait for somebody else, so they don't count.
@@ -220,9 +224,15 @@ InboxView inboxView(Ref ref) {
         )
       : r.folder == Folder.inbox;
   bool named(ThreadRow r) => r.contact.name.toLowerCase().contains(query);
+  // An agent's archived chat is under Agents, and only there.
+  bool elsewhere(ThreadRow r) =>
+      filter.chats &&
+      filter.view == ChatsView.archive &&
+      r.contact.kind == Kind.agents;
   final List<ThreadRow> matches = [
     for (final r in data)
       if (listed(r) &&
+          !elsewhere(r) &&
           (searching ||
               filter.chats && filter.view.everyKind ||
               r.contact.kind.name == filter.tab.toLowerCase()) &&
@@ -261,6 +271,15 @@ InboxView inboxView(Ref ref) {
       }
     }
   }
+  final archived = <String>[];
+  if (filter.agents) {
+    for (final r in data) {
+      if (r.folder == Folder.archive && r.contact.kind == Kind.agents) {
+        entries[r.contact.id] = entry(r);
+        archived.add(r.contact.id);
+      }
+    }
+  }
   // Pins belong to contacts of either kind, so Chats and Channels each
   // lead with their own; every other view of Chats and the Bridges filter
   // list theirs as rows.
@@ -275,6 +294,17 @@ InboxView inboxView(Ref ref) {
     for (final r in visible)
       entries[r.contact.id]!.person.id: entries[r.contact.id]!,
   };
+  // A pinned agent is on Chats' board, though Chats does not list it.
+  if (showPins && filter.recent && filter.account == null) {
+    for (final r in data) {
+      if (r.contact.kind == Kind.agents &&
+          r.folder == Folder.inbox &&
+          book.pins.contains(r.contact.id)) {
+        final InboxEntry pinned = entries[r.contact.id] = entry(r);
+        byPerson[pinned.person.id] = pinned;
+      }
+    }
+  }
   // A contact without a chat yet is a person, so it pins in Chats.
   final Map<String, Contact> cards = {
     if (showPins && filter.account == null && filter.recent)
@@ -299,6 +329,7 @@ InboxView inboxView(Ref ref) {
           r.contact.id,
     ].lock,
     waiting: waiting.lock,
+    archived: archived.lock,
     invites: filter.chats
         ? data
               .where(

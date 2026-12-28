@@ -24,6 +24,7 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/address_book.dart";
 import "../domain/app_profile.dart";
+import "account_agent_badge.dart";
 import "contact_profile.dart";
 
 /// One person in a [showPeopleSheet] list. `note` is a second line, such as
@@ -343,11 +344,15 @@ class _PeopleSheetState extends ConsumerState<PeopleSheet> {
                             end: end == null ? 24 : 12,
                           ),
                           minVerticalPadding: 10,
-                          leading: _PersonPhoto(
-                            id: id,
-                            name: name,
-                            avatar: avatarOf(id),
-                            own: id == session.userId(),
+                          leading: AccountAgentBadged(
+                            userId: id,
+                            size: _PersonPhoto._size,
+                            child: _PersonPhoto(
+                              id: id,
+                              name: name,
+                              avatar: avatarOf(id),
+                              own: id == session.userId(),
+                            ),
                           ),
                           title: Text(
                             name,

@@ -128,7 +128,7 @@ final class ChannelsUnreadProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$channelsUnreadHash() => r'fccd2f21d84499a91d9b4fed902d22c13a721949';
+String _$channelsUnreadHash() => r'0264ed9f4f58ca0938aa15041dbc2f7ecb0981f1';
 
 /// Whether a channel that isn't muted has something unread: what the dot on
 /// the Channels tab says. Rows are made for the channels alone, and only a
@@ -154,6 +154,96 @@ final class ChannelsUnreadFamily extends $Family
 
   @override
   String toString() => r'channelsUnreadProvider';
+}
+
+/// Whether an agent's chat that isn't muted has something unread: what the
+/// dot on the Agents tab says. Chats' Unread leaves those out.
+
+@ProviderFor(agentsUnread)
+final agentsUnreadProvider = AgentsUnreadFamily._();
+
+/// Whether an agent's chat that isn't muted has something unread: what the
+/// dot on the Agents tab says. Chats' Unread leaves those out.
+
+final class AgentsUnreadProvider extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether an agent's chat that isn't muted has something unread: what the
+  /// dot on the Agents tab says. Chats' Unread leaves those out.
+  AgentsUnreadProvider._({
+    required AgentsUnreadFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: null,
+         name: r'agentsUnreadProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$agentsUnreadHash();
+
+  @override
+  String toString() {
+    return r'agentsUnreadProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  bool create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return agentsUnread(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AgentsUnreadProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$agentsUnreadHash() => r'79b13cfc0ec945afbc18a8431252715ce7cb7dc9';
+
+/// Whether an agent's chat that isn't muted has something unread: what the
+/// dot on the Agents tab says. Chats' Unread leaves those out.
+
+final class AgentsUnreadFamily extends $Family
+    with $FunctionalFamilyOverride<bool, LoomSession> {
+  AgentsUnreadFamily._()
+    : super(
+        retry: null,
+        name: r'agentsUnreadProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Whether an agent's chat that isn't muted has something unread: what the
+  /// dot on the Agents tab says. Chats' Unread leaves those out.
+
+  AgentsUnreadProvider call(LoomSession session) =>
+      AgentsUnreadProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'agentsUnreadProvider';
 }
 
 /// A code that arrived before this has left Recent and Unread for Codes
@@ -206,21 +296,21 @@ final class CodesTuckedBeforeProvider
 String _$codesTuckedBeforeHash() => r'a1e417fd00d9ab6c27a808fb32e58f56eef40a3d';
 
 /// Whether anything waits to be read, which the web tab's icon says: a chat
-/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-/// muted one doesn't count.
+/// that Chats' Unread lists, or one that lights the dot on Channels or on
+/// Agents. A muted one doesn't count.
 
 @ProviderFor(anyUnread)
 final anyUnreadProvider = AnyUnreadFamily._();
 
 /// Whether anything waits to be read, which the web tab's icon says: a chat
-/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-/// muted one doesn't count.
+/// that Chats' Unread lists, or one that lights the dot on Channels or on
+/// Agents. A muted one doesn't count.
 
 final class AnyUnreadProvider extends $FunctionalProvider<bool, bool, bool>
     with $Provider<bool> {
   /// Whether anything waits to be read, which the web tab's icon says: a chat
-  /// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-  /// muted one doesn't count.
+  /// that Chats' Unread lists, or one that lights the dot on Channels or on
+  /// Agents. A muted one doesn't count.
   AnyUnreadProvider._({
     required AnyUnreadFamily super.from,
     required LoomSession super.argument,
@@ -272,11 +362,11 @@ final class AnyUnreadProvider extends $FunctionalProvider<bool, bool, bool>
   }
 }
 
-String _$anyUnreadHash() => r'31a7e84833d81e6da4e82fa47a04964b8d576ec0';
+String _$anyUnreadHash() => r'd9ec18129b35f2f2d29e7d2890796c870752313c';
 
 /// Whether anything waits to be read, which the web tab's icon says: a chat
-/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-/// muted one doesn't count.
+/// that Chats' Unread lists, or one that lights the dot on Channels or on
+/// Agents. A muted one doesn't count.
 
 final class AnyUnreadFamily extends $Family
     with $FunctionalFamilyOverride<bool, LoomSession> {
@@ -290,8 +380,8 @@ final class AnyUnreadFamily extends $Family
       );
 
   /// Whether anything waits to be read, which the web tab's icon says: a chat
-  /// that Chats' Unread lists, or a channel that lights the dot on Channels. A
-  /// muted one doesn't count.
+  /// that Chats' Unread lists, or one that lights the dot on Channels or on
+  /// Agents. A muted one doesn't count.
 
   AnyUnreadProvider call(LoomSession session) =>
       AnyUnreadProvider._(argument: session, from: this);
