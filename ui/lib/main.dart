@@ -123,6 +123,8 @@ Future<void> main(List<String> args) async {
   );
   if (kDebugMode) preview.addListener(() => run(preview.value));
   run(null);
+  // The iMessage process can't send its errors; they go on the next return.
+  AppLifecycleListener(onResume: () => unawaited(reports.sendStored()));
   Splash.watchPageSplash();
 }
 

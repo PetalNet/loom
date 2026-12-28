@@ -66,6 +66,7 @@ function worker(respond, { files = FILES, renderer = "skwasm.wasm", active = nul
   const handlers = {};
   const fetches = [];
   const did = [];
+  const told = [];
   const caches = storage();
   const source = readFileSync(new URL("loom_sw.js", import.meta.url), "utf8")
     .replace("__LOOM_RELEASE__", "test")
@@ -78,7 +79,10 @@ function worker(respond, { files = FILES, renderer = "skwasm.wasm", active = nul
     self: {
       location: new URL(`sw.js?renderer=${renderer}`, HOME),
       registration: { active },
-      clients: { claim: async () => did.push("claim") },
+      clients: {
+        claim: async () => did.push("claim"),
+        matchAll: async () => [{ postMessage: (message) => told.push(message) }],
+      },
       skipWaiting: () => did.push("skipWaiting"),
       addEventListener: (type, handler) => (handlers[type] = handler),
     },
@@ -90,7 +94,8 @@ function worker(respond, { files = FILES, renderer = "skwasm.wasm", active = nul
     },
   });
   return {
-    caches, fetches, did,
+    caches, fetches, did, told,
+    fail: (error) => handlers.error({ error }),
     /// Sends "install" or "activate" and waits until the worker is done.
     async lifecycle(type) {
       let done;
@@ -117,6 +122,15 @@ async function install(respond, options) {
   const stored = (await (await it.caches.open("loom-test")).keys()).map(({ url }) => url);
   return { ...it, stored };
 }
+
+test("the worker's errors go to a page to report", async () => {
+  const it = worker(() => 404);
+  await assert.rejects(it.lifecycle("install"));
+  it.fail(new RangeError("made up"));
+  await new Promise(setImmediate);
+  assert.deepEqual(it.told.map((m) => m.loomFault.name), ["Error", "RangeError"]);
+  assert.ok(it.told.every((m) => m.loomFault.stack.includes("at ")));
+});
 
 test("a partly cached splash video is downloaded whole", async () => {
   const { stored, fetches, caches } = await install((url, mode) =>

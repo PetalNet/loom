@@ -9,10 +9,10 @@ import org.json.JSONObject
  * message is never read, since it quotes whatever the code was handling.
  */
 object CrashReport {
-    fun java(error: Throwable, version: String): JSONObject {
+    fun java(error: Throwable, version: String, process: String = "main"): JSONObject {
         val causes = generateSequence(error) { it.cause }.take(4).toList()
         // Sentry's order: the root cause first, and each failing call last.
-        return report(version, causes.reversed().map { cause ->
+        return report(version, process, causes.reversed().map { cause ->
             val frames = cause.stackTrace.take(40).reversed().map {
                 JSONObject()
                     .put("function", "${it.className}.${it.methodName}")
@@ -24,11 +24,12 @@ object CrashReport {
     }
 
     /** A crash in native code, of which Android says only the signal. */
-    fun native(signal: Int, version: String): JSONObject = report(
+    fun native(signal: Int, version: String, process: String = "main"): JSONObject = report(
         version,
+        process,
         listOf(JSONObject().put("type", "NativeCrash").put("frames", JSONArray())),
     ).put("signal", signal)
 
-    private fun report(version: String, causes: List<JSONObject>) =
-        JSONObject().put("version", version).put("causes", JSONArray(causes))
+    private fun report(version: String, process: String, causes: List<JSONObject>) =
+        JSONObject().put("version", version).put("process", process).put("causes", JSONArray(causes))
 }

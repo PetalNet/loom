@@ -18,7 +18,7 @@ class LoomApplication : Application() {
         val earlier = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                if (reportsOn()) keep(CrashReport.java(error, version()))
+                if (reportsOn()) keep(CrashReport.java(error, version(), process()))
             } catch (_: Throwable) {
                 // Nothing here may get in the way of the crash itself.
             }
@@ -40,14 +40,18 @@ class LoomApplication : Application() {
         val seen = getSharedPreferences("loom_crashes", MODE_PRIVATE)
         if (exit.timestamp <= seen.getLong("native", 0)) return
         seen.edit().putLong("native", exit.timestamp).apply()
-        if (reportsOn()) keep(CrashReport.native(exit.status, version()))
+        if (reportsOn()) keep(CrashReport.native(exit.status, version(), process(exit.processName)))
     }
 
-    // Where the shared_preferences plugin keeps the setting.
-    private fun reportsOn() = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-        .getBoolean("flutter.preferences.errorReports", false)
+    // Not the setting itself: the :openbubbles process would go on seeing the
+    // value it first read.
+    private fun reportsOn() = FaultSpool.chosen(filesDir)
 
     private fun version() = packageManager.getPackageInfo(packageName, 0).versionName ?: "dev"
+
+    // "main", or what follows the colon, such as "openbubbles".
+    private fun process(name: String = if (Build.VERSION.SDK_INT >= 28) getProcessName() else packageName) =
+        name.substringAfter(':', "main")
 
     private fun keep(crash: JSONObject) = File(filesDir, "last_crash.json").writeText(crash.toString())
 }

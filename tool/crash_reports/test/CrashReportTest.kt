@@ -33,5 +33,20 @@ fun main() {
 
     val native = CrashReport.native(11, "0.1.1")
     check("signal", native.getInt("signal") == 11)
+    check("process", report.getString("process") == "main")
+
+    val files = java.nio.file.Files.createTempDirectory("faults").toFile()
+    val spool = java.io.File(files, "faults")
+    FaultSpool.keep(files, text)
+    check("nothing kept while reports are off", !spool.exists())
+    java.io.File(files, "reports_on").createNewFile()
+    repeat(12) { FaultSpool.keep(files, text) }
+    check("a few kept while on: ${spool.list()!!.size}", spool.list()!!.size == 10)
+    check("whole files only", spool.list()!!.all { it.endsWith(".json") })
+    java.io.File(files, "reports_on").delete()
+    spool.listFiles()!!.first().delete()
+    FaultSpool.keep(files, text)
+    check("turned off again", spool.list()!!.size == 9)
+    files.deleteRecursively()
     println("CrashReport: ok")
 }

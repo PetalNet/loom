@@ -189,11 +189,19 @@ sent once a run, at most 30 a run.
 The setting covers the app, and on Android also the starts with no UI (push,
 background delivery, notification actions). A Java or Kotlin crash is written
 down by `LoomApplication.kt` as classes, methods and lines, and a native crash
-as its signal alone; the next start sends it. Not covered: the web page's own
-JavaScript and service worker, and the separate `:openbubbles` process. Stacks
-from the web build show only positions: `ui/tool/symbolicate.dart` names them
-from the build's source maps. The server records the
-address a report came from, shortened as its settings say.
+as its signal alone; the next start sends it. The `:openbubbles` process sends
+nothing itself: it leaves its errors in files (`FaultSpool.kt`) for the app,
+only while a marker file says reports are on.
+
+On the web, the script at the top of `ui/web/index.html` reports errors in the
+page's own scripts, and those the core's worker and the service worker forward
+to it, as file names and positions in Loom's scripts. Not covered:
+`signin.html`, which handles a one-time sign-in code, and a script that fails
+to download.
+
+Stacks from the web build show only positions: `ui/tool/symbolicate.dart`
+names Dart's from the build's source maps. The server records the address a
+report came from, shortened as its settings say.
 
 ### Load times of the web build
 

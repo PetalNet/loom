@@ -8,6 +8,8 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
+import dev.petalnet.loom_ui_shell.CrashReport
+import dev.petalnet.loom_ui_shell.FaultSpool
 import dev.petalcat.loom.openbubbles.LoomOpenBubblesPlugin
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
@@ -99,7 +101,10 @@ class OpenBubblesWorkerService : Service() {
             owned.dartExecutor.executeDartEntrypoint(
                 DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "openBubblesWorkerMain"),
             )
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            // Classes and lines only, for an opted-in report (#96).
+            val version = packageManager.getPackageInfo(packageName, 0).versionName ?: "dev"
+            FaultSpool.keep(filesDir, CrashReport.java(error, version, "openbubbles").toString())
             // No account or native diagnostics cross this boundary. Process death tells the
             // broker that this owner failed, without reusing a partially initialized runtime.
             terminateOwnedProcess()
@@ -107,6 +112,12 @@ class OpenBubblesWorkerService : Service() {
     }
 
     private fun fromDart(call: MethodCall, result: MethodChannel.Result) {
+        // Heard even while stopping: the app sends it later, if reports are on.
+        if (call.method == "fault") {
+            FaultSpool.keep(filesDir, call.arguments as? String)
+            result.success(null)
+            return
+        }
         if (stopping || failed) { result.error("worker_stopping", "Local connection needs to restart.", null); return }
         when (call.method) {
             "ready" -> {

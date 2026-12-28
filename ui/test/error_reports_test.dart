@@ -12,6 +12,7 @@ import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/settings/presentation/settings_page.dart";
 import "package:loom_ui_shell/src/shared/error_reports.dart";
+import "package:loom_ui_shell/src/shared/kept_faults.dart";
 import "package:loom_ui_shell/src/shared/storage.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -56,6 +57,22 @@ const fragments = [
   "_matrix",
 ];
 
+/// The files Android shares with the app, in memory.
+class MadeUpStore implements KeptFaults {
+  final kept = <String>[];
+  bool? on;
+
+  @override
+  Future<List<String>> take() async {
+    final List<String> taken = [...kept];
+    kept.clear();
+    return taken;
+  }
+
+  @override
+  Future<void> mark({required bool on}) async => this.on = on;
+}
+
 /// An error whose every readable part is private.
 class LeakyError implements Exception {
   @override
@@ -64,7 +81,9 @@ class LeakyError implements Exception {
 
 void main() {
   late List<http.Request> posted;
+  late MadeUpStore files;
   ErrorReporter reporter({String address = dsn}) => ErrorReporter(
+    store: files,
     dsn: address,
     client: () => MockClient((r) async {
       posted.add(r);
@@ -73,7 +92,10 @@ void main() {
     release: "loom@0.1.1+abc1234",
     os: "android",
   );
-  setUp(() => posted = []);
+  setUp(() {
+    posted = [];
+    files = MadeUpStore();
+  });
 
   /// The event in the one envelope [r] posted.
   Map<String, Object?> event(http.Request r) {
@@ -140,21 +162,17 @@ void main() {
   });
 
   group("a start with no UI", () {
-    Future<ErrorReporter> started({
-      required bool chosen,
-      String? crash,
-    }) async {
+    Future<ErrorReporter> started({required bool chosen, String? crash}) async {
       SharedPreferences.setMockInitialValues({errorReportsKey: chosen});
       final ErrorReporter r = reporter();
-      await r.followStoredChoice(takeCrash: () async => crash);
+      files.kept.addAll([?crash]);
+      await r.followStoredChoice();
       return r;
     }
 
     test("reports what its task throws, once opted in", () async {
       final ErrorReporter r = await started(chosen: true);
-      await check(
-        r.watch(() async => throw LeakyError()),
-      ).throws<LeakyError>();
+      await check(r.watch(() async => throw LeakyError())).throws<LeakyError>();
       await pumpEventQueue();
       holdsNothingPrivate(posted.single);
     });
@@ -196,32 +214,64 @@ void main() {
       ],
     });
 
-    test("sends the Android crash left from before, without its text", () async {
-      await started(chosen: true, crash: crash(signal: 11));
-      await pumpEventQueue();
-      final Map<String, Object?> report = event(posted.single);
-      check(report["logger"]).equals("android");
-      check(report["level"]).equals("fatal");
-      check(report["release"]).equals("loom@0.1.5");
-      final values = (report["exception"]! as Map)["values"] as List;
-      check((values.single as Map)["value"]).equals("signal 11");
-      check(posted.single.body).contains("DeliveryService.kt");
-      holdsNothingPrivate(posted.single);
-    });
+    test(
+      "sends the Android crash left from before, without its text",
+      () async {
+        await started(chosen: true, crash: crash(signal: 11));
+        await pumpEventQueue();
+        final Map<String, Object?> report = event(posted.single);
+        check(report["logger"]).equals("android");
+        check(report["level"]).equals("fatal");
+        check(report["release"]).equals("loom@0.1.5");
+        final values = (report["exception"]! as Map)["values"] as List;
+        check((values.single as Map)["value"]).equals("signal 11");
+        check(posted.single.body).contains("DeliveryService.kt");
+        holdsNothingPrivate(posted.single);
+      },
+    );
 
     test("takes a crash from while reports were off and drops it", () async {
-      var taken = false;
-      SharedPreferences.setMockInitialValues({});
-      await reporter().followStoredChoice(
-        takeCrash: () async {
-          taken = true;
-          return crash();
-        },
-      );
+      await started(chosen: false, crash: crash());
       await pumpEventQueue();
-      check(taken).isTrue();
+      check(files.kept).isEmpty();
       check(posted).isEmpty();
     });
+
+    test("tells the native side whether reports are on", () async {
+      final ErrorReporter r = await started(chosen: true);
+      check(files.on).equals(true);
+      await r.choose(on: false);
+      check(files.on).equals(false);
+    });
+
+    test("turning reports on drops what was written while off", () async {
+      final ErrorReporter r = await started(chosen: false);
+      // By a process that had not heard yet.
+      files.kept.add(crash());
+      await r.choose(on: true);
+      await r.sendStored();
+      await pumpEventQueue();
+      check(posted).isEmpty();
+    });
+
+    test(
+      "sends what the iMessage process wrote down, without its text",
+      () async {
+        final ErrorReporter r = await started(chosen: true);
+        files.kept.add(
+          jsonEncode(workerFault(LeakyError(), StackTrace.current)),
+        );
+        await r.sendStored();
+        await pumpEventQueue();
+        final Map<String, Object?> report = event(posted.single);
+        check(report["level"]).equals("error");
+        check((report["tags"]! as Map)["process"]).equals("openbubbles");
+        final values = (report["exception"]! as Map)["values"] as List;
+        check((values.single as Map)["type"]).equals("LeakyError");
+        check(posted.single.body).contains("error_reports_test.dart");
+        holdsNothingPrivate(posted.single);
+      },
+    );
   });
 
   test("off by default, and a build without an address never sends", () async {
