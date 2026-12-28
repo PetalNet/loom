@@ -201,7 +201,9 @@ belongs is dropped. The buttons rest on something else, which bot is yours. See
 `external_url`, the media, and `com.beeper.meta.full_post_title` or
 `com.beeper.meta.caption_body_text` for the caption. `/reel/` and `/reels/` make
 a reel, `/p/` a post, `/stories/` a story. There is no author, song or count, and
-the buttons are Send and Open. A link somebody typed stays a link. A reply to a
+the buttons are Send and Open. A link somebody typed stays a link. A `/share/`
+link is itself the code that says who shared it, so it has no Open. Send and
+Copy never pass a link on with those codes. A reply to a
 story can be told only on Messenger, by `com.beeper.relation_preview_type`; the
 Instagram bridge says it in words alone, so there it waits for the patch.
 
