@@ -5486,16 +5486,21 @@ impl Roster {
     /// not known. That is never few people: whoever asks takes the careful
     /// side.
     ///
-    /// A server's own count comes first. Many servers, Synapse among them,
-    /// send one only for a sync that leaves members out, which Loom does not
-    /// ask for, and the SDK then says 0. Such a sync carries every member
-    /// event, also those behind a gap in the messages, so the stored ones
-    /// are everyone as of the last sync once one has brought the whole room.
-    /// Until then, such as between accepting an invitation and the next
-    /// sync, the store has no more than the inviter told, or what is left of
-    /// an earlier stay. The SDK's own mark for a room's members is not asked:
-    /// it stays off until something fetches them apart. A chat on this device
-    /// always comes with everyone in it.
+    /// Many servers, Synapse among them, send a count only for a sync that
+    /// leaves members out, which Loom does not ask for, and the SDK then
+    /// says 0. Such a sync carries every member event, also those behind a
+    /// gap in the messages, so the stored ones are everyone as of the last
+    /// sync once one has brought the whole room. Until then, such as between
+    /// accepting an invitation and the next sync, the store has no more than
+    /// the inviter told, or what is left of an earlier stay. The SDK's own
+    /// mark for a room's members is not asked: it stays off until something
+    /// fetches them apart. A chat on this device always comes with everyone
+    /// in it.
+    ///
+    /// A count the server did send stays until it sends another, and fetching
+    /// the members does not correct it. So one of a chat of two gives way to
+    /// stored events that name more who have joined: left at two, a chat that
+    /// had grown showed no names and no faces (#485).
     pub(crate) async fn count(&self, room: &matrix_sdk::Room) -> Option<Headcount> {
         *self.1.get_or_init(|| self.counted(room)).await
     }
@@ -5506,15 +5511,33 @@ impl Roster {
         if room.state() != matrix_sdk::RoomState::Joined || !whole {
             return None;
         }
-        let mut count = Headcount {
+        let server = Headcount {
             joined: room.joined_members_count(),
             invited: room.invited_members_count(),
         };
-        // This account is in it, so a count of none is no count.
-        if count.joined > 0 {
-            return Some(count);
+        // A larger count makes a group either way, and spares reading a
+        // crowd's events.
+        if server.joined > 2 {
+            return Some(server);
         }
-        count.invited = 0;
+        let stored = self.stored(room).await;
+        // This account is in it, so a count of none is no count.
+        if server.joined == 0 {
+            return stored;
+        }
+        match stored {
+            Some(stored) if stored.joined > server.joined => Some(stored),
+            _ => Some(server),
+        }
+    }
+
+    /// The count by the stored member events. None without this account's
+    /// own, or with one that does not say whether its person is here.
+    async fn stored(&self, room: &matrix_sdk::Room) -> Option<Headcount> {
+        let mut count = Headcount {
+            joined: 0,
+            invited: 0,
+        };
         let mut own = false;
         for member in self.members(room).await {
             match member["content"]["membership"].as_str() {
@@ -13109,6 +13132,81 @@ mod tests {
         );
     }
 
+    /// A direct chat of two that a third person is invited to and joins,
+    /// on a server that counted the members when there were two and has not
+    /// since. The member events say there are three, so it is a group: kept
+    /// direct, it showed no names and no faces (#485).
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_count_left_at_two_does_not_keep_a_grown_chat_direct() {
+        use matrix_sdk::test_utils::mocks::MatrixMockServer;
+        use serde_json::json;
+        use std::time::Duration;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client.clone(), std::env::temp_dir());
+        let me = client.user_id().unwrap().to_string();
+        let (bot, wren) = ("@helper:mx.test", "@wren:else.test");
+        let member = |id: &str, by: &str, membership: &str, n: u32| {
+            json!({"type": "m.room.member", "state_key": id, "sender": by,
+                "event_id": format!("${n}"), "origin_server_ts": n,
+                "content": {"membership": membership}})
+        };
+        let syncs = [
+            json!({"summary": {"m.joined_member_count": 2, "m.invited_member_count": 0},
+                "state": {"events": [member(bot, bot, "join", 1), member(&me, &me, "join", 2)]}}),
+            json!({"timeline": {"events": [member(wren, bot, "invite", 3)]}}),
+            json!({"timeline": {"events": [member(wren, wren, "join", 4)]}}),
+        ];
+        for (i, room) in syncs.into_iter().enumerate() {
+            server
+                .mock_sync()
+                .respond_with(
+                    wiremock::ResponseTemplate::new(200)
+                        .set_body_json(json!({"next_batch": format!("s{i}"),
+                            "account_data": {"events": [{"type": "m.direct",
+                                "content": {bot: ["!grows:mx.test"]}}]},
+                            "rooms": {"join": {"!grows:mx.test": room}}}))
+                        .set_delay(Duration::from_secs(u64::from(i > 0))),
+                )
+                .up_to_n_times(1)
+                .mount()
+                .await;
+        }
+        server
+            .mock_sync()
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_json(json!({"next_batch": "end"}))
+                    .set_delay(Duration::from_secs(60)),
+            )
+            .mount()
+            .await;
+        let (tx, mut rows) = tokio::sync::mpsc::unbounded_channel();
+        loom.subscribe_rooms(move |rooms| {
+            if let Some(r) = rooms.first() {
+                let _ = tx.send((r.is_direct, r.member_count, r.faces.len()));
+            }
+        })
+        .await
+        .unwrap();
+        loom.observe_sync(|_| true).await.unwrap();
+        let mut shown = Vec::new();
+        let grown = tokio::time::timeout(Duration::from_secs(15), async {
+            while let Some(row) = rows.recv().await {
+                shown.push(row);
+                // With no photo of its own, the inbox stacks the others' faces.
+                if row == (false, Some(3), 2) {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert_eq!(shown.first(), Some(&(true, Some(2), 0)), "a DM while two");
+        assert!(grown.is_ok(), "never became a group: {shown:?}");
+        loom.stop().await;
+    }
+
     #[cfg(not(target_family = "wasm"))]
     #[tokio::test]
     /// Reactions follow the bridge's `com.beeper.room_features` (#35): Google
@@ -13511,6 +13609,7 @@ mod tests {
             ),
             ("!faceless", vec![bot, faceless], None, None),
             ("!three", vec![ines.clone(), mira.clone()], None, None),
+            // The server's count of two is behind the two others who joined.
             (
                 "!heroes",
                 vec![ines.clone(), mira.clone()],
@@ -13553,8 +13652,8 @@ mod tests {
         for (id, _, _, photo) in cases {
             let room = loom.room(&format!("{id}:mx.test")).unwrap();
             let row = super::summarize(&room, &serde_json::Value::Null).await;
-            // A server that sends no count has sent everyone: a group.
-            assert_eq!(row.is_direct, id != "!three", "{id}");
+            // Two others have joined: a group.
+            assert_eq!(row.is_direct, !["!three", "!heroes"].contains(&id), "{id}");
             let shown = photo.map(|p| format!(r#"{{"url":"mxc://mx.test/{p}"}}"#));
             assert_eq!(row.avatar, shown, "{id}");
         }
