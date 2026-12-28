@@ -156,6 +156,150 @@ final class ChannelsUnreadFamily extends $Family
   String toString() => r'channelsUnreadProvider';
 }
 
+/// A code that arrived before this has left Recent and Unread for Codes
+/// (#443). It moves on the hour, so the list is not sorted again every minute.
+
+@ProviderFor(codesTuckedBefore)
+final codesTuckedBeforeProvider = CodesTuckedBeforeProvider._();
+
+/// A code that arrived before this has left Recent and Unread for Codes
+/// (#443). It moves on the hour, so the list is not sorted again every minute.
+
+final class CodesTuckedBeforeProvider
+    extends $FunctionalProvider<DateTime, DateTime, DateTime>
+    with $Provider<DateTime> {
+  /// A code that arrived before this has left Recent and Unread for Codes
+  /// (#443). It moves on the hour, so the list is not sorted again every minute.
+  CodesTuckedBeforeProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'codesTuckedBeforeProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$codesTuckedBeforeHash();
+
+  @$internal
+  @override
+  $ProviderElement<DateTime> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  DateTime create(Ref ref) {
+    return codesTuckedBefore(ref);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(DateTime value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<DateTime>(value),
+    );
+  }
+}
+
+String _$codesTuckedBeforeHash() => r'a1e417fd00d9ab6c27a808fb32e58f56eef40a3d';
+
+/// Whether anything waits to be read, which the web tab's icon says: a chat
+/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+/// muted one doesn't count.
+
+@ProviderFor(anyUnread)
+final anyUnreadProvider = AnyUnreadFamily._();
+
+/// Whether anything waits to be read, which the web tab's icon says: a chat
+/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+/// muted one doesn't count.
+
+final class AnyUnreadProvider extends $FunctionalProvider<bool, bool, bool>
+    with $Provider<bool> {
+  /// Whether anything waits to be read, which the web tab's icon says: a chat
+  /// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+  /// muted one doesn't count.
+  AnyUnreadProvider._({
+    required AnyUnreadFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: null,
+         name: r'anyUnreadProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$anyUnreadHash();
+
+  @override
+  String toString() {
+    return r'anyUnreadProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<bool> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  bool create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return anyUnread(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is AnyUnreadProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$anyUnreadHash() => r'31a7e84833d81e6da4e82fa47a04964b8d576ec0';
+
+/// Whether anything waits to be read, which the web tab's icon says: a chat
+/// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+/// muted one doesn't count.
+
+final class AnyUnreadFamily extends $Family
+    with $FunctionalFamilyOverride<bool, LoomSession> {
+  AnyUnreadFamily._()
+    : super(
+        retry: null,
+        name: r'anyUnreadProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Whether anything waits to be read, which the web tab's icon says: a chat
+  /// that Chats' Unread lists, or a channel that lights the dot on Channels. A
+  /// muted one doesn't count.
+
+  AnyUnreadProvider call(LoomSession session) =>
+      AnyUnreadProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'anyUnreadProvider';
+}
+
 @ProviderFor(inboxRows)
 final inboxRowsProvider = InboxRowsFamily._();
 
