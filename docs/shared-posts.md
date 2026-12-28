@@ -3,9 +3,9 @@
 How Loom shows the reels, posts, stories and profiles that people send each
 other on Instagram and Messenger, and how its buttons act on the real post.
 
-**Status: the agreed design. Nothing here is built yet.** December 2026. A
-throwaway preview of the cards and both viewers was made first, and the look
-described here is the look of that preview.
+**Status: the agreed design. Step 1 of [Order](#order) is built; the rest is
+not.** December 2026. A throwaway preview of the cards and both viewers was made
+first, and the look described here is the look of that preview.
 
 ## Why
 
@@ -201,7 +201,9 @@ belongs is dropped. The buttons rest on something else, which bot is yours. See
 `external_url`, the media, and `com.beeper.meta.full_post_title` or
 `com.beeper.meta.caption_body_text` for the caption. `/reel/` and `/reels/` make
 a reel, `/p/` a post, `/stories/` a story. There is no author, song or count, and
-the buttons are Send and Open. A link somebody typed stays a link. A reply to a
+the buttons are Send and Open. A link somebody typed stays a link. A `/share/`
+link is itself the code that says who shared it, so it has no Open. Send and
+Copy never pass a link on with those codes. A reply to a
 story can be told only on Messenger, by `com.beeper.relation_preview_type`; the
 Instagram bridge says it in words alone, so there it waits for the patch.
 

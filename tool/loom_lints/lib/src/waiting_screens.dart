@@ -25,6 +25,7 @@ const _waiting = {
   "$_features/settings/presentation/route_settings_page.dart",
   "$_features/settings/presentation/security_page.dart",
   "$_features/settings/presentation/settings_page.dart",
+  "$_features/shares/presentation/share_viewer.dart",
   "$_features/verification/presentation/verification_page.dart",
 };
 

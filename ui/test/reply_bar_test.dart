@@ -142,6 +142,23 @@ void main() {
     check(landed).findsOne();
   });
 
+  testWidgets("the bar leaves the message's words clear", (t) async {
+    await open(t, "weekenders");
+    final TestGesture mouse = await t.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    final Finder words = find.descendant(
+      of: find.byType(MessageText),
+      matching: find.text("It should be dry by Saturday."),
+    );
+    await mouse.moveTo(t.getCenter(words));
+    await t.pumpAndSettle();
+    check(t.getRect(find.byTooltip("Reply").hitTestable()).bottom)
+        .isLessOrEqual(t.getRect(words).top);
+  });
+
   testWidgets("the bar stays under the header", (t) async {
     await open(t, "weekenders", size: const Size(1000, 392));
     final TestGesture mouse = await t.createGesture(

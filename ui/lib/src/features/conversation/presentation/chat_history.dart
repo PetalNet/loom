@@ -484,6 +484,11 @@ class ChatHistory extends _$ChatHistory {
     }
   }
 
+  /// Older history, for whatever comes to the end of what is loaded.
+  void loadOlder() {
+    if (!state.paging && !state.atStart) unawaited(_older());
+  }
+
   Future<void> _older() async {
     final int version = _generation;
     final LoomSession session = ref.read(currentSessionProvider);

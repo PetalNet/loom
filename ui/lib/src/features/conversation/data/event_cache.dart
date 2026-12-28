@@ -61,6 +61,8 @@ Map<String, Object?> eventToJson(Event e) => {
       "e": p.ended,
     },
   "tr": ?e.threadRoot,
+  if (e.share case final s?)
+    "sh": {"k": s.kind.name, "u": s.url, "c": s.caption, "w": s.words},
   // Offline, the summary is all that leads to a thread's replies.
   if (e.thread case final t?)
     "t": {
@@ -125,6 +127,18 @@ Event eventFromJson(Map<String, Object?> m) => Event(
   },
   // Caches from before threads (#236) have neither.
   threadRoot: m["tr"] as String?,
+  share: switch (m["sh"]) {
+    final Map<String, Object?> s => switch (ShareKind.values.asNameMap()[s["k"]]) {
+      final ShareKind kind => SharedPost(
+        kind: kind,
+        url: s["u"] as String?,
+        caption: s["c"] as String?,
+        words: s["w"] as String?,
+      ),
+      null => null,
+    },
+    _ => null,
+  },
   thread: switch (m["t"]) {
     final Map<String, Object?> t => ThreadSummary(
       count: t["n"]! as int,
