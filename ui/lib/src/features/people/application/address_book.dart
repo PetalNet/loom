@@ -1073,9 +1073,7 @@ class AddressBook extends ChangeNotifier {
     bool agent(String user) =>
         isAgentUser(user) &&
         (_matchesRule(user) ||
-            store.get(
-                  _agentField(ContactStore.key(session.userId(), user)),
-                ) ==
+            store.get(_agentField(ContactStore.key(session.userId(), user))) ==
                 true ||
             marked && user == r.dmUser);
     final List<String> there = _agentMembers(r).toList();

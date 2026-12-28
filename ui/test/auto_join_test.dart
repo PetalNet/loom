@@ -186,7 +186,9 @@ void main() {
 
   test("a chat left or declined is kept out, on every device", () async {
     final cloud = _Cloud();
-    final (MockLoom phone, AddressBook a) = await device(remote: cloud.toPort());
+    final (MockLoom phone, AddressBook a) = await device(
+      remote: cloud.toPort(),
+    );
     await a.sync();
     await a.addAgentRule(rule);
     // Turned down in another client, before joining was switched on.
@@ -198,7 +200,9 @@ void main() {
     await a.setRuleJoins(rule, on: true);
     await a.sync();
 
-    final (MockLoom laptop, AddressBook b) = await device(remote: cloud.toPort());
+    final (MockLoom laptop, AddressBook b) = await device(
+      remote: cloud.toPort(),
+    );
     await b.sync();
     laptop.invite(invite(ada));
     await pumpEventQueue();
@@ -208,11 +212,15 @@ void main() {
 
   test("the book is read again right before joining", () async {
     final cloud = _Cloud();
-    final (MockLoom phone, AddressBook a) = await device(remote: cloud.toPort());
+    final (MockLoom phone, AddressBook a) = await device(
+      remote: cloud.toPort(),
+    );
     await a.sync();
     await trust(a);
     await a.sync();
-    final (MockLoom laptop, AddressBook b) = await device(remote: cloud.toPort());
+    final (MockLoom laptop, AddressBook b) = await device(
+      remote: cloud.toPort(),
+    );
     await b.sync();
     // The phone declines; the laptop has not been told of it yet.
     phone
@@ -284,10 +292,9 @@ void main() {
     final (MockLoom _, AddressBook book) = await device();
     await trust(book);
     // Joined, and removed again before the room list ever said so.
-    book.joinedFrom(invited, ada);
-    book.update(
-      await MockLoom(invites: [invite(ada)]).rooms().first,
-    );
+    book
+      ..joinedFrom(invited, ada)
+      ..update(await MockLoom(invites: [invite(ada)]).rooms().first);
     check(book.joinable).isEmpty();
   });
 
@@ -305,25 +312,28 @@ void main() {
     ("marquee-discord", "courier-matrix"),
     ("courier-matrix", "marquee-discord"),
   ]) {
-    test("unmarked on $second, an agent marked on $first is not joined", () async {
-      final loom = MockLoom(
-        agents: true,
-        dmUsers: {"!$first:example.org": ada, "!$second:example.org": ada},
-      );
-      final (MockLoom _, AddressBook book) = await device(session: loom);
-      String card(String room) => book.cards
-          .singleWhere(
-            (c) => c.routes.any((r) => r.roomId == "!$room:example.org"),
-          )
-          .id;
-      await trust(book);
-      await book.setAgent(card(first), on: true);
-      await book.setAgent(card(second), on: false);
-      check(book.joinsFrom(ada)).isFalse();
-      loom.invite(invite(ada));
-      await pumpEventQueue();
-      check(joined(loom)).isEmpty();
-    });
+    test(
+      "unmarked on $second, an agent marked on $first is not joined",
+      () async {
+        final loom = MockLoom(
+          agents: true,
+          dmUsers: {"!$first:example.org": ada, "!$second:example.org": ada},
+        );
+        final (MockLoom _, AddressBook book) = await device(session: loom);
+        String card(String room) => book.cards
+            .singleWhere(
+              (c) => c.routes.any((r) => r.roomId == "!$room:example.org"),
+            )
+            .id;
+        await trust(book);
+        await book.setAgent(card(first), on: true);
+        await book.setAgent(card(second), on: false);
+        check(book.joinsFrom(ada)).isFalse();
+        loom.invite(invite(ada));
+        await pumpEventQueue();
+        check(joined(loom)).isEmpty();
+      },
+    );
   }
 
   testWidgets("the contact's switch is on while any of its agents is joined", (
@@ -333,9 +343,7 @@ void main() {
     await t.pumpWidget(
       ProviderScope(
         overrides: [...previewOverrides(session)],
-        child: const MaterialApp(
-          home: Scaffold(body: AgentJoin([ada, bo])),
-        ),
+        child: const MaterialApp(home: Scaffold(body: AgentJoin([ada, bo]))),
       ),
     );
     final AddressBook book = ProviderScope.containerOf(
@@ -352,29 +360,30 @@ void main() {
     check(book.joinUsers).isEmpty();
   });
 
-  test("a person combined with an agent keeps their chat out of the archive",
-      () async {
-    final String human = MockLoom().book.contacts
-        .singleWhere((p) => p.name == "Remy Diaz")
-        .routes
-        .first
-        .roomId;
-    const bot = "!marquee-discord:example.org";
-    final loom = MockLoom(
-      agents: true,
-      dmUsers: {human: "@remy:x.test", bot: ada},
-    );
-    final (MockLoom _, AddressBook book) = await device(session: loom);
-    Contact card(String room) => book.cards.singleWhere(
-      (c) => c.routes.any((r) => r.roomId == room),
-    );
-    await book.setAgent(card(bot).id, on: true);
-    check(book.agentChats).contains(bot);
-    await book.link(card(bot), card(human));
-    check(card(human).agent).isTrue();
-    check(book.agentChats).contains(bot);
-    check(book.agentChats).not((c) => c.contains(human));
-  });
+  test(
+    "a person combined with an agent keeps their chat out of the archive",
+    () async {
+      final String human = MockLoom().book.contacts
+          .singleWhere((p) => p.name == "Remy Diaz")
+          .routes
+          .first
+          .roomId;
+      const bot = "!marquee-discord:example.org";
+      final loom = MockLoom(
+        agents: true,
+        dmUsers: {human: "@remy:x.test", bot: ada},
+      );
+      final (MockLoom _, AddressBook book) = await device(session: loom);
+      Contact card(String room) =>
+          book.cards.singleWhere((c) => c.routes.any((r) => r.roomId == room));
+      await book.setAgent(card(bot).id, on: true);
+      check(book.agentChats).contains(bot);
+      await book.link(card(bot), card(human));
+      check(card(human).agent).isTrue();
+      check(book.agentChats).contains(bot);
+      check(book.agentChats).not((c) => c.contains(human));
+    },
+  );
 
   test("the waiting invites a rule would join are counted", () async {
     final (MockLoom _, AddressBook book) = await device(

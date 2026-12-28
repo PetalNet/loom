@@ -58,58 +58,69 @@ class AgentRules extends HookConsumerWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Text(
-                "Chats with matching accounts move to the Agents tab. "
-                "Rules match Matrix IDs, not names; * stands for anything "
-                "before the colon. A mark on a contact wins.",
-                style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 16, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: field,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      keyboardType: TextInputType.emailAddress,
-                      onChanged: (_) => wrong.value = false,
-                      onSubmitted: (_) => add(),
-                      decoration: InputDecoration(
-                        labelText: "Rule",
-                        hintText: "@*-agent:example.org",
-                        errorText: wrong.value
-                            ? "Use @name:server, with no * in the server"
-                            : null,
-                        border: const OutlineInputBorder(),
+            // As wide as the groups under it, in a wide window too.
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                      child: Text(
+                        "Chats with matching accounts move to the Agents tab. "
+                        "Rules match Matrix IDs, not names; * stands for anything "
+                        "before the colon. A mark on a contact wins.",
+                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: IconButton.filledTonal(
-                      tooltip: "Add rule",
-                      onPressed: add,
-                      icon: const Icon(Symbols.add_rounded),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 16, 0),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 8,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: field,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              keyboardType: TextInputType.emailAddress,
+                              onChanged: (_) => wrong.value = false,
+                              onSubmitted: (_) => add(),
+                              decoration: InputDecoration(
+                                labelText: "Rule",
+                                hintText: "@*-agent:example.org",
+                                errorText: wrong.value
+                                    ? "Use @name:server, with no * in the server"
+                                    : null,
+                                border: const OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: IconButton.filledTonal(
+                              tooltip: "Add rule",
+                              onPressed: add,
+                              icon: const Icon(Symbols.add_rounded),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            if (book.joinRules.isNotEmpty && !book.joinsSynced)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-                child: Text(
-                  joinsUnsynced,
-                  style: type(13, FontWeight.w400, cs.error),
+                    if (book.joinRules.isNotEmpty && !book.joinsSynced)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+                        child: Text(
+                          joinsUnsynced,
+                          style: type(13, FontWeight.w400, cs.error),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+            ),
             for (final rule in rules)
               UnfoldSlot(
                 key: ValueKey(rule),

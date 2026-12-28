@@ -20,21 +20,26 @@ Future<bool> confirmJoins(
   title: "Join their invites?",
   action: "Join",
   destructive: false,
+  // A paragraph each: whom it lets in, the risk, and what stays out.
   note: [
-    "While Loom is open, it joins every chat $who invites you to, without asking.",
-    switch (waiting) {
+    """
+While Loom is open, it joins every chat $who invites you to, without asking. ${switch (waiting) {
       0 => "No invite is waiting from them now.",
       1 => "1 invite waiting now will be joined.",
       _ => "$waiting invites waiting now will be joined.",
-    },
+    }}""",
     ?warning,
     "Chats you have left or declined are not joined.",
-  ].join(" "),
+  ].join("\n\n"),
 );
 
 /// Why nothing is being joined on this device, when nothing is.
 const joinsUnsynced =
     "Nothing is joined on this device until your contacts have synced to it.";
+
+/// What a contact's switch says of the accounts a rule joins as it is.
+String alreadyJoined(Set<String> rules, List<String> accounts) =>
+    "Your rule ${rules.join(", ")} already joins ${accounts.join(", ")}";
 
 /// On an agent's contact page: whether its invites are joined without a tap.
 class AgentJoin extends ConsumerWidget {
@@ -75,19 +80,17 @@ class AgentJoin extends ConsumerWidget {
         above: 0,
         below: 0,
         child: SettingsRow(
-          "Join their invites",
+          // With no switch to turn, it says what happens, not what to do.
+          ruled ? "Invites are joined" : "Join their invites",
           detail: [
             if (ruled)
-              "Your rule ${rules.join(", ")} joins them"
+              "By your rule ${rules.join(", ")}"
             else if (on)
               "From ${joined.join(", ")}"
             else ...[
               "From $from",
-              if (rules.isNotEmpty)
-                "Your rule ${rules.join(", ")} already joins "
-                    "${joined.join(", ")}",
+              if (rules.isNotEmpty) alreadyJoined(rules, joined),
             ],
-            if (on && !book.joinsSynced) joinsUnsynced,
           ].join(". "),
           value: ruled ? null : on,
           onChanged: ruled
