@@ -86,7 +86,7 @@ const quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
 /// bubble, so it goes by what the sender wrote, or by what it is.
 String liftedText(Event e) => switch (e.share) {
   null => e.body,
-  SharedPost(:final words?) => words,
+  SharedPost(:final String words?) => words,
   SharedPost(kind: ShareKind.reel) => "Reel",
   SharedPost(kind: ShareKind.post) => "Post",
   SharedPost() => "Story",
