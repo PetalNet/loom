@@ -1,4 +1,4 @@
-# The Rust checks of .github/workflows/ci.yml, for Six.
+# The Rust checks and coverage of .github/workflows/ci.yml, for Six.
 app [plan] { pf: platform ".out/platform/main.roc", roc: "0.1.0" }
 
 import pf.Cargo
@@ -29,9 +29,15 @@ bridge = { ..core, name: "//bridge", member: "rust_lib_loom_spike" }
 preview : Cargo.Member
 preview = { ..core, name: "//preview", member: "loom-preview" }
 
+# The tests fail as usual, and report which lines they ran. They leave out
+# documentation tests, which Loom has none of. Most wait on timeouts rather than
+# the CPU, so more run at once than the runner has cores.
+tests = [Cargo.coverage_with(core, { threads: 8 }), Cargo.coverage_with(preview, { threads: 8 })]
+
 plan : Plan
 plan = {
-	outputs: [],
+	# `six build coverage` leaves the reports in result/, which `six ci` doesn't.
+	outputs: tests,
 	workflows: [
 		Ci.workflow(
 			"ci",
@@ -40,9 +46,7 @@ plan = {
 				jobs: [
 					Ci.job("format", [Cargo.format(core), Cargo.format(bridge)]),
 					Ci.job("clippy", [Cargo.clippy(core), Cargo.clippy(bridge), Cargo.clippy(preview)]),
-					# Most tests wait on timeouts rather than the CPU, so more run at
-					# once than the runner has cores.
-					Ci.job("test", [Cargo.test_with(core, { threads: 8 }), Cargo.test_with(preview, { threads: 8 })]),
+					Ci.job("test", tests),
 				],
 			},
 		),
