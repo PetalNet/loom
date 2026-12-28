@@ -100,6 +100,19 @@ void main() {
     check(find.text(name)).findsNothing();
   });
 
+  testWidgets("someone unmarked is offered the mark, not also the move", (
+    t,
+  ) async {
+    await open(t, plain());
+    await hold(t, find.text(name));
+    await pick(t, "Mark as agent");
+    check(find.byTooltip("Agents")).findsOne();
+    await window(t, "Chats");
+    await hold(t, find.text("Nora James"));
+    check(find.text("Mark as agent")).findsOne();
+    check(find.text("Move to Agents")).findsNothing();
+  });
+
   testWidgets("pinned to Chats, an agent is on its board and not in its "
       "list", (t) async {
     await open(t, plain());
