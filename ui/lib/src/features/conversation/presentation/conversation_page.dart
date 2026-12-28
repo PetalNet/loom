@@ -34,6 +34,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/message_actions.dart";
 import "../application/message_search.dart";
+import "../application/message_selection.dart";
 import "../application/receipts.dart";
 import "chat_background.dart";
 import "chat_controls.dart";
@@ -51,6 +52,7 @@ import "open_chat.dart" show followLeaving;
 import "panel_slot.dart";
 import "pinned_banner.dart";
 import "select_text.dart";
+import "selection_mode.dart";
 import "thread_header.dart";
 
 /// A chat's screen. While the chat is an invite nobody has answered, that is
@@ -175,6 +177,7 @@ class Conversation extends HookConsumerWidget {
   ChatHistory,
   MessageActions,
   MessageDialogs,
+  MessageSelection,
 ])
 class ChatPage extends HookConsumerWidget {
   const new({super.key});
@@ -189,6 +192,7 @@ class ChatPage extends HookConsumerWidget {
         ref.listenManual(chatHistoryProvider, (_, _) {}),
         ref.listenManual(messageActionsProvider, (_, _) {}),
         ref.listenManual(messageDialogsProvider, (_, _) {}),
+        ref.listenManual(messageSelectionProvider, (_, _) {}),
       ];
       return () {
         for (final provider in held) {
@@ -252,9 +256,16 @@ class ChatPage extends HookConsumerWidget {
       return null;
     }, [current]);
     // A channel slides away under a finger (#466); a chat never does.
+    final bool selecting = ref.watch(
+      messageSelectionProvider.select((s) => s.isNotEmpty),
+    );
     useLeaveSwipe(
       c,
-      enabled: person.kind == Kind.channels && !c.hasPane && thread == null,
+      enabled:
+          person.kind == Kind.channels &&
+          !c.hasPane &&
+          thread == null &&
+          !selecting,
       when: () {
         final ComposerState state = ref.read(composerProvider);
         final TextSelection selection = controls.text.draft.selection;
@@ -286,88 +297,105 @@ class ChatPage extends HookConsumerWidget {
     // On a wide window the header ends level with the inbox's 70 dp one beside
     // it.
     final gap = SizedBox(height: c.isWide ? 6 : 4);
-    return Scaffold(
-      key: controls.page,
-      appBar: thread == null
-          ? ChatHeader(behind: behind, compact: c.hasRail)
-          : ThreadHeader(thread, behind: behind, compact: c.hasRail),
-      body: SafeArea(
-        top: false,
-        child: Column(
-          key: history.body,
-          children: [
-            // One surface with the header.
-            ValueListenableBuilder(
-              valueListenable: behind,
-              builder: (c, behind, above) => Material(
-                color: headerSurface(c, behind),
-                child: SizedBox(width: double.infinity, child: above),
+    return SelectionExits(
+      child: Scaffold(
+        key: controls.page,
+        appBar: thread == null
+            ? ChatHeader(behind: behind, compact: c.hasRail)
+            : ThreadHeader(thread, behind: behind, compact: c.hasRail),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            key: history.body,
+            children: [
+              // One surface with the header.
+              ValueListenableBuilder(
+                valueListenable: behind,
+                builder: (c, behind, above) => Material(
+                  color: headerSurface(c, behind),
+                  child: SizedBox(width: double.infinity, child: above),
+                ),
+                // What is about the whole chat stays with it.
+                child: thread != null
+                    ? gap
+                    : Column(
+                        children: [
+                          const _MatchBar(),
+                          const _RoomBanners(),
+                          for (final r in person.routes)
+                            if (shown == null || shown == r.roomId)
+                              ?registry
+                                  .forRoom(r.roomId)
+                                  .chat
+                                  .visibility(r.roomId),
+                          SaveSenderSuggestion(person: person),
+                          gap,
+                        ],
+                      ),
               ),
-              // What is about the whole chat stays with it.
-              child: thread != null
-                  ? gap
-                  : Column(
+              Expanded(
+                child: ChatBackground(
+                  child: LayoutBuilder(
+                    builder: (_, room) => Column(
                       children: [
-                        const _MatchBar(),
-                        const _RoomBanners(),
-                        for (final r in person.routes)
-                          if (shown == null || shown == r.roomId)
-                            ?registry
-                                .forRoom(r.roomId)
-                                .chat
-                                .visibility(r.roomId),
-                        SaveSenderSuggestion(person: person),
-                        gap,
-                      ],
-                    ),
-            ),
-            Expanded(
-              child: ChatBackground(
-                child: LayoutBuilder(
-                  builder: (_, room) => Column(
-                    children: [
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: ChatMessages(
-                                behind: behind,
-                                keyboard: keyboard,
-                                over: floating ? NetworkChips.room : 0,
-                              ),
-                            ),
-                            // Messages pass behind it, on both sides.
-                            if (floating)
-                              const Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: Center(
-                                  heightFactor: 1,
-                                  child: ChatNetworks(),
+                        Expanded(
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: ChatMessages(
+                                  behind: behind,
+                                  keyboard: keyboard,
+                                  over: floating ? NetworkChips.room : 0,
                                 ),
                               ),
-                          ],
-                        ),
-                      ),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxHeight: room.maxHeight),
-                        child: LaidOutHeight(
-                          onHeight: (height) => controls.under = height,
-                          child: ComposerBar(
-                            padding: below,
-                            keyboard: keyboard,
-                            onReact: (e, emoji) =>
-                                unawaited(actions.react(e, emoji)),
+                              // Messages pass behind it, on both sides.
+                              if (floating)
+                                const Positioned(
+                                  top: 0,
+                                  left: 0,
+                                  right: 0,
+                                  child: Center(
+                                    heightFactor: 1,
+                                    child: ChatNetworks(),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                      ),
-                    ],
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: room.maxHeight,
+                          ),
+                          child: LaidOutHeight(
+                            onHeight: (height) => controls.under = height,
+                            child: MessageSelectionBar(
+                              // Where the message bar's own edges are.
+                              margin: EdgeInsets.fromLTRB(
+                                12,
+                                0,
+                                12,
+                                below +
+                                    math.min(
+                                      12,
+                                      math.max(4, 12 - below) + keyboard,
+                                    ),
+                              ),
+                              child: ComposerBar(
+                                padding: below,
+                                keyboard: keyboard,
+                                onReact: (e, emoji) =>
+                                    unawaited(actions.react(e, emoji)),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

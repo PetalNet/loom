@@ -101,6 +101,28 @@ base class MatrixChatAdapter extends ChatAdapter {
   @override
   bool canReact(Event event) => true;
 
+  // What has been sent, and says something that can be said again: not a
+  // poll, a call, a room change or a message that is gone or unreadable.
+  @override
+  bool canForward(Event event) =>
+      messages is Forwarding &&
+      event.delivery != Delivery.queued &&
+      event.delivery != Delivery.failed &&
+      const {
+        "text",
+        "notice",
+        "emote",
+        "image",
+        "video",
+        "audio",
+        "file",
+        "sticker",
+        "location",
+      }.contains(event.kind);
+  @override
+  Future<void> forward(Event event, String toRoom) => (messages as Forwarding)
+      .forward(roomId: event.roomId, itemId: event.id, toRoom: toRoom);
+
   // A thread is under an event the server has.
   @override
   bool canThread(Event event, RoomSummary? room) =>

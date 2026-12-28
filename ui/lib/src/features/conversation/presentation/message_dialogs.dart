@@ -31,9 +31,11 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/message_actions.dart";
+import "../application/message_selection.dart";
 import "../domain/sender_label.dart";
 import "chat_controls.dart";
 import "chat_history.dart";
+import "forward_picker.dart";
 import "message_content.dart";
 import "message_menu.dart";
 import "reaction_people.dart";
@@ -54,6 +56,7 @@ part "message_dialogs.g.dart";
     ChatHistory,
     Composer,
     MessageActions,
+    MessageSelection,
   ],
 )
 class MessageDialogs extends _$MessageDialogs {
@@ -160,6 +163,121 @@ class MessageDialogs extends _$MessageDialogs {
     if (choice != null && ref.mounted) await _actions.react(e, choice);
   }
 
+  /// What this account may delete for everyone, of its own and of others'.
+  ({bool own, bool others}) _powers(Event e) {
+    final RoomPowers? powers = ref
+        .read(roomPowersProvider((_session, e.roomId)))
+        .value;
+    return (
+      own:
+          _actions.chat(e.roomId).canChange(e, unsend: true) &&
+          _actions.carries(e.roomId, (r) => r.deletes) &&
+          (powers?.canDeleteOwn ?? true),
+      // Only where the room gives this account the power, which the core
+      // never says of a bridge's room. Not by the network the inbox lists the
+      // room under: a member's own profile can sway that, and would take the
+      // delete away.
+      others: powers?.canDeleteOthers ?? false,
+    );
+  }
+
+  /// Whether every one of [events] can be forwarded.
+  bool canForward(List<Event> events) =>
+      events.isNotEmpty &&
+      events.every((e) => _actions.chat(e.roomId).canForward(e));
+
+  /// Picks chats and sends [events] to them. True once they are all sent.
+  Future<bool> forward(List<Event> events) async {
+    final BuildContext? context = _page;
+    if (context == null || !canForward(events)) return false;
+    // Held from here: a send goes on if the chat is left meanwhile.
+    final Map<String, ChatAdapter> from = {
+      for (final e in events) e.roomId: _actions.chat(e.roomId),
+    };
+    final Composer composer = _composer;
+    return await showForwardPicker(
+      context,
+      events: events,
+      send: (e, to) => from[e.roomId]!.forward(e, to),
+      // Said in this chat, for a picker closed before it could say it.
+      failedUnseen: (message) {
+        if (ref.mounted) composer.report(message);
+      },
+    );
+  }
+
+  /// The words of [events] to put on the clipboard, naming who said what
+  /// where more than one did. Empty where there are none.
+  String copyText(List<Event> events) {
+    String words(Event e) => switch (e.media) {
+      final MediaInfo media => media.caption?.trim() ?? "",
+      // A sticker's body is only its alt text.
+      null => e.kind == "utd" ? "" : e.body,
+    };
+    String who(Event e) =>
+        e.delivery == Delivery.received ? eventSenderLabel(e) : "Me";
+    final List<Event> said = [
+      for (final e in events)
+        if (words(e).isNotEmpty) e,
+    ];
+    final bool several = {for (final e in said) who(e)}.length > 1;
+    return [
+      for (final e in said)
+        if (several) "${who(e)}: ${words(e)}" else words(e),
+    ].join("\n");
+  }
+
+  /// Which deletes all of [events] allow: `mine`, your own for everyone and
+  /// others' for you, and `everyone`, all of them for everyone, which needs
+  /// the power over another person's among them.
+  ({bool mine, bool everyone}) deletable(List<Event> events) {
+    bool own(Event e) => e.delivery != Delivery.received;
+    return (
+      mine: events.isNotEmpty && events.every((e) => !own(e) || _powers(e).own),
+      everyone:
+          !events.every(own) &&
+          events.every((e) => own(e) ? _powers(e).own : _powers(e).others),
+    );
+  }
+
+  /// Asks, then deletes [events] as [deletable] says. True once confirmed; a
+  /// delete that fails is reported above the message bar.
+  Future<bool> deleteAll(List<Event> events, {bool everyone = false}) async {
+    final BuildContext? context = _page;
+    if (context == null || events.isEmpty) return false;
+    final List<Event> removed = [
+      for (final e in events)
+        if (everyone || e.delivery != Delivery.received) e,
+    ];
+    final int hidden = events.length - removed.length;
+    final Network net = _actions.network(events.first.roomId);
+    final String note = switch ((removed.length, hidden)) {
+      (_, 0) when everyone =>
+        "Deleted for everyone in this room. This can't be undone.",
+      (_, 0) => _actions.chat(events.first.roomId).removalNotice(net),
+      (0, _) => "Removed only for you. Others still see them.",
+      (final int all, final int me) =>
+        "Your $all are deleted for everyone. The other $me are removed only "
+            "for you.",
+    };
+    final bool ok = await context.confirm(
+      title: events.length == 1
+          ? "Delete this message?"
+          : "Delete ${events.length} messages?",
+      action: "Delete",
+      icon: Symbols.delete_rounded,
+      network: net,
+      note: note,
+    );
+    if (!ok || !ref.mounted) return false;
+    final MessageActions actions = _actions;
+    await Future.wait([
+      for (final e in events)
+        if (removed.contains(e)) actions.remove(e) else actions.hide(e),
+    ]);
+    return true;
+  }
+
   /// Long-press on a bubble: the locked menu (longpress3). A mouse gets a
   /// context menu beside [at]. Delete asks first with the locked confirm
   /// dialog (confirm2, L1). [from] is where the bubble is on screen.
@@ -199,16 +317,11 @@ class MessageDialogs extends _$MessageDialogs {
           adapter.canChange(e, unsend: false) &&
           _actions.carries(e.roomId, (r) => r.edits) &&
           (powers?.canEdit ?? true),
-      delete:
-          adapter.canChange(e, unsend: true) &&
-          _actions.carries(e.roomId, (r) => r.deletes) &&
-          (powers?.canDeleteOwn ?? true),
-      // A moderator's delete, for everyone: only where the room gives this
-      // account the power, which the core never says of a bridge's room.
-      // Not by the network the inbox lists the room under: a member's own
-      // profile can sway that, and would take the delete away.
-      deleteOther:
-          e.delivery == Delivery.received && (powers?.canDeleteOthers ?? false),
+      delete: _powers(e).own,
+      // A moderator's delete, for everyone.
+      deleteOther: e.delivery == Delivery.received && _powers(e).others,
+      forward: adapter.canForward(e),
+      select: selectable(e),
       endPoll:
           _actions.canEndPoll(e) && (own || (powers?.canDeleteOthers ?? false)),
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
@@ -246,6 +359,10 @@ class MessageDialogs extends _$MessageDialogs {
         );
       case MessageAction.info:
         await showMessageInfo(context, e);
+      case MessageAction.forward:
+        await forward([e]);
+      case MessageAction.select:
+        ref.read(messageSelectionProvider.notifier).toggle([e]);
       case MessageAction.moreReactions:
         openEmoji(e, at: from);
       case MessageAction.edit:

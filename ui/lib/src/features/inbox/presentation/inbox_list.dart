@@ -1207,6 +1207,7 @@ class _SelectionBar extends ConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
     final ISet<String> picks = ref.watch(inboxPicksProvider);
+    final InboxActions actions = ref.watch(inboxActionsProvider.notifier);
     final IList<InboxEntry> chosen = ref.watch(
       inboxViewProvider.select(
         (v) => [
@@ -1233,26 +1234,59 @@ class _SelectionBar extends ConsumerWidget {
         (book) => chosen.every((e) => book.pinIds.contains(e.person.id)),
       ),
     );
-    return _SelectionSwap(
+    // Null while no ticked chat can change: the bar then has no read action
+    // at all.
+    final bool? read = readable.isEmpty
+        ? null
+        : readable.any((e) => e.row.unread > 0);
+    final bool mute = chosen.any((e) => !e.row.muted);
+    final bool archive = chosen.any((e) => e.row.folder != Folder.archive);
+    SelectionAction action(
+      String tip,
+      IconData icon,
+      ChatAction a, {
+      required bool to,
+    }) => (
+      tip: tip,
+      icon: icon,
+      onPressed: () => unawaited(
+        actions.applyToAll(a == ChatAction.read ? readable : chosen, a, on: to),
+      ),
+    );
+    return SelectionSwap(
       count: chosen.length,
-      batch: (
-        // Null while no ticked chat can change: the bar then has no read
-        // action at all.
-        read: readable.isEmpty ? null : readable.any((e) => e.row.unread > 0),
-        mute: chosen.any((e) => !e.row.muted),
-        pin: !pinned,
-        archive: chosen.any((e) => e.row.folder != Folder.archive),
-      ),
+      actions: [
+        if (read != null)
+          action(
+            read ? "Mark as read" : "Mark as unread",
+            read
+                ? Symbols.mark_chat_read_rounded
+                : Symbols.mark_chat_unread_rounded,
+            ChatAction.read,
+            to: read,
+          ),
+        action(
+          mute ? "Mute" : "Unmute",
+          mute
+              ? Symbols.notifications_off_rounded
+              : Symbols.notifications_rounded,
+          ChatAction.mute,
+          to: mute,
+        ),
+        action(
+          pinned ? "Unpin" : "Pin",
+          pinned ? Symbols.keep_off_rounded : Symbols.keep_rounded,
+          ChatAction.pin,
+          to: !pinned,
+        ),
+        action(
+          archive ? "Archive" : "Unarchive",
+          archive ? Symbols.archive_rounded : Symbols.unarchive_rounded,
+          ChatAction.archive,
+          to: archive,
+        ),
+      ],
       onClear: ref.read(inboxPicksProvider.notifier).clear,
-      onAction: (action, {required on}) => unawaited(
-        ref
-            .read(inboxActionsProvider.notifier)
-            .applyToAll(
-              action == ChatAction.read ? readable : chosen,
-              action,
-              on: on,
-            ),
-      ),
       child: child,
     );
   }

@@ -23,6 +23,7 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/message_actions.dart";
+import "../application/message_selection.dart";
 import "../application/receipts.dart";
 import "../application/timeline.dart";
 import "../application/timeline_row.dart";
@@ -52,6 +53,7 @@ const _edge = 8.0;
   Composer,
   MessageActions,
   MessageDialogs,
+  MessageSelection,
   Receipts,
 ])
 class ChatMessages extends HookConsumerWidget {
@@ -269,6 +271,7 @@ class ChatMessages extends HookConsumerWidget {
                           Composer,
                           MessageActions,
                           MessageDialogs,
+                          MessageSelection,
                         ])
                         Widget row(int i) {
                           final (String, String) key = (

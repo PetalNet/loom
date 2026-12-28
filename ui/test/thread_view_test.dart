@@ -13,6 +13,7 @@ import "package:loom_ui_shell/src/features/conversation/application/chat.dart";
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_actions.dart";
 import "package:loom_ui_shell/src/features/conversation/application/message_search.dart";
+import "package:loom_ui_shell/src/features/conversation/application/message_selection.dart";
 import "package:loom_ui_shell/src/features/conversation/application/receipts.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline.dart";
 import "package:loom_ui_shell/src/features/conversation/application/timeline_row.dart";
@@ -102,7 +103,7 @@ class _Loom extends MockLoom {
   final retried = <String>[];
 
   @override
-  MockThread inThread(String root) => _Thread(this, root);
+  RoomMessages inThread(String root) => _Thread(this, root);
 
   @override
   Future<void> markRead({
@@ -260,6 +261,7 @@ RoomSummary _roomWith(
   chatOffline,
   MessageActions,
   MessageDialogs,
+  MessageSelection,
 ])
 void main() {
   late SharedPreferences prefs;

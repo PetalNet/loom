@@ -403,6 +403,18 @@ abstract interface class RoomMessages {
   });
 }
 
+/// Messages that can be sent on to another chat.
+abstract interface class Forwarding {
+  /// Sends the message [itemId] of [roomId] to the chat [toRoom] as a new
+  /// message: no reply or thread, nobody mentioned, and its file uploaded
+  /// again, so it is encrypted exactly when [toRoom] is.
+  Future<void> forward({
+    required String roomId,
+    required String itemId,
+    required String toRoom,
+  });
+}
+
 /// An account whose rooms can have threads (#236).
 abstract interface class Threads {
   /// The messages of the thread under [root], in the room each call names.

@@ -2036,6 +2036,20 @@ impl LoomSession {
         .await
     }
 
+    /// Sends a message of `room_id` to the chat `to_room`, as a new message
+    /// with no reply, thread or mentions. Its file is uploaded again, so it is
+    /// encrypted exactly when `to_room` is.
+    pub async fn forward(
+        &self,
+        room_id: String,
+        item_id: String,
+        to_room: String,
+        thread: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move { c.forward(view(&room_id, &thread), &item_id, &to_room).await }).await
+    }
+
     /// "Delete for me": hides a message on this account's devices only.
     pub async fn hide_for_me(
         &self,
