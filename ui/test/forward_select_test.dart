@@ -264,7 +264,8 @@ void main() {
     await t.tap(find.text("Select"));
     await t.pumpAndSettle();
     check(find.text("1 selected")).findsOne();
-    check(reply).findsNothing();
+    // Not merely unseen: nothing is left for Tab to reach.
+    check(find.byTooltip("Reply")).findsNothing();
     await rest("the hose");
     check(reply).findsNothing();
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
