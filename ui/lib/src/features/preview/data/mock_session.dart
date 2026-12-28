@@ -157,6 +157,7 @@ class MockLoom
     this.longMessages = false,
     this.spaces = const {},
     this.placed = const {},
+    this.avatars = const {},
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
   }) : _invites = [...invites] {
@@ -903,6 +904,9 @@ echo "$sheets sheets written to $out"''';
   /// the network it is on.
   final Map<String, Network> placed;
 
+  /// Room photos by room ID, as `mediaBytes` sources.
+  final Map<String, String> avatars;
+
   static const servers = {
     "!studio-discord:example.org": "Field Notes",
     "!darkroom-discord:example.org": "Field Notes",
@@ -1491,6 +1495,7 @@ echo "$sheets sheets written to $out"''';
             isSpace: false,
             isChannel: p.kind == Kind.channels || placed.containsKey(r.roomId),
             server: servers[r.roomId] ?? spaces[r.roomId],
+            avatar: avatars[r.roomId],
             isBridgeBot: false,
             favourite: _pins.contains(p.id),
             pinOrder: _pins.contains(p.id)
