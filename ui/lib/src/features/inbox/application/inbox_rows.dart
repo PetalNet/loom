@@ -150,14 +150,18 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   final IMap<String, int> kept = ref.watch(
     addressBookProvider(session).select((b) => b.agentKept),
   );
-  // A finished agent's chat archives itself: read, not pinned and quiet. It
-  // is only listed so, with nothing written to the room, and a new message
-  // brings it back.
+  final ISet<String> agentChats = ref.watch(
+    addressBookProvider(session).select((b) => b.agentChats),
+  );
+  // A finished agent's chat archives itself: nobody there but agents, read,
+  // not pinned and quiet. It is only listed so, with nothing written to the
+  // room, and a new message brings it back.
   ThreadRow tucked(ThreadRow r) =>
       r.contact.kind == Kind.agents &&
           r.folder == Folder.inbox &&
           !r.pinned &&
           r.unread == 0 &&
+          r.contact.routes.every((e) => agentChats.contains(e.roomId)) &&
           quietSince(
             r.latest.time,
             before: quietBefore,

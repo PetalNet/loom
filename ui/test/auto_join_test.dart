@@ -2,14 +2,19 @@ import "dart:async";
 
 import "package:checks/checks.dart";
 import "package:clock/clock.dart";
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart"
-    show addTearDown, group, pumpEventQueue;
+    show addTearDown, find, group, pumpEventQueue;
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/auto_join.dart";
 import "package:loom_ui_shell/src/features/people/domain/agents.dart";
 import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
+import "package:loom_ui_shell/src/features/people/presentation/agent_join.dart";
+import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
+import "package:material_ui/material_ui.dart";
 
 import "fixed_clock.dart";
 
@@ -273,6 +278,102 @@ void main() {
     joiner.dispose();
     unawaited(rooms.cancel());
     book.dispose();
+  });
+
+  test("a chat just joined counts as one this device has been in", () async {
+    final (MockLoom _, AddressBook book) = await device();
+    await trust(book);
+    // Joined, and removed again before the room list ever said so.
+    book.joinedFrom(invited, ada);
+    book.update(
+      await MockLoom(invites: [invite(ada)]).rooms().first,
+    );
+    check(book.joinable).isEmpty();
+  });
+
+  test("a chat just joined has 72 hours before it is archived", () async {
+    final (MockLoom loom, AddressBook book) = await device();
+    await trust(book);
+    loom.invite(invite(ada));
+    await pumpEventQueue();
+    check(joined(loom)).deepEquals([invited]);
+    check(book.agentKept.keys).contains(invited);
+  });
+
+  // One account, two direct chats: the latest word on the account holds.
+  for (final (String first, String second) in [
+    ("marquee-discord", "courier-matrix"),
+    ("courier-matrix", "marquee-discord"),
+  ]) {
+    test("unmarked on $second, an agent marked on $first is not joined", () async {
+      final loom = MockLoom(
+        agents: true,
+        dmUsers: {"!$first:example.org": ada, "!$second:example.org": ada},
+      );
+      final (MockLoom _, AddressBook book) = await device(session: loom);
+      String card(String room) => book.cards
+          .singleWhere(
+            (c) => c.routes.any((r) => r.roomId == "!$room:example.org"),
+          )
+          .id;
+      await trust(book);
+      await book.setAgent(card(first), on: true);
+      await book.setAgent(card(second), on: false);
+      check(book.joinsFrom(ada)).isFalse();
+      loom.invite(invite(ada));
+      await pumpEventQueue();
+      check(joined(loom)).isEmpty();
+    });
+  }
+
+  testWidgets("the contact's switch is on while any of its agents is joined", (
+    t,
+  ) async {
+    final session = MockLoom();
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [...previewOverrides(session)],
+        child: const MaterialApp(
+          home: Scaffold(body: AgentJoin([ada, bo])),
+        ),
+      ),
+    );
+    final AddressBook book = ProviderScope.containerOf(
+      t.element(find.byType(AgentJoin)),
+    ).read(addressBookProvider(session));
+    await book.addAgentRule(rule);
+    // One of the two was switched on before they were one contact.
+    await book.setJoinsUsers([ada], on: true);
+    await t.pumpAndSettle();
+    check(t.widget<Switch>(find.byType(Switch)).value).isTrue();
+    check(find.text("From $ada")).findsOne();
+    await t.tap(find.byType(Switch));
+    await t.pumpAndSettle();
+    check(book.joinUsers).isEmpty();
+  });
+
+  test("a person combined with an agent keeps their chat out of the archive",
+      () async {
+    final String human = MockLoom().book.contacts
+        .singleWhere((p) => p.name == "Remy Diaz")
+        .routes
+        .first
+        .roomId;
+    const bot = "!marquee-discord:example.org";
+    final loom = MockLoom(
+      agents: true,
+      dmUsers: {human: "@remy:x.test", bot: ada},
+    );
+    final (MockLoom _, AddressBook book) = await device(session: loom);
+    Contact card(String room) => book.cards.singleWhere(
+      (c) => c.routes.any((r) => r.roomId == room),
+    );
+    await book.setAgent(card(bot).id, on: true);
+    check(book.agentChats).contains(bot);
+    await book.link(card(bot), card(human));
+    check(card(human).agent).isTrue();
+    check(book.agentChats).contains(bot);
+    check(book.agentChats).not((c) => c.contains(human));
   });
 
   test("the waiting invites a rule would join are counted", () async {

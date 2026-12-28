@@ -61,7 +61,12 @@ class AgentJoin extends ConsumerWidget {
       for (final user in agents) ?book.joiningRule(user),
     };
     final bool ruled = agents.every((u) => book.joiningRule(u) != null);
-    final bool on = ruled || agents.every(book.joinsFrom);
+    final List<String> joined = agents.where(book.joinsFrom).toList();
+    // On while any of them is joined by hand, so that it can be switched off.
+    final bool on =
+        ruled ||
+        joined.length == agents.length ||
+        joined.any(book.joinUsers.contains);
     final String from = agents.join(", ");
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -74,8 +79,14 @@ class AgentJoin extends ConsumerWidget {
           detail: [
             if (ruled)
               "Your rule ${rules.join(", ")} joins them"
-            else
+            else if (on)
+              "From ${joined.join(", ")}"
+            else ...[
               "From $from",
+              if (rules.isNotEmpty)
+                "Your rule ${rules.join(", ")} already joins "
+                    "${joined.join(", ")}",
+            ],
             if (on && !book.joinsSynced) joinsUnsynced,
           ].join(". "),
           value: ruled ? null : on,

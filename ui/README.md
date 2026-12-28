@@ -59,7 +59,7 @@ An agent is a contact with a small badge (#439), on any network. **Mark as agent
 
 **Joining their invites** is a switch of its own, off until turned on: on a rule in Settings, or on one agent's contact page, which grants exactly the Matrix IDs shown there. Turning it on says whom it lets in and how many waiting invites it joins. Only the invite's own sender counts, so an invite that does not say who sent it never joins, and nor does a space. A chat that was left or declined is not joined again: the core notes this account's own leaves, from any client (`core/src/auto_join.rs`), and the contact book carries them as `no_auto_join/<room>`. Nor is a chat this device has been in before, so that being removed and asked back waits for a tap. Nothing is joined until the contact book has been read, a failed join is tried three times, and one run joins 200 at most. It works only while the app's own sync runs: an Android push in the background joins nothing until it stops opening a second client (#336). A join raises no notification.
 
-An agent's chat that is read, not pinned and quiet for 72 hours is listed under Archived. Nothing is written to the room, so a new message brings it back; Unarchive gives it another 72 hours.
+An agent's chat that is read, not pinned and quiet for 72 hours is listed under Archived, if nobody but agents is in it with this account: a chat with a person in it never archives itself, wherever it is listed. Nothing is written to the room, so a new message brings it back; Unarchive gives it another 72 hours.
 
 The preview has agents only where it is asked for them: `MockLoom(agents: true)`.
 

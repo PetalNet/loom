@@ -164,6 +164,7 @@ class MockLoom
     this.avatars = const {},
     this.roomMembers = const {},
     this.dmUsers = const {},
+    this.memberCounts = const {},
     this.agents = false,
     List<MockInvite> invites = const [],
     List<MockCode> codes = const [],
@@ -1137,6 +1138,10 @@ echo "$sheets sheets written to $out"''';
   /// The other person's account in a direct chat, by room ID.
   final Map<String, String> dmUsers;
 
+  /// How many have joined a room, by room ID, where it is not the two of a
+  /// direct chat.
+  final Map<String, int> memberCounts;
+
   /// What [watchAgents] was last asked for.
   ({List<String> rules, List<String> users}) watchedAgents = (
     rules: const [],
@@ -1154,7 +1159,8 @@ echo "$sheets sheets written to $out"''';
 
   /// The members of [room] the core would name.
   List<String> _agentMembers(String room) => [
-    for (final String user in roomMembers[room] ?? const <String>[])
+    // The other person in a direct chat is in it.
+    for (final String user in roomMembers[room] ?? [?dmUsers[room]])
       if (watchedAgents.users.contains(user) ||
           watchedAgents.rules.any((r) => matchesAgentRule(r, user)))
         user,
@@ -1609,6 +1615,11 @@ echo "$sheets sheets written to $out"''';
             isDirect: p.kind != Kind.channels && !placed.containsKey(r.roomId),
             dmUser: dmUsers[r.roomId],
             agentMembers: _agentMembers(r.roomId),
+            memberCount:
+                memberCounts[r.roomId] ??
+                (p.kind != Kind.channels && !placed.containsKey(r.roomId)
+                    ? 2
+                    : null),
             markedUnread: false,
             invite: false,
             isSpace: false,

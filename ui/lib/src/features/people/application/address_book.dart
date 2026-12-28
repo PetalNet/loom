@@ -909,6 +909,10 @@ class AddressBook extends ChangeNotifier {
     _indexAccounts();
     _marked = _marks(groups);
     _rememberAgents();
+    agentChats = ISet({
+      for (final r in rooms)
+        if (_agentsOnly(r)) r.id,
+    });
     for (final MapEntry<String, List<RoomSummary>> entry in groups.entries) {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;
@@ -1028,10 +1032,14 @@ class AddressBook extends ChangeNotifier {
         }
       }
     }
-    // Someone marked from a group, with no chat of their own.
+    // Every mark is also kept by account. That is the latest word on it, over
+    // another of its chats that was marked before; and it is all there is for
+    // someone marked from a group, with no chat of their own.
     for (final String id in store.ids("agentAccount")) {
       if (store.get("agentAccount/$id") case final String user) {
-        if (agentMark(store.root(id)) case final bool mark) {
+        if (store.get(_agentField(id)) case final bool own) {
+          marks[user] = own;
+        } else if (agentMark(store.root(id)) case final bool mark) {
           marks.putIfAbsent(user, () => mark);
         }
       }
@@ -1047,6 +1055,36 @@ class AddressBook extends ChangeNotifier {
   /// it is, and failing that by a rule. This account never is.
   bool isAgentUser(String userId) =>
       userId != session.userId() && (_marked[userId] ?? _matchesRule(userId));
+
+  /// The rooms with nobody but agents beside this account: the only ones that
+  /// archive themselves.
+  ISet<String> agentChats = const ISet.empty();
+
+  /// Whether everyone else in [r] is an agent. A person's chat must not be put
+  /// away, wherever it is listed (a group with an agent in it is under Agents
+  /// too), so whatever is not known here counts as a person.
+  bool _agentsOnly(RoomSummary r) {
+    final int? joined = r.memberCount;
+    if (r.invite || joined == null) return false;
+    // A direct chat marked as an agent's. A person combined with that agent
+    // later has a chat that carries no mark.
+    final bool marked =
+        r.isDirect && store.get(_agentField(sources[r.id] ?? "")) == true;
+    bool agent(String user) =>
+        isAgentUser(user) &&
+        (_matchesRule(user) ||
+            store.get(
+                  _agentField(ContactStore.key(session.userId(), user)),
+                ) ==
+                true ||
+            marked && user == r.dmUser);
+    final List<String> there = _agentMembers(r).toList();
+    if (![...there, if (r.isDirect) ?r.dmUser].every(agent)) return false;
+    // A chat of two, marked, whose other side nothing names.
+    if (marked && r.dmUser == null && joined == 2) return true;
+    return joined - 1 <= there.length &&
+        (there.isNotEmpty || r.dmUser != null || marked);
+  }
 
   static String _membersKey(String room) => "agents:$room";
 
@@ -1280,10 +1318,15 @@ class AddressBook extends ChangeNotifier {
   }).length;
 
   /// [room] has just been joined for an invite from [by]: it is listed with
-  /// the agents from the start, not once its members have arrived.
+  /// the agents from the start, not once its members have arrived. This device
+  /// has been in it from now on, also if it is removed before the room list
+  /// says it was joined. Nobody has seen it yet, so however old its last
+  /// message is, it has the 72 hours before it is archived.
   void joinedFrom(String room, String by) {
     local[_membersKey(room)] = jsonEncode([by]);
+    local.putIfAbsent(room, () => ContactStore.key(session.userId(), room));
     unawaited(_persist());
+    unawaited(keepAgent([room]));
   }
 
   /// The accounts of the contact [p].
