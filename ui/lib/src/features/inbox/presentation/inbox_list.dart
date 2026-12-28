@@ -920,8 +920,18 @@ Future<void> _openMenu(
 Widget _tile(InboxRowSpec spec) => ProviderScope(
   key: ValueKey("${spec.prefix}${spec.id}"),
   overrides: [inboxRowProvider.overrideWithValue(spec)],
-  child: const _InboxTile(),
+  // Every row's fill stops short of its place, so rows that are both filled,
+  // ticked, open or hovered, stay two shapes with a split between them. Edges
+  // that only met showed one or not by where they fell between pixels.
+  child: const Padding(
+    padding: EdgeInsets.symmetric(vertical: _rowSplit / 2),
+    child: _InboxTile(),
+  ),
 );
+
+/// The gap between two rows, which M3 leaves between the items of a segmented
+/// list.
+const _rowSplit = 2.0;
 
 /// A chat row with its swipe, ghost wash, hover actions and hold menu.
 @Dependencies([inboxView, inboxRow, InboxFilters, InboxPicks, InboxActions])
