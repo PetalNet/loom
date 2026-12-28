@@ -42,6 +42,10 @@ const _give = .3;
 /// How far a finger travels from one network to the next.
 const _stride = 54.0;
 
+/// How far each mark of a group's chip is from the one before: clear of it,
+/// as some marks are unreadable in part.
+const _step = 22.0;
+
 /// How long it stays open after a finger leaves it.
 const _linger = Duration(milliseconds: 420);
 
@@ -59,12 +63,19 @@ class NetworkChips extends HookConsumerWidget {
     required this.typing,
     required this.unread,
     required this.onPick,
+    this.members = const {},
     this.compact = false,
     this.floating = false,
     super.key,
   });
   final Map<String, String> names;
+
+  /// One for each chip.
   final List<Endpoint> routes;
+
+  /// The networks a chip stands for when it is a group, by the room of its
+  /// entry in [routes]. [typing] and [unread] may name any of them.
+  final Map<String, List<Endpoint>> members;
   final Endpoint current;
   final List<Endpoint> typing;
   final Set<String> unread;
@@ -285,6 +296,20 @@ class NetworkChips extends HookConsumerWidget {
     final List<double> full = [
       for (final name in called) _wide(name, measured, scaler),
     ];
+    final List<List<Endpoint>> groups = [
+      for (final r in routes) members[r.roomId] ?? [r],
+    ];
+    // A network a group has twice is drawn once. Bridges Loom doesn't know
+    // may be different networks, so each of those is its own.
+    final List<List<Endpoint>> marks = [
+      for (final group in groups)
+        {
+          for (final m in group)
+            m.network == Network.bridge ? m.roomId : m.network: m,
+        }.values.toList(),
+    ];
+    final List<double> extra = [for (final m in marks) _step * (m.length - 1)];
+    final double wider = extra.fold(0, (a, b) => a + b);
     return Padding(
       padding: compact
           ? const EdgeInsets.symmetric(horizontal: 4)
@@ -294,10 +319,13 @@ class NetworkChips extends HookConsumerWidget {
           // Never wider than the chat. A long name is cut first, then the
           // marks move closer.
           final double free = box.maxWidth - 28;
-          final double most = (free - 30 * routes.length).clamp(0, 150);
+          final double most = (free - 30 * routes.length - wider).clamp(0, 150);
           final List<double> words = [for (final w in full) math.min(w, most)];
-          final double slot = ((free - words.reduce(math.max)) / routes.length)
-              .clamp(20, compact ? 36 : 42);
+          final double slot =
+              ((free - wider - words.reduce(math.max)) / routes.length).clamp(
+                20,
+                compact ? 36 : 42,
+              );
           return Center(
             widthFactor: 1,
             heightFactor: 1,
@@ -332,6 +360,9 @@ class NetworkChips extends HookConsumerWidget {
                     tall: tall,
                     words: words,
                     called: called,
+                    groups: groups,
+                    marks: marks,
+                    extra: extra,
                     style: style,
                     colors: colors,
                     selected: now,
@@ -370,6 +401,9 @@ class NetworkChips extends HookConsumerWidget {
     required double tall,
     required List<double> words,
     required List<String> called,
+    required List<List<Endpoint>> groups,
+    required List<List<Endpoint>> marks,
+    required List<double> extra,
     required TextStyle style,
     required ColorScheme colors,
     required int selected,
@@ -385,7 +419,8 @@ class NetworkChips extends HookConsumerWidget {
     final widths = <double>[];
     double x = 2;
     for (var i = 0; i <= last; i++) {
-      final double w = slot + 12 * swell(i) + (words[i] + 10) * open(i);
+      final double w =
+          slot + extra[i] + 12 * swell(i) + (words[i] + 10) * open(i);
       lefts.add(x);
       widths.add(w);
       x += w;
@@ -428,14 +463,20 @@ class NetworkChips extends HookConsumerWidget {
                   top: 2,
                   bottom: 2,
                   child: _Network(
-                    key: ValueKey(routes[i].roomId),
-                    route: routes[i],
+                    key: ValueKey(groups[i].first.roomId),
+                    marks: marks[i],
+                    label: groups[i].length == 1
+                        ? called[i]
+                        : [
+                            for (final m in groups[i])
+                              names[m.roomId] ?? routeName(c, m),
+                          ].join(" + "),
                     name: called[i],
                     selected: i == selected,
-                    unread: unread.contains(routes[i].roomId),
-                    typing: typing.contains(routes[i]),
+                    unread: groups[i].any((m) => unread.contains(m.roomId)),
+                    typing: groups[i].any(typing.contains),
                     open: open(i),
-                    slot: slot - 8 + 12 * swell(i),
+                    slot: slot - 8 + extra[i] + 12 * swell(i),
                     word: words[i],
                     scale: 1 + .45 * swell(i),
                     style: style.copyWith(color: colors.onSecondaryContainer),
@@ -458,16 +499,21 @@ class NetworkChips extends HookConsumerWidget {
       ..add(IterableProperty<String>("unread", unread))
       ..add(IterableProperty<Endpoint>("typing", typing))
       ..add(DiagnosticsProperty<Endpoint>("current", current))
+      ..add(
+        DiagnosticsProperty<Map<String, List<Endpoint>>>("members", members),
+      )
       ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick))
       ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
       ..add(FlagProperty("floating", value: floating, ifTrue: "floating"));
   }
 }
 
-/// One network in the switcher: its mark, and its name as far as it is [open].
+/// One chip of the switcher: the mark of its network, or those of a group, and
+/// the name of the one sends go to as far as it is [open].
 class _Network extends StatelessWidget {
   const new({
-    required this.route,
+    required this.marks,
+    required this.label,
     required this.name,
     required this.selected,
     required this.unread,
@@ -480,7 +526,12 @@ class _Network extends StatelessWidget {
     required this.onTap,
     super.key,
   });
-  final Endpoint route;
+  final List<Endpoint> marks;
+
+  /// What the chip stands for.
+  final String label;
+
+  /// The network sends go to.
   final String name;
   final bool selected;
   final bool unread;
@@ -498,14 +549,14 @@ class _Network extends StatelessWidget {
   Widget build(BuildContext c) {
     final ColorScheme colors = Theme.of(c).colorScheme;
     return Tooltip(
-      message: selected ? "" : name,
+      message: selected ? "" : label,
       // For a mouse only: a finger that holds it is about to pull.
       triggerMode: TooltipTriggerMode.manual,
       excludeFromSemantics: true,
       child: Semantics(
         button: true,
         selected: selected,
-        label: name,
+        label: label,
         value: typing
             ? "Typing"
             : unread
@@ -538,7 +589,21 @@ class _Network extends StatelessWidget {
                               : null,
                           textColor: typing ? colors.onSurface : null,
                           alignment: typing ? Alignment.bottomRight : null,
-                          child: routeMark(c, route, 20),
+                          child: marks.length == 1
+                              ? routeMark(c, marks.single, 20)
+                              : SizedBox(
+                                  width: 20 + _step * (marks.length - 1),
+                                  height: 20,
+                                  child: Stack(
+                                    children: [
+                                      for (final (i, m) in marks.indexed)
+                                        Positioned(
+                                          left: _step * i,
+                                          child: routeMark(c, m, 20),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                         ),
                       ),
                     ),
@@ -579,7 +644,8 @@ class _Network extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
-      ..add(DiagnosticsProperty<Endpoint>("route", route))
+      ..add(IterableProperty<Endpoint>("marks", marks))
+      ..add(StringProperty("label", label))
       ..add(StringProperty("name", name))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
       ..add(FlagProperty("unread", value: unread, ifTrue: "unread"))
