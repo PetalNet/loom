@@ -522,6 +522,7 @@ class _InboxList extends HookConsumerWidget {
                       tagged: false,
                       compact: panel,
                       hash: false,
+                      grouped: false,
                     )),
                   ),
                 ),
@@ -756,8 +757,16 @@ class _InboxTile extends HookConsumerWidget {
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
-    final (:String id, prefix: _, :bool tagged, :bool compact, :bool hash) = ref
-        .watch(inboxRowProvider);
+    final (
+      :String id,
+      prefix: _,
+      :bool tagged,
+      :bool compact,
+      :bool hash,
+      :bool grouped,
+    ) = ref.watch(
+      inboxRowProvider,
+    );
     final LoomSession session = ref.watch(currentSessionProvider);
     // Kept once the chat has gone from the list, for as long as its row takes
     // to close (#390).
@@ -787,14 +796,20 @@ class _InboxTile extends HookConsumerWidget {
     final bool tag =
         !compact &&
         (tagged || server || searching && r.contact.kind == Kind.channels);
-    final (:AsyncValue<String> preview, :String? name) = ref.watch(
-      roomMapProvider(session).select(
-        (rooms) => (
-          preview: _preview(r, rooms.value?[room]),
-          name: !tag ? null : rooms.value?[room]?.server,
-        ),
-      ),
-    );
+    final (:AsyncValue<String> preview, :String? name, :String? under) = ref
+        .watch(
+          roomMapProvider(session).select((rooms) {
+            final RoomSummary? summary = rooms.value?[room];
+            return (
+              preview: _preview(r, summary),
+              name: !tag ? null : summary?.server,
+              // A GroupMe topic is named after its group as well.
+              under: grouped && summary?.network == "groupme"
+                  ? summary?.server
+                  : null,
+            );
+          }),
+        );
     final bool ticked = ref.watch(
       inboxPicksProvider.select((p) => p.contains(id)),
     );
@@ -879,6 +894,7 @@ class _InboxTile extends HookConsumerWidget {
           selected: selected,
           compact: compact,
           hashTile: hash,
+          under: under,
           ticked: ticked,
           archived: r.folder == Folder.archive,
           onPick: () {

@@ -123,6 +123,8 @@ name, holding the group's own room and one channel for each topic. A group
 without topics is a chat, and becomes a server when its first topic arrives.
 The server's tile and card show the group's picture, taken from the group's
 own room, and its initials when the group has none.
+Under the server's heading a topic goes by its own name; elsewhere it keeps
+the group's too.
 
 The GroupMe bridge (beeper/groupme) does not say which group a topic is in.
 Two things tell, checked against its source on 27 December 2026:
