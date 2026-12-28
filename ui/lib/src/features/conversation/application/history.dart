@@ -527,7 +527,7 @@ IList<Event> historyList(
   final IMap<String, DateTime> oldest = ref.watch(
     mergedConversationProvider(session, personId).select((merged) {
       final Map<String, DateTime> at = {};
-      for (final e in merged.value ?? const IListConst<Event>([])) {
+      for (final Event e in merged.value ?? const IListConst<Event>([])) {
         if (!_unsent(e)) at.putIfAbsent(e.roomId, () => e.time);
       }
       return at.lock;
