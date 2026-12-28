@@ -815,7 +815,7 @@ class Control extends ChangeNotifier {
         const {"iconData", "assignment", "colour", "icon"}.contains(key)) {
       appearanceRevision++;
     }
-    if (key == "assignment" || key == "inAll") inboxRevision++;
+    if (const {"assignment", "inAll", "merge"}.contains(key)) inboxRevision++;
     final Future<bool>? write = items.isEmpty
         ? store?.remove(_key(s))
         : store?.setString(_key(s), jsonEncode(items));

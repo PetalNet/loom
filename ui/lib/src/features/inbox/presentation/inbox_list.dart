@@ -333,13 +333,40 @@ class _AccountChips extends ConsumerWidget {
                 if (p.account(r.id) case final String owner)
                   owner: p.scopeNetwork(owner) ?? networkOf(r.network),
             };
+            // Logins on two or more networks of a merge are one chip.
+            final merges = <int, Set<Network>>{};
+            for (final Network n in owners.values) {
+              if (mergeOf(p, n) case final int id) (merges[id] ??= {}).add(n);
+            }
+            final chips = <String, ({String name, Network network})>{};
+            for (final MapEntry(:key, :value) in owners.entries) {
+              final int? id = mergeOf(p, value);
+              if (id != null && merges[id]!.length > 1) {
+                chips[mergeScope(id)] = (
+                  name: mergeName(p, id),
+                  network: value,
+                );
+              } else {
+                chips[key] = (name: p.scopeName(key, value), network: value);
+              }
+            }
             return [
-              for (final MapEntry(:key, :value) in owners.entries)
-                (scope: key, network: value, name: p.scopeName(key, value)),
+              for (final MapEntry(:key, :value) in chips.entries)
+                (scope: key, network: value.network, name: value.name),
             ].lock;
           }),
         );
     if (accounts.isEmpty) return const SizedBox.shrink();
+    final IMap<int, ISet<Network>> merged = ref.watch(
+      controlProvider(session).select(networkMerges),
+    );
+    final IMap<int, String> icons = ref.watch(
+      controlProvider(session).select(
+        (p) => IMap({
+          for (final int id in networkMerges(p).keys) id: mergeIcon(p, id),
+        }),
+      ),
+    );
     return SizedBox(
       height: 52,
       child: SideScroll(
@@ -350,12 +377,27 @@ class _AccountChips extends ConsumerWidget {
               Padding(
                 padding: const EdgeInsets.only(right: 8),
                 child: FilterChip(
-                  label: Text(x.name),
-                  avatar: AccountMark(
-                    network: x.network,
-                    scope: x.scope,
-                    size: 20,
-                  ),
+                  label: switch (filteredMerge(x.scope)) {
+                    final int id => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
+                      children: [
+                        MergeMark(
+                          networks: merged[id] ?? [x.network],
+                          icon: icons[id] ?? "",
+                        ),
+                        Text(x.name),
+                      ],
+                    ),
+                    null => Text(x.name),
+                  },
+                  avatar: filteredMerge(x.scope) != null
+                      ? null
+                      : AccountMark(
+                          network: x.network,
+                          scope: x.scope,
+                          size: 20,
+                        ),
                   selected: account == x.scope,
                   onSelected: (on) =>
                       onNarrow((folder: folder, account: on ? x.scope : null)),

@@ -64,6 +64,7 @@ class NetworkChips extends HookConsumerWidget {
     required this.unread,
     required this.onPick,
     this.members = const {},
+    this.merged = const {},
     this.compact = false,
     this.floating = false,
     super.key,
@@ -76,6 +77,10 @@ class NetworkChips extends HookConsumerWidget {
   /// The networks a chip stands for when it is a group, by the room of its
   /// entry in [routes]. [typing] and [unread] may name any of them.
   final Map<String, List<Endpoint>> members;
+
+  /// The chips that are a merge of networks, by the same rooms: its name shows
+  /// in place of theirs, and its icon when one was chosen.
+  final Map<String, ({String name, String icon})> merged;
   final Endpoint current;
   final List<Endpoint> typing;
   final Set<String> unread;
@@ -291,7 +296,11 @@ class NetworkChips extends HookConsumerWidget {
     final TextStyle measured = DefaultTextStyle.of(c).style.merge(style);
     final TextScaler scaler = MediaQuery.textScalerOf(c);
     final List<String> called = [
-      for (final r in routes) names[r.roomId] ?? routeName(c, r),
+      for (final r in routes)
+        merged[r.roomId]?.name ?? names[r.roomId] ?? routeName(c, r),
+    ];
+    final List<String> icons = [
+      for (final r in routes) merged[r.roomId]?.icon ?? "",
     ];
     final List<double> full = [
       for (final name in called) _wide(name, measured, scaler),
@@ -308,7 +317,10 @@ class NetworkChips extends HookConsumerWidget {
             m.network == Network.bridge ? m.roomId : m.network: m,
         }.values.toList(),
     ];
-    final List<double> extra = [for (final m in marks) _step * (m.length - 1)];
+    final List<double> extra = [
+      for (final (i, m) in marks.indexed)
+        if (icons[i].isEmpty) _step * (m.length - 1) else 0,
+    ];
     final double wider = extra.fold(0, (a, b) => a + b);
     return Padding(
       padding: compact
@@ -362,6 +374,7 @@ class NetworkChips extends HookConsumerWidget {
                     called: called,
                     groups: groups,
                     marks: marks,
+                    icons: icons,
                     extra: extra,
                     style: style,
                     colors: colors,
@@ -403,6 +416,7 @@ class NetworkChips extends HookConsumerWidget {
     required List<String> called,
     required List<List<Endpoint>> groups,
     required List<List<Endpoint>> marks,
+    required List<String> icons,
     required List<double> extra,
     required TextStyle style,
     required ColorScheme colors,
@@ -465,7 +479,10 @@ class NetworkChips extends HookConsumerWidget {
                   child: _Network(
                     key: ValueKey(groups[i].first.roomId),
                     marks: marks[i],
-                    label: groups[i].length == 1
+                    icon: icons[i],
+                    label:
+                        groups[i].length == 1 ||
+                            merged.containsKey(routes[i].roomId)
                         ? called[i]
                         : [
                             for (final m in groups[i])
@@ -502,6 +519,12 @@ class NetworkChips extends HookConsumerWidget {
       ..add(
         DiagnosticsProperty<Map<String, List<Endpoint>>>("members", members),
       )
+      ..add(
+        DiagnosticsProperty<Map<String, ({String name, String icon})>>(
+          "merged",
+          merged,
+        ),
+      )
       ..add(ObjectFlagProperty<ValueChanged<Endpoint>>.has("onPick", onPick))
       ..add(FlagProperty("compact", value: compact, ifTrue: "compact"))
       ..add(FlagProperty("floating", value: floating, ifTrue: "floating"));
@@ -513,6 +536,7 @@ class NetworkChips extends HookConsumerWidget {
 class _Network extends StatelessWidget {
   const new({
     required this.marks,
+    required this.icon,
     required this.label,
     required this.name,
     required this.selected,
@@ -527,6 +551,9 @@ class _Network extends StatelessWidget {
     super.key,
   });
   final List<Endpoint> marks;
+
+  /// A merge's own icon, drawn in place of [marks] when not empty.
+  final String icon;
 
   /// What the chip stands for.
   final String label;
@@ -589,20 +616,14 @@ class _Network extends StatelessWidget {
                               : null,
                           textColor: typing ? colors.onSurface : null,
                           alignment: typing ? Alignment.bottomRight : null,
-                          child: marks.length == 1
-                              ? routeMark(c, marks.single, 20)
-                              : SizedBox(
-                                  width: 20 + _step * (marks.length - 1),
-                                  height: 20,
-                                  child: Stack(
-                                    children: [
-                                      for (final (i, m) in marks.indexed)
-                                        Positioned(
-                                          left: _step * i,
-                                          child: routeMark(c, m, 20),
-                                        ),
-                                    ],
-                                  ),
+                          child: icon.isNotEmpty
+                              ? customMark(icon, marks.first.network, 20)
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: _step - 20,
+                                  children: [
+                                    for (final m in marks) routeMark(c, m, 20),
+                                  ],
                                 ),
                         ),
                       ),
@@ -645,6 +666,7 @@ class _Network extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IterableProperty<Endpoint>("marks", marks))
+      ..add(StringProperty("icon", icon))
       ..add(StringProperty("label", label))
       ..add(StringProperty("name", name))
       ..add(FlagProperty("selected", value: selected, ifTrue: "selected"))
