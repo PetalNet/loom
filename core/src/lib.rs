@@ -12872,11 +12872,23 @@ mod tests {
         };
         let own = json!({"type": "m.room.member", "state_key": me, "sender": me, "event_id": "$own",
             "origin_server_ts": 1, "content": {"membership": "join"}});
+        // A bridge that corrects a message must not announce it again,
+        // whether or not the correction can be read yet (#510).
+        let edit = json!({"type": "m.room.message", "event_id": "$edit", "sender": "@emre:loom.test",
+            "origin_server_ts": now + 2500, "content": {"msgtype": "m.text", "body": "* $new!",
+                "m.new_content": {"msgtype": "m.text", "body": "$new!"},
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$new"}}});
+        let locked_edit = json!({"type": "m.room.encrypted", "event_id": "$locked", "sender": "@emre:loom.test",
+            "origin_server_ts": now + 2600, "content": {"algorithm": "m.megolm.v1.aes-sha2",
+                "ciphertext": "AwgAEnA", "session_id": "s", "sender_key": "k", "device_id": "D",
+                "m.relates_to": {"rel_type": "m.replace", "event_id": "$new"}}});
         let rules = json!({"type": "m.push_rules", "content": {"global": {
             "override": [{"rule_id": "mute", "default": false, "enabled": true, "actions": [],
                 "conditions": [{"kind": "event_match", "key": "room_id", "pattern": "!muted:loom.test"}]}],
             "underride": [{"rule_id": ".m.rule.message", "default": true, "enabled": true, "actions": ["notify"],
-                "conditions": [{"kind": "event_match", "key": "type", "pattern": "m.room.message"}]}],
+                "conditions": [{"kind": "event_match", "key": "type", "pattern": "m.room.message"}]},
+                {"rule_id": ".m.rule.encrypted", "default": true, "enabled": true, "actions": ["notify"],
+                "conditions": [{"kind": "event_match", "key": "type", "pattern": "m.room.encrypted"}]}],
         }}});
         server
             .mock_sync()
@@ -12889,6 +12901,8 @@ mod tests {
                         msg("$old", "@emre:loom.test", now - 60_000),
                         msg("$mine", &me, now + 1000),
                         msg("$new", "@emre:loom.test", now + 2000),
+                        edit,
+                        locked_edit,
                     ]}},
                     "!muted:loom.test": {"state": {"events": [own]}, "timeline": {"events": [
                         msg("$quiet", "@emre:loom.test", now + 3000),

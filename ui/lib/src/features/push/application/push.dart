@@ -27,6 +27,7 @@ import "../../../components/small_image.dart";
 import "../../../shared/debug.dart";
 import "../../../shared/storage.dart";
 import "../../openbubbles/application/alert_people.dart";
+import "../../openbubbles/application/contacts.dart" show isLocalRoom;
 import "../../people/application/address_book.dart"
     show addressKey, profilesKey;
 import "../../people/domain/app_profile.dart";
@@ -236,9 +237,12 @@ StreamSubscription<rust.InAppNotice> listenAndroidNotices(
   final Future<int> generation = _generation();
   return session.notices.listen((notice) async {
     try {
+      // One of this phone's own chats only adds to a notification that
+      // shows (see [showRoomNotice]), which is safe in front of the app too.
+      final bool local = isLocalRoom(notice.roomId);
       if (!_ready ||
           notice.preview is! rust.PushPreview_Message ||
-          !await active()) {
+          (!local && !await active())) {
         return;
       }
       await _deliver(
@@ -247,7 +251,7 @@ StreamSubscription<rust.InAppNotice> listenAndroidNotices(
         await generation,
         live: session,
         preview: notice.preview,
-        active: active,
+        active: local ? null : active,
       );
     } on Object {
       trace("Live notification unavailable");
@@ -360,7 +364,7 @@ Future<void> _deliver(
           throw StateError("Listener closed");
         }
         if (result case final rust.PushPreview_Message message) {
-          await _showMessage(
+          await showRoomNotice(
             session!,
             room,
             event,
@@ -776,7 +780,13 @@ String _contentUri(String path) =>
 /// A conversation notification (MessagingStyle): a Person with an avatar per
 /// sender, the room as the title of a group, and a photo's preview with its
 /// caption as the text (#123).
-Future<void> _showMessage(
+///
+/// This phone's iMessage chats are announced by the iMessage process, which
+/// runs with the app swiped away (`IMessageAlerts.kt`). Its notification has
+/// the room's ID ([notificationId]); the app only fills in one that shows,
+/// with the unread messages and the buttons, and never alerts again (#510).
+@visibleForTesting
+Future<void> showRoomNotice(
   LiveSession session,
   String roomId,
   String event,
@@ -818,15 +828,17 @@ Future<void> _showMessage(
     return;
   }
   if (!(await active?.call() ?? true)) throw StateError("Listener closed");
-  if (policy.preview != NoticePreview.full) {
-    await _showRestricted(roomId, event, m, policy, generation);
-    return;
-  }
   // Stack onto the room's notification only while it is still showing: one
   // dismissed or opened is read.
   final bool showing = (await _notes.getActiveNotifications()).any(
     (n) => n.id == notificationId(roomId),
   );
+  final bool local = isLocalRoom(roomId);
+  if (local && !showing) return;
+  if (policy.preview != NoticePreview.full) {
+    await _showRestricted(roomId, event, m, policy, generation);
+    return;
+  }
   final Future<({bool fetched, String? path})> senderFace = _face(
     session,
     m.senderAvatar,
@@ -953,7 +965,7 @@ Future<void> _showMessage(
             : FilePathAndroidBitmap(roomAvatar),
         actions: noticeActions(latest),
         shortcutId: conversation ? roomId : null,
-        onlyAlertOnce: rapidBurst,
+        onlyAlertOnce: local || rapidBurst,
       ),
     ),
     payload: "$generation:$roomId $event",
@@ -1169,6 +1181,7 @@ Future<void> _showRestricted(
     body: body,
     notificationDetails: NotificationDetails(
       android: _details(
+        onlyAlertOnce: isLocalRoom(id),
         actions: noticeActions(policy),
         label: policy.label,
         largeIcon: policy.artwork == null

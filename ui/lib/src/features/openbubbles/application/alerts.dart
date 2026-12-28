@@ -7,6 +7,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../../push/application/push.dart";
 import "../../settings/application/control.dart";
+import "contacts.dart" show isLocalRoom;
 
 const _alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
 const _bridge = MethodChannel("dev.petalnet.loom/local_imessage");
@@ -172,6 +173,19 @@ class _Visibility {
   }
 }
 
+/// Opens the chat of a notification the iMessage process posted and the
+/// user tapped. Android hands each tap over once.
+Future<void> openTappedIMessage() async {
+  try {
+    final String? room = await _alerts.invokeMethod<String>("alertsTapped");
+    if (room != null && isLocalRoom(room)) {
+      tappedNotice.value = (room: room, event: null);
+    }
+  } on Object {
+    // Older builds lack the call.
+  }
+}
+
 /// Keeps the device's iMessage alerts in step with [control]. [local] is
 /// whether this device runs its own iMessage account (`localIMessageProvider`).
 void useIMessageAlerts(Control control, {required bool local}) {
@@ -179,7 +193,13 @@ void useIMessageAlerts(Control control, {required bool local}) {
     if (!pushSupported || !local) return null;
     _visibility.attach();
     void sync() => unawaited(_sync(control));
-    final resume = AppLifecycleListener(onResume: sync);
+    final resume = AppLifecycleListener(
+      onResume: () {
+        sync();
+        unawaited(openTappedIMessage());
+      },
+    );
+    unawaited(openTappedIMessage());
     (bool, String, bool, String) last = (
       control.valid,
       control.mutedAppleRooms?.join() ?? "",

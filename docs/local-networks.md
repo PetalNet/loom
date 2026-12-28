@@ -105,6 +105,15 @@ message by its ID alone.
   One the engine was given and never confirmed is shown as unconfirmed. Nothing
   is ever sent by the move.
 
+## Notifications
+
+The engine's process posts them (`IMessageAlerts` on Android), one for each
+chat, as it receives messages with the app swiped away too. It uses the Android
+ID the app uses for the room. The core's notices reach the app only while its
+screen's engine carries the news, and for these rooms it only fills in a
+notification that shows, with the unread messages and the Reply, Mark as read
+and Mute buttons. It never posts one of its own, which would be a second.
+
 ## What Matrix has nothing for
 
 A place this account shares goes out as the text `Location: …` with a `geo:`
