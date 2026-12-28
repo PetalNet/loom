@@ -355,7 +355,7 @@ final class ShownTimelineProvider
   }
 }
 
-String _$shownTimelineHash() => r'8649fed96b0e444590b1ceba9bc66fdb22f9b20f';
+String _$shownTimelineHash() => r'fa6e051225720a0c49b292e9cf9d948c96b4f15b';
 
 /// The connection of the network the chat sends on.
 

@@ -3,7 +3,12 @@ import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, DiagnosticsProperty, DoubleProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        DoubleProperty,
+        ObjectFlagProperty,
+        StringProperty;
 import "package:flutter/rendering.dart" show RenderSliver;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -22,6 +27,7 @@ import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
+import "../application/history.dart";
 import "../application/message_actions.dart";
 import "../application/message_selection.dart";
 import "../application/receipts.dart";
@@ -99,7 +105,11 @@ class ChatMessages extends HookConsumerWidget {
         thread: thread,
       ).select((s) => (hasValue: s.hasValue, hasError: s.hasError)),
     );
-    final (rooms: ISet<String>? shown, :IList<Event> events) = ref.watch(
+    final (
+      rooms: ISet<String>? shown,
+      :IList<Event> events,
+      :IList<Event> loaded,
+    ) = ref.watch(
       shownTimelineProvider,
     );
     final List<Event> list = events.unlockView;
@@ -110,6 +120,11 @@ class ChatMessages extends HookConsumerWidget {
       chatRoomsProvider.select((r) => (r.local, r.group)),
     );
     final ChatHistory history = ref.watch(chatHistoryProvider.notifier);
+    final IMap<String, bool> missing = thread == null
+        ? ref.watch(
+            historyReachProvider(session, p.id).select((r) => r.missing),
+          )
+        : const IMapConst({});
     final (
       :bool paging,
       :bool atStart,
@@ -291,10 +306,15 @@ class ChatMessages extends HookConsumerWidget {
                         }
 
                         const edge = EdgeInsets.symmetric(horizontal: 16);
+                        // Networks the chat goes on without (#518).
+                        final String? without = paging || missing.isEmpty
+                            ? null
+                            : olderMissing(missing, p.routes);
                         return RepaintBoundary(
                           child: NotificationListener<ScrollMetricsNotification>(
                             onNotification: (_) {
                               history.holdBottom();
+                              scheduleMicrotask(history.fillUp);
                               follow();
                               return false;
                             },
@@ -328,16 +348,15 @@ class ChatMessages extends HookConsumerWidget {
                                           // the centre, so it knows how
                                           // much that is.
                                           SliverLayoutBuilder(
-                                            builder: (_, at) =>
-                                                SliverToBoxAdapter(
-                                                  child: SizedBox(
-                                                    height: math.max(
-                                                      under + _edge,
-                                                      (controls.floor ?? 0) -
-                                                          at.precedingScrollExtent,
-                                                    ),
-                                                  ),
+                                            builder: (_, at) => SliverToBoxAdapter(
+                                              child: SizedBox(
+                                                height: math.max(
+                                                  under + _edge,
+                                                  (controls.floor ?? 0) -
+                                                      at.precedingScrollExtent,
                                                 ),
+                                              ),
+                                            ),
                                           ),
                                           // Typing is watched here, so it
                                           // rebuilds this sliver alone.
@@ -399,11 +418,20 @@ class ChatMessages extends HookConsumerWidget {
                                               itemCount:
                                                   split +
                                                   1 +
-                                                  (paging || alone != null
+                                                  (paging ||
+                                                          alone != null ||
+                                                          without != null
                                                       ? 1
                                                       : 0),
                                               itemBuilder: (c, k) => k <= split
                                                   ? row(split - k)
+                                                  : without != null
+                                                  ? MissingHistory(
+                                                      without,
+                                                      onRetry: () => unawaited(
+                                                        history.retryOlder(),
+                                                      ),
+                                                    )
                                                   : alone != null && !paging
                                                   ? TimelineDivider(
                                                       start: alone,
@@ -472,9 +500,10 @@ class ChatMessages extends HookConsumerWidget {
                       spacing: 8,
                       children: [
                         if (unread > 0)
-                          if (history.unreadIn(list).first case final i?)
+                          if (history.unreadIn(loaded.unlockView).first
+                              case final first?)
                             JumpPill(
-                              "$unread unread since ${clockTime(list[i].time)}",
+                              "$unread unread since ${clockTime(first.time)}",
                               down: unreadBelow,
                               onTap: () => unawaited(history.jumpToUnread()),
                             ),
@@ -544,4 +573,47 @@ class _Pinned extends BouncingScrollPhysics {
           isScrolling: isScrolling,
           velocity: velocity,
         );
+}
+
+/// Which networks' older messages the chat goes on without, and whether they
+/// may still come. Null when none of those shown is missing.
+String? olderMissing(IMap<String, bool> missing, Iterable<Endpoint> routes) {
+  final String who = {
+    for (final r in routes)
+      if (missing.containsKey(r.roomId)) r.network.label,
+  }.join(" and ");
+  if (who.isEmpty) return null;
+  return missing.values.every((waiting) => waiting)
+      ? "Still waiting for older messages from $who"
+      : "Couldn't load older messages from $who";
+}
+
+/// The line at the top of a merged chat's history for what is missing there.
+class MissingHistory extends StatelessWidget {
+  const new(this.text, {required this.onRetry, super.key});
+  final String text;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(8),
+    child: Column(
+      children: [
+        Text(
+          text,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        TextButton(onPressed: onRetry, child: const Text("Try again")),
+      ],
+    ),
+  );
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("text", text))
+      ..add(ObjectFlagProperty<VoidCallback>.has("onRetry", onRetry));
+  }
 }

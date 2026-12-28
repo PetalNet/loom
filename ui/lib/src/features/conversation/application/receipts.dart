@@ -67,7 +67,7 @@ class Receipts extends _$Receipts {
     ref
       ..listen(newMessagesProvider, (_, _) {})
       ..listen(shownTimelineProvider, (_, shown) {
-        if (thread == null) _seen.follow(shown.events);
+        if (thread == null) _seen.follow(shown.loaded);
         _schedule();
       })
       // Receipts that failed or waited go out once the connection is back.
@@ -182,7 +182,7 @@ class Receipts extends _$Receipts {
     final String me = session.userId();
     final List<Event> events = ref
         .read(shownTimelineProvider)
-        .events
+        .loaded
         .unlockView;
     final GhostController ghost = ref.read(ghostProvider(session));
     if (ref.read(currentChatProvider).thread case final thread?) {
@@ -267,9 +267,8 @@ class Receipts extends _$Receipts {
     final (:Contact person, room: _, :ThreadRef? thread) = ref.read(
       currentChatProvider,
     );
-    final (rooms: ISet<String>? shown, :IList<Event> events) = ref.read(
-      shownTimelineProvider,
-    );
+    final (rooms: ISet<String>? shown, events: _, loaded: IList<Event> events) =
+        ref.read(shownTimelineProvider);
     final Control policy = ref.read(controlProvider(session));
     final GhostController ghost = ref.read(ghostProvider(session));
     final String me = session.userId();
