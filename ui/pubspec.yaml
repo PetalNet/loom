@@ -71,6 +71,8 @@ dev_dependencies:
   record_platform_interface: ^2.2.0
   riverpod_generator: ^4.0.10
   riverpod_lint: ^3.2.0
+  source_maps: ^0.10.13
+  source_span: ^1.10.0
   very_good_analysis: ^11.1.0
   video_player_platform_interface: ^6.9.0
 

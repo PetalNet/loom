@@ -119,6 +119,111 @@ void main() {
     }
   });
 
+  test("a failing provider reports what failed inside it", () async {
+    final failing = Provider<int>((_) => throw LeakyError());
+    final container = ProviderContainer.test();
+    Object? thrown;
+    try {
+      container.read(failing);
+    } on Object catch (e) {
+      thrown = e;
+    }
+    reporter()
+      ..enabled = true
+      ..capture(thrown!, StackTrace.empty);
+    await pumpEventQueue();
+    final exception = event(posted.single)["exception"]! as Map;
+    final value = (exception["values"] as List).single as Map;
+    check(value["type"]).equals("LeakyError");
+    check((value["stacktrace"] as Map)["frames"] as List).isNotEmpty();
+    holdsNothingPrivate(posted.single);
+  });
+
+  group("a start with no UI", () {
+    Future<ErrorReporter> started({
+      required bool chosen,
+      String? crash,
+    }) async {
+      SharedPreferences.setMockInitialValues({errorReportsKey: chosen});
+      final ErrorReporter r = reporter();
+      await r.followStoredChoice(takeCrash: () async => crash);
+      return r;
+    }
+
+    test("reports what its task throws, once opted in", () async {
+      final ErrorReporter r = await started(chosen: true);
+      await check(
+        r.watch(() async => throw LeakyError()),
+      ).throws<LeakyError>();
+      await pumpEventQueue();
+      holdsNothingPrivate(posted.single);
+    });
+
+    test("sends nothing for someone who has not opted in", () async {
+      final ErrorReporter r = await started(chosen: false);
+      r.capture(LeakyError(), StackTrace.current);
+      await pumpEventQueue();
+      check(posted).isEmpty();
+    });
+
+    test("sends nothing once the app has turned reports off", () async {
+      final ErrorReporter r = await started(chosen: true);
+      // Another isolate's change, which this one is not told about.
+      SharedPreferences.setMockInitialValues({errorReportsKey: false});
+      r.capture(LeakyError(), StackTrace.current);
+      await pumpEventQueue();
+      check(posted).isEmpty();
+    });
+
+    // What LoomApplication.kt writes, with private text where none belongs.
+    String crash({int? signal}) => jsonEncode({
+      "version": "0.1.5",
+      "message": private.join(" "),
+      "signal": ?signal,
+      "causes": [
+        {
+          "type": "java.lang.IllegalStateException",
+          "message": private.join(" "),
+          "frames": [
+            {
+              "function": "dev.petalnet.loom_ui_shell.DeliveryService.start",
+              "filename": "DeliveryService.kt",
+              "lineno": 12,
+              "locals": private,
+            },
+          ],
+        },
+      ],
+    });
+
+    test("sends the Android crash left from before, without its text", () async {
+      await started(chosen: true, crash: crash(signal: 11));
+      await pumpEventQueue();
+      final Map<String, Object?> report = event(posted.single);
+      check(report["logger"]).equals("android");
+      check(report["level"]).equals("fatal");
+      check(report["release"]).equals("loom@0.1.5");
+      final values = (report["exception"]! as Map)["values"] as List;
+      check((values.single as Map)["value"]).equals("signal 11");
+      check(posted.single.body).contains("DeliveryService.kt");
+      holdsNothingPrivate(posted.single);
+    });
+
+    test("takes a crash from while reports were off and drops it", () async {
+      var taken = false;
+      SharedPreferences.setMockInitialValues({});
+      await reporter().followStoredChoice(
+        takeCrash: () async {
+          taken = true;
+          return crash();
+        },
+      );
+      await pumpEventQueue();
+      check(taken).isTrue();
+      check(posted).isEmpty();
+    });
+  });
+
   test("off by default, and a build without an address never sends", () async {
     reporter()
       ..capture(LeakyError(), StackTrace.current)

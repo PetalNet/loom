@@ -15,9 +15,12 @@ import "dart:math";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart" show appBuildName;
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:hooks_riverpod/misc.dart" show ProviderException;
 import "package:http/http.dart" as http;
+import "package:shared_preferences/shared_preferences.dart";
 import "package:stack_trace/stack_trace.dart";
 
+import "crash_file_stub.dart" if (dart.library.io) "crash_file.dart";
 import "storage.dart";
 
 /// Where reports go: `--dart-define=LOOM_REPORT_DSN=…`, which
@@ -102,20 +105,30 @@ Map<String, Object?> dartReport(
   Object error,
   StackTrace? stack, {
   String? library,
-}) => {
-  "platform": "other",
-  "level": "error",
-  "logger": "flutter",
-  "tags": {if (library != null) "caught_by": _code(library, 40)},
-  "exception": {
-    "values": [
-      {
-        "type": _code("${error.runtimeType}", 80),
-        "stacktrace": {"frames": _frames(stack)},
-      },
-    ],
-  },
-};
+}) {
+  // A failing provider reaches its readers wrapped. The wrapper's type and
+  // stack are the same for every such failure; what is inside says where.
+  var thrown = error;
+  var at = stack;
+  while (thrown is ProviderException) {
+    at = thrown.stackTrace;
+    thrown = thrown.exception;
+  }
+  return {
+    "platform": "other",
+    "level": "error",
+    "logger": "flutter",
+    "tags": {if (library != null) "caught_by": _code(library, 40)},
+    "exception": {
+      "values": [
+        {
+          "type": _code("${thrown.runtimeType}", 80),
+          "stacktrace": {"frames": _frames(at)},
+        },
+      ],
+    },
+  };
+}
 
 final _rustPath = RegExp(r"^[A-Za-z0-9_:]{0,120}$");
 final _rustFile = RegExp(r"^[A-Za-z0-9_./-]{1,160}$");
@@ -156,6 +169,55 @@ Map<String, Object?>? coreReport(CoreFault fault) {
   };
 }
 
+/// The report for an Android crash that LoomApplication.kt wrote down, or
+/// null if [crash] isn't one. A Java crash holds each cause's class and
+/// frames; a native one only its signal. Neither holds a message.
+Map<String, Object?>? androidReport(Object? crash) {
+  if (crash case {
+    "version": final String version,
+    "causes": final List<Object?> causes,
+  }) {
+    final values = <Map<String, Object?>>[
+      for (final Object? cause in causes)
+        if (cause case {
+          "type": final String type,
+          "frames": final List<Object?> frames,
+        })
+          {
+            "type": _code(type, 160),
+            "stacktrace": {
+              "frames": [
+                for (final Object? f in frames)
+                  if (f case {
+                    "function": final String function,
+                    "filename": final String filename,
+                    "lineno": final int line,
+                  })
+                    {
+                      "function": _code(function, 200),
+                      "filename": _code(filename),
+                      "lineno": line,
+                    },
+              ],
+            },
+          },
+    ];
+    if (values.isEmpty) return null;
+    if (crash case {"signal": final int signal}) {
+      values.last["value"] = "signal $signal";
+    }
+    return {
+      "platform": "other",
+      "level": "fatal",
+      "logger": "android",
+      "release": "loom@${_code(version, 40)}",
+      "tags": const <String, Object?>{},
+      "exception": {"values": values},
+    };
+  }
+  return null;
+}
+
 /// Sends reports while [enabled], and does nothing at all otherwise.
 final class ErrorReporter {
   new({
@@ -194,6 +256,45 @@ final class ErrorReporter {
   set enabled(bool on) {
     _on = on;
     _followCore();
+  }
+
+  /// Asked again just before a report leaves. A background isolate has no
+  /// way to hear that the setting was turned off.
+  Future<bool> Function()? _stillChosen;
+
+  /// Turns reports on or off as the device's stored choice says. Every start
+  /// calls this: the app's, and those for push, background delivery and
+  /// notification actions, which run no UI. Also sends what an Android crash
+  /// left behind, or drops it if reports are off.
+  Future<void> followStoredChoice({
+    Future<String?> Function() takeCrash = takeStoredCrash,
+  }) async {
+    try {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      enabled = prefs.getBool(errorReportsKey) ?? false;
+      _stillChosen = () async {
+        await reloadPrefs(prefs);
+        return prefs.getBool(errorReportsKey) ?? false;
+      };
+      // Taken either way: what happened while off is never sent later.
+      final String? crash = await takeCrash();
+      if (crash != null && enabled) {
+        final Map<String, Object?>? report = androidReport(jsonDecode(crash));
+        if (report != null) _send(crash, report);
+      }
+    } on Object {
+      // Reporting must never be what breaks a start.
+    }
+  }
+
+  /// Runs a background task, reporting what it throws.
+  Future<void> watch(Future<void> Function() task) async {
+    try {
+      await task();
+    } on Object catch (error, stack) {
+      capture(error, stack);
+      rethrow;
+    }
   }
 
   /// Called once the Rust core is running, with how to hear its faults.
@@ -270,13 +371,14 @@ final class ErrorReporter {
         "${jsonEncode({"type": "event", "length": utf8.encode(event).length})}\n"
         "$event\n";
     unawaited(
-      Future(
-        () => (_client ??= _newClient()).post(
+      Future(() async {
+        if (await _stillChosen?.call() == false) return;
+        await (_client ??= _newClient()).post(
           to,
           headers: const {"content-type": "text/plain;charset=UTF-8"},
           body: envelope,
-        ),
-      ).then((_) {}, onError: (Object _) {}),
+        );
+      }).catchError((Object _) {}),
     );
   }
 }

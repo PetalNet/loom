@@ -1,7 +1,7 @@
 // Inbox ListTile adapted from OpenBubbles / BlueBubbles CupertinoConversationTile
 // (Apache-2.0). Loom supplies merged rows, badge fan and unread tint; see third_party/openbubbles/NOTICE.
 import "dart:async";
-import "dart:ui" show PlatformDispatcher;
+import "dart:ui" show DartPluginRegistrant, PlatformDispatcher;
 
 import "package:flutter/foundation.dart" show kDebugMode, kIsWeb, kReleaseMode;
 import "package:flutter_local_notifications/flutter_local_notifications.dart";
@@ -35,16 +35,24 @@ import "src/shared/storage.dart";
 
 /// Android runs notification actions in a background isolate from here.
 @pragma("vm:entry-point")
-Future<void> _notificationAction(NotificationResponse r) =>
-    notificationAction(r);
+Future<void> _notificationAction(NotificationResponse r) async {
+  // With the app closed this is a new isolate, which never ran main().
+  if (r.actionId != null) DartPluginRegistrant.ensureInitialized();
+  PlatformDispatcher.instance.onError ??= _uncaught;
+  await reports.followStoredChoice();
+  await reports.watch(() => notificationAction(r));
+}
+
+/// Errors outside Flutter's own callbacks. Not handled here: they still
+/// reach the console as before.
+bool _uncaught(Object error, StackTrace stack) {
+  reports.capture(error, stack);
+  return false;
+}
 
 Future<void> main(List<String> args) async {
   if (nativeDesktop) CursorBinding();
   WidgetsFlutterBinding.ensureInitialized();
-  if (args.contains("--loom-matrix-delivery") && pushSupported) {
-    await runMatrixDelivery(_notificationAction);
-    return;
-  }
   // Release builds print only the exception; keep what was building and
   // the stack too, so a tester's console says where it broke. On web the
   // whole report is one console entry, not one per line.
@@ -59,12 +67,14 @@ Future<void> main(List<String> args) async {
     }
     reports.flutterError(d);
   };
-  // Errors outside Flutter's own callbacks. Not handled here: they still
-  // reach the console as before.
-  PlatformDispatcher.instance.onError = (error, stack) {
-    reports.capture(error, stack);
-    return false;
-  };
+  PlatformDispatcher.instance.onError = _uncaught;
+  // Error reports are off unless this device turned them on (#96). Read
+  // before the background starts below, which return early.
+  await reports.followStoredChoice();
+  if (args.contains("--loom-matrix-delivery") && pushSupported) {
+    await runMatrixDelivery(_notificationAction);
+    return;
+  }
   // A widget that fails to build shows one muted line in its place, not
   // the grey box Flutter sizes to whatever room it is given, which in the
   // timeline is the whole screen.
@@ -97,8 +107,6 @@ Future<void> main(List<String> args) async {
     await moveRoomSettings(settings);
     await RoomDrafts.loadLocal();
   }
-  // Error reports are off unless this device turned them on (#96).
-  reports.enabled = settings.getBool(errorReportsKey) ?? false;
   void run(MockLoom? session) => runApp(
     // Starting the offline preview runs the app again in a fresh scope.
     ProviderScope(

@@ -31,11 +31,13 @@ pub struct Fault {
     pub line: u32,
 }
 
-type Listener = Box<dyn Fn(Fault) + Send + Sync>;
+type Listener = Box<dyn Fn(Fault) -> bool + Send + Sync>;
 
-fn listener() -> &'static RwLock<Option<Listener>> {
-    static LISTENER: OnceLock<RwLock<Option<Listener>>> = OnceLock::new();
-    LISTENER.get_or_init(Default::default)
+/// One per Dart isolate that asked, oldest first. Android runs background
+/// isolates beside the app's in one process, and they come and go.
+fn listeners() -> &'static RwLock<Vec<Listener>> {
+    static LISTENERS: OnceLock<RwLock<Vec<Listener>>> = OnceLock::new();
+    LISTENERS.get_or_init(Default::default)
 }
 
 /// A flood of the same warning is one fault: each place reports once a run.
@@ -50,17 +52,18 @@ thread_local! {
     static TELLING: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Hands every later fault to `tell`, replacing any earlier listener.
-pub fn listen(tell: impl Fn(Fault) + Send + Sync + 'static) {
-    if let Ok(mut l) = listener().write() {
-        *l = Some(Box::new(tell));
+/// Hands every later fault to `tell`, or to an earlier listener once `tell`
+/// answers false: that it can no longer take one.
+pub fn listen(tell: impl Fn(Fault) -> bool + Send + Sync + 'static) {
+    if let Ok(mut l) = listeners().write() {
+        l.push(Box::new(tell));
     }
 }
 
 /// Stops handing faults over, as when reports are turned off again.
 pub fn stop() {
-    if let Ok(mut l) = listener().write() {
-        *l = None;
+    if let Ok(mut l) = listeners().write() {
+        l.clear();
     }
 }
 
@@ -69,10 +72,12 @@ fn tell(fault: impl FnOnce() -> Fault) {
         return;
     }
     // A panic while the lock is held must not panic again in the hook.
-    if let Ok(listener) = listener().try_read()
-        && let Some(listener) = listener.as_ref()
+    if let Ok(listeners) = listeners().try_read()
+        && !listeners.is_empty()
     {
-        listener(fault());
+        let fault = fault();
+        // The newest that still takes it.
+        let _ = listeners.iter().rev().any(|take| take(fault.clone()));
     }
     TELLING.set(false);
 }
@@ -116,7 +121,7 @@ impl<S: Subscriber> Layer<S> for Faults {
         };
         // A place is used up only once a listener was there to hear it, so
         // turning reports on later still hears a warning that began earlier.
-        if !listener().try_read().is_ok_and(|l| l.is_some()) {
+        if !listeners().try_read().is_ok_and(|l| !l.is_empty()) {
             return;
         }
         let new = told()
@@ -166,7 +171,10 @@ mod tests {
     fn heard() -> Arc<Mutex<Vec<Fault>>> {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let into = heard.clone();
-        listen(move |f| into.lock().unwrap().push(f));
+        listen(move |f| {
+            into.lock().unwrap().push(f);
+            true
+        });
         heard
     }
 
@@ -260,6 +268,19 @@ mod tests {
                 line,
             }]
         );
+    }
+
+    #[test]
+    fn a_listener_that_has_gone_leaves_its_faults_to_the_one_before() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        stop();
+        let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(Faults));
+        let app = heard();
+        // A background isolate that has since closed.
+        listen(|_| false);
+        tracing::warn!("after the isolate went");
+        stop();
+        assert_eq!(app.lock().unwrap().len(), 1);
     }
 
     #[test]
