@@ -170,8 +170,8 @@ jobs:
         with:
           node-version: 22
 
-      - name: Test the service worker and the web's drafts
-        run: node --test tool/test_loom_sw.mjs tool/test_media_drafts.mjs tool/test_web_reports.mjs
+      - name: Test the service worker, the web's drafts and its pinch zoom
+        run: node --test tool/test_loom_sw.mjs tool/test_media_drafts.mjs tool/test_web_reports.mjs tool/test_web_pinch.mjs
 
       - uses: actions/cache@v4
         with:

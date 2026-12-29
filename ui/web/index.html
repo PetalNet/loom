@@ -465,10 +465,15 @@
   <style>
     html:not(.photo-pinch) body, html.page-zoomed body { touch-action: pinch-zoom !important; }
   </style>
-  <script>
+  <script id="loom-pinch">
     const photoPinch = () => document.documentElement.matches(".photo-pinch:not(.page-zoomed)");
-    addEventListener("wheel", (e) => { if (e.ctrlKey && !photoPinch()) e.stopImmediatePropagation(); },
-      { capture: true, passive: true });
+    // Set below, to hear that a pinch of the page is still going.
+    let pinching = () => {};
+    addEventListener("wheel", (e) => {
+      if (!e.ctrlKey || photoPinch()) return;
+      e.stopImmediatePropagation();
+      pinching();
+    }, { capture: true, passive: true });
     // Safari on a Mac reports a trackpad pinch only as gesture events, which
     // Flutter doesn't read. Hand it the ctrl+wheel other browsers send; its
     // engine reads the scale as exp(-deltaY * devicePixelRatio / 200). Touch
@@ -503,18 +508,33 @@
     // out of the scale, as Flutter multiplies the two.
     if (window.visualViewport) {
       const real = Object.getOwnPropertyDescriptor(VisualViewport.prototype, "scale");
-      let scale = 1, flat = devicePixelRatio, rest;
+      let scale = 1, flat = devicePixelRatio, rest, fingers = 0;
       const root = document.documentElement;
+      // Firefox sends the viewport's resize only every 500 ms during a pinch,
+      // so silence there is no rest: the pinch's own ctrl+wheel holds it off,
+      // and so do fingers on the screen. A pinch part of the way out waits
+      // longer, as what is drawn already is sharp enough.
+      const settle = () => {
+        clearTimeout(rest);
+        const at = real.get.call(visualViewport);
+        rest = setTimeout(() => {
+          const now = real.get.call(visualViewport);
+          if (fingers || Math.abs(now - scale) < 0.001) return;
+          scale = now;
+          visualViewport.dispatchEvent(new Event("resize"));
+        }, at < scale && at > 1.001 ? 2000 : 250);
+      };
+      pinching = settle;
+      for (const type of ["touchstart", "touchend", "touchcancel"]) {
+        addEventListener(type, (e) => {
+          fingers = e.touches.length;
+          if (!fingers) settle();
+        }, { capture: true, passive: true });
+      }
       visualViewport.addEventListener("resize", (e) => {
         if (!e.isTrusted) return;
         root.classList.toggle("page-zoomed", real.get.call(visualViewport) > 1.001);
-        clearTimeout(rest);
-        rest = setTimeout(() => {
-          const now = real.get.call(visualViewport);
-          if (Math.abs(now - scale) < 0.001) return;
-          scale = now;
-          visualViewport.dispatchEvent(new Event("resize"));
-        }, 250);
+        settle();
       });
       Object.defineProperty(visualViewport, "scale", {
         get() {
