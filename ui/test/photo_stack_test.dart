@@ -905,4 +905,22 @@ void main() {
     await away.up();
     await t.pumpAndSettle();
   });
+
+  testWidgets(
+    "multi-attachment iMessage photos at the same timestamp stack with one caption",
+    (t) async {
+      await show(t, [
+        event("imsg", 0, caption: "Two park photos"),
+        event("imsg#1", 0),
+      ]);
+      check(find.byType(PhotoStack).evaluate()).length.equals(1);
+      check(cells.evaluate()).length.equals(2);
+      check(
+        find.text("Two park photos", findRichText: true).evaluate(),
+      ).length.equals(1);
+      check(
+        find.textContaining("[Attachment]", findRichText: true).evaluate(),
+      ).isEmpty();
+    },
+  );
 }

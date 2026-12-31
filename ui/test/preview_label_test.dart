@@ -109,6 +109,16 @@ void main() {
       ("Voice message", Symbols.mic_rounded, "Voice message"),
       ("Audio", Symbols.mic_rounded, "Voice message"),
       ("File", Symbols.attach_file_rounded, "File"),
+      (
+        "Attachment unavailable",
+        Symbols.attach_file_rounded,
+        "Attachment unavailable",
+      ),
+      (
+        "Attachments unavailable",
+        Symbols.attach_file_rounded,
+        "Attachments unavailable",
+      ),
       ("Location", Symbols.location_on_rounded, "Location"),
       ("Unable to decrypt", Symbols.lock_rounded, "Unable to decrypt"),
       ("Hello world", null, "Hello world"),

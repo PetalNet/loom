@@ -283,4 +283,370 @@ void main() {
       );
     }
   });
+
+  group("incoming attachment projection", () {
+    n.Attachment file({
+      int part = 0,
+      bool iris = false,
+      String mime = "image/jpeg",
+      String uti = "public.jpeg",
+      String name = "cedar.jpg",
+      int size = 12,
+    }) => n.Attachment(
+      aType: n.AttachmentType.mmcs(
+        n.MMCSFile(
+          signature: Uint8List(20),
+          object: "fixture",
+          url: "https://example.test/$name",
+          key: Uint8List(32),
+          size: size,
+        ),
+      ),
+      part_: part,
+      iris: iris,
+      mime: mime,
+      utiType: uti,
+      name: name,
+    );
+
+    n.IndexedMessagePart textPart(int idx, String text) => n.IndexedMessagePart(
+      idx: idx,
+      part_: n.MessagePart.text(
+        text,
+        const n.TextFormat.flags(
+          n.TextFlags(
+            bold: false,
+            italic: false,
+            underline: false,
+            strikethrough: false,
+          ),
+        ),
+      ),
+    );
+
+    n.MessageInst incoming(
+      String msgId,
+      List<n.IndexedMessagePart> parts, {
+      int time = 1000,
+    }) => n.MessageInst(
+      id: msgId,
+      sender: me,
+      sentTimestamp: time,
+      sendDelivered: false,
+      verificationFailed: false,
+      conversation: n.ConversationData(
+        participants: [peer, me],
+        senderGuid: thread,
+      ),
+      message: n.Message.message(
+        n.NormalMessage(
+          service: const n.MessageType.iMessage(),
+          parts: n.MessageParts(field0: parts),
+          voice: false,
+        ),
+      ),
+    );
+
+    test(
+      "live photo skips its iris companion and keeps the photo and caption",
+      () {
+        final alerts = <Json>[];
+        final kept = <String, n.Attachment>{};
+        final forgotten = <String>[];
+        final remote = DirectMessages(
+          onIncoming: alerts.add,
+          onAttachment: (source, att) => kept[source] = att,
+          onForget: forgotten.add,
+        )..handles = [peer];
+
+        remote.receive(
+          incoming(id, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(
+                file(
+                  part: 0,
+                  mime: "image/heic",
+                  uti: "public.heic",
+                  name: "trail.heic",
+                ),
+              ),
+            ),
+            n.IndexedMessagePart(
+              idx: 1,
+              part_: n.MessagePart.attachment(
+                file(
+                  part: 1,
+                  iris: true,
+                  mime: "video/quicktime",
+                  uti: "com.apple.quicktime-movie",
+                  name: "trail.mov",
+                ),
+              ),
+            ),
+            textPart(2, "Trail overlook at dusk"),
+          ]),
+        );
+
+        final row = remote.rows.single;
+        final media = row["media"]! as Json;
+        expect(row["attachments"], isNull);
+        expect(row["text"], "Trail overlook at dusk");
+        expect(row["text"], isNot(contains("[Attachment]")));
+        expect(alerts.single["text"], "Trail overlook at dusk");
+        expect(row["actionable"], isTrue);
+        expect(media["filename"], "trail.heic");
+        expect(media["mimetype"], "image/heic");
+        expect(media["caption"], "Trail overlook at dusk");
+        expect(kept.keys, [media["source"]]);
+        expect(kept.values.single.name, "trail.heic");
+
+        // Unsending forgets the sealed Live Photo still.
+        remote.receive(
+          n.MessageInst(
+            id: thread,
+            sender: me,
+            sentTimestamp: 1001,
+            sendDelivered: false,
+            verificationFailed: false,
+            conversation: n.ConversationData(
+              participants: [peer, me],
+              senderGuid: thread,
+            ),
+            message: const n.Message.unsend(
+              n.UnsendMessage(tuuid: id, editPart: 0),
+            ),
+          ),
+        );
+        expect(remote.rows.single["unsent"], isTrue);
+        expect(remote.rows.single["media"], isNull);
+        expect(forgotten, [media["source"]]);
+      },
+    );
+
+    test(
+      "multi-attachment iMessage keeps every attachment and attaches caption to the first",
+      () {
+        final alerts = <Json>[];
+        final kept = <String, n.Attachment>{};
+        final remote = DirectMessages(
+          onIncoming: alerts.add,
+          onAttachment: (source, att) => kept[source] = att,
+        )..handles = [peer];
+
+        remote.receive(
+          incoming(id, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(
+                file(part: 0, name: "cedar.jpg", size: 100),
+              ),
+            ),
+            n.IndexedMessagePart(
+              idx: 1,
+              part_: n.MessagePart.attachment(
+                file(
+                  part: 1,
+                  iris: true,
+                  mime: "video/quicktime",
+                  name: "cedar.mov",
+                ),
+              ),
+            ),
+            n.IndexedMessagePart(
+              idx: 2,
+              part_: n.MessagePart.attachment(
+                file(part: 2, name: "fern.jpg", size: 200),
+              ),
+            ),
+            textPart(3, "Two snapshots from the park"),
+          ]),
+        );
+
+        final row = remote.rows.single;
+        expect(row["media"], isNull);
+        expect(row["actionable"], isFalse);
+        expect(row["text"], "Two snapshots from the park");
+        expect(row["text"], isNot(contains("[Attachment]")));
+        expect(alerts.single["text"], "Two snapshots from the park");
+        final list = (row["attachments"]! as List).cast<Json>();
+        expect(list, hasLength(2));
+        expect(list[0]["filename"], "cedar.jpg");
+        expect(list[0]["size"], 100);
+        expect(list[0]["caption"], "Two snapshots from the park");
+        expect(list[1]["filename"], "fern.jpg");
+        expect(list[1]["size"], 200);
+        expect(list[1]["caption"], isNull);
+        expect(list[0]["source"], isNot(list[1]["source"]));
+        expect(kept.keys.toSet(), {list[0]["source"], list[1]["source"]});
+      },
+    );
+
+    test("captionless multi-photo message summarizes cleanly for alerts", () {
+      final alerts = <Json>[];
+      final remote = DirectMessages(onIncoming: alerts.add)..handles = [peer];
+      remote.receive(
+        incoming(id, [
+          n.IndexedMessagePart(
+            idx: 0,
+            part_: n.MessagePart.attachment(file(part: 0, name: "a.jpg")),
+          ),
+          n.IndexedMessagePart(
+            idx: 1,
+            part_: n.MessagePart.attachment(file(part: 1, name: "b.jpg")),
+          ),
+        ]),
+      );
+      final row = remote.rows.single;
+      expect(row["text"], "2 photos");
+      expect(alerts.single["text"], "2 photos");
+      expect((row["attachments"]! as List), hasLength(2));
+    });
+
+    test(
+      "SMIL metadata is ignored and does not break the real attachment",
+      () {
+        final remote = DirectMessages()..handles = [peer];
+        remote.receive(
+          incoming(id, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(
+                file(part: 0, mime: "application/smil", name: "layout.smil"),
+              ),
+            ),
+            n.IndexedMessagePart(
+              idx: 1,
+              part_: n.MessagePart.attachment(file(part: 0, name: "leaf.jpg")),
+            ),
+          ]),
+        );
+        final row = remote.rows.single;
+        final media = row["media"]! as Json;
+        expect(media["filename"], "leaf.jpg");
+        expect(row["text"], "Photo");
+        expect(row["text"], isNot(contains("[Attachment]")));
+      },
+    );
+
+    test(
+      "failed or oversized attachments never leak raw [Attachment] placeholders",
+      () {
+        final remote = DirectMessages()..handles = [peer];
+        const id1 = "88997a50-662e-432f-a36c-cbd1410990b1";
+        const id2 = "88997a50-662e-432f-a36c-cbd1410990b2";
+        const id3 = "88997a50-662e-432f-a36c-cbd1410990b3";
+        const id4 = "88997a50-662e-432f-a36c-cbd1410990b4";
+
+        // Oversized attachment with caption.
+        remote.receive(
+          incoming(id1, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(
+                file(
+                  part: 0,
+                  mime: "video/mp4",
+                  name: "long.mp4",
+                  size: openBubblesMediaLimit + 1,
+                ),
+              ),
+            ),
+            textPart(1, "Clip from the concert"),
+          ], time: 1000),
+        );
+
+        // Two failed attachments without caption.
+        remote.receive(
+          incoming(id2, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(file(part: 0, size: 0)),
+            ),
+            n.IndexedMessagePart(
+              idx: 1,
+              part_: n.MessagePart.attachment(file(part: 1, size: 0)),
+            ),
+          ], time: 1001),
+        );
+
+        // Standalone iris part without still image or text.
+        remote.receive(
+          incoming(id3, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(
+                file(part: 0, iris: true, mime: "video/quicktime", name: "a.mov"),
+              ),
+            ),
+          ], time: 1002),
+        );
+
+        // Mixed: one valid photo + one oversized video + caption.
+        remote.receive(
+          incoming(id4, [
+            n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.attachment(file(part: 0, name: "good.jpg")),
+            ),
+            n.IndexedMessagePart(
+              idx: 1,
+              part_: n.MessagePart.attachment(
+                file(
+                  part: 1,
+                  mime: "video/mp4",
+                  name: "huge.mp4",
+                  size: openBubblesMediaLimit + 1,
+                ),
+              ),
+            ),
+            textPart(2, "Highlights"),
+          ], time: 1003),
+        );
+
+        final rows = remote.rows;
+        expect(rows, hasLength(4));
+        expect(rows[0]["media"], isNull);
+        expect(rows[0]["text"], "Attachment unavailable\nClip from the concert");
+        expect(rows[1]["media"], isNull);
+        expect(rows[1]["text"], "Attachments unavailable");
+        expect(rows[2]["media"], isNull);
+        expect(rows[2]["text"], "Attachment unavailable");
+        expect((rows[3]["media"]! as Json)["filename"], "good.jpg");
+        expect((rows[3]["media"]! as Json)["caption"], "Highlights");
+        expect(rows[3]["unavailableAttachments"], 1);
+        expect(rows[3]["text"], "Highlights");
+        for (final row in rows) {
+          expect(row["text"], isNot(contains("[Attachment]")));
+        }
+      },
+    );
+
+    test(
+      "object parts keep breadcrumb text or fall back without raw [Attachment]",
+      () {
+        final remote = DirectMessages()..handles = [peer];
+        const id1 = "88997a50-662e-432f-a36c-cbd1410990c1";
+        const id2 = "88997a50-662e-432f-a36c-cbd1410990c2";
+        remote.receive(
+          incoming(id1, [
+            const n.IndexedMessagePart(
+              idx: 0,
+              part_: n.MessagePart.object("Shared playlist"),
+            ),
+          ], time: 1000),
+        );
+        remote.receive(
+          incoming(id2, [
+            const n.IndexedMessagePart(idx: 0, part_: n.MessagePart.object("")),
+          ], time: 1001),
+        );
+        expect(remote.rows[0]["text"], "Shared playlist");
+        expect(remote.rows[1]["text"], "Attachment unavailable");
+        for (final row in remote.rows) {
+          expect(row["text"], isNot(contains("[Attachment]")));
+        }
+      },
+    );
+  });
 }

@@ -154,6 +154,7 @@ class _Row {
     if (kind == "unsend") return elapsed < 120000;
     return kind == "edit" &&
         data["media"] == null &&
+        data["attachments"] == null &&
         elapsed < 900000 &&
         (data["editCount"] as int? ?? 0) < 5;
   }
@@ -192,6 +193,8 @@ class _Row {
         data["text"] = "Message unsent";
         data.remove("game");
         data.remove("media");
+        data.remove("attachments");
+        data.remove("unavailableAttachments");
         data.remove("faceTimeInvitation");
         data.remove("reactions");
         data.remove("replyTo");
@@ -236,20 +239,40 @@ class DirectMessages {
     return result.reversed.toList();
   }
 
+  Iterable<String> _sources(Json row) sync* {
+    final single = (row["media"] as Json?)?["source"];
+    if (single is String) yield single;
+    final list = row["attachments"];
+    if (list is List) {
+      for (final item in list) {
+        final source = (item as Json?)?["source"];
+        if (source is String) yield source;
+      }
+    }
+  }
+
+  bool _hasSource(Json row, String source) => _sources(row).contains(source);
+
   void _put(String id, Json row) {
     _messages[id] = _Row(row);
     while (_messages.length > 100) {
-      _attachments.remove(_messages.keys.first);
-      _messages.remove(_messages.keys.first);
+      final evicted = _messages.remove(_messages.keys.first)!;
+      for (final source in _sources(evicted.data)) {
+        _attachments.remove(source);
+      }
     }
   }
 
   void _apply(_Row row, _Change change) {
-    final source = (row.data["media"] as Json?)?["source"] as String?;
+    final sources = _sources(row.data).toList();
     row.apply(change);
-    if (source != null && row.data["media"] == null) {
-      _attachments.remove(row.data["id"]);
-      onForget?.call(source);
+    if (sources.isNotEmpty &&
+        row.data["media"] == null &&
+        row.data["attachments"] == null) {
+      for (final source in sources) {
+        _attachments.remove(source);
+        onForget?.call(source);
+      }
     }
   }
 
@@ -312,29 +335,51 @@ class DirectMessages {
     if (event.message case native.Message_Message(:final field0)) {
       if (field0.service is! native.MessageType_IMessage) return;
       final game = gameInvite(field0.app);
-      final files = field0.parts.field0
-          .map((e) => e.part_)
-          .whereType<native.MessagePart_Attachment>();
-      final file = game == null && files.length == 1
-          ? files.single.field0
-          : null;
-      final buffer = StringBuffer();
+      final words = StringBuffer();
+      final files = <native.Attachment>[];
+      var droppedFiles = 0;
+      var sawSkippedMedia = false;
+      var seenRealPart = false;
+      var firstRealIsAttachment = false;
       if (game != null) {
-        buffer.write("GamePigeon invitation");
+        words.write("GamePigeon invitation");
       } else {
         for (final item in field0.parts.field0) {
           switch (item.part_) {
             case native.MessagePart_Text(:final field0):
-              buffer.write(field0);
+              if (field0.isNotEmpty) seenRealPart = true;
+              words.write(field0);
             case native.MessagePart_Mention(:final field1):
-              buffer.write(field1);
-            default:
-              buffer.write("[Attachment]");
+              if (field1.isNotEmpty) seenRealPart = true;
+              words.write(field1);
+            case native.MessagePart_Attachment(:final field0):
+              // Live Photo companion motion clips (iris) and SMIL layout parts
+              // are never standalone attachments.
+              if (field0.iris ||
+                  openBubblesMediaMime(field0.mime) == "application/smil") {
+                sawSkippedMedia = true;
+                continue;
+              }
+              if (!seenRealPart) {
+                seenRealPart = true;
+                firstRealIsAttachment = true;
+              }
+              files.add(field0);
+            case native.MessagePart_Object(:final field0):
+              seenRealPart = true;
+              if (field0.trim().isNotEmpty) {
+                words.write(field0);
+              } else {
+                droppedFiles++;
+              }
           }
-          if (buffer.length > 16384) return;
+          if (words.length > 16384) return;
         }
       }
-      if (buffer.isEmpty) return;
+      if (words.isEmpty && files.isEmpty && droppedFiles == 0) {
+        if (!sawSkippedMedia) return;
+        droppedFiles = 1;
+      }
       if (!mine) _typing.remove((peer, sender));
       final reply = field0.replyGuid?.toLowerCase();
       // Apple names the exact words answered ("0:0:13"), and the message may
@@ -344,24 +389,69 @@ class DirectMessages {
           reply != null &&
           _id.hasMatch(reply) &&
           (_messages[reply]?.matches(sender, peer) ?? true);
-      final media = file == null
-          ? null
-          : _attach(
-              id,
-              file,
-              buffer.toString().replaceFirst("[Attachment]", "").trim(),
-              field0.voice,
-            );
-      // A voice note is one audio part with no words. Name it for alerts,
-      // previews and any later view that cannot play it.
-      final text =
-          media != null &&
-              (field0.voice ||
-                  (media["mimetype"]! as String).startsWith("audio/"))
-          ? media["caption"] as String? ?? "Voice message"
-          : buffer.toString();
+      final caption = words.toString().trim();
+      final attached = <Json>[];
+      if (game == null) {
+        for (final file in files) {
+          final entry = _attach(
+            file,
+            attached.isEmpty ? caption : "",
+            field0.voice,
+          );
+          if (entry != null) {
+            attached.add(entry);
+          } else {
+            droppedFiles++;
+          }
+        }
+      }
+      final media = attached.length == 1 ? attached.single : null;
+      final attachments = attached.length > 1 ? attached : null;
+      // Name attachments for alerts, previews and any later view that cannot
+      // render them, without leaking raw placeholder tokens.
+      final String text;
+      if (game != null) {
+        text = "GamePigeon invitation";
+      } else if (attached.isNotEmpty) {
+        if (caption.isNotEmpty) {
+          text = caption;
+        } else if (attached.length == 1) {
+          final only = attached.single;
+          final mime = only["mimetype"]! as String;
+          if (field0.voice || mime.startsWith("audio/")) {
+            text = "Voice message";
+          } else if (mime.startsWith("image/")) {
+            text = "Photo";
+          } else if (mime.startsWith("video/")) {
+            text = "Video";
+          } else {
+            final name = (only["filename"] as String? ?? "").trim();
+            text = name.isNotEmpty ? name : "Attachment";
+          }
+        } else {
+          final mimes = attached.map((m) => m["mimetype"]! as String);
+          if (mimes.every((m) => m.startsWith("image/"))) {
+            text = "${attached.length} photos";
+          } else if (mimes.every((m) => m.startsWith("video/"))) {
+            text = "${attached.length} videos";
+          } else {
+            text = "${attached.length} attachments";
+          }
+        }
+      } else if (droppedFiles > 0) {
+        final note = droppedFiles == 1
+            ? "Attachment unavailable"
+            : "Attachments unavailable";
+        text = caption.isEmpty ? note : "$note\n$caption";
+      } else {
+        text = words.toString();
+      }
+      if (text.isEmpty || text.length > 16384) return;
       _put(id, {
         "media": ?media,
+        "attachments": ?attachments,
+        if (attached.isNotEmpty && droppedFiles > 0)
+          "unavailableAttachments": droppedFiles,
         "id": id,
         "sender": sender,
         "recipient": peer,
@@ -374,12 +464,12 @@ class DirectMessages {
             field0.scheduled == null &&
             ((!field0.voice && _singleText(field0.parts) != null) ||
                 (media != null &&
-                    file?.part_ == 0 &&
-                    field0.parts.field0.first.part_
-                        is native.MessagePart_Attachment)),
+                    droppedFiles == 0 &&
+                    files.single.part_ == 0 &&
+                    firstRealIsAttachment)),
         if (linked) "replyTo": reply,
         "game": ?game,
-        if (game == null && faceTimeLink(buffer.toString()) != null)
+        if (game == null && faceTimeLink(words.toString()) != null)
           "faceTimeInvitation": true,
       });
       // This path accepts only newly received, verified direct messages.

@@ -117,30 +117,164 @@ fn archive(row: &Value) -> Option<(Chat, Vec<Message>)> {
     Some((chat, messages))
 }
 
-fn message(row: &Value, me: &str) -> Option<Message> {
+fn clean_caption(caption: Option<String>) -> Option<String> {
+    let caption = caption?;
+    let cleaned = caption.replace("[Attachment]", "");
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Cleans raw `[Attachment]` placeholders written by older workers when the
+/// underlying media was dropped or could not be restored.
+fn clean_placeholders(words: &str) -> Option<String> {
+    if words.contains("[Attachment]") {
+        let rest = words.replace("[Attachment]", "");
+        let rest = rest.trim();
+        return Some(if rest.is_empty() {
+            "Attachment unavailable".into()
+        } else {
+            format!("Attachment unavailable\n{rest}")
+        });
+    }
+    if words.contains("[Attachment unavailable]") {
+        return Some(words.replace("[Attachment unavailable]", "Attachment unavailable"));
+    }
+    None
+}
+
+fn file_of(media: &serde_json::Map<String, Value>) -> Option<File> {
+    let field = |key: &str| {
+        media
+            .get(key)
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+    };
+    Some(File {
+        source: field("source")?,
+        name: field("filename")
+            .filter(|f| !f.is_empty())
+            .unwrap_or_else(|| "file".into()),
+        mime: field("mimetype").unwrap_or_else(|| "application/octet-stream".into()),
+        size: media
+            .get("size")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        voice: media.get("voice") == Some(&Value::Bool(true)),
+        caption: clean_caption(field("caption")),
+    })
+}
+
+fn messages(row: &Value, me: &str) -> Vec<Message> {
     let text = |key: &str| row[key].as_str().map(ToOwned::to_owned);
+    if me.is_empty() {
+        return Vec::new();
+    }
+    let Some(base_id) = text("id") else {
+        return Vec::new();
+    };
+    let Some(time) = row["time"].as_u64() else {
+        return Vec::new();
+    };
+    let Some(words) = text("text") else {
+        return Vec::new();
+    };
     let own = row["mine"] == true;
-    let words = text("text")?;
-    let place = own_place(&words);
-    let body = if let Some(media) = row["media"].as_object() {
-        let field = |key: &str| {
-            media
-                .get(key)
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        };
-        Body::File(File {
-            source: field("source")?,
-            name: field("filename").unwrap_or_else(|| "file".into()),
-            mime: field("mimetype").unwrap_or_else(|| "application/octet-stream".into()),
-            size: media
-                .get("size")
-                .and_then(Value::as_u64)
-                .unwrap_or_default(),
-            voice: media.get("voice") == Some(&Value::Bool(true)),
-            caption: field("caption").filter(|c| !c.is_empty()),
+    let from = if own { None } else { text("sender") };
+    let reply_to = text("replyTo");
+    // What Loom saved before it kept these chats has only that it was edited.
+    let edits = row["editCount"]
+        .as_u64()
+        .unwrap_or_default()
+        .max(u64::from(row["edited"] == true));
+    let unsent = row["unsent"] == true;
+    let reactions: BTreeMap<String, String> = row["reactions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(actor, name)| {
+            let (_, emoji) = TAPBACKS.iter().find(|(n, _)| name == n)?;
+            Some((actor.clone(), (*emoji).to_owned()))
         })
-    } else if row["game"].is_object() {
+        .collect();
+    let status = row["status"].as_str().unwrap_or_default();
+    let progress = own.then(|| match (status, row["receipt"].as_str()) {
+        ("sending", _) => Progress::Sending,
+        ("uncertain", _) => Progress::Uncertain,
+        (_, Some("read")) => Progress::Read,
+        (_, Some("delivered")) => Progress::Delivered,
+        _ => Progress::Sent,
+    });
+    let change = if row["pendingAction"].is_string() {
+        Change::Pending
+    } else if row["actionError"].is_string() {
+        Change::Failed
+    } else {
+        Change::Settled
+    };
+    let old = status == "historical";
+
+    let files: Vec<File> = if unsent {
+        Vec::new()
+    } else if let Some(list) = row["attachments"].as_array() {
+        list.iter()
+            .filter_map(|item| item.as_object().and_then(file_of))
+            .collect()
+    } else if let Some(media) = row["media"].as_object() {
+        file_of(media).into_iter().collect()
+    } else {
+        Vec::new()
+    };
+
+    if !files.is_empty() {
+        let mut out: Vec<Message> = files
+            .into_iter()
+            .enumerate()
+            .map(|(idx, file)| Message {
+                id: if idx == 0 {
+                    base_id.clone()
+                } else {
+                    format!("{base_id}#{idx}")
+                },
+                from: from.clone(),
+                time,
+                body: Body::File(file),
+                reply_to: if idx == 0 { reply_to.clone() } else { None },
+                edits: if idx == 0 { edits } else { 0 },
+                unsent: false,
+                reactions: if idx == 0 {
+                    reactions.clone()
+                } else {
+                    BTreeMap::new()
+                },
+                progress,
+                change,
+                old,
+            })
+            .collect();
+        if let Some(dropped) = row["unavailableAttachments"].as_u64().filter(|&n| n > 0) {
+            out.push(Message {
+                id: format!("{base_id}#unavailable"),
+                from,
+                time,
+                body: Body::Text(if dropped == 1 {
+                    "Attachment unavailable".into()
+                } else {
+                    "Attachments unavailable".into()
+                }),
+                reply_to: None,
+                edits: 0,
+                unsent: false,
+                reactions: BTreeMap::new(),
+                progress,
+                change,
+                old,
+            });
+        }
+        return out;
+    }
+
+    let place = own_place(&words);
+    let body = if row["game"].is_object() {
         Body::Custom {
             kind: "game".into(),
             text: words,
@@ -148,53 +282,25 @@ fn message(row: &Value, me: &str) -> Option<Message> {
         }
     } else if let Some((text, geo)) = place {
         Body::Place { text, geo }
-    } else if words == "[Attachment]" {
-        // The engine writes this for one that it no longer has.
-        Body::Text("Attachment unavailable".into())
+    } else if let Some(clean) = clean_placeholders(&words) {
+        // The engine wrote raw [Attachment] markers for media it no longer has.
+        Body::Text(clean)
     } else {
         Body::Text(words)
     };
-    let status = row["status"].as_str().unwrap_or_default();
-    if me.is_empty() {
-        return None;
-    }
-    Some(Message {
-        id: text("id")?,
-        from: if own { None } else { text("sender") },
-        time: row["time"].as_u64()?,
+    vec![Message {
+        id: base_id,
+        from,
+        time,
         body,
-        reply_to: text("replyTo"),
-        // What Loom saved before it kept these chats has only that it was edited.
-        edits: row["editCount"]
-            .as_u64()
-            .unwrap_or_default()
-            .max(u64::from(row["edited"] == true)),
-        unsent: row["unsent"] == true,
-        reactions: row["reactions"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(actor, name)| {
-                let (_, emoji) = TAPBACKS.iter().find(|(n, _)| name == n)?;
-                Some((actor.clone(), (*emoji).to_owned()))
-            })
-            .collect::<BTreeMap<_, _>>(),
-        progress: own.then(|| match (status, row["receipt"].as_str()) {
-            ("sending", _) => Progress::Sending,
-            ("uncertain", _) => Progress::Uncertain,
-            (_, Some("read")) => Progress::Read,
-            (_, Some("delivered")) => Progress::Delivered,
-            _ => Progress::Sent,
-        }),
-        change: if row["pendingAction"].is_string() {
-            Change::Pending
-        } else if row["actionError"].is_string() {
-            Change::Failed
-        } else {
-            Change::Settled
-        },
-        old: status == "historical",
-    })
+        reply_to,
+        edits,
+        unsent,
+        reactions,
+        progress,
+        change,
+        old,
+    }]
 }
 
 impl Connector for IMessage {
@@ -261,11 +367,12 @@ impl Connector for IMessage {
             } else {
                 (to, from)
             };
-            if let Some(message) = message(row, me) {
+            let list = messages(row, me);
+            if !list.is_empty() {
                 chats
                     .entry((me.to_owned(), peer.to_owned()))
                     .or_default()
-                    .push(message);
+                    .extend(list);
             }
         }
         read.chats.extend(
