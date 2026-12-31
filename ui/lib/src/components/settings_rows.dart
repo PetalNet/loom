@@ -461,6 +461,9 @@ class SettingsRow extends StatelessWidget {
     final bool? v = value;
     final bool selected = this.selected ?? false;
     final Color quiet = selected ? s.onSecondaryContainer : s.onSurfaceVariant;
+    final TextStyle? detailStyle = text.bodyMedium?.copyWith(
+      color: failed ? s.error : quiet,
+    );
     final row = InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
@@ -493,12 +496,10 @@ class SettingsRow extends StatelessWidget {
                     ),
                     if (detail != null || detailWidget != null) ...[
                       const SizedBox(height: 3),
-                      DefaultTextStyle.merge(
-                        style: text.bodyMedium?.copyWith(
-                          color: failed ? s.error : quiet,
-                        ),
-                        child: detailWidget ?? Text(detail!),
-                      ),
+                      if (detailWidget case final child?)
+                        DefaultTextStyle.merge(style: detailStyle, child: child)
+                      else
+                        Text(detail!, style: detailStyle),
                     ],
                     if (source case final from?) ...[
                       const SizedBox(height: 4),
