@@ -6,6 +6,34 @@ Each poll processes runs in workflow-run-number order. It waits behind unfinishe
 
 For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--build-name 0.1.$n --build-number $n`; the arm64 split adds 2000. At `561a69e`, `n=32`, matching the existing `0.1.32`/`2032`. Preserve `main`'s first-parent history. If `main` is moved back anyway, the importer skips each push whose code an earlier push already used, records it under `superseded` in the ledger, and resumes with the first higher code. Retrying the same commit is not a new release: the importer rejects different bytes at an already indexed code. Fix forward with a new main commit; never rotate the APK key to resolve a version conflict. The self-hosted builder needs JDK 21; set the **repository variable** `LOOM_JDK21` to the builder's JDK home if its default isn't 21 (not the deploy host's path).
 
+## Rebuilding an Android release
+
+Open the commit's main push in [CI](https://github.com/PetalNet/loom/actions/workflows/ci.yml).
+Download `android-rebuild-attempt-N` from the attempt that built the APK.
+Its `REBUILD.md` records the checkout, Flutter version, version arguments and
+public GlitchTip submission address for that build. Use the SDK and NDK from
+the linked workflow and the Rust toolchain from that checkout. The command
+builds a local APK without the release signing key. It does not prove a
+byte-for-byte match.
+
+For older releases or expired artifacts, recover the public address from a
+verified copy of the same arm64 APK. In Bash with GNU grep, from the full
+checkout of the release commit, set `apk` to the absolute APK path and run:
+
+```bash
+set -eo pipefail
+n=$(git rev-list --first-parent --count HEAD)
+dsn=$(unzip -p "$apk" lib/arm64-v8a/libapp.so |
+  LC_ALL=C grep -aoE 'https://[0-9a-f]{32}@glitchtip[.]petalcat[.]dev/[0-9]+' | sort -u)
+[[ -n "$dsn" && "$dsn" != *$'\n'* ]]
+cd ui
+flutter pub get --enforce-lockfile
+LOOM_REPORT_DSN="$dsn" dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
+```
+
+This extraction expects one public address. For a release built without
+reporting, leave `LOOM_REPORT_DSN` unset instead.
+
 ## Operator installation (once, after review)
 
 1. Run local checks from the repo root:

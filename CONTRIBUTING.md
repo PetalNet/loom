@@ -176,7 +176,10 @@ LOOM_REPORT_DSN=https://<key>@<host>/<project> dart tool/build_web.dart
 ```
 
 `tool/build_apk.dart` reads the same variable. CI sets it from the
-`LOOM_REPORT_DSN` secret, so local builds and forks have no reports at all.
+`LOOM_REPORT_DSN` secret. Local builds and forks omit reporting by default.
+The DSN in the app is a public submission address. It grants no access to
+read reports. For the value used by a specific Android build, follow the
+[release rebuild instructions](tool/fdroid/README.md#rebuilding-an-android-release).
 
 A report holds the type of a Dart error and its stack, or the module, file
 and line of a Rust warning, error or panic, with the app version and the
