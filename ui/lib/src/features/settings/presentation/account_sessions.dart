@@ -1,6 +1,5 @@
 import "dart:async";
 
-import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, IterableProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -345,17 +344,19 @@ class _Sessions extends ConsumerState<AccountSessions> {
     if (choice == "revoke") await _revoke(row);
   }
 
-  Widget _row(AccountRow row) {
-    final seen = row["seen"] as int?;
-    final active = seen == null
-        ? "Last activity unknown"
-        : "Last active ${ago(DateTime.fromMillisecondsSinceEpoch(seen), clock.now()).$1}";
-    return SettingsRow(
-      _name(row),
-      detail: "${row["id"]} · $active",
-      onTap: _busy ? null : () => _open(row),
-    );
-  }
+  Widget _row(AccountRow row) => Consumer(
+    builder: (context, ref, child) {
+      final seen = row["seen"] as int?;
+      final active = seen == null
+          ? "Last activity unknown"
+          : "Last active ${watchAgo(ref, DateTime.fromMillisecondsSinceEpoch(seen))}";
+      return SettingsRow(
+        _name(row),
+        detail: "${row["id"]} · $active",
+        onTap: _busy ? null : () => _open(row),
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {

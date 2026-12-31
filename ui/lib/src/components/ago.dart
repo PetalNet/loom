@@ -20,7 +20,7 @@ int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
 /// A relative time label and the shared tick it must refresh on, or null once
 /// it is an absolute date that never changes again.
 ///
-/// - under 30 s: "5s", every second; under a minute: every 5 s ("35s")
+/// - under a minute: "37s", every second
 /// - under an hour: "3m", every minute
 /// - today: the clock time; yesterday: "Yesterday"; under a week: the weekday;
 ///   all refreshed at local midnight
@@ -32,10 +32,7 @@ int _calendarDays(DateTime t, DateTime now) => DateTime.utc(
     if (age > const Duration(seconds: -30)) return ("0s", Tick.second);
     return (DateFormat.jm(locale).format(t), Tick.minute);
   }
-  if (age.inSeconds < 30) return ("${age.inSeconds}s", Tick.second);
-  if (age.inSeconds < 60) {
-    return ("${age.inSeconds ~/ 5 * 5}s", Tick.fiveSeconds);
-  }
+  if (age.inSeconds < 60) return ("${age.inSeconds}s", Tick.second);
   if (age.inMinutes < 60) return ("${age.inMinutes}m", Tick.minute);
   final int days = _calendarDays(t, now);
   return switch (days) {
@@ -72,6 +69,13 @@ String photoDayLabel(DateTime t, DateTime now, [String? locale]) {
   };
 }
 
+String watchAgo(WidgetRef ref, DateTime time) {
+  final (String label, Tick? tick) = ago(time, clock.now());
+  // A shared daily tick can be hours old when a new label first subscribes.
+  if (tick != null) ref.watch(nowProvider(tick));
+  return label;
+}
+
 /// [ago] for [time], refreshed with every other label in the same bucket.
 /// Labels off screen are disposed or paused, which stops their ticks.
 class Ago extends ConsumerWidget {
@@ -85,9 +89,7 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final (String label, Tick? tick) = ago(time, clock.now());
-    // A shared daily tick can be hours old when a new label first subscribes.
-    if (tick != null) ref.watch(nowProvider(tick));
+    final String label = watchAgo(ref, time);
     return Text("$prefix$label", style: style);
   }
 
