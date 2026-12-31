@@ -411,6 +411,7 @@ class SettingsRow extends StatelessWidget {
   const new(
     this.title, {
     this.detail,
+    this.detailWidget,
     this.source,
     this.own = false,
     this.parts = const [],
@@ -426,6 +427,7 @@ class SettingsRow extends StatelessWidget {
   });
   final String title;
   final String? detail;
+  final Widget? detailWidget;
 
   /// Where the value comes from, on a page that can set its own: the place
   /// it follows, or that it is [own] to this page.
@@ -459,11 +461,18 @@ class SettingsRow extends StatelessWidget {
     final bool? v = value;
     final bool selected = this.selected ?? false;
     final Color quiet = selected ? s.onSecondaryContainer : s.onSurfaceVariant;
+    final TextStyle? detailStyle = text.bodyMedium?.copyWith(
+      color: failed ? s.error : quiet,
+    );
     final row = InkWell(
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minHeight: detail == null && source == null && parts.isEmpty
+          minHeight:
+              detail == null &&
+                  detailWidget == null &&
+                  source == null &&
+                  parts.isEmpty
               ? 56
               : 72,
         ),
@@ -485,14 +494,12 @@ class SettingsRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    if (detail case final d?) ...[
+                    if (detail != null || detailWidget != null) ...[
                       const SizedBox(height: 3),
-                      Text(
-                        d,
-                        style: text.bodyMedium?.copyWith(
-                          color: failed ? s.error : quiet,
-                        ),
-                      ),
+                      if (detailWidget case final child?)
+                        DefaultTextStyle.merge(style: detailStyle, child: child)
+                      else
+                        Text(detail!, style: detailStyle),
                     ],
                     if (source case final from?) ...[
                       const SizedBox(height: 4),
