@@ -61,17 +61,14 @@ bool _blank(Event e) =>
 /// D4 chip order: the network with the newest message first. Typing never
 /// reorders; only a message does.
 @riverpod
-IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) {
-  final Contact? person = ref
-      .watch(contactsProvider(session))
-      .value
-      ?.where((p) => p.id == personId)
-      .firstOrNull;
-  if (person == null) return const IListConst([]);
-  // The contact projection also drives pin badges. A partially loaded
-  // timeline (especially missing a split route) must never reorder them.
-  return person.routes.toIList();
-}
+IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) =>
+    // The contact projection also drives pin badges. A partially loaded
+    // timeline (especially missing a split route) must never reorder them.
+    ref.watch(
+      contactByIdProvider(
+        (session, personId),
+      ).select((person) => person?.routes.toIList() ?? const IListConst([])),
+    );
 
 /// A reader under a bubble, with the name and photo to show for them.
 typedef RowReader = ({ReadReceipt receipt, String name, String? avatar});
@@ -88,11 +85,7 @@ TimelineReaders timelineReaders(
   ISet<String>? rooms,
   ThreadRef? thread,
 }) {
-  final Contact? person = ref
-      .watch(contactsProvider(session))
-      .value
-      ?.where((p) => p.id == personId)
-      .firstOrNull;
+  final Contact? person = ref.watch(contactByIdProvider((session, personId)));
   final List<Event> list = ref
       .watch(
         historyListProvider(session, personId, rooms: rooms, thread: thread),

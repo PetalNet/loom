@@ -665,17 +665,14 @@ IList<Event> historyList(
     timelineListProvider(session, personId, rooms: rooms, thread: thread),
   );
   if (thread != null) return all;
-  final List<String> ids = [
-    for (final r
-        in ref
-                .watch(contactsProvider(session))
-                .value
-                ?.where((p) => p.id == personId)
-                .firstOrNull
-                ?.routes ??
-            const <Endpoint>[])
-      if (rooms?.contains(r.roomId) ?? true) r.roomId,
-  ];
+  final IList<String> ids = ref.watch(
+    contactByIdProvider((session, personId)).select(
+      (person) => [
+        for (final r in person?.routes ?? const <Endpoint>[])
+          if (rooms?.contains(r.roomId) ?? true) r.roomId,
+      ].lock,
+    ),
+  );
   if (ids.length < 2) return all;
   final Reach reach = ref.watch(historyReachProvider(session, personId));
   final HistoryReach notifier = ref.read(

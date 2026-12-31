@@ -83,11 +83,7 @@ IMap<RowKey, TimelineRow> timelineRows(
   ISet<String>? rooms,
   ThreadRef? thread,
 }) {
-  final Contact? person = ref
-      .watch(contactsProvider(session))
-      .value
-      ?.where((p) => p.id == personId)
-      .firstOrNull;
+  final Contact? person = ref.watch(contactByIdProvider((session, personId)));
   if (person == null) return const IMapConst({});
   // A thread is on one of them.
   final IList<Endpoint> routes = person.routes

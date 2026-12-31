@@ -155,4 +155,4 @@ final class CacheStorageProvider
   }
 }
 
-String _$cacheStorageHash() => r'95be999c7a51a5da3c1d4b5d68961123b7eb2927';
+String _$cacheStorageHash() => r'4f1e7213c54dbcaccdd0e7fe756f799b30f60e70';

@@ -52,6 +52,8 @@ void main() {
     source: "launch",
     filename: "launch.jpg",
     mimetype: "image/jpeg",
+    width: 640,
+    height: 360,
   );
   Future<void> show(WidgetTester t, List<Event> events) async {
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(

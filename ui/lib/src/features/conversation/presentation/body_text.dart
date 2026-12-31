@@ -3,6 +3,8 @@
 // use them for names) become ordinary letters with a weight or slant,
 // Markdown links become one short tappable link, and bare web addresses
 // become tappable as written.
+import "dart:async";
+
 import "package:flutter/gestures.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:material_ui/material_ui.dart";
@@ -262,32 +264,47 @@ List<BodyBlock> useLinkedBody(
   final TapGestureRecognizer spoilerTap = useMemoized(TapGestureRecognizer.new);
   useEffect(() => spoilerTap.dispose, const []);
   spoilerTap.onTap = () => revealed.value = true;
-  TapGestureRecognizer recognizerFor(Uri uri) {
-    final RoomLink? room = onRoom == null ? null : roomLink(uri);
-    return taps.putIfAbsent(uri, TapGestureRecognizer.new)
-      ..onTap = room != null
-          ? () => onRoom!(room)
-          : () => launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
+  // Keep the latest callback in a ref so a fresh closure on rebuild never
+  // busts the parsed-body cache below.
+  final ObjectRef<ValueChanged<RoomLink>?> onRoomRef = useRef(onRoom)
+    ..value = onRoom;
+  return useMemoized(
+    () {
+      TapGestureRecognizer recognizerFor(Uri uri) {
+        final RoomLink? room = roomLink(uri);
+        return taps.putIfAbsent(uri, TapGestureRecognizer.new)
+          ..onTap = () {
+            final ValueChanged<RoomLink>? handleRoom = onRoomRef.value;
+            if (room != null && handleRoom != null) {
+              handleRoom(room);
+            } else {
+              unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+            }
+          };
+      }
 
-  return (html == null
-          ? null
-          : htmlBlocks(
-              html,
-              style,
-              link: link,
-              recognizerFor: recognizerFor,
-              revealSpoilers: revealed.value,
-              onSpoiler: spoilerTap,
-              me: me,
-              mentioned: mentioned,
-              fill: fill,
-            )) ??
-      [
-        BodyBlock(
-          bodySpan(text, style, link: link, recognizerFor: recognizerFor),
-        ),
-      ];
+      return (html == null
+              ? null
+              : htmlBlocks(
+                  html,
+                  style,
+                  link: link,
+                  recognizerFor: recognizerFor,
+                  revealSpoilers: revealed.value,
+                  onSpoiler: spoilerTap,
+                  me: me,
+                  mentioned: mentioned,
+                  fill: fill,
+                )) ??
+          [
+            BodyBlock(
+              bodySpan(text, style, link: link, recognizerFor: recognizerFor),
+            ),
+          ];
+    },
+    // ignore_keys: onRoomRef
+    [text, style, link, html, revealed.value, me, mentioned, fill, taps],
+  );
 }
 
 /// [text] as spans in [style]. Mathematical letters keep their weight and

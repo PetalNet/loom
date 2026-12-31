@@ -129,6 +129,31 @@ Future<({Uint8List bytes, int eighths, int width, int height})> wholePicture(
   return (bytes: bytes, eighths: eighths, width: width, height: height);
 }
 
+Future<Size> _tilePixels(Uint8List bytes) async {
+  // Fallback for formats whose header could not be read directly.
+  final ImageStream stream = tileImage(bytes).resolve(ImageConfiguration.empty);
+  final size = Completer<Size>();
+  final listener = ImageStreamListener(
+    (image, _) {
+      if (!size.isCompleted) {
+        size.complete(
+          Size(image.image.width.toDouble(), image.image.height.toDouble()),
+        );
+      }
+      image.dispose();
+    },
+    onError: (e, s) {
+      if (!size.isCompleted) size.completeError(e, s);
+    },
+  );
+  stream.addListener(listener);
+  try {
+    return await size.future;
+  } finally {
+    stream.removeListener(listener);
+  }
+}
+
 /// The pixel size of the image [mediaBytes] loads for the same arguments, as
 /// it is painted. Senders may leave their size out (iMessage always does) or
 /// get it wrong. Kept once known, unlike the bytes, so a photo scrolled back
@@ -152,30 +177,18 @@ Future<Size> mediaPixels(
   } finally {
     load.close();
   }
-  // The same key as the tile's, so the photo is decoded once for both.
-  final ImageStream stream = tileImage(bytes).resolve(ImageConfiguration.empty);
-  final size = Completer<Size>();
-  final listener = ImageStreamListener(
-    (image, _) {
-      if (!size.isCompleted) {
-        size.complete(
-          Size(image.image.width.toDouble(), image.image.height.toDouble()),
-        );
-      }
-      image.dispose();
-    },
-    onError: (e, s) {
-      if (!size.isCompleted) size.completeError(e, s);
-    },
-  );
-  stream.addListener(listener);
+  // Read dimensions from the image header without decoding a full bitmap;
+  // fall back to tile decoding only if an exotic format cannot be described.
+  Size? pixels;
   try {
-    final Size pixels = await size.future;
-    if (ref.mounted) ref.keepAlive();
-    return pixels;
-  } finally {
-    stream.removeListener(listener);
+    final (int w, int h) = await pictureSize(bytes);
+    if (w > 0 && h > 0) pixels = Size(w.toDouble(), h.toDouble());
+  } on Object {
+    // Handled by the fallback below.
   }
+  pixels ??= await _tilePixels(bytes);
+  if (ref.mounted) ref.keepAlive();
+  return pixels;
 }
 
 /// Null when nothing is persisted (see [cacheStorage]).

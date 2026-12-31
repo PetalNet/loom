@@ -279,7 +279,7 @@ final class ContactsProvider
   }
 }
 
-String _$contactsHash() => r'a205511e820a2cd82f4092b4f3cd0a9ccf115138';
+String _$contactsHash() => r'76d3a47c0ba4f7df4cf98d279d29ffa5f14ab23e';
 
 /// Everyone with a chat, once the room list is there to say who has one.
 

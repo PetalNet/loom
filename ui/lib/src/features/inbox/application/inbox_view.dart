@@ -229,14 +229,16 @@ InboxView inboxView(Ref ref) {
       filter.chats &&
       filter.view == ChatsView.archive &&
       r.contact.kind == Kind.agents;
+  final String tab = filter.tab.toLowerCase();
   final List<ThreadRow> matches = [
     for (final r in data)
       if (listed(r) &&
           !elsewhere(r) &&
           (searching ||
               filter.chats && filter.view.everyKind ||
-              r.contact.kind.name == filter.tab.toLowerCase()) &&
-          (named(r) ||
+              r.contact.kind.name == tab) &&
+          (query.isEmpty ||
+              named(r) ||
               flatText(previewOf(r.latest.body)).toLowerCase().contains(query)))
         r,
   ];

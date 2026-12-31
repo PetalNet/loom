@@ -14,6 +14,7 @@ import "package:flutter/foundation.dart"
         kIsWeb;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:go_router/go_router.dart";
+import "package:hooks_riverpod/experimental/persist.dart" show Storage;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 // The FRB types live under the bridge package src, as in push.dart.
 // ignore: implementation_imports
@@ -50,11 +51,15 @@ import "../features/push/data/web_notify.dart";
 import "../features/session/application/account.dart";
 import "../features/session/application/sync.dart";
 import "../features/session/data/live_session.dart";
+import "../features/session/data/saved_identity.dart"
+    if (dart.library.js_interop) "../features/session/data/saved_identity_web.dart"
+    show onPageExit;
 import "../features/session/domain/session.dart";
 import "../features/session/presentation/sign_in_again_prompt.dart";
 import "../features/settings/application/preferences.dart";
 import "../features/verification/presentation/onboarding.dart";
 import "../shared/debug.dart";
+import "../shared/storage.dart" show PrefsStorage, cacheStorageProvider;
 import "../shared/tab_icon.dart";
 import "channel_history.dart";
 import "leave_swipe.dart";
@@ -114,6 +119,18 @@ class LoomApp extends HookConsumerWidget {
       router.go(Uri(pathSegments: ["", "room", notice.room]).toString());
     }
 
+    final Storage<String, String>? cache = ref.watch(cacheStorageProvider);
+    useEffect(() {
+      if (cache is! PrefsStorage) return null;
+      void flush() => unawaited(cache.flush());
+      final lifecycle = AppLifecycleListener(onHide: flush, onPause: flush);
+      final void Function() stopPageExit = onPageExit(flush);
+      return () {
+        lifecycle.dispose();
+        stopPageExit();
+        flush();
+      };
+    }, [cache]);
     // A link too. This hears of one before the router does, which observes
     // from when it is first built.
     useEffect(() {

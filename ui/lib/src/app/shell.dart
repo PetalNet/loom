@@ -142,20 +142,25 @@ class Shell extends HookConsumerWidget {
     final Selection? selected = room == null
         ? ref.watch(selectedChatProvider)
         : null;
-    final IList<Contact> people =
-        ref.watch(contactsProvider(session)).value ??
-        const IListConst<Contact>([]);
-    Contact? holding(String? id) => id == null
-        ? null
-        : people.where((p) => p.routes.any((r) => r.roomId == id)).firstOrNull;
     // The selection names a person, and a room of theirs. An invite is
     // nobody until it is accepted (#242); then its room may turn out to be
     // a saved person's, under their id. The room is still the one that was
     // opened, so the pane follows it to whoever holds it now.
-    final Contact? person = room != null
-        ? holding(room)
-        : people.where((p) => p.id == selected?.personId).firstOrNull ??
-              holding(selected?.roomId);
+    final Contact? person = ref.watch(
+      contactsProvider(session).select((people) {
+        final IList<Contact>? list = people.value;
+        if (list == null) return null;
+        Contact? holding(String? id) => id == null
+            ? null
+            : list
+                  .where((p) => p.routes.any((r) => r.roomId == id))
+                  .firstOrNull;
+        return room != null
+            ? holding(room)
+            : list.where((p) => p.id == selected?.personId).firstOrNull ??
+                  holding(selected?.roomId);
+      }),
+    );
     // Then the selection says who it is, for everything else that reads it.
     final ({String personId, String? roomId})? moved =
         selected != null && person != null && person.id != selected.personId

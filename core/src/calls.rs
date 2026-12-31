@@ -8,9 +8,11 @@
 //! and running state the SDK keeps on the item. Loom draws these lines only:
 //! it does not place or answer calls (#448).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// What a call carries, as far as its events say.
@@ -122,6 +124,21 @@ struct Legacy {
     ended: Option<(String, u64)>,
 }
 
+#[derive(Deserialize)]
+struct CallEvent<'a> {
+    #[serde(borrow)]
+    sender: Cow<'a, str>,
+    origin_server_ts: u64,
+    #[serde(borrow)]
+    content: CallContent<'a>,
+}
+
+#[derive(Deserialize)]
+struct CallContent<'a> {
+    #[serde(borrow)]
+    call_id: Cow<'a, str>,
+}
+
 /// What followed each legacy call invite in one room, by `call_id`.
 #[derive(Default)]
 pub struct Calls(HashMap<String, Legacy>);
@@ -131,25 +148,23 @@ impl Calls {
     pub fn new(events: &[TimelineEvent]) -> Self {
         let mut calls = Self::default();
         for ev in events {
-            let Ok(v) = ev.raw().deserialize_as::<Value>() else {
+            let Some(kind) = ev.raw().get_field::<&str>("type").ok().flatten() else {
                 continue;
             };
-            let kind = v["type"].as_str().unwrap_or_default();
             if !matches!(kind, "m.call.answer" | "m.call.reject" | "m.call.hangup") {
                 continue;
             }
-            let (Some(id), Some(sender), Some(ts)) = (
-                v["content"]["call_id"].as_str(),
-                v["sender"].as_str(),
-                v["origin_server_ts"].as_u64(),
-            ) else {
+            let Ok(parsed) = serde_json::from_str::<CallEvent<'_>>(ev.raw().json().get()) else {
                 continue;
             };
-            let call = calls.0.entry(id.to_owned()).or_default();
+            let call = calls
+                .0
+                .entry(parsed.content.call_id.into_owned())
+                .or_default();
             if kind == "m.call.answer" {
-                call.answered.get_or_insert(ts);
+                call.answered.get_or_insert(parsed.origin_server_ts);
             } else if call.ended.is_none() {
-                call.ended = Some((sender.to_owned(), ts));
+                call.ended = Some((parsed.sender.into_owned(), parsed.origin_server_ts));
             }
         }
         calls
@@ -341,5 +356,57 @@ mod tests {
         assert_eq!(duration(120), "2 min");
         assert_eq!(duration(3_600), "1 hr");
         assert_eq!(duration(3_900), "1 hr 5 min");
+    }
+
+    #[test]
+    fn skips_non_call_and_malformed_events_and_handles_escaped_fields() {
+        let events = vec![
+            ev(json!({
+                "type": "m.room.message",
+                "sender": NOOR,
+                "event_id": "$m1",
+                "origin_server_ts": 1_000,
+                "content": {"body": "hello", "msgtype": "m.text"}
+            })),
+            ev(invite(NOOR, VOICE)),
+            ev(json!({
+                "type": "m.call.candidates",
+                "sender": NOOR,
+                "event_id": "$cand",
+                "origin_server_ts": 1_500,
+                "content": {"call_id": "c1", "candidates": []}
+            })),
+            // Malformed call event (missing origin_server_ts) is ignored.
+            ev(json!({
+                "type": "m.call.answer",
+                "sender": ME,
+                "event_id": "$bad",
+                "content": {"call_id": "c1"}
+            })),
+            ev(json!({
+                "type": "m.call.answer",
+                "sender": ME,
+                "event_id": "$a1",
+                "origin_server_ts": 10_000,
+                "content": {"call_id": "call\"escaped"}
+            })),
+            ev(json!({
+                "type": "m.call.hangup",
+                "sender": NOOR,
+                "event_id": "$h1",
+                "origin_server_ts": 45_000,
+                "content": {"call_id": "call\"escaped"}
+            })),
+        ];
+        let calls = Calls::new(&events);
+        let escaped_invite = json!({
+            "type": "m.call.invite",
+            "sender": NOOR,
+            "event_id": "$inv2",
+            "origin_server_ts": 1_000,
+            "content": {"call_id": "call\"escaped"}
+        });
+        assert_eq!(calls.outcome(&escaped_invite, ME), Outcome::Ended(35));
+        assert_eq!(calls.outcome(&invite(NOOR, VOICE), ME), Outcome::Started);
     }
 }

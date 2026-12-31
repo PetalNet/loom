@@ -159,18 +159,24 @@ AsyncValue<IList<Event>> mergedConversation(
         .watch(threadTimelineProvider(session, thread))
         .derive((events) => events.map(profiles.event).toIList());
   }
-  final AsyncValue<IList<Contact>> people = ref.watch(
-    contactsProvider(session),
+  final AsyncValue<IList<String>> roomIds = ref.watch(
+    contactsProvider(session).select(
+      (people) => people.derive(
+        (list) => [
+          for (final r
+              in list.where((p) => p.id == personId).firstOrNull?.routes ??
+                  const <Endpoint>[])
+            r.roomId,
+        ].lock,
+      ),
+    ),
   );
   // Whose messages these are is not known until the chats have loaded.
-  if (!people.hasValue) return people.derive((_) => const IListConst([]));
-  final Contact? person = people.requireValue
-      .where((p) => p.id == personId)
-      .firstOrNull;
-  if (person == null) return const AsyncData(IListConst([]));
+  if (!roomIds.hasValue) return roomIds.derive((_) => const IListConst([]));
+  final IList<String> ids = roomIds.requireValue;
+  if (ids.isEmpty) return const AsyncData(IListConst([]));
   final List<AsyncValue<IList<Event>>> parts = [
-    for (final r in person.routes)
-      ref.watch(timelineProvider(session, r.roomId)),
+    for (final String id in ids) ref.watch(timelineProvider(session, id)),
   ];
   final Profiles profiles = ref.watch(profilesProvider(session));
   final Iterable<AsyncValue<IList<Event>>> loaded = parts.where(
