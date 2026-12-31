@@ -395,7 +395,7 @@ class ThreadTrack {
 
     var (double a, double b) = box();
     final double wide = math.max(1, b - a);
-    shrink = math.min(1, room / wide);
+    shrink = math.min(1, math.max(0, room) / wide);
     // Too small to read well: a long line goes on into the space before the
     // picture. Every other word is in the middle.
     final double spare = shrink < _small
@@ -404,7 +404,7 @@ class ThreadTrack {
             math.max(0, width / 2 - room / 2 - 26 - _tail),
           )
         : 0;
-    shrink = math.min(1, (room + spare) / wide);
+    shrink = math.min(1, math.max(1, room + spare) / wide);
     for (var i = 0; i < 2; i++) {
       (a, b) = box();
       mid += (width + spare) / 2 - (a + b) / 2;

@@ -14,6 +14,7 @@ import "package:loom_ui_shell/src/features/inbox/application/thread_word.dart";
 import "package:loom_ui_shell/src/features/inbox/domain/thread_lines.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/thread_track.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
 import "package:loom_ui_shell/src/features/networks/down_networks.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -507,4 +508,112 @@ void main() {
     await t.pump();
     expect(thread(t).moving, isFalse);
   });
+
+  for (final width in [384.0, 412.0]) {
+    testWidgets(
+      "switching to Low priority never overlaps the knot at ${width.toInt()} dp",
+      (t) async {
+        loom.downBridges = const [
+          BridgeDown(
+            network: "whatsapp",
+            bot: "@sh-whatsappbot:beeper.local",
+            signedOut: true,
+            code: "wa-logged-out",
+            message: "Signed out from the phone",
+            since: 1700000000000,
+          ),
+          BridgeDown(
+            network: "signal",
+            bot: "@sh-signalbot:beeper.local",
+            signedOut: true,
+            code: "sig-logged-out",
+            message: "Signed out from the phone",
+            since: 1700000000000,
+          ),
+        ];
+        await open(t, width: width);
+        await t.pump(DownNetworks.every);
+        await t.pumpAndSettle();
+        expect(thread(t).saying!.knots, hasLength(2));
+
+        await t.tap(find.byType(InboxViewSwitcher));
+        await t.pumpAndSettle();
+        await t.tap(find.text("Low priority"));
+
+        // Track every 8 ms frame across the view swap and settle: once "Low
+        // priority" is visible, the knot must already sit clear of its right
+        // edge (never waiting for a slow feed/untangle reflow).
+        var sawLow = false;
+        for (var i = 0; i < 120; i++) {
+          await t.pump(_frame);
+          final InboxViewSwitcher switcher = t.widget<InboxViewSwitcher>(
+            find.byType(InboxViewSwitcher),
+          );
+          if (switcher.view != ChatsView.low) continue;
+          sawLow = true;
+          if (thread(t).name.shown == 0) continue;
+          final double lowRight = t
+              .getBottomRight(find.byType(InboxViewSwitcher))
+              .dx;
+          for (final List<Offset> strand in thread(t).drawn) {
+            for (final p in strand) {
+              if (p.dx > ThreadTrack.pinned && p.dy < 56) {
+                expect(
+                  p.dx,
+                  greaterThan(lowRight),
+                  reason:
+                      "frame $i at ${width.toInt()} dp: knot point $p overlaps Low priority (right=$lowRight)",
+                );
+              }
+            }
+          }
+        }
+        expect(sawLow, isTrue);
+        await t.pumpAndSettle();
+        final double lowRight = t
+            .getBottomRight(find.byType(InboxViewSwitcher))
+            .dx;
+        expect(thread(t).track!.wordLeft, greaterThan(lowRight));
+      },
+    );
+
+    testWidgets(
+      "switching to Low priority never overlaps a thread word at ${width.toInt()} dp",
+      (t) async {
+        await open(t, width: width);
+        word(t).say(const Line("one long string"));
+        await t.pumpAndSettle();
+
+        await t.tap(find.byType(InboxViewSwitcher));
+        await t.pumpAndSettle();
+        await t.tap(find.text("Low priority"));
+
+        for (var i = 0; i < 120; i++) {
+          await t.pump(_frame);
+          final InboxViewSwitcher switcher = t.widget<InboxViewSwitcher>(
+            find.byType(InboxViewSwitcher),
+          );
+          if (switcher.view != ChatsView.low || thread(t).name.shown == 0) {
+            continue;
+          }
+          final double lowRight = t
+              .getBottomRight(find.byType(InboxViewSwitcher))
+              .dx;
+          for (final List<Offset> strand in thread(t).drawn) {
+            for (final p in strand) {
+              if (p.dx > ThreadTrack.pinned && p.dy < 56) {
+                expect(
+                  p.dx,
+                  greaterThan(lowRight),
+                  reason:
+                      "frame $i at ${width.toInt()} dp: word point $p overlaps Low priority (right=$lowRight)",
+                );
+              }
+            }
+          }
+        }
+        await t.pumpAndSettle();
+      },
+    );
+  }
 }

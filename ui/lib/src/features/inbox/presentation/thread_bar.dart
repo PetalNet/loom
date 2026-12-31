@@ -275,7 +275,12 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
   /// Ties what is asked for once nothing else moves the thread.
   void _want(_Asked asked) {
     _asked = asked;
-    if (_due || _made == asked || _colors.isEmpty || _moving) return;
+    final bool resized =
+        _made != null &&
+        (_made!.width != asked.width || _made!.room != asked.room);
+    if (_due || _made == asked || _colors.isEmpty || (_moving && !resized)) {
+      return;
+    }
     _due = true;
     SchedulerBinding.instance.addPostFrameCallback((_) {
       _due = false;
@@ -286,12 +291,13 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
   void _tie() {
     final _Asked asked = _asked;
     final _Asked? made = _made;
-    if (made == asked || _colors.isEmpty || _moving) return;
+    final bool resized =
+        made != null && (made.width != asked.width || made.room != asked.room);
+    if (made == asked || _colors.isEmpty || (_moving && !resized)) return;
     final bool resting =
         widget.pull.resting &&
         !widget.pull.settling &&
         widget.position.value >= 1;
-    final bool resized = made != null && made.width != asked.width;
     // Search has it: the word changes once it is back.
     if (made != null && !resting && !resized && !_still) return;
     // A knot comes loose before it is undone.
@@ -308,15 +314,18 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
           ? (_still ? saying.then ?? saying.text : saying.text)
           : tangle * saying.knots.length,
       asked.width,
-      asked.room,
+      saying.text.isEmpty && saying.knots.isEmpty ? 188 : asked.room,
     );
     _made = asked;
     // Turned, or Search has it: it is simply there.
     if (_still || made == null && !resting || resized) {
       _before = null;
+      _plays = const [];
+      _clock.stop();
       _now = (track: fresh, saying: saying);
       _feed.value = 1;
       _tight.value = saying.act == Act.knot ? 1 : 0;
+      _finish();
       return;
     }
     final ThreadTrack? old = _now?.track;
@@ -530,14 +539,15 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
             final ThreadSaying? shown = _now?.saying;
             final bool on =
                 !_moving && !_still && shown == saying && saying.then != null;
+            final bool clear = room < 68 && saying.knots.isEmpty;
             _want((
-              saying: room < 68 && saying.knots.isEmpty
+              saying: clear
                   ? (text: "", act: Act.none, then: null, knots: saying.knots)
                   : on || shown?.text == saying.then && _followed == saying
                   ? _follow(saying)
                   : saying,
               width: width,
-              room: room < 68 ? 188 : room,
+              room: room,
             ));
           }
           final now = _Pulled.of(widget.pull, widget.position.value);
