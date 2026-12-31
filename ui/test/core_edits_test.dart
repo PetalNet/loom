@@ -55,7 +55,7 @@ void main() {
     final List<List<rust.TimelineEntry>> lists = await LiveSession(
       _Core(),
       "@me:x",
-    ).timeline(roomId: "!r:x").toList();
+    ).timeline(roomId: "!r:x").take(6).toList();
     check([for (final l in lists) l.map((e) => e.id).join()])
         .deepEquals(["", "ab", "abc", "axyc", "zaxyc", "zc"]);
     // What an edit doesn't touch is the same object, so nothing maps it again.

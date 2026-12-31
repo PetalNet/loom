@@ -55,16 +55,19 @@ class RoomList extends _$RoomList {
         ].lock,
       );
     }
-    final ready = Completer<void>();
+    // Start sync alongside the room list, and recover an errored list once
+    // sync comes back. Rooms already in SQLite/IndexedDB and local on-device
+    // iMessage rooms still load immediately even while offline.
+    var built = false;
     ref.listen(syncStatusProvider(session), (_, status) {
-      if (ready.isCompleted) return;
-      if (status.value case "running" || "synced") ready.complete();
+      if (built &&
+          (status.value == "synced" || status.value == "running") &&
+          state.hasError) {
+        ref.invalidateSelf();
+      }
     }, fireImmediately: true);
-    return Stream.fromFuture(ready.future).asyncExpand(
-      (_) => ref.mounted
-          ? session.rooms().map((r) => r.lock)
-          : const Stream.empty(),
-    );
+    built = true;
+    return session.rooms().map((r) => r.lock);
   }
 }
 

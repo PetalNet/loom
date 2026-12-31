@@ -1395,31 +1395,22 @@ void main() {
       final s = _Counting();
       final ProviderContainer c = containerFor(s);
       addTearDown(s.statuses.close);
-      final offline = Completer<void>();
       final ProviderSubscription<AsyncValue<IList<ThreadRow>>> inbox = c.listen(
         inboxRowsProvider(s),
-        (_, v) {
-          if (v.hasError && !offline.isCompleted) offline.complete();
-        },
+        (_, _) {},
       );
       final ProviderSubscription<AsyncValue<IList<Contact>>> people = c.listen(
         contactsProvider(s),
         (_, _) {},
       );
-      check(people.read().isLoading).isTrue();
-      final ProviderSubscription<AsyncValue<IList<Event>>> early = c.listen(
-        mergedConversationProvider(s, "ines"),
-        (_, _) {},
-      );
-      check(early.read().hasValue).isFalse();
-      early.close();
-      check(s.lists).equals(0);
+      c.listen(mergedConversationProvider(s, "ines"), (_, _) {}).close();
+      // Stored rooms load immediately even if sync starts offline.
       s.statuses.add("error:offline");
-      await offline.future;
-      check(inbox.read().hasError).isTrue();
-      check(people.read().hasError).isTrue();
-      s.statuses.add("running");
       await c.read(roomListProvider(s).future);
+      check(inbox.read().requireValue).isNotEmpty();
+      check(people.read().requireValue).isNotEmpty();
+      s.statuses.add("running");
+      await c.pump();
       final Contact p = s.book.contacts.firstWhere((p) => p.id == "ines");
       final MergedConversationProvider view = mergedConversationProvider(
         s,
@@ -1505,13 +1496,16 @@ void main() {
     s.statuses.add("synced");
     await settle();
     check(find.text("Can't load this chat").evaluate()).length.equals(1);
+    final Map<String, int> beforeRetry = {
+      for (final Endpoint r in p.routes) r.roomId: s.timelines[r.roomId] ?? 0,
+    };
 
     s.down = false;
     await t.tap(find.text("Try again"));
     await settle();
     check(find.text("Can't load this chat").evaluate()).isEmpty();
     for (final Endpoint r in p.routes) {
-      check(s.timelines[r.roomId]).equals(2);
+      check(s.timelines[r.roomId]).equals(beforeRetry[r.roomId]! + 1);
     }
   });
   test(
