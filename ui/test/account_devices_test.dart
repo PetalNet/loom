@@ -3,6 +3,7 @@ import "dart:convert";
 import "dart:io";
 
 import "package:checks/checks.dart";
+import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
@@ -1386,6 +1387,17 @@ void main() {
     await t.pumpAndSettle();
     return opened;
   }
+
+  testWidgets("device activity ticks through the last seconds", (t) async {
+    final account = _Account();
+    account.rows.first["seen"] = clock.now().millisecondsSinceEpoch - 58000;
+    await openDevices(t, account);
+    check(find.textContaining("Last active 58s")).findsOne();
+    await t.pump(const Duration(seconds: 1));
+    check(find.textContaining("Last active 59s")).findsOne();
+    await t.pump(const Duration(seconds: 1));
+    check(find.textContaining("Last active 1m")).findsOne();
+  });
 
   const approval =
       "https://matrix.example.org/_matrix/client/v3/auth/m.login.sso/fallback/web?session=proof";

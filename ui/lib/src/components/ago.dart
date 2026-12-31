@@ -69,6 +69,13 @@ String photoDayLabel(DateTime t, DateTime now, [String? locale]) {
   };
 }
 
+String watchAgo(WidgetRef ref, DateTime time) {
+  final (String label, Tick? tick) = ago(time, clock.now());
+  // A shared daily tick can be hours old when a new label first subscribes.
+  if (tick != null) ref.watch(nowProvider(tick));
+  return label;
+}
+
 /// [ago] for [time], refreshed with every other label in the same bucket.
 /// Labels off screen are disposed or paused, which stops their ticks.
 class Ago extends ConsumerWidget {
@@ -82,9 +89,7 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final (String label, Tick? tick) = ago(time, clock.now());
-    // A shared daily tick can be hours old when a new label first subscribes.
-    if (tick != null) ref.watch(nowProvider(tick));
+    final String label = watchAgo(ref, time);
     return Text("$prefix$label", style: style);
   }
 
