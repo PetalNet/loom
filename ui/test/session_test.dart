@@ -1549,9 +1549,9 @@ void ageTests() {
     "relative labels pick the right text and shared tick at each boundary",
     () {
       (String, Tick?) at(Duration d) => ago(now.subtract(d), now, "en_US");
-      check(at(const Duration(seconds: 5))).equals(("5s", Tick.second));
-      check(at(const Duration(seconds: 29))).equals(("29s", Tick.second));
-      check(at(const Duration(seconds: 37))).equals(("35s", Tick.fiveSeconds));
+      for (var second = 0; second < 60; second++) {
+        check(at(Duration(seconds: second))).equals(("${second}s", Tick.second));
+      }
       check(at(const Duration(seconds: 60))).equals(("1m", Tick.minute));
       check(at(const Duration(minutes: 59, seconds: 59)))
           .equals(("59m", Tick.minute));

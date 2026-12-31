@@ -10,7 +10,6 @@ part "clock.g.dart";
 /// changes at the same moment.
 enum Tick {
   second(Duration(seconds: 1)),
-  fiveSeconds(Duration(seconds: 5)),
   minute(Duration(minutes: 1)),
 
   /// Local midnight: "Yesterday", weekdays and dates only change then.
