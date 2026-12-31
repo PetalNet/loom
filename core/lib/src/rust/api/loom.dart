@@ -383,6 +383,11 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// highest role first. Fails for a bridged room.
   Future<List<RoomPerson>> moderatedPeople({required String roomId});
 
+  /// Tells the sync loop that the device's network changed or returned from
+  /// sleep: cancels any idle `/sync` HTTP wait (never an in-progress
+  /// response apply) and immediately probes with `timeout=0`.
+  Future<void> networkChanged();
+
   /// The newest event the server has given the room, which `mark_read`
   /// reads up to by default.
   Future<String?> newestEvent({required String roomId});

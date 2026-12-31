@@ -1,3 +1,4 @@
+import "dart:async";
 import "dart:io";
 
 import "package:flutter_test/flutter_test.dart";
@@ -188,4 +189,70 @@ void main() {
     await commitPush(event, 0, () async => fail("new account"));
     expect(prefs.getStringList("push.seen"), isNull);
   });
+
+  testWidgets(
+    "push resolution timeout stays above Rust's 15s catch-up deadline and retries on timeout",
+    (t) async {
+      // Aligned with Rust PUSH_DEADLINE (15s) + 5s headroom.
+      expect(pushResolveTimeout, greaterThanOrEqualTo(const Duration(seconds: 20)));
+
+      // A 15s catch-up finishes within the default timeout without timing out
+      // prematurely (unlike the old 10s limit).
+      var attempt = 0;
+      final posted = <String?>[];
+      final Future<bool> slowOk = retryPush(
+        current: () async => true,
+        waits: const [Duration.zero, Duration(seconds: 1)],
+        resolve: () async {
+          attempt++;
+          await Future<void>.delayed(const Duration(seconds: 15));
+          return rust.PushPreview_Message(
+            room: "DM",
+            sender: "sender",
+            senderId: "user",
+            body: "decrypted after catch-up",
+            isDirect: true,
+            ts: BigInt.one,
+          );
+        },
+        handle: (r) async => posted.add((r as rust.PushPreview_Message).body),
+      );
+      await t.pump(const Duration(seconds: 15));
+      expect(await slowOk, isTrue);
+      expect(attempt, 1);
+      expect(posted, ["decrypted after catch-up"]);
+
+      // An attempt that truly hangs past pushResolveTimeout times out cleanly
+      // and retries on the next attempt.
+      var timedOutAttempts = 0;
+      final postedAfterRetry = <String?>[];
+      final Future<bool> hungFirst = retryPush(
+        current: () async => true,
+        waits: const [Duration.zero, Duration(seconds: 1)],
+        resolve: () {
+          timedOutAttempts++;
+          if (timedOutAttempts == 1) {
+            return Completer<rust.PushPreview>().future;
+          }
+          return Future.syncValue(
+            rust.PushPreview_Message(
+              room: "DM",
+              sender: "sender",
+              senderId: "user",
+              body: "recovered on retry",
+              isDirect: true,
+              ts: BigInt.one,
+            ),
+          );
+        },
+        handle: (r) async =>
+            postedAfterRetry.add((r as rust.PushPreview_Message).body),
+      );
+      await t.pump(pushResolveTimeout);
+      await t.pump(const Duration(seconds: 1));
+      expect(await hungFirst, isTrue);
+      expect(timedOutAttempts, 2);
+      expect(postedAfterRetry, ["recovered on retry"]);
+    },
+  );
 }

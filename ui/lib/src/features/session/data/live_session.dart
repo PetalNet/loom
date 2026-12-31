@@ -524,6 +524,7 @@ class LiveSession
           yield* _subscribe(handle);
         },
         refresh: handle.fillPreviews,
+        kickSync: handle.networkChanged,
       );
     } finally {
       screen.dispose();
@@ -540,6 +541,7 @@ class LiveSession
     yield* monitorSync(
       subscribe: () => _subscribe(handle),
       refresh: handle.fillPreviews,
+      kickSync: handle.networkChanged,
     );
   }
 

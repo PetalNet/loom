@@ -381,6 +381,12 @@ Future<void> _deliver(
   }
 }
 
+/// Per-attempt timeout for resolving and decrypting a push notification.
+/// Kept above Rust's 15s `PUSH_DEADLINE` (with 5s headroom for fetching and
+/// decrypting the event) so Dart does not give up while `catch_up()` is still
+/// running.
+const pushResolveTimeout = Duration(seconds: 20);
+
 @visibleForTesting
 Future<bool> retryPush({
   required Future<bool> Function() current,
@@ -392,6 +398,7 @@ Future<bool> retryPush({
     Duration(seconds: 3),
     Duration(seconds: 6),
   ],
+  Duration resolveTimeout = pushResolveTimeout,
 }) async {
   // Not decrypted yet; its key usually follows. Post it without its text only
   // when the last try finds nothing better.
@@ -401,7 +408,7 @@ Future<bool> retryPush({
     if (!await current()) return false;
     var result = const rust.PushPreview.notFound();
     try {
-      result = await resolve().timeout(const Duration(seconds: 10));
+      result = await resolve().timeout(resolveTimeout);
     } on Object {
       trace("Notification attempt unavailable");
     }

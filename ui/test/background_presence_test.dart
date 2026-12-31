@@ -84,6 +84,9 @@ class _Core extends Fake implements rust.LoomSession {
   Future<void> fillPreviews() async {}
 
   @override
+  Future<void> networkChanged() async {}
+
+  @override
   Future<rust.PushPreview> resolveNotification({
     required String roomId,
     required String eventId,

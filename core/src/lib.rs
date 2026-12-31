@@ -129,7 +129,13 @@ pub(crate) fn http() -> Result<reqwest::Client> {
 #[cfg(not(target_family = "wasm"))]
 fn http_builder() -> reqwest::ClientBuilder {
     use reqwest::redirect::Policy;
+    use std::time::Duration;
     reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .tcp_keepalive(Duration::from_secs(15))
+        .http2_keep_alive_interval(Duration::from_secs(15))
+        .http2_keep_alive_timeout(Duration::from_secs(10))
+        .http2_keep_alive_while_idle(true)
         .tls_certs_only(root_certs())
         .tls_version_min(reqwest::tls::Version::TLS_1_2)
         .redirect(Policy::custom(|hop| {
@@ -839,8 +845,9 @@ const FULL_REFRESH: std::time::Duration = std::time::Duration::from_secs(300);
 // including outgoing key requests, before giving a stuck attempt a new start.
 const SYNC_DEADLINE: std::time::Duration = std::time::Duration::from_secs(90);
 
-/// The same for a push's short sync.
-const PUSH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+/// The same for a push's short sync (aligned below Dart's 20s per-attempt
+/// push resolution timeout so Dart does not give up mid-catch-up).
+const PUSH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// One subscription only. Unlike a Dart port failure this can wake a quiet
 /// stream, and remains cancelled if the consumer leaves before setup completes.
@@ -1099,6 +1106,60 @@ async fn tell_presence(client: &Client, online: bool) -> bool {
     }
 }
 
+/// Signals from OS network transitions, app resume, and push catch-up that
+/// wake the `/sync` loop or cancel an idle HTTP wait without ever aborting an
+/// in-progress response apply.
+#[derive(Clone)]
+struct SyncKick {
+    /// Incremented on any kick (push catch-up, resume, network change):
+    /// cancels idle long-polls (`timeout > 0`) and wakes backoff sleeps.
+    idle: tokio::sync::watch::Sender<u64>,
+    /// Incremented on OS network transitions or long resumes: also cancels a
+    /// `timeout = 0` HTTP wait that may be wedged on a dead socket.
+    network: tokio::sync::watch::Sender<u64>,
+    /// `(generation, ok)` of the latest completed sync tick; `None` once the
+    /// sync loop has stopped (stale keys, signed out, or `stop()`).
+    completed: tokio::sync::watch::Sender<Option<(u64, bool)>>,
+    /// Whether the sync loop task is alive.
+    alive: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Default for SyncKick {
+    fn default() -> Self {
+        Self {
+            idle: tokio::sync::watch::channel(0).0,
+            network: tokio::sync::watch::channel(0).0,
+            completed: tokio::sync::watch::channel(Some((0, true))).0,
+            alive: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+}
+
+impl SyncKick {
+    fn kick_idle(&self) -> u64 {
+        let mut next = 0;
+        self.idle.send_modify(|g| {
+            *g = g.wrapping_add(1);
+            next = *g;
+        });
+        next
+    }
+
+    fn network_changed(&self) {
+        self.kick_idle();
+        self.network.send_modify(|g| *g = g.wrapping_add(1));
+    }
+
+    fn note_completed(&self, generation: u64, ok: bool) {
+        self.completed.send_replace(Some((generation, ok)));
+    }
+
+    fn mark_stopped(&self) {
+        self.alive.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.completed.send_replace(None);
+    }
+}
+
 /// [`Client::sync_once`], with `from` set until the SDK has applied the
 /// response or the sync ends without one, including when it is dropped.
 async fn sync_once(
@@ -1108,6 +1169,29 @@ async fn sync_once(
     presence: &SyncPresence,
     settings: SyncSettings,
 ) -> matrix_sdk::Result<matrix_sdk::sync::SyncResponse> {
+    Ok(sync_once_cancellable(
+        client,
+        from,
+        members,
+        presence,
+        settings,
+        std::future::pending(),
+    )
+    .await?
+    .expect("pending future never cancels sync"))
+}
+
+/// Like [`sync_once`], except `cancel` may interrupt the HTTP wait before a
+/// response arrives. Once the server answers, the response is always applied
+/// and outgoing E2EE requests finish. Returns `Ok(None)` when cancelled idle.
+async fn sync_once_cancellable(
+    client: &Client,
+    from: &tokio::sync::watch::Sender<Option<Option<String>>>,
+    members: &members::Members,
+    presence: &SyncPresence,
+    settings: SyncSettings,
+    cancel: impl Future<Output = ()>,
+) -> matrix_sdk::Result<Option<matrix_sdk::sync::SyncResponse>> {
     /// A sync that ends any other way than well may have stored rooms
     /// nobody was told of.
     struct Told<'a>(&'a members::Members, bool);
@@ -1149,7 +1233,7 @@ async fn sync_once(
     let mut applied = client.subscribe_to_all_room_updates();
     let asked = presence.ask();
     let settings = settings.set_presence(asked.state());
-    let mut sync = std::pin::pin!(client.sync_once(settings));
+    let mut sync = std::pin::pin!(client.sync_once_or_cancel(settings, cancel));
     let updates = tokio::select! {
         biased;
         updates = response(&mut applied) => {
@@ -1160,6 +1244,12 @@ async fn sync_once(
             updates
         },
         res = &mut sync => {
+            if let Ok(None) = &res {
+                // Cancelled before any HTTP response arrived: nothing was
+                // stored and no rooms were missed.
+                told.1 = true;
+                return res;
+            }
             // It can end in the same poll as it reports its rooms.
             loop {
                 match applied.try_recv() {
@@ -1361,6 +1451,7 @@ impl KeysBefore {
 /// the lock and only to learn that there is news; its response is dropped.
 /// The server keeps to-device messages until a later `since` acknowledges
 /// them, so the short sync that follows under the lock gets the same ones.
+#[allow(clippy::too_many_arguments)]
 async fn guarded_sync(
     client: &Client,
     shared: Option<&SharedStore>,
@@ -1369,17 +1460,16 @@ async fn guarded_sync(
     members: &members::Members,
     presence: &SyncPresence,
     settings: SyncSettings,
-) -> Result<matrix_sdk::sync::SyncResponse> {
+    cancel: impl Future<Output = ()>,
+) -> Result<Option<matrix_sdk::sync::SyncResponse>> {
     use matrix_sdk::ruma::api::client::sync::sync_events;
     use std::time::Duration;
     let Some(shared) = shared else {
-        // The SDK's own /sync does not say when its answer has come, and
-        // giving it up while it takes in keys would lose them. It is left to
-        // end by itself; the server is told of a change beside it.
-        return sync_once(client, from, members, presence, settings)
+        return sync_once_cancellable(client, from, members, presence, settings, cancel)
             .await
             .sdk();
     };
+    let mut cancel = std::pin::pin!(cancel);
     if let Some(since) = since {
         const WAIT: Duration = Duration::from_secs(30);
         let began = Instant::now();
@@ -1402,6 +1492,9 @@ async fn guarded_sync(
                     res.sdk()?;
                     break;
                 },
+                () = &mut cancel => {
+                    return Ok(None);
+                },
                 () = presence.changed_from(&asked) => {},
             }
             left = WAIT.saturating_sub(began.elapsed());
@@ -1414,7 +1507,7 @@ async fn guarded_sync(
         .await
         .sdk()?;
     let settings = settings.timeout(Duration::ZERO);
-    let response = sync_once(client, from, members, presence, settings).await;
+    let response = sync_once_cancellable(client, from, members, presence, settings, cancel).await;
     // After the sync, which may have stored what no stream told of.
     shared.recount().await;
     response.sdk()
@@ -1465,6 +1558,7 @@ pub struct LoomClient {
     /// Whose stored members are known to be the server's (#414).
     pub(crate) members: Arc<members::Members>,
     sync_wake: Arc<tokio::sync::Notify>,
+    sync_kick: SyncKick,
     /// [`SYNC_DEADLINE`] and [`PUSH_DEADLINE`], but for tests.
     deadlines: (std::time::Duration, std::time::Duration),
     /// See [`SyncNews`].
@@ -2144,6 +2238,7 @@ impl LoomClient {
             synced_at: Default::default(),
             members: Default::default(),
             sync_wake: Default::default(),
+            sync_kick: Default::default(),
             deadlines: (SYNC_DEADLINE, PUSH_DEADLINE),
             sync_seen: Default::default(),
             ignored_here: Default::default(),
@@ -2581,6 +2676,10 @@ impl LoomClient {
         self.check_keys_once_synced();
         self.watch_sealed();
         let wake = self.sync_wake.clone();
+        let kick = self.sync_kick.clone();
+        kick.alive.store(true, Ordering::SeqCst);
+        let mut idle_rx = kick.idle.subscribe();
+        let mut net_rx = kick.network.subscribe();
         let client = self.client.clone();
         let news = self.sync_news();
         let mut queue_errors = client.send_queue().subscribe_errors();
@@ -2595,29 +2694,61 @@ impl LoomClient {
         let deadline = self.deadlines.0;
         let (told, teller) = (self.sync_presence.clone(), self.client.clone());
         let run = async move {
+            struct AliveGuard(SyncKick);
+            impl Drop for AliveGuard {
+                fn drop(&mut self) {
+                    self.0.mark_stopped();
+                }
+            }
+            let _alive = AliveGuard(kick.clone());
             let settings = SyncSettings::default().timeout(std::time::Duration::from_secs(30));
 
             let mut backoff = 1;
             let mut reconnecting = false;
+            let mut probe_now = false;
             let mut since: Option<String> = None;
             let mut refused = 0;
             let refusals = Arc::new(std::sync::atomic::AtomicU64::new(0));
             let mut session = client.subscribe_to_session_changes();
             loop {
+                // If a kick arrived while applying the previous response,
+                // immediately probe with timeout=0 next.
+                if idle_rx.has_changed().unwrap_or(false) || net_rx.has_changed().unwrap_or(false) {
+                    probe_now = true;
+                    backoff = 1;
+                    check_queues = true;
+                }
+                let attempt_gen = *idle_rx.borrow_and_update();
+                let _ = *net_rx.borrow_and_update();
                 let conflicts = refusals.load(Ordering::Relaxed);
                 let (sent, res) = {
                     let _g = lock.lock().await;
                     let before = news.before();
                     let sent = now_ms();
+                    let immediate = reconnecting || probe_now;
                     // Drop the expired request before releasing the lock.
                     // The SDK retains its last committed sync token.
-                    // After a failure the server is asked to answer at once:
-                    // a long poll would hide for 30 seconds that it is back.
-                    let (after, settings) = if reconnecting {
+                    // After a failure or kick, ask the server to answer at
+                    // once: a long poll would hide for 30 seconds that it is back.
+                    let (after, settings) = if immediate {
                         let now = std::time::Duration::ZERO;
                         (None, settings.clone().timeout(now))
                     } else {
                         (since.as_deref(), settings.clone())
+                    };
+                    let mut cancel_idle = idle_rx.clone();
+                    let mut cancel_net = net_rx.clone();
+                    let cancel = async move {
+                        if immediate {
+                            // Only an OS network transition aborts a timeout=0
+                            // probe; push bursts coalesce onto it instead.
+                            let _ = cancel_net.changed().await;
+                        } else {
+                            tokio::select! {
+                                _ = cancel_idle.changed() => {},
+                                _ = cancel_net.changed() => {},
+                            }
+                        }
                     };
                     let res = matrix_sdk_common::timeout::timeout(
                         stale_keys::counting(
@@ -2630,6 +2761,7 @@ impl LoomClient {
                                 &members,
                                 &presence,
                                 settings,
+                                cancel,
                             ),
                         ),
                         deadline,
@@ -2641,6 +2773,19 @@ impl LoomClient {
                         news.recover(&client, before).await;
                     }
                     (sent, res)
+                };
+                // Idle HTTP wait cancelled by a network transition or push
+                // kick: no response was stored, so immediately probe with
+                // timeout=0 and zero backoff.
+                let res = match res {
+                    Ok(Some(res)) => Ok(res),
+                    Ok(None) => {
+                        probe_now = true;
+                        backoff = 1;
+                        check_queues = true;
+                        continue;
+                    }
+                    Err(e) => Err(e),
                 };
                 // The SDK uploads keys around every /sync and only logs a
                 // refusal. A store the server keeps refusing is behind it
@@ -2697,16 +2842,22 @@ impl LoomClient {
                         outbox.resume(&client, rooms).await;
                         backoff = 1;
                         reconnecting = false;
+                        probe_now = false;
                         note_synced(&status, &synced_at, sent);
+                        kick.note_completed(attempt_gen, true);
                     }
                     Err(e) => {
                         warn!("sync: {e}");
                         status.send_replace(format!("error: {e}"));
-                        tokio::select! {
-                            _ = sleep(std::time::Duration::from_secs(backoff)) => {},
-                            _ = wake.notified() => {},
-                        }
-                        backoff = (backoff * 2).min(30);
+                        kick.note_completed(attempt_gen, false);
+                        let kicked = tokio::select! {
+                            biased;
+                            _ = net_rx.changed() => true,
+                            _ = idle_rx.changed() => true,
+                            _ = wake.notified() => false,
+                            _ = sleep(std::time::Duration::from_secs(backoff)) => false,
+                        };
+                        backoff = if kicked { 1 } else { (backoff * 2).min(30) };
                         reconnecting = true;
                         status.send_replace(RECONNECTING.to_owned());
                     }
@@ -2722,13 +2873,49 @@ impl LoomClient {
         Ok(())
     }
 
+    /// Tells the sync loop that connectivity changed or the device woke from
+    /// sleep: cancels any idle `/sync` HTTP wait (never an in-progress
+    /// response apply), resets backoff, and immediately probes with `timeout=0`.
+    pub fn network_changed(&self) {
+        self.sync_kick.network_changed();
+        self.sync_wake.notify_waiters();
+    }
+
+    /// Wakes a sleeping backoff or cancels an idle `/sync` long-poll without
+    /// cancelling an in-flight `timeout=0` probe or response apply.
+    pub fn kick_sync(&self) {
+        self.sync_kick.kick_idle();
+        self.sync_wake.notify_waiters();
+    }
+
     /// Runs one short sync when no sync loop is running, such as when a push
     /// arrives while the app is closed, so room keys and the event are known.
+    /// When the sync loop is running, kicks any wedged idle long-poll and waits
+    /// briefly for the resulting sync tick so room keys arrive before decryption.
     pub async fn catch_up(&self) -> Result<()> {
         if self.syncing.load(std::sync::atomic::Ordering::SeqCst) {
-            // An incoming push is evidence the network may be back.
+            if !self
+                .sync_kick
+                .alive
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Ok(());
+            }
+            let mut completed = self.sync_kick.completed.subscribe();
+            let target = self.sync_kick.kick_idle();
             self.sync_wake.notify_waiters();
-            return Ok(());
+            let wait = completed.wait_for(|state| match *state {
+                None => true,
+                Some((generation, _)) => generation >= target,
+            });
+            return match matrix_sdk_common::timeout::timeout(wait, self.deadlines.1).await {
+                Ok(Ok(state)) => match *state {
+                    None | Some((_, true)) => Ok(()),
+                    Some((_, false)) => Err(anyhow!("push catch-up sync failed")),
+                },
+                Ok(Err(_)) => Ok(()),
+                Err(_) => Err(anyhow!("push sync timed out")),
+            };
         }
         // When another sync holds the lock, waiting for it is enough: it
         // fetches the same events.
@@ -4121,6 +4308,7 @@ impl LoomClient {
         self.locals.close_all();
         self.syncing
             .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.sync_kick.mark_stopped();
         for t in self.tasks.lock().unwrap().drain(..) {
             t.abort();
         }
@@ -9597,6 +9785,261 @@ mod tests {
         assert_eq!(loom.tasks.lock().unwrap().len(), 6);
         loom.stop().await;
         assert!(loom.tasks.lock().unwrap().is_empty());
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn network_changed_cancels_idle_long_poll_and_probes_immediately() {
+        use serde_json::json;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+        use wiremock::{Mock, Request, ResponseTemplate, matchers::path_regex};
+
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let long_polls = Arc::new(AtomicUsize::new(0));
+        let probes = Arc::new(AtomicUsize::new(0));
+        let lp = long_polls.clone();
+        let pr = probes.clone();
+        Mock::given(path_regex("/sync$"))
+            .respond_with(move |r: &Request| {
+                let query = |key: &str| {
+                    r.url
+                        .query_pairs()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.into_owned())
+                };
+                let since = query("since");
+                let timeout = query("timeout").unwrap_or_default();
+                if since.is_none() {
+                    ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s1"}))
+                } else if timeout == "0" {
+                    let n = pr.fetch_add(1, Ordering::SeqCst) + 1;
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"next_batch": format!("probe{n}")}))
+                } else {
+                    lp.fetch_add(1, Ordering::SeqCst);
+                    // Simulate a wedged/dead long-poll socket that would hang 25s.
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_secs(25))
+                        .set_body_json(json!({"next_batch": "stale"}))
+                }
+            })
+            .mount(server.server())
+            .await;
+
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        // Wait for initial sync to finish and the idle long-poll to be in flight.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while states.recv().await.unwrap() != "synced" {}
+        })
+        .await
+        .unwrap();
+        eventually(|| async { long_polls.load(Ordering::SeqCst) >= 1 }).await;
+
+        // Trigger network change: cancels the 25s wedged poll and probes with timeout=0.
+        let began = web_time::Instant::now();
+        loom.network_changed();
+        let next = tokio::time::timeout(Duration::from_secs(5), states.recv())
+            .await
+            .expect("probed without waiting out the 25s poll")
+            .unwrap();
+        assert_eq!(next, "synced");
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        // After the probe succeeds, the loop resumes normal 30s long-polling.
+        eventually(|| async { long_polls.load(Ordering::SeqCst) >= 2 }).await;
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn network_changed_never_aborts_response_apply_or_key_upload() {
+        use serde_json::json;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+        use wiremock::{Mock, Request, ResponseTemplate, matchers::path_regex};
+
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let sync_answered = Arc::new(AtomicBool::new(false));
+        let post_upload_started = Arc::new(AtomicBool::new(false));
+        let probes = Arc::new(AtomicUsize::new(0));
+        let sa = sync_answered.clone();
+        let sa_upload = sync_answered.clone();
+        let pus = post_upload_started.clone();
+        let pr = probes.clone();
+
+        // Slow key upload runs inside sync_once after process_sync: a kick here
+        // must never abort the sync response or its outgoing E2EE requests.
+        Mock::given(path_regex("/keys/upload$"))
+            .respond_with(move |_: &Request| {
+                let mut resp = ResponseTemplate::new(200).set_body_json(json!({
+                    "one_time_key_counts": {"signed_curve25519": 50}
+                }));
+                if sa_upload.load(Ordering::SeqCst) {
+                    pus.store(true, Ordering::SeqCst);
+                    resp = resp.set_delay(Duration::from_millis(350));
+                }
+                resp
+            })
+            .mount(server.server())
+            .await;
+
+        Mock::given(path_regex("/sync$"))
+            .respond_with(move |r: &Request| {
+                let query = |key: &str| {
+                    r.url
+                        .query_pairs()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.into_owned())
+                };
+                let since = query("since");
+                let timeout = query("timeout").unwrap_or_default();
+                if since.is_none() {
+                    sa.store(true, Ordering::SeqCst);
+                    ResponseTemplate::new(200).set_body_json(json!({
+                        "next_batch": "s1",
+                        "device_one_time_keys_count": {"signed_curve25519": 0},
+                        "account_data": {
+                            "events": [{
+                                "type": super::LoomClient::HIDDEN,
+                                "content": {"events": ["$kept-during-kick"]}
+                            }]
+                        }
+                    }))
+                } else if timeout == "0" {
+                    pr.fetch_add(1, Ordering::SeqCst);
+                    ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s2"}))
+                } else {
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_secs(25))
+                        .set_body_json(json!({"next_batch": "s3"}))
+                }
+            })
+            .mount(server.server())
+            .await;
+
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        // Wait until process_sync has finished and post-sync key upload is running.
+        eventually(|| async { post_upload_started.load(Ordering::SeqCst) }).await;
+        // Fire network_changed right in the middle of the apply/keys phase.
+        loom.network_changed();
+        // The response is still applied completely, and the follow-up probe runs.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut synced = 0;
+            while synced < 2 {
+                if states.recv().await.unwrap() == "synced" {
+                    synced += 1;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(loom.hidden.borrow().contains("$kept-during-kick"));
+        assert!(probes.load(Ordering::SeqCst) >= 1);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn catch_up_while_syncing_kicks_idle_long_poll_and_waits_for_result() {
+        use serde_json::json;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+        use wiremock::{Mock, Request, ResponseTemplate, matchers::path_regex};
+
+        let server = own_server().await;
+        let client = server.client_builder().build().await;
+        let loom = super::LoomClient::new(client, std::env::temp_dir());
+        let long_polls = Arc::new(AtomicUsize::new(0));
+        let probes = Arc::new(AtomicUsize::new(0));
+        let lp = long_polls.clone();
+        let pr = probes.clone();
+
+        Mock::given(path_regex("/sync$"))
+            .respond_with(move |r: &Request| {
+                let query = |key: &str| {
+                    r.url
+                        .query_pairs()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.into_owned())
+                };
+                let since = query("since");
+                let timeout = query("timeout").unwrap_or_default();
+                if since.is_none() {
+                    ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s1"}))
+                } else if timeout == "0" {
+                    let n = pr.fetch_add(1, Ordering::SeqCst) + 1;
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(80))
+                        .set_body_json(json!({
+                            "next_batch": format!("p{n}"),
+                            "account_data": {
+                                "events": [{
+                                    "type": super::LoomClient::HIDDEN,
+                                    "content": {"events": ["$arrived-via-catch-up"]}
+                                }]
+                            }
+                        }))
+                } else {
+                    lp.fetch_add(1, Ordering::SeqCst);
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_secs(25))
+                        .set_body_json(json!({"next_batch": "stale"}))
+                }
+            })
+            .mount(server.server())
+            .await;
+
+        let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
+        loom.observe_sync(move |s| tx.send(s).is_ok())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while states.recv().await.unwrap() != "synced" {}
+        })
+        .await
+        .unwrap();
+        eventually(|| async { long_polls.load(Ordering::SeqCst) >= 1 }).await;
+
+        // Two concurrent pushes arrive while the long poll is wedged.
+        // Neither cancels the other's timeout=0 probe, and both return only
+        // after the kicked sync response has been applied.
+        let (a, b) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(loom.catch_up(), loom.catch_up())
+        })
+        .await
+        .expect("catch_up kicked the wedged long-poll and completed");
+        a.unwrap();
+        b.unwrap();
+        assert!(loom.hidden.borrow().contains("$arrived-via-catch-up"));
+        assert!(probes.load(Ordering::SeqCst) >= 1);
+        loom.stop().await;
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn native_http_clients_build_with_keepalives_and_connect_timeout() {
+        assert!(super::http().is_ok());
+        assert!(super::sdk_http().is_ok());
     }
 
     /// A room list of one quiet chat, the messages it shows of it, and a
@@ -16427,6 +16870,7 @@ mod shared_store_tests {
             &tab.members,
             &tab.sync_presence,
             SyncSettings::default(),
+            std::future::pending(),
         )
         .await
         .unwrap();
