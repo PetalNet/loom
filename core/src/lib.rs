@@ -1160,6 +1160,29 @@ impl SyncKick {
     }
 }
 
+/// Whether these are the rooms of a response. News of a chat on this
+/// device can come at any time, and names nothing else.
+fn of_response(updates: &matrix_sdk::sync::RoomUpdates) -> bool {
+    let mut rooms = updates.iter_all_room_ids().peekable();
+    rooms.peek().is_none() || !rooms.all(|id| matrix_sdk::local_rooms::is_local(id))
+}
+
+/// The rooms of the response, once it is applied.
+async fn next_room_updates(
+    applied: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdates>,
+    members: &members::Members,
+) -> Option<matrix_sdk::sync::RoomUpdates> {
+    loop {
+        match applied.recv().await {
+            Ok(updates) if !of_response(&updates) => {}
+            Ok(updates) => return Some(updates),
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                members.lost();
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
 /// [`Client::sync_once`], with `from` set until the SDK has applied the
 /// response or the sync ends without one, including when it is dropped.
 async fn sync_once(
@@ -1202,23 +1225,6 @@ async fn sync_once_cancellable(
             }
         }
     }
-    /// Whether these are the rooms of a response. News of a chat on this
-    /// device can come at any time, and names nothing else.
-    fn of_response(updates: &matrix_sdk::sync::RoomUpdates) -> bool {
-        let mut rooms = updates.iter_all_room_ids().peekable();
-        rooms.peek().is_none() || !rooms.all(|id| matrix_sdk::local_rooms::is_local(id))
-    }
-    /// The rooms of the response, once it is applied.
-    async fn response(
-        applied: &mut tokio::sync::broadcast::Receiver<matrix_sdk::sync::RoomUpdates>,
-    ) -> Option<matrix_sdk::sync::RoomUpdates> {
-        loop {
-            match applied.recv().await {
-                Ok(updates) if !of_response(&updates) => {}
-                other => return other.ok(),
-            }
-        }
-    }
     let mut told = Told(members, false);
     struct Clear<'a>(&'a tokio::sync::watch::Sender<Option<Option<String>>>);
     impl Drop for Clear<'_> {
@@ -1236,7 +1242,7 @@ async fn sync_once_cancellable(
     let mut sync = std::pin::pin!(client.sync_once_or_cancel(settings, cancel));
     let updates = tokio::select! {
         biased;
-        updates = response(&mut applied) => {
+        updates = next_room_updates(&mut applied, members) => {
             if let Some(updates) = &updates {
                 members.synced(updates);
                 told.1 = true;
@@ -1259,8 +1265,11 @@ async fn sync_once_cancellable(
                         room_details::joined(client, updates.joined.keys()).await;
                         break;
                     }
+                    Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                        members.lost();
+                    }
                     Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
-                    Err(_) => return res,
+                    Err(tokio::sync::broadcast::error::TryRecvError::Closed) => return res,
                 }
             }
             told.1 = res.is_ok();
@@ -1437,6 +1446,26 @@ impl KeysBefore {
     }
 }
 
+/// Whether a `/sync` response carried no events or updates at all (for
+/// example an idle 30-second long-poll timeout).
+fn is_empty_sync(res: &matrix_sdk::ruma::api::client::sync::sync_events::v3::Response) -> bool {
+    res.rooms.is_empty()
+        && res.to_device.is_empty()
+        && res.account_data.is_empty()
+        && res.device_lists.is_empty()
+        && res.presence.is_empty()
+}
+
+/// Outcome of a single [`guarded_sync`] tick.
+enum GuardedSync {
+    /// A full sync response was applied.
+    Synced(matrix_sdk::sync::SyncResponse),
+    /// An idle web long-poll returned no events; lock and short sync skipped.
+    Idle,
+    /// Idle HTTP wait was cancelled by a network transition or push kick.
+    Cancelled,
+}
+
 /// One /sync of the loop, starting after `since`, the loop's last response.
 ///
 /// Where tabs share the crypto store (`shared`), every tab keeps its own copy
@@ -1449,8 +1478,15 @@ impl KeysBefore {
 /// while held, and a tab holding it through a 30-second long poll would
 /// keep every other tab from sending. So the long poll runs first, without
 /// the lock and only to learn that there is news; its response is dropped.
-/// The server keeps to-device messages until a later `since` acknowledges
-/// them, so the short sync that follows under the lock gets the same ones.
+/// If the long poll finishes idle with no events, the lock and follow-up
+/// short sync are skipped completely (returning [`GuardedSync::Idle`]).
+/// Otherwise the server keeps to-device messages until a later `since`
+/// acknowledges them, so the short sync that follows under the lock gets the
+/// same ones.
+///
+/// On a shared store, `deadline` bounds only the network wait and lock
+/// acquisition, never an active `sync_once` already applying a response or
+/// keys under the lock.
 #[allow(clippy::too_many_arguments)]
 async fn guarded_sync(
     client: &Client,
@@ -1460,57 +1496,86 @@ async fn guarded_sync(
     members: &members::Members,
     presence: &SyncPresence,
     settings: SyncSettings,
+    deadline: std::time::Duration,
     cancel: impl Future<Output = ()>,
-) -> Result<Option<matrix_sdk::sync::SyncResponse>> {
+) -> Result<GuardedSync> {
     use matrix_sdk::ruma::api::client::sync::sync_events;
     use std::time::Duration;
     let Some(shared) = shared else {
-        return sync_once_cancellable(client, from, members, presence, settings, cancel)
-            .await
-            .sdk();
-    };
-    let mut cancel = std::pin::pin!(cancel);
-    if let Some(since) = since {
-        const WAIT: Duration = Duration::from_secs(30);
-        let began = Instant::now();
-        let mut left = WAIT;
-        loop {
-            let asked = presence.ask();
-            let mut news = sync_events::v3::Request::new();
-            news.since = Some(since.to_owned());
-            news.timeout = Some(left);
-            news.use_state_after = true;
-            news.set_presence = asked.state();
-            let patience = client.request_config().timeout(Duration::from_secs(60));
-            let news = client.send(news).with_request_config(patience);
-            // Nothing is lost with a wait given up: its answer would have
-            // been dropped, and the server still has everything after
-            // `since`. (The SDK renews an OAuth token in a task of its own.)
-            tokio::select! {
-                biased;
-                res = news.into_future() => {
-                    res.sdk()?;
-                    break;
-                },
-                () = &mut cancel => {
-                    return Ok(None);
-                },
-                () = presence.changed_from(&asked) => {},
-            }
-            left = WAIT.saturating_sub(began.elapsed());
-        }
-    }
-    share_store(client, &shared.holder).await?;
-    let _lease = client
-        .encryption()
-        .spin_lock_store(Some(60_000))
+        return matrix_sdk_common::timeout::timeout(
+            sync_once_cancellable(client, from, members, presence, settings, cancel),
+            deadline,
+        )
         .await
-        .sdk()?;
+        .map_err(|_| anyhow!("sync timed out"))
+        .and_then(|res| {
+            res.sdk()
+                .map(|opt| opt.map_or(GuardedSync::Cancelled, GuardedSync::Synced))
+        });
+    };
+    enum WaitOutcome<L> {
+        Locked(L),
+        Idle,
+        Cancelled,
+    }
+    let mut cancel = std::pin::pin!(cancel);
+    let wait_and_lock = async {
+        if let Some(since) = since {
+            const WAIT: Duration = Duration::from_secs(30);
+            let began = Instant::now();
+            let mut left = WAIT;
+            loop {
+                let asked = presence.ask();
+                let mut news = sync_events::v3::Request::new();
+                news.since = Some(since.to_owned());
+                news.timeout = Some(left);
+                news.use_state_after = true;
+                news.set_presence = asked.state();
+                let patience = client.request_config().timeout(Duration::from_secs(60));
+                let news = client.send(news).with_request_config(patience);
+                // Nothing is lost with a wait given up: its answer would have
+                // been dropped, and the server still has everything after
+                // `since`. (The SDK renews an OAuth token in a task of its own.)
+                tokio::select! {
+                    biased;
+                    res = news.into_future() => {
+                        let res = res.sdk()?;
+                        if is_empty_sync(&res) {
+                            return anyhow::Ok(WaitOutcome::Idle);
+                        }
+                        break;
+                    },
+                    () = &mut cancel => {
+                        return anyhow::Ok(WaitOutcome::Cancelled);
+                    },
+                    () = presence.changed_from(&asked) => {},
+                }
+                left = WAIT.saturating_sub(began.elapsed());
+            }
+        }
+        share_store(client, &shared.holder).await?;
+        let lease = client
+            .encryption()
+            .spin_lock_store(Some(60_000))
+            .await
+            .sdk()?;
+        anyhow::Ok(WaitOutcome::Locked(lease))
+    };
+    let _lease = match matrix_sdk_common::timeout::timeout(wait_and_lock, deadline)
+        .await
+        .map_err(|_| anyhow!("sync timed out"))??
+    {
+        WaitOutcome::Locked(lease) => lease,
+        WaitOutcome::Idle => return Ok(GuardedSync::Idle),
+        WaitOutcome::Cancelled => return Ok(GuardedSync::Cancelled),
+    };
     let settings = settings.timeout(Duration::ZERO);
     let response = sync_once_cancellable(client, from, members, presence, settings, cancel).await;
     // After the sync, which may have stored what no stream told of.
     shared.recount().await;
-    response.sdk()
+    response
+        .sdk()
+        .map(|opt| opt.map_or(GuardedSync::Cancelled, GuardedSync::Synced))
 }
 
 /// Waits while the SDK applies a /sync response and returns whether it was.
@@ -1591,8 +1656,9 @@ pub struct LoomClient {
             ),
         >,
     >,
-    /// "room|session" pairs `rescue_utds` already fetched from backup.
-    rescued: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// "room|session" pairs `rescue_sessions` is downloading, finished, or
+    /// cooling down after a transient failure.
+    rescued: Arc<Mutex<RescuedSessions>>,
     /// "Delete for me": event IDs hidden on this account's devices only.
     pub(crate) hidden: tokio::sync::watch::Sender<Hidden>,
     /// The account's `m.ignored_user_list`: user IDs whose messages are left
@@ -1623,7 +1689,7 @@ pub struct LoomClient {
     /// Held for a room while it is joined or asked to let this account in, so
     /// two taps are one request (#260).
     pub(crate) joining: Mutex<HashMap<OwnedRoomId, Arc<tokio::sync::Mutex<()>>>>,
-    tasks: Mutex<Vec<JoinHandle<()>>>,
+    tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
     outbox: Arc<outbox::Outbox>,
     notices: tokio::sync::broadcast::Sender<(String, String, actions::PushResult)>,
     notice_handler: tokio::sync::OnceCell<()>,
@@ -2272,7 +2338,7 @@ impl LoomClient {
             resent: Default::default(),
             started_chats: Default::default(),
             joining: Default::default(),
-            tasks: Mutex::new(Vec::new()),
+            tasks: Arc::new(Mutex::new(Vec::new())),
             outbox: Default::default(),
             notices: tokio::sync::broadcast::channel(256).0,
             notice_handler: Default::default(),
@@ -2750,25 +2816,21 @@ impl LoomClient {
                             }
                         }
                     };
-                    let res = matrix_sdk_common::timeout::timeout(
-                        stale_keys::counting(
-                            &refusals,
-                            guarded_sync(
-                                &client,
-                                shared.as_deref(),
-                                after,
-                                &sync_from,
-                                &members,
-                                &presence,
-                                settings,
-                                cancel,
-                            ),
+                    let res = stale_keys::counting(
+                        &refusals,
+                        guarded_sync(
+                            &client,
+                            shared.as_deref(),
+                            after,
+                            &sync_from,
+                            &members,
+                            &presence,
+                            settings,
+                            deadline,
+                            cancel,
                         ),
-                        deadline,
                     )
-                    .await
-                    .map_err(|_| anyhow!("sync timed out"))
-                    .and_then(|response| response);
+                    .await;
                     if res.is_err() {
                         news.recover(&client, before).await;
                     }
@@ -2778,8 +2840,9 @@ impl LoomClient {
                 // kick: no response was stored, so immediately probe with
                 // timeout=0 and zero backoff.
                 let res = match res {
-                    Ok(Some(res)) => Ok(res),
-                    Ok(None) => {
+                    Ok(GuardedSync::Synced(res)) => Ok(Some(res)),
+                    Ok(GuardedSync::Idle) => Ok(None),
+                    Ok(GuardedSync::Cancelled) => {
                         probe_now = true;
                         backoff = 1;
                         check_queues = true;
@@ -2823,8 +2886,10 @@ impl LoomClient {
                 }
                 match res {
                     Ok(res) => {
-                        since = Some(res.next_batch.clone());
-                        news.apply(&res);
+                        if let Some(res) = res {
+                            since = Some(res.next_batch.clone());
+                            news.apply(&res);
+                        }
                         // Recover pre-existing failures on start, then scan only
                         // after a recoverable failure or missed notifications.
                         loop {
@@ -2967,13 +3032,7 @@ impl LoomClient {
     }
 
     fn spawn(&self, fut: impl Future<Output = ()> + SendOutsideWasm + 'static) {
-        #[cfg(not(target_family = "wasm"))]
-        let task = runtime().spawn(fut);
-        #[cfg(target_family = "wasm")]
-        let task = matrix_sdk_common::executor::spawn(fut);
-        let mut tasks = self.tasks.lock().unwrap();
-        tasks.retain(|task| !task.is_finished());
-        tasks.push(task);
+        spawn_tracked(&self.tasks, fut);
     }
 
     fn spawn_subscription(
@@ -3597,16 +3656,17 @@ impl LoomClient {
         if !on_items(snapshot) {
             return Ok(());
         }
-        rescue_sessions(
-            &self.client,
-            &self.rescued,
-            room.room_id(),
-            bridged.encrypted_sessions,
-        )
-        .await;
-        let (client, rescued, room_id) = (
+        spawn_rescue(
+            &self.tasks,
             self.client.clone(),
             self.rescued.clone(),
+            room.room_id().to_owned(),
+            bridged.encrypted_sessions,
+        );
+        let (client, rescued, tasks, room_id) = (
+            self.client.clone(),
+            self.rescued.clone(),
+            self.tasks.clone(),
             room.room_id().to_owned(),
         );
         self.spawn_subscription(stop, async move {
@@ -3713,7 +3773,13 @@ impl LoomClient {
                 if !on_items(snapshot) {
                     break;
                 }
-                rescue_sessions(&client, &rescued, &room_id, bridged.encrypted_sessions).await;
+                spawn_rescue(
+                    &tasks,
+                    client.clone(),
+                    rescued.clone(),
+                    room_id.clone(),
+                    bridged.encrypted_sessions,
+                );
             }
         });
         Ok(())
@@ -6849,7 +6915,7 @@ struct Previews {
     fill: Arc<Mutex<FillState>>,
     unread: UnreadRooms,
     changes: tokio::sync::broadcast::Sender<Stale>,
-    rescued: Arc<Mutex<std::collections::HashSet<String>>>,
+    rescued: Arc<Mutex<RescuedSessions>>,
     ignored: tokio::sync::watch::Sender<Muted>,
     hidden: tokio::sync::watch::Sender<Hidden>,
 }
@@ -7307,12 +7373,68 @@ fn fallback(e: &matrix_sdk::deserialized_responses::TimelineEvent) -> Option<Fal
     ))
 }
 
+/// Per-session backup key rescue tracking.
+#[derive(Clone, Copy, Debug)]
+enum RescueEntry {
+    /// Download is currently running in a background task.
+    InFlight,
+    /// Key was downloaded, or the server confirmed it is not in backup.
+    Done,
+    /// Last attempt failed transiently or timed out; eligible to retry after
+    /// [`RESCUE_RETRY_COOLDOWN`].
+    FailedAt(Instant),
+}
+
+type RescuedSessions = HashMap<String, RescueEntry>;
+
+const RESCUE_KEY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const RESCUE_RETRY_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn spawn_tracked(
+    tasks: &Mutex<Vec<JoinHandle<()>>>,
+    fut: impl Future<Output = ()> + SendOutsideWasm + 'static,
+) {
+    #[cfg(not(target_family = "wasm"))]
+    let task = runtime().spawn(fut);
+    #[cfg(target_family = "wasm")]
+    let task = matrix_sdk_common::executor::spawn(fut);
+    let mut tasks = tasks.lock().unwrap();
+    tasks.retain(|task| !task.is_finished());
+    tasks.push(task);
+}
+
+fn spawn_rescue(
+    tasks: &Mutex<Vec<JoinHandle<()>>>,
+    client: Client,
+    tried: Arc<Mutex<RescuedSessions>>,
+    room_id: OwnedRoomId,
+    sessions: std::collections::BTreeSet<String>,
+) {
+    use matrix_sdk::encryption::backups::BackupState;
+    if sessions.is_empty() || client.encryption().backups().state() != BackupState::Enabled {
+        return;
+    }
+    spawn_tracked(tasks, async move {
+        rescue_sessions(&client, &tried, &room_id, sessions).await;
+    });
+}
+
+fn is_backup_key_not_found(err: &matrix_sdk::Error) -> bool {
+    err.as_client_api_error().is_some_and(|e| {
+        e.status_code.as_u16() == 404
+            || matches!(
+                e.error_kind(),
+                Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)
+            )
+    })
+}
+
 /// The SDK fetches a backup key only when an event first fails to decrypt.
 /// Events that failed before recovery, or that later load from the store,
 /// never ask again; this downloads their keys and has the event cache retry.
 async fn rescue_utds(
     client: &Client,
-    tried: &Mutex<std::collections::HashSet<String>>,
+    tried: &Mutex<RescuedSessions>,
     room_id: &matrix_sdk::ruma::RoomId,
     events: &[matrix_sdk::deserialized_responses::TimelineEvent],
 ) {
@@ -7338,32 +7460,108 @@ async fn rescue_utds(
 
 async fn rescue_sessions(
     client: &Client,
-    tried: &Mutex<std::collections::HashSet<String>>,
+    tried: &Mutex<RescuedSessions>,
+    room_id: &matrix_sdk::ruma::RoomId,
+    sessions: std::collections::BTreeSet<String>,
+) {
+    rescue_sessions_with(
+        client,
+        tried,
+        room_id,
+        sessions,
+        RESCUE_KEY_TIMEOUT,
+        RESCUE_RETRY_COOLDOWN,
+    )
+    .await;
+}
+
+async fn rescue_sessions_with(
+    client: &Client,
+    tried: &Mutex<RescuedSessions>,
     room_id: &matrix_sdk::ruma::RoomId,
     mut sessions: std::collections::BTreeSet<String>,
+    key_timeout: std::time::Duration,
+    retry_cooldown: std::time::Duration,
 ) {
     use matrix_sdk::encryption::backups::BackupState;
     if client.encryption().backups().state() != BackupState::Enabled {
         return;
     }
-    sessions.retain(|s| tried.lock().unwrap().insert(format!("{room_id}|{s}")));
+    {
+        let mut map = tried.lock().unwrap();
+        sessions.retain(|s| {
+            let key = format!("{room_id}|{s}");
+            let eligible = match map.get(&key) {
+                None => true,
+                Some(RescueEntry::FailedAt(at)) => at.elapsed() >= retry_cooldown,
+                Some(RescueEntry::InFlight | RescueEntry::Done) => false,
+            };
+            if eligible {
+                map.insert(key, RescueEntry::InFlight);
+            }
+            eligible
+        });
+    }
     if sessions.is_empty() {
         return;
     }
-    for s in &sessions {
-        if let Err(e) = client
-            .encryption()
-            .backups()
-            .download_room_key(room_id, s)
-            .await
-        {
-            warn!("backup key {s}: {e}");
+    // If this task is cancelled mid-flight, release any remaining InFlight
+    // entries so a later attempt can still download them.
+    struct ReleaseInFlight<'a> {
+        tried: &'a Mutex<RescuedSessions>,
+        keys: Vec<String>,
+    }
+    impl Drop for ReleaseInFlight<'_> {
+        fn drop(&mut self) {
+            let mut map = self.tried.lock().unwrap();
+            for key in &self.keys {
+                if matches!(map.get(key), Some(RescueEntry::InFlight)) {
+                    map.remove(key);
+                }
+            }
         }
     }
-    if let Some(ec) = client.event_cache() {
+    let _guard = ReleaseInFlight {
+        tried,
+        keys: sessions.iter().map(|s| format!("{room_id}|{s}")).collect(),
+    };
+    let mut downloaded = Vec::new();
+    for s in &sessions {
+        let key = format!("{room_id}|{s}");
+        let outcome = matrix_sdk_common::timeout::timeout(
+            client.encryption().backups().download_room_key(room_id, s),
+            key_timeout,
+        )
+        .await;
+        let mut map = tried.lock().unwrap();
+        match outcome {
+            Ok(Ok(true)) => {
+                map.insert(key, RescueEntry::Done);
+                downloaded.push(s.clone());
+            }
+            Ok(Ok(false)) => {
+                map.remove(&key);
+            }
+            Ok(Err(e)) if is_backup_key_not_found(&e) => {
+                warn!("backup key {s}: {e}");
+                map.insert(key, RescueEntry::Done);
+            }
+            Ok(Err(e)) => {
+                warn!("backup key {s}: {e}");
+                map.insert(key, RescueEntry::FailedAt(Instant::now()));
+            }
+            Err(_) => {
+                warn!("backup key {s}: timed out");
+                map.insert(key, RescueEntry::FailedAt(Instant::now()));
+            }
+        }
+    }
+    if !downloaded.is_empty()
+        && let Some(ec) = client.event_cache()
+    {
         ec.request_decryption(matrix_sdk::event_cache::DecryptionRetryRequest {
             room_id: room_id.to_owned(),
-            utd_session_ids: sessions.into_iter().collect(),
+            utd_session_ids: downloaded.into_iter().collect(),
             refresh_info_session_ids: Default::default(),
         });
     }
@@ -16870,6 +17068,7 @@ mod shared_store_tests {
             &tab.members,
             &tab.sync_presence,
             SyncSettings::default(),
+            SYNC_DEADLINE,
             std::future::pending(),
         )
         .await
@@ -17190,5 +17389,419 @@ mod shared_store_tests {
         assert!(only.shared_store.is_none());
         let lease = only.client.encryption().try_lock_store_once().await;
         assert!(lease.unwrap().is_none());
+    }
+
+    /// An idle long-poll response with no room, to-device, account-data,
+    /// device-list, or presence updates skips the store lock and the redundant
+    /// `sync_once(timeout=0)`.
+    #[tokio::test]
+    async fn empty_long_poll_skips_lock_and_short_sync() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        let two = tab(&server, &dir, Some("tab-two")).await;
+
+        // Hold the shared crypto store lock from tab one. If tab two tried to
+        // acquire the lock, it would block for the entire deadline.
+        share_store(&one.client, "tab-one").await.unwrap();
+        let _held = one
+            .client
+            .encryption()
+            .spin_lock_store(Some(60_000))
+            .await
+            .unwrap();
+        assert!(_held.is_some());
+
+        let before = sent(&server, "/sync").await.len();
+        let _empty = Mock::given(method("GET"))
+            .and(path_regex("/sync$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "idle1"
+            })))
+            .mount_as_scoped(server.server())
+            .await;
+
+        let res = guarded_sync(
+            &two.client,
+            two.shared_store.as_deref(),
+            Some("prev"),
+            &two.sync_from,
+            &two.members,
+            &two.sync_presence,
+            SyncSettings::default(),
+            Duration::from_secs(2),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(res, GuardedSync::Idle),
+            "idle long-poll returns Idle"
+        );
+        assert_eq!(
+            sent(&server, "/sync").await.len() - before,
+            1,
+            "skipped redundant timeout=0 sync_once"
+        );
+    }
+
+    /// A long-poll response that carries events acquires the lock and runs the
+    /// follow-up short `sync_once`.
+    #[tokio::test]
+    async fn non_empty_long_poll_acquires_lock_and_runs_short_sync() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+
+        let before = sent(&server, "/sync").await.len();
+        let _news = few_keys_left(&server).await;
+
+        let res = guarded_sync(
+            &one.client,
+            one.shared_store.as_deref(),
+            Some("prev"),
+            &one.sync_from,
+            &one.members,
+            &one.sync_presence,
+            SyncSettings::default(),
+            Duration::from_secs(10),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(res, GuardedSync::Synced(_)),
+            "non-empty long-poll ran short sync_once"
+        );
+        assert_eq!(
+            sent(&server, "/sync").await.len() - before,
+            2,
+            "long-poll plus locked timeout=0 sync_once"
+        );
+    }
+
+    /// `deadline` bounds waiting for the store lock, but once the lock is held
+    /// and `sync_once` is actively applying a response/keys it is never
+    /// aborted mid-apply.
+    #[tokio::test]
+    async fn deadline_bounds_lock_wait_not_active_sync_apply() {
+        let (server, dir) = with_a_chat().await;
+        let one = tab(&server, &dir, Some("tab-one")).await;
+        let two = tab(&server, &dir, Some("tab-two")).await;
+
+        // 1. Lock wait exceeds deadline -> times out cleanly.
+        share_store(&one.client, "tab-one").await.unwrap();
+        let held = one
+            .client
+            .encryption()
+            .spin_lock_store(Some(60_000))
+            .await
+            .unwrap();
+        assert!(held.is_some());
+        let timed_out = guarded_sync(
+            &two.client,
+            two.shared_store.as_deref(),
+            None,
+            &two.sync_from,
+            &two.members,
+            &two.sync_presence,
+            SyncSettings::default(),
+            Duration::from_millis(200),
+            std::future::pending(),
+        )
+        .await;
+        assert!(timed_out.is_err(), "lock wait must respect deadline");
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+
+        // 2. Lock acquired quickly, then sync_once takes longer than deadline
+        //    (e.g. applying keys/response under lock) -> completes without dropping.
+        let _slow_sync = Mock::given(method("GET"))
+            .and(path_regex("/sync$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(500))
+                    .set_body_json(json!({
+                        "next_batch": "slow_apply_1",
+                        "device_one_time_keys_count": {"signed_curve25519": 50}
+                    })),
+            )
+            .mount_as_scoped(server.server())
+            .await;
+
+        let finished = guarded_sync(
+            &two.client,
+            two.shared_store.as_deref(),
+            None,
+            &two.sync_from,
+            &two.members,
+            &two.sync_presence,
+            SyncSettings::default(),
+            Duration::from_millis(250),
+            std::future::pending(),
+        )
+        .await;
+        assert!(
+            matches!(finished, Ok(GuardedSync::Synced(_))),
+            "active sync_once under lock must finish even past deadline: {}",
+            finished.is_ok()
+        );
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod sync_resilience_tests {
+    use super::*;
+    use matrix_sdk::config::{RequestConfig, StoreConfig};
+    use matrix_sdk::cross_process_lock::CrossProcessLockConfig;
+    use matrix_sdk::ruma::{device_id, room_id, user_id};
+    use matrix_sdk::test_utils::mocks::MatrixMockServer;
+    use matrix_sdk_base::crypto::store::{IntoCryptoStore, MemoryStore};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use wiremock::{
+        Mock, ResponseTemplate,
+        matchers::{method, path_regex},
+    };
+
+    /// `next_room_updates` handles `RecvError::Lagged` by calling
+    /// `members.lost()` and continuing to wait for the real sync update rather
+    /// than returning `None` prematurely.
+    #[tokio::test]
+    async fn next_room_updates_marks_members_lost_and_keeps_waiting_on_lagged() {
+        let (tx, mut rx) = tokio::sync::broadcast::channel::<matrix_sdk::sync::RoomUpdates>(1);
+        let members = members::Members::default();
+        let mut watch = members.subscribe();
+        let initial_version = *watch.borrow_and_update();
+
+        // Overflow the 1-slot channel so rx's next recv() sees RecvError::Lagged.
+        let _ = tx.send(matrix_sdk::sync::RoomUpdates::default());
+        let _ = tx.send(matrix_sdk::sync::RoomUpdates::default());
+
+        let got =
+            tokio::time::timeout(Duration::from_secs(2), next_room_updates(&mut rx, &members))
+                .await
+                .expect("did not hang");
+
+        assert!(
+            got.is_some(),
+            "kept waiting after Lagged and received update"
+        );
+        assert!(
+            *watch.borrow_and_update() > initial_version,
+            "members.lost() notified subscribers on Lagged"
+        );
+    }
+
+    async fn client_with_backup(server: &MatrixMockServer) -> Client {
+        server.mock_crypto_endpoints_preset().await;
+        Mock::given(method("POST"))
+            .and(path_regex("/room_keys/version$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "1"})))
+            .mount(server.server())
+            .await;
+        Mock::given(method("PUT"))
+            .and(path_regex("/room_keys/keys$"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"count": 1, "etag": "a"})),
+            )
+            .mount(server.server())
+            .await;
+        let store = MemoryStore::new().into_crypto_store();
+        let stores = StoreConfig::new(CrossProcessLockConfig::SingleProcess).crypto_store(store);
+        let client = server
+            .client_builder_for_crypto_end_to_end(
+                user_id!("@mira:loom.test"),
+                device_id!("RESCUEDEVICE"),
+            )
+            .on_builder(|b| {
+                b.store_config(stores)
+                    .request_config(RequestConfig::new().disable_retry())
+            })
+            .build()
+            .await;
+        client.encryption().backups().create().await.unwrap();
+        client
+    }
+
+    /// `spawn_rescue` returns immediately without awaiting a stalled backup
+    /// download.
+    #[tokio::test]
+    async fn spawn_rescue_is_non_blocking_when_backup_stalls() {
+        let server = crate::tests::own_server().await;
+        let client = client_with_backup(&server).await;
+
+        let _hang = Mock::given(method("GET"))
+            .and(path_regex("/room_keys/keys/"))
+            .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(30)))
+            .mount_as_scoped(server.server())
+            .await;
+
+        let tasks = Mutex::new(Vec::new());
+        let tried = Arc::new(Mutex::new(RescuedSessions::new()));
+        let sessions = ["sess-stalled".to_owned()].into_iter().collect();
+
+        let started = Instant::now();
+        spawn_rescue(
+            &tasks,
+            client,
+            tried,
+            room_id!("!walks:loom.test").to_owned(),
+            sessions,
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "spawn_rescue must not block the caller"
+        );
+        for t in tasks.lock().unwrap().drain(..) {
+            t.abort();
+        }
+    }
+
+    /// Transient backup errors and timeouts are retried after cooldown instead
+    /// of permanently blacklisting the session; a 404 is marked permanently
+    /// done.
+    #[tokio::test]
+    async fn rescue_sessions_retries_after_transient_error_and_stops_on_not_found() {
+        let server = crate::tests::own_server().await;
+        let client = client_with_backup(&server).await;
+        let room = room_id!("!walks:loom.test");
+        let tried = Mutex::new(RescuedSessions::new());
+
+        // 1. Transient 500 error -> marks FailedAt, retries after cooldown.
+        let transient_hits = Arc::new(AtomicUsize::new(0));
+        let hits = transient_hits.clone();
+        let _transient = Mock::given(method("GET"))
+            .and(path_regex("/room_keys/keys/.*sess-flaky"))
+            .respond_with(move |_: &wiremock::Request| {
+                hits.fetch_add(1, Ordering::SeqCst);
+                ResponseTemplate::new(500).set_body_json(json!({
+                    "errcode": "M_UNKNOWN",
+                    "error": "temporary failure"
+                }))
+            })
+            .mount_as_scoped(server.server())
+            .await;
+
+        let flaky: std::collections::BTreeSet<String> =
+            ["sess-flaky".to_owned()].into_iter().collect();
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            flaky.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(80),
+        )
+        .await;
+        assert_eq!(transient_hits.load(Ordering::SeqCst), 1);
+
+        // Immediately within cooldown: skipped.
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            flaky.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(80),
+        )
+        .await;
+        assert_eq!(transient_hits.load(Ordering::SeqCst), 1);
+
+        // After cooldown elapses: retried!
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            flaky,
+            Duration::from_secs(2),
+            Duration::from_millis(80),
+        )
+        .await;
+        assert_eq!(transient_hits.load(Ordering::SeqCst), 2);
+
+        // 2. Timed-out download -> bounded by key_timeout and retried after cooldown.
+        let slow_hits = Arc::new(AtomicUsize::new(0));
+        let hits = slow_hits.clone();
+        let _slow = Mock::given(method("GET"))
+            .and(path_regex("/room_keys/keys/.*sess-slow"))
+            .respond_with(move |_: &wiremock::Request| {
+                hits.fetch_add(1, Ordering::SeqCst);
+                ResponseTemplate::new(500).set_delay(Duration::from_secs(5))
+            })
+            .mount_as_scoped(server.server())
+            .await;
+
+        let slow: std::collections::BTreeSet<String> =
+            ["sess-slow".to_owned()].into_iter().collect();
+        let t0 = Instant::now();
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            slow.clone(),
+            Duration::from_millis(100),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert!(
+            t0.elapsed() < Duration::from_secs(2),
+            "key download was bounded by key_timeout"
+        );
+        assert_eq!(slow_hits.load(Ordering::SeqCst), 1);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            slow,
+            Duration::from_millis(100),
+            Duration::from_millis(50),
+        )
+        .await;
+        assert_eq!(slow_hits.load(Ordering::SeqCst), 2);
+
+        // 3. Definitively not in backup (404 M_NOT_FOUND) -> marked Done, never retried.
+        let missing_hits = Arc::new(AtomicUsize::new(0));
+        let hits = missing_hits.clone();
+        let _missing = Mock::given(method("GET"))
+            .and(path_regex("/room_keys/keys/.*sess-missing"))
+            .respond_with(move |_: &wiremock::Request| {
+                hits.fetch_add(1, Ordering::SeqCst);
+                ResponseTemplate::new(404).set_body_json(json!({
+                    "errcode": "M_NOT_FOUND",
+                    "error": "No backup found"
+                }))
+            })
+            .mount_as_scoped(server.server())
+            .await;
+
+        let missing: std::collections::BTreeSet<String> =
+            ["sess-missing".to_owned()].into_iter().collect();
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            missing.clone(),
+            Duration::from_secs(2),
+            Duration::from_millis(20),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        rescue_sessions_with(
+            &client,
+            &tried,
+            room,
+            missing,
+            Duration::from_secs(2),
+            Duration::from_millis(20),
+        )
+        .await;
+        assert_eq!(
+            missing_hits.load(Ordering::SeqCst),
+            1,
+            "404 M_NOT_FOUND must not be retried"
+        );
     }
 }

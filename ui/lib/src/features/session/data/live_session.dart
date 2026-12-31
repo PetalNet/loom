@@ -21,6 +21,7 @@ import "../../media/data/link_preview_service.dart";
 import "../../settings/application/control.dart";
 import "../domain/session.dart";
 import "record_watch.dart";
+import "resilient_stream.dart";
 import "saved_identity.dart"
     if (dart.library.js_interop) "saved_identity_web.dart";
 import "sync_monitor.dart";
@@ -583,19 +584,23 @@ class LiveSession
   int _unknown = 0;
 
   @override
-  Stream<List<RoomSummary>> rooms() async* {
-    final rust.LoomSession session = await ready;
-    final rust.SubscriptionCancellation stop =
-        await rust.SubscriptionCancellation.create();
-    try {
-      var rooms = const <RoomSummary>[];
-      yield* session
-          .rooms(cancellation: stop)
-          .map((e) => rooms = _edited(rooms, e.start, e.remove, e.insert));
-    } finally {
-      unawaited(stop.cancel());
-    }
-  }
+  Stream<List<RoomSummary>> rooms() => resilientEditedStream(
+    subscribe: () async {
+      final rust.LoomSession session = await ready;
+      final rust.SubscriptionCancellation stop =
+          await rust.SubscriptionCancellation.create();
+      try {
+        return (
+          stream: session.rooms(cancellation: stop),
+          cancel: stop.cancel,
+        );
+      } on Object {
+        unawaited(stop.cancel().catchError((Object _) {}));
+        rethrow;
+      }
+    },
+    apply: (rooms, e) => _edited(rooms, e.start, e.remove, e.insert),
+  );
 
   Stream<BigInt> contactsUpdates() async* {
     final rust.LoomSession session = await ready;
@@ -609,19 +614,28 @@ class LiveSession
   }
 
   @override
-  Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
-    final rust.LoomSession session = await ready;
-    final rust.SubscriptionCancellation stop =
-        await rust.SubscriptionCancellation.create();
-    try {
-      var entries = const <TimelineEntry>[];
-      yield* session
-          .timeline(roomId: roomId, thread: _thread, cancellation: stop)
-          .map((e) => entries = _edited(entries, e.start, e.remove, e.insert));
-    } finally {
-      unawaited(stop.cancel());
-    }
-  }
+  Stream<List<TimelineEntry>> timeline({required String roomId}) =>
+      resilientEditedStream(
+        subscribe: () async {
+          final rust.LoomSession session = await ready;
+          final rust.SubscriptionCancellation stop =
+              await rust.SubscriptionCancellation.create();
+          try {
+            return (
+              stream: session.timeline(
+                roomId: roomId,
+                thread: _thread,
+                cancellation: stop,
+              ),
+              cancel: stop.cancel,
+            );
+          } on Object {
+            unawaited(stop.cancel().catchError((Object _) {}));
+            rethrow;
+          }
+        },
+        apply: (entries, e) => _edited(entries, e.start, e.remove, e.insert),
+      );
 
   @override
   Future<bool> paginateBack({required String roomId, required int count}) =>
