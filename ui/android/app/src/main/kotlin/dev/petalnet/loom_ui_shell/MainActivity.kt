@@ -143,6 +143,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         MatrixDelivery.register(this, flutterEngine)
+        NetworkMonitor.attach(applicationContext, flutterEngine)
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -254,6 +255,7 @@ class MainActivity : FlutterActivity() {
         contacts.detach()
         engines.detach()
         MatrixDelivery.detach(flutterEngine)
+        NetworkMonitor.detach(flutterEngine)
         localIMessage.detach()
         transcripts?.detach()
         transcripts = null

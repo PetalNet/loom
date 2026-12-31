@@ -42,6 +42,18 @@ internal class MatrixDelivery private constructor(private val app: Context) {
         private val validScope = Regex("[0-9a-f]{32,64}")
         private var active: MatrixDelivery? = null
         private var pending: CompletableFuture<Boolean>? = null
+        // Set when background delivery stopped due to offline startup timeout
+        // or transient failure so NetworkMonitor restarts it when connectivity
+        // returns.
+        private var needsNetworkRecovery = false
+
+        fun needsRecovery(): Boolean = needsNetworkRecovery
+
+        fun onNetworkRestored(app: Context) {
+            if (active == null && pending == null && needsNetworkRecovery && enabled(app)) {
+                start(app)
+            }
+        }
 
         private fun foreground() = screens.values.any { it.resumed && !it.activity.isFinishing }
         private fun preferences(context: Context) =
@@ -99,7 +111,11 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                             BackgroundDeliveryGate(app.noBackupFilesDir).setEnabled(enabled)
                         }.getOrDefault(false)
                         if (enabled == false && saved) {
-                            stopDelivery().whenComplete { _, _ -> result.success(true) }
+                            needsNetworkRecovery = false
+                            stopDelivery().whenComplete { _, _ ->
+                                NetworkMonitor.maybeStop()
+                                result.success(true)
+                            }
                         } else {
                             result.success(saved)
                         }
@@ -125,8 +141,12 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                         }
                     }
                     "disable", "signOut" -> {
+                        needsNetworkRecovery = false
                         val cleared = save(app, preference(app).stop(signOut = call.method == "signOut"))
-                        stopDelivery().whenComplete { _, _ -> result.success(cleared) }
+                        stopDelivery().whenComplete { _, _ ->
+                            NetworkMonitor.maybeStop()
+                            result.success(cleared)
+                        }
                     }
                     else -> result.notImplemented()
                 }
@@ -195,6 +215,7 @@ internal class MatrixDelivery private constructor(private val app: Context) {
     private var state = "starting"
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
+    private var startupTimeout: Runnable? = null
     private var closing = false
     private val closed = CompletableFuture<Unit>()
     private fun authorized() = !closing && account != null && account == scope(app) && allowed(app)
@@ -227,9 +248,17 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                                 preferences(app).edit().remove("scope").commit()
                             }
                             result.success(true)
-                            if (next == "signedOut" || next == "failed") {
+                            if (next == "signedOut") {
+                                needsNetworkRecovery = false
+                                main.post { close() }
+                            } else if (next == "failed") {
+                                if (authorized()) {
+                                    needsNetworkRecovery = true
+                                    NetworkMonitor.ensureStarted(app)
+                                }
                                 main.post { close() }
                             } else {
+                                needsNetworkRecovery = false
                                 state = checkNotNull(next)
                             }
                         }
@@ -238,11 +267,22 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                 }
             }
         }
+        NetworkMonitor.attach(app, worker)
         worker.dartExecutor.executeDartEntrypoint(
             DartExecutor.DartEntrypoint.createDefault(), listOf("--loom-matrix-delivery"),
         )
         main.postDelayed(checkAuthorization, 30_000)
-        main.postDelayed({ if (engine === worker && state == "starting") close() }, 90_000)
+        val timeout = Runnable {
+            if (engine === worker && state == "starting") {
+                if (authorized()) {
+                    needsNetworkRecovery = true
+                    NetworkMonitor.ensureStarted(app)
+                }
+                close()
+            }
+        }
+        startupTimeout = timeout
+        main.postDelayed(timeout, 90_000)
     }
 
     private fun close(): CompletableFuture<Unit> {
@@ -250,6 +290,8 @@ internal class MatrixDelivery private constructor(private val app: Context) {
         closing = true
         state = "stopping"
         main.removeCallbacks(checkAuthorization)
+        startupTimeout?.let { main.removeCallbacks(it) }
+        startupTimeout = null
         val endpoint = channel
         if (endpoint == null) finish()
         else {
@@ -274,12 +316,18 @@ internal class MatrixDelivery private constructor(private val app: Context) {
     private fun dispose() {
         closing = true
         main.removeCallbacks(checkAuthorization)
+        startupTimeout?.let { main.removeCallbacks(it) }
+        startupTimeout = null
         channel?.setMethodCallHandler(null)
         channel = null
         val worker = engine
         engine = null
-        runCatching { worker?.destroy() }
+        if (worker != null) {
+            NetworkMonitor.detach(worker)
+            runCatching { worker.destroy() }
+        }
         if (active === this) active = null
+        NetworkMonitor.maybeStop()
         closed.complete(Unit)
     }
 }

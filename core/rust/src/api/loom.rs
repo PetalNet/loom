@@ -1130,6 +1130,13 @@ impl LoomSession {
         on_rt(async move { c.observe_sync(move |s| sink.add(s).is_ok()).await }).await
     }
 
+    /// Tells the sync loop that the device's network changed or returned from
+    /// sleep: cancels any idle `/sync` HTTP wait (never an in-progress
+    /// response apply) and immediately probes with `timeout=0`.
+    pub async fn network_changed(&self) {
+        self.inner.network_changed();
+    }
+
     pub async fn rooms(
         &self,
         cancellation: &SubscriptionCancellation,

@@ -1,9 +1,11 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter/widgets.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:loom_ui_shell/src/features/session/data/sync_monitor.dart";
+import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
   testWidgets(
@@ -88,5 +90,169 @@ void main() {
       unawaited(sub.cancel());
       await t.pump();
     },
+  );
+
+  testWidgets(
+    "resume kicks sync only after staying in background past the threshold",
+    (t) async {
+      await t.pumpWidget(const SizedBox());
+      final sources = <StreamController<String>>[];
+      var kicks = 0;
+      var refreshes = 0;
+      final StreamSubscription<String> sub = monitorSync(
+        subscribe: () {
+          final source = StreamController<String>();
+          sources.add(source);
+          return source.stream;
+        },
+        refresh: () async {
+          refreshes++;
+        },
+        kickSync: () async {
+          kicks++;
+        },
+      ).listen((_) {});
+      addTearDown(() => unawaited(sub.cancel()));
+      sources.single.add("synced");
+      await t.pump();
+
+      void goBackground() {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      }
+
+      void goForeground() {
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+
+      // Brief trip to the background (< 15s): refresh previews, do not kick.
+      goBackground();
+      await t.pump(const Duration(seconds: 10));
+      goForeground();
+      await t.pump();
+      check(refreshes).equals(1);
+      check(kicks).equals(0);
+
+      // Longer stay in background (> 15s): kick sync to clear any dead socket.
+      goBackground();
+      await t.pump(const Duration(seconds: 20));
+      goForeground();
+      await t.pump();
+      check(refreshes).equals(2);
+      check(kicks).equals(1);
+
+      // Once sync permanently ended, resume no longer kicks it.
+      sources.single.add(staleKeys);
+      await t.pump();
+      goBackground();
+      await t.pump(const Duration(seconds: 20));
+      goForeground();
+      await t.pump();
+      check(kicks).equals(1);
+      unawaited(sub.cancel());
+      await t.pump();
+    },
+  );
+
+  testWidgets(
+    "network transitions kick sync and reconnect dropped streams immediately",
+    (t) async {
+      await t.pumpWidget(const SizedBox());
+      final sources = <StreamController<String>>[];
+      void Function({required bool kick})? notifyNetwork;
+      var kicks = 0;
+      var disposedWatch = false;
+      final StreamSubscription<String> sub = monitorSync(
+        subscribe: () {
+          final source = StreamController<String>();
+          sources.add(source);
+          return source.stream;
+        },
+        refresh: () async {},
+        kickSync: () async {
+          kicks++;
+        },
+        watchNetwork: (onChange) {
+          notifyNetwork = onChange;
+          return () => disposedWatch = true;
+        },
+      ).listen((_) {});
+      addTearDown(() => unawaited(sub.cancel()));
+      sources.single.add("synced");
+      await t.pump();
+
+      // Active network change kicks Rust without replacing a healthy stream.
+      notifyNetwork!(kick: true);
+      await t.pump();
+      check(kicks).equals(1);
+      check(sources).length.equals(1);
+
+      // Secondary engine notification reconnects a dropped stream without a
+      // second Rust kick.
+      unawaited(sources.single.close());
+      await t.pump();
+      check(sources).length.equals(1);
+      notifyNetwork!(kick: false);
+      await t.pump();
+      check(kicks).equals(1);
+      check(sources).length.equals(2);
+
+      // Network event after sync permanently ended does not kick.
+      sources.last.add(signedOut);
+      await t.pump();
+      notifyNetwork!(kick: true);
+      await t.pump();
+      check(kicks).equals(1);
+
+      unawaited(sub.cancel());
+      await t.pump();
+      check(disposedWatch).isTrue();
+    },
+  );
+
+  testWidgets(
+    "Android network channel routes changed events to monitorSync",
+    (t) async {
+      await t.pumpWidget(const SizedBox());
+      final sources = <StreamController<String>>[];
+      var kicks = 0;
+      final StreamSubscription<String> sub = monitorSync(
+        subscribe: () {
+          final source = StreamController<String>();
+          sources.add(source);
+          return source.stream;
+        },
+        refresh: () async {},
+        kickSync: () async {
+          kicks++;
+        },
+      ).listen((_) {});
+      addTearDown(() => unawaited(sub.cancel()));
+      sources.single.add("synced");
+      await t.pump();
+
+      const channel = MethodChannel("dev.petalnet.loom/network");
+      await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall("changed", true)),
+        (_) {},
+      );
+      await t.pump();
+      check(kicks).equals(1);
+
+      await t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall("changed", false)),
+        (_) {},
+      );
+      await t.pump();
+      check(kicks).equals(1);
+      unawaited(sub.cancel());
+      await t.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 }

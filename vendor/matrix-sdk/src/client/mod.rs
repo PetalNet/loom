@@ -3723,6 +3723,23 @@ impl Client {
         &self,
         sync_settings: crate::config::SyncSettings,
     ) -> Result<SyncResponse> {
+        Ok(self
+            .sync_once_or_cancel(sync_settings, std::future::pending())
+            .await?
+            .expect("pending future never cancels sync"))
+    }
+
+    /// Loom: like [`Self::sync_once`], except `cancel` may abort the idle
+    /// `/sync` HTTP wait before a response arrives. Once the server answers,
+    /// `process_sync` and outgoing E2EE requests always run to completion so
+    /// no keys or state are dropped. Returns `Ok(None)` when cancelled before
+    /// the HTTP response arrived.
+    #[instrument(skip(self, cancel))]
+    pub async fn sync_once_or_cancel(
+        &self,
+        sync_settings: crate::config::SyncSettings,
+        cancel: impl Future<Output = ()>,
+    ) -> Result<Option<SyncResponse>> {
         // The sync might not return for quite a while due to the timeout. We'll
         // see if there's anything crypto related to send out before we sync,
         // i.e. if we closed our client after a sync but before the crypto
@@ -3754,7 +3771,14 @@ impl Client {
             request_config.timeout = Some(base_timeout + timeout);
         }
 
-        let response = self.send(request).with_request_config(request_config).await?;
+        let response = {
+            let req = self.send(request).with_request_config(request_config);
+            tokio::select! {
+                biased;
+                res = req.into_future() => res?,
+                () = cancel => return Ok(None),
+            }
+        };
         let next_batch = response.next_batch.clone();
         let response = self.process_sync(response).await?;
 
@@ -3765,7 +3789,7 @@ impl Client {
 
         self.inner.sync_beat.notify(usize::MAX);
 
-        Ok(SyncResponse::new(next_batch, response))
+        Ok(Some(SyncResponse::new(next_batch, response)))
     }
 
     /// Repeatedly synchronize the client state with the server.

@@ -1,20 +1,35 @@
 import "dart:async";
 
+import "package:clock/clock.dart";
 import "package:flutter/widgets.dart";
 
 import "../domain/session.dart";
+import "network_watch.dart"
+    if (dart.library.js_interop) "network_watch_web.dart";
 
-/// The Rust account owns /sync and network retries. This monitor owns only
-/// the UI subscription, which can disappear independently (engine restart,
-/// bridge error or stale stream). It never polls, sends or replays messages.
+/// How long the app must be backgrounded before resuming kicks `/sync` to
+/// recover from a wedged mobile socket or Doze sleep.
+const resumeKickThreshold = Duration(seconds: 15);
+
+/// The Rust account owns /sync and network retries. This monitor owns the UI
+/// subscription (which can disappear independently on engine restart, bridge
+/// error or stale stream) and notifies Rust on OS network changes and resumes
+/// after long background periods so idle long-polls on dead sockets break fast.
 Stream<String> monitorSync({
   required Stream<String> Function() subscribe,
   required Future<void> Function() refresh,
+  Future<void> Function()? kickSync,
+  VoidCallback Function(void Function({required bool kick}) onChange)
+      watchNetwork =
+      watchNetworkChanges,
 }) {
   StreamSubscription<String>? stream;
   Timer? retry;
   Timer? heartbeat;
   AppLifecycleListener? lifecycle;
+  VoidCallback? stopNetworkWatch;
+  DateTime? backgroundedAt;
+  String? lastStatus;
   var closed = false;
   var refreshing = false;
   var generation = 0;
@@ -30,6 +45,16 @@ Stream<String> monitorSync({
       // The sync stream remains authoritative for network health.
     } finally {
       refreshing = false;
+    }
+  }
+
+  Future<void> kickOnce() async {
+    if (closed || kickSync == null) return;
+    if (lastStatus case final status? when syncEnded(status)) return;
+    try {
+      await kickSync();
+    } on Object {
+      // The sync stream remains authoritative for network health.
     }
   }
 
@@ -52,6 +77,7 @@ Stream<String> monitorSync({
     final int attempt = ++generation;
     void observe(String status) {
       if (closed || attempt != generation) return;
+      lastStatus = status;
       if (status == "synced") delay = 1;
       output.add(status);
       heartbeat?.cancel();
@@ -74,19 +100,42 @@ Stream<String> monitorSync({
     }
   };
 
+  void markBackgrounded() {
+    backgroundedAt ??= clock.now();
+  }
+
   output = StreamController<String>(
     onListen: () {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.hidden ||
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+        backgroundedAt = clock.now();
+      }
       lifecycle = AppLifecycleListener(
+        onHide: markBackgrounded,
+        onPause: markBackgrounded,
         onResume: () {
+          final awaySince = backgroundedAt;
+          backgroundedAt = null;
+          final bool longAway =
+              awaySince != null &&
+              clock.now().difference(awaySince) > resumeKickThreshold;
           connect();
+          if (longAway) unawaited(kickOnce());
           unawaited(refreshOnce());
         },
       );
+      stopNetworkWatch = watchNetwork(({required kick}) {
+        if (closed) return;
+        if (lastStatus case final status? when syncEnded(status)) return;
+        connect();
+        if (kick) unawaited(kickOnce());
+      });
       connect();
     },
     onCancel: () async {
       closed = true;
       lifecycle?.dispose();
+      stopNetworkWatch?.call();
       retry?.cancel();
       heartbeat?.cancel();
       await stream?.cancel();
