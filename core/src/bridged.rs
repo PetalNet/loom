@@ -6,10 +6,13 @@
 //! FAIL_PERMANENT, with a reason and message. Only the room's bridge bot (from
 //! `m.bridge`) is trusted, so other members can't forge a status.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::marker::PhantomData;
 
 use matrix_sdk::deserialized_responses::TimelineEvent;
-use serde_json::Value;
+use serde::Deserialize;
+use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 pub const MSS: &str = "com.beeper.message_send_status";
 /// mautrix's marker on a re-sent copy: `{original_event_id, retry_count}`.
@@ -49,72 +52,253 @@ pub struct Bridged {
     receipts: HashMap<String, (String, Option<u64>)>,
 }
 
+#[derive(Default, Deserialize)]
+struct RawBridgedEvent<'a> {
+    #[serde(rename = "type", default, borrow, deserialize_with = "lossy_str")]
+    kind: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    sender: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    event_id: Option<Cow<'a, str>>,
+    #[serde(default, deserialize_with = "lossy_u64")]
+    origin_server_ts: u64,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    redacts: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_obj")]
+    content: RawBridgedContent<'a>,
+}
+
+#[derive(Default, Deserialize)]
+struct RawBridgedContent<'a> {
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    session_id: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    status: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    reason: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    message: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    error: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    redacts: Option<Cow<'a, str>>,
+    #[serde(
+        rename = "m.relates_to",
+        default,
+        borrow,
+        deserialize_with = "lossy_obj"
+    )]
+    relates_to: RawRelatesTo<'a>,
+    #[serde(
+        rename = "com.beeper.message_send_retry",
+        default,
+        borrow,
+        deserialize_with = "lossy_obj"
+    )]
+    retry: RawRetry<'a>,
+}
+
+#[derive(Default, Deserialize)]
+struct RawRelatesTo<'a> {
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    rel_type: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    event_id: Option<Cow<'a, str>>,
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    key: Option<Cow<'a, str>>,
+}
+
+#[derive(Default, Deserialize)]
+struct RawRetry<'a> {
+    #[serde(default, borrow, deserialize_with = "lossy_str")]
+    original_event_id: Option<Cow<'a, str>>,
+}
+
+fn lossy_str<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Cow<'de, str>>, D::Error> {
+    struct StrOrNone;
+    impl<'de> Visitor<'de> for StrOrNone {
+        type Value = Option<Cow<'de, str>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Borrowed(v)))
+        }
+        fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v.to_owned())))
+        }
+        fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+            Ok(Some(Cow::Owned(v)))
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+    d.deserialize_any(StrOrNone)
+}
+
+fn lossy_u64<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    struct U64OrZero;
+    impl<'de> Visitor<'de> for U64OrZero {
+        type Value = u64;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<u64, E> {
+            Ok(v)
+        }
+        fn visit_i64<E>(self, v: i64) -> Result<u64, E> {
+            Ok(u64::try_from(v).unwrap_or_default())
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<u64, E> {
+            Ok(0)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<u64, E> {
+            Ok(0)
+        }
+        fn visit_str<E>(self, _: &str) -> Result<u64, E> {
+            Ok(0)
+        }
+        fn visit_unit<E>(self) -> Result<u64, E> {
+            Ok(0)
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<u64, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(0)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<u64, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(0)
+        }
+    }
+    d.deserialize_any(U64OrZero)
+}
+
+fn lossy_obj<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    struct ObjOrDefault<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de> + Default> Visitor<'de> for ObjOrDefault<T> {
+        type Value = T;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("any JSON value")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+        }
+        fn visit_bool<E>(self, _: bool) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_i64<E>(self, _: i64) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_str<E>(self, _: &str) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_unit<E>(self) -> Result<T, E> {
+            Ok(T::default())
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<T, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(T::default())
+        }
+    }
+    d.deserialize_any(ObjOrDefault(PhantomData))
+}
+
 impl Bridged {
     /// `events` oldest first; later statuses replace earlier ones.
     pub fn new(me: &str, bots: &HashSet<String>, events: &[TimelineEvent]) -> Self {
         let mut b = Self {
             bridged: !bots.is_empty(),
+            order: HashMap::with_capacity(events.len()),
             ..Self::default()
         };
         for (i, ev) in events.iter().enumerate() {
-            let Ok(v) = ev.raw().deserialize_as::<Value>() else {
+            let Ok(v) = serde_json::from_str::<RawBridgedEvent<'_>>(ev.raw().json().get()) else {
                 continue;
             };
-            let sender = v["sender"].as_str().unwrap_or_default();
-            let c = &v["content"];
-            if v["type"] == "m.room.encrypted"
-                && let Some(session) = c["session_id"].as_str()
+            let sender = v.sender.as_deref().unwrap_or_default();
+            let kind = v.kind.as_deref().unwrap_or_default();
+            if kind == "m.room.encrypted"
+                && let Some(session) = v.content.session_id
             {
-                b.encrypted_sessions.insert(session.to_owned());
+                b.encrypted_sessions.insert(session.into_owned());
             }
-            let Some(id) = v["event_id"].as_str() else {
+            let Some(id) = v.event_id else {
                 continue;
             };
-            b.order.insert(
-                id.to_owned(),
-                (i, v["origin_server_ts"].as_u64().unwrap_or_default()),
-            );
+            b.order
+                .insert(id.as_ref().to_owned(), (i, v.origin_server_ts));
             if sender == me
-                && let Some(o) = c[RETRY]["original_event_id"].as_str()
+                && let Some(o) = v.content.retry.original_event_id
             {
-                b.retried.insert(o.to_owned());
+                b.retried.insert(o.into_owned());
             }
-            match v["type"].as_str().unwrap_or_default() {
+            match kind {
                 MSS if bots.contains(sender) => {
                     if let (Some(target), Some(status)) =
-                        (c["m.relates_to"]["event_id"].as_str(), c["status"].as_str())
+                        (v.content.relates_to.event_id, v.content.status)
                     {
-                        let text = |k: &str| {
-                            c[k].as_str()
-                                .filter(|s| !s.is_empty())
-                                .map(ToOwned::to_owned)
+                        let non_empty = |s: Option<Cow<'_, str>>| {
+                            s.filter(|s| !s.is_empty()).map(Cow::into_owned)
                         };
                         b.status.insert(
-                            target.to_owned(),
+                            target.into_owned(),
                             BridgeStatus {
-                                status: status.to_owned(),
-                                reason: text("reason"),
-                                message: text("message").or_else(|| text("error")),
+                                status: status.into_owned(),
+                                reason: non_empty(v.content.reason),
+                                message: non_empty(v.content.message)
+                                    .or_else(|| non_empty(v.content.error)),
                             },
                         );
                     }
                 }
                 _ if sender != me => {}
                 "m.reaction" => {
-                    let r = &c["m.relates_to"];
-                    if let (Some(t), Some(k)) = (r["event_id"].as_str(), r["key"].as_str()) {
+                    if let (Some(t), Some(k)) =
+                        (v.content.relates_to.event_id, v.content.relates_to.key)
+                    {
                         b.reaction
-                            .insert((t.to_owned(), k.to_owned()), id.to_owned());
+                            .insert((t.into_owned(), k.into_owned()), id.into_owned());
                     }
                 }
                 "m.room.redaction" => {
-                    if let Some(t) = v["redacts"].as_str().or_else(|| c["redacts"].as_str()) {
-                        b.redaction.insert(t.to_owned(), id.to_owned());
+                    if let Some(t) = v.redacts.or(v.content.redacts) {
+                        b.redaction.insert(t.into_owned(), id.into_owned());
                     }
                 }
-                _ if c["m.relates_to"]["rel_type"] == "m.replace" => {
-                    if let Some(t) = c["m.relates_to"]["event_id"].as_str() {
-                        b.edit.insert(t.to_owned(), id.to_owned());
+                _ if v.content.relates_to.rel_type.as_deref() == Some("m.replace") => {
+                    if let Some(t) = v.content.relates_to.event_id {
+                        b.edit.insert(t.into_owned(), id.into_owned());
                     }
                 }
                 _ => {}
@@ -254,6 +438,7 @@ pub fn delivery(local: Option<&str>, bridge: Option<&BridgeStatus>) -> String {
 mod tests {
     use super::*;
     use matrix_sdk::ruma::serde::Raw;
+    use serde_json::Value;
 
     fn ev(v: Value) -> TimelineEvent {
         TimelineEvent::from_plaintext(Raw::from_json(serde_json::value::to_raw_value(&v).unwrap()))
@@ -458,5 +643,60 @@ mod tests {
             "failed_permanent"
         );
         assert_eq!(delivery(None, None), "sent");
+    }
+
+    #[test]
+    fn collects_encrypted_sessions_and_tolerates_unexpected_json_types() {
+        let bots = HashSet::from([BOT.to_owned()]);
+        let events = vec![
+            // Encrypted event without event_id still records its session_id.
+            ev(serde_json::json!({
+                "type": "m.room.encrypted",
+                "sender": "@sam:x",
+                "content": {"session_id": "sess-1", "ciphertext": "abc"}
+            })),
+            // Malformed origin_server_ts, content, and nested fields do not drop the event.
+            ev(serde_json::json!({
+                "type": "m.room.message",
+                "sender": "@sam:x",
+                "event_id": "$weird",
+                "origin_server_ts": "not-a-number",
+                "content": ["not", "an", "object"]
+            })),
+            // Content-level redacts fallback (room v11).
+            ev(serde_json::json!({
+                "type": "m.room.redaction",
+                "sender": ME,
+                "event_id": "$red1",
+                "origin_server_ts": 5,
+                "content": {"redacts": "$target"}
+            })),
+            // MSS with empty message falls back to error, with escaped string.
+            ev(serde_json::json!({
+                "type": MSS,
+                "sender": BOT,
+                "event_id": "$mss1",
+                "origin_server_ts": 6,
+                "content": {
+                    "status": "FAIL_PERMANENT",
+                    "reason": "",
+                    "message": "",
+                    "error": "line1\n\"line2\"",
+                    "m.relates_to": {"event_id": "$red1"}
+                }
+            })),
+        ];
+        let b = Bridged::new(ME, &bots, &events);
+        assert!(b.encrypted_sessions.contains("sess-1"));
+        assert!(!b.seen("@sam:x", "$weird"));
+        let b = b.with_receipts(HashMap::from([(
+            "@sam:x".to_owned(),
+            ("$weird".to_owned(), None),
+        )]));
+        assert!(b.seen("@sam:x", "$weird"));
+        let red = b.redaction("$target").unwrap();
+        assert_eq!(red.status, "FAIL_PERMANENT");
+        assert_eq!(red.reason, None);
+        assert_eq!(red.message.as_deref(), Some("line1\n\"line2\""));
     }
 }

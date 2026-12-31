@@ -190,10 +190,11 @@ class _MessageRow extends ConsumerWidget {
     final Event? next = r.next;
     final own = e.delivery != Delivery.received;
     // The menu's quick reactions, as far as three fit on the hover bar.
-    final List<String> saved = reactionsFor(
-      ref.watch(controlProvider(session)),
-      roomScope(e.roomId),
-    ).quick;
+    final IList<String> saved = ref.watch(
+      controlProvider(session).select(
+        (prefs) => reactionsFor(prefs, roomScope(e.roomId)).quick.lock,
+      ),
+    );
     final List<String>? choices = actions
         .chat(e.roomId)
         .reactions(actions.network(e.roomId));

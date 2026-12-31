@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart";
@@ -37,6 +39,26 @@ final _feed = NotifierProvider<_Feed, IList<Event>>(
 class _Loom extends MockLoom {
   /// The reactions tried again: the message, and the emoji.
   final tried = <(String, String)>[];
+
+  /// When set, holds [mediaBytes] until completed so a test can observe the
+  /// placeholder before the photo's bytes arrive.
+  Completer<void>? mediaGate;
+
+  @override
+  Future<List<int>> mediaBytes({
+    required String source,
+    int? width,
+    int? height,
+    Completer<void>? cancellation,
+  }) async {
+    if (mediaGate case final gate?) await gate.future;
+    return await super.mediaBytes(
+      source: source,
+      width: width,
+      height: height,
+      cancellation: cancellation,
+    );
+  }
 
   @override
   Future<void> retryReaction({
@@ -607,6 +629,12 @@ void main() {
   testWidgets("a photo sent without a size eases to its shape, and a stack "
       "starts from there", (t) async {
     // 640 by 360, so its placeholder's 4:3 is too tall.
+    final gate = Completer<void>();
+    session.mediaGate = gate;
+    addTearDown(() {
+      session.mediaGate = null;
+      if (!gate.isCompleted) gate.complete();
+    });
     final List<Event> first = [
       event("hello", 0, photo: false),
       event("a", 100, unsized: "launch"),
@@ -618,6 +646,7 @@ void main() {
     final double gap = before.top - above();
     check(before.width / before.height).isCloseTo(4 / 3, .02);
 
+    gate.complete();
     await load(t);
     final List<double> heights = [before.height];
     for (var i = 0; i < 30; i++) {

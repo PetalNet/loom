@@ -1,6 +1,7 @@
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart"
-    show ProviderListenableSelect;
+    show Provider, ProviderListenableSelect;
+import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../networks/registry.dart";
@@ -36,7 +37,30 @@ String? roomName(Ref ref, LoomSession session, String roomId) =>
 @riverpod
 AsyncValue<IList<Contact>> contacts(Ref ref, LoomSession session) {
   final PeopleBook book = ref.peopleBookOf(session);
-  return ref
-      .watch(unifiedRoomsProvider(session))
-      .derive((rooms) => book.directory(rooms.unlock).lock);
+  final AsyncValue<ISet<String>> allowed = ref.watch(
+    unifiedRoomsProvider(session).select(
+      (rooms) => rooms.derive((list) => ISet({for (final r in list) r.id})),
+    ),
+  );
+  return allowed.derive(
+    (ids) => [
+      for (final p in book.contacts)
+        if (p.routes.any((r) => ids.contains(r.roomId)))
+          p.copyWith(
+            routes: p.routes.where((r) => ids.contains(r.roomId)).toList(),
+          ),
+    ].lock,
+  );
 }
+
+/// One person from [contactsProvider], by ID, so watchers rebuild only when
+/// that contact changes rather than on every directory update.
+final ProviderFamily<Contact?, (LoomSession, String)> contactByIdProvider =
+    Provider.autoDispose.family<Contact?, (LoomSession, String)>((ref, key) {
+      final (session, personId) = key;
+      return ref.watch(
+        contactsProvider(session).select(
+          (people) => people.value?.where((p) => p.id == personId).firstOrNull,
+        ),
+      );
+    });

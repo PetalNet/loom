@@ -236,6 +236,14 @@ class AddressBook extends ChangeNotifier {
   /// The contact each known account belongs to, by user ID, and by phone or
   /// email for networks that name senders that way.
   IMap<String, AppProfile> profiles = const IMapConst({});
+  Map<String, _RoomStructure>? _lastStructure;
+  int _lastStoreRevision = -1;
+  bool _lastReady = false;
+  PeopleLinks? _lastLegacy;
+  bool _lastJoinsSynced = false;
+  int _stateVersion = 0;
+  int _lastStateVersion = -1;
+  List<List<String>> _mergedRoutes = const [];
   final _photoHashes = <String, (String, String)>{};
   final _photos = <String, (String, Uint8List)>{};
   final _banners = <String, (String, Uint8List)>{};
@@ -700,6 +708,7 @@ class AddressBook extends ChangeNotifier {
   void upgraded(String room, {required String to}) {
     if (_closed || _upgrades[room] == to) return;
     _upgrades[room] = to;
+    _stateVersion++;
     update(rooms);
   }
 
@@ -741,7 +750,49 @@ class AddressBook extends ChangeNotifier {
     });
   }
 
+  bool _structureUnchanged(List<RoomSummary> next) {
+    final Map<String, _RoomStructure>? prev = _lastStructure;
+    if (prev == null ||
+        prev.length != next.length ||
+        store.revision != _lastStoreRevision ||
+        ready != _lastReady ||
+        !identical(legacy, _lastLegacy) ||
+        joinsSynced != _lastJoinsSynced ||
+        _stateVersion != _lastStateVersion) {
+      return false;
+    }
+    for (final r in next) {
+      final _RoomStructure? old = prev[r.id];
+      if (old == null || !old.matches(r)) return false;
+    }
+    // Merged contacts order their routes by the core's recency rank (used for
+    // chip order, fallback name, and avatar), so a relative reorder within a
+    // multi-room contact must still rebuild.
+    if (_mergedRoutes.isNotEmpty) {
+      final rank = <String, int>{};
+      for (var i = 0; i < next.length; i++) {
+        rank[next[i].id] = i;
+      }
+      for (final List<String> routes in _mergedRoutes) {
+        var last = -1;
+        for (final id in routes) {
+          final int? at = rank[id];
+          if (at == null || at < last) return false;
+          last = at;
+        }
+      }
+    }
+    return true;
+  }
+
   void update(List<RoomSummary> next, {bool notify = true}) {
+    if (_structureUnchanged(next)) {
+      rooms = next;
+      if (ready && !store.has("imported") && next.isNotEmpty && !_busy) {
+        unawaited(sync());
+      }
+      return;
+    }
     final int before = store.revision;
     rooms = next;
     _direct = {
@@ -999,6 +1050,16 @@ class AddressBook extends ChangeNotifier {
       }
     }
     pinIds = store.pins;
+    _lastStructure = {for (final r in rooms) r.id: _RoomStructure(r)};
+    _lastStoreRevision = store.revision;
+    _lastReady = ready;
+    _lastLegacy = legacy;
+    _lastJoinsSynced = joinsSynced;
+    _lastStateVersion = _stateVersion;
+    _mergedRoutes = [
+      for (final Contact c in cards)
+        if (c.routes.length > 1) [for (final Endpoint e in c.routes) e.roomId],
+    ];
     if (store.revision != before) {
       _changed();
     } else if (ready && !store.has("imported") && next.isNotEmpty && !_busy) {
@@ -1330,6 +1391,7 @@ class AddressBook extends ChangeNotifier {
   void joinedFrom(String room, String by) {
     local[_membersKey(room)] = jsonEncode([by]);
     local.putIfAbsent(room, () => ContactStore.key(session.userId(), room));
+    _stateVersion++;
     unawaited(_persist());
     unawaited(keepAgent([room]));
   }
@@ -1540,6 +1602,7 @@ class AddressBook extends ChangeNotifier {
 
   Future<void> commit() async {
     if (_closed) return;
+    _stateVersion++;
     update(rooms, notify: false);
     _changed();
     notifyListeners();
@@ -1643,4 +1706,79 @@ class AddressBook extends ChangeNotifier {
     (members[p.id] ?? [p.id]).forEach(store.unlink);
     await commit();
   }
+}
+
+/// The structural subset of [RoomSummary] that [AddressBook.update] depends on,
+/// excluding dynamic per-message fields (`lastMessage`, `lastTs`, `unread`,
+/// `lastRead`, `lastSender`, `markedUnread`, etc.).
+final class _RoomStructure {
+  new(RoomSummary r)
+    : name = r.name,
+      avatar = r.avatar,
+      isDirect = r.isDirect,
+      invite = r.invite,
+      asked = r.asked,
+      inviter = r.inviter,
+      isSpace = r.isSpace,
+      isChannel = r.isChannel,
+      server = r.server,
+      isBridgeBot = r.isBridgeBot,
+      network = r.network,
+      bridgeHost = r.bridgeHost,
+      bridgeAccount = r.bridgeAccount,
+      dmUser = r.dmUser,
+      loneMember = r.loneMember,
+      memberCount = r.memberCount,
+      favourite = r.favourite,
+      pinOrder = r.pinOrder,
+      localBridge = r.localBridge,
+      dmIdentifiers = List<String>.unmodifiable(r.dmIdentifiers),
+      agentMembers = r.agentMembers == null
+          ? null
+          : List<String>.unmodifiable(r.agentMembers!);
+
+  final String name;
+  final String? avatar;
+  final bool isDirect;
+  final bool invite;
+  final bool asked;
+  final String? inviter;
+  final bool isSpace;
+  final bool isChannel;
+  final String? server;
+  final bool isBridgeBot;
+  final String network;
+  final String? bridgeHost;
+  final String? bridgeAccount;
+  final String? dmUser;
+  final String? loneMember;
+  final int? memberCount;
+  final bool favourite;
+  final double? pinOrder;
+  final bool localBridge;
+  final List<String> dmIdentifiers;
+  final List<String>? agentMembers;
+
+  bool matches(RoomSummary r) =>
+      name == r.name &&
+      avatar == r.avatar &&
+      isDirect == r.isDirect &&
+      invite == r.invite &&
+      asked == r.asked &&
+      inviter == r.inviter &&
+      isSpace == r.isSpace &&
+      isChannel == r.isChannel &&
+      server == r.server &&
+      isBridgeBot == r.isBridgeBot &&
+      network == r.network &&
+      bridgeHost == r.bridgeHost &&
+      bridgeAccount == r.bridgeAccount &&
+      dmUser == r.dmUser &&
+      loneMember == r.loneMember &&
+      memberCount == r.memberCount &&
+      favourite == r.favourite &&
+      pinOrder == r.pinOrder &&
+      localBridge == r.localBridge &&
+      listEquals(dmIdentifiers, r.dmIdentifiers) &&
+      listEquals(agentMembers, r.agentMembers);
 }

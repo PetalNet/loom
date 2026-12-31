@@ -195,7 +195,7 @@ final class ChipOrderProvider
   }
 }
 
-String _$chipOrderHash() => r'45ac9e3361a42f98f7f4225c51ad3ca17cd64681';
+String _$chipOrderHash() => r'8177fdc31d006e11eb82b75d5322d67c682acb19';
 
 /// D4 chip order: the network with the newest message first. Typing never
 /// reorders; only a message does.
@@ -288,7 +288,7 @@ final class TimelineReadersProvider
   }
 }
 
-String _$timelineReadersHash() => r'd98c44cc05b843f0058a127241c998aa51a91312';
+String _$timelineReadersHash() => r'131069e3fd2412dedcc4086275fc12e8a41aaa6d';
 
 final class TimelineReadersFamily extends $Family
     with

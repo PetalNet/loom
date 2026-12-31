@@ -52,22 +52,51 @@ bool agentsUnread(Ref ref, LoomSession session) =>
     _unreadAmong(ref, session, Kind.agents);
 
 bool _unreadAmong(Ref ref, LoomSession session, Kind kind) {
-  final IList<RoomSummary>? rooms = ref
-      .watch(unifiedRoomsProvider(session))
+  final Map<String, RoomSummary>? byId = ref
+      .watch(roomMapProvider(session))
       .value;
-  final PeopleBook book = ref.peopleBookOf(session);
+  final List<Contact> cards = ref.watch(
+    addressBookProvider(session).select((b) => b.cards),
+  );
   final Map<String, PendingRead> reads = ref.watch(roomReadsProvider(session));
   final Map<String, RoomFlags> asked = ref.watch(roomFlagsProvider(session));
-  if (rooms == null) return false;
-  return book
-      .inbox(
-        session.userId(),
-        rooms.unlockView,
-        readRooms: reads.keys.toSet(),
-        asked: asked,
-        people: book.contacts.where((p) => p.kind == kind),
-      )
-      .any((r) => r.folder == Folder.inbox && !r.muted && r.unread > 0);
+  if (byId == null) return false;
+  for (final p in cards) {
+    if (p.kind != kind) continue;
+    var anyRoom = false;
+    var hasNonInvite = false;
+    var hasNonBridgeBot = false;
+    var hasNonArchived = false;
+    var hasNonLow = false;
+    var hasUnmuted = false;
+    var hasUnread = false;
+    for (final Endpoint route in p.routes) {
+      final RoomSummary? r = byId[route.roomId];
+      if (r == null) continue;
+      anyRoom = true;
+      final RoomFlags? flag = asked[r.id];
+      if (!r.invite) hasNonInvite = true;
+      if (!r.isBridgeBot) hasNonBridgeBot = true;
+      if (!(flag?.archived ?? r.archived)) hasNonArchived = true;
+      if (!(flag?.low ?? r.lowPriority)) hasNonLow = true;
+      if (!(flag?.muted ?? r.muted)) hasUnmuted = true;
+      if (!hasUnread &&
+          !reads.containsKey(r.id) &&
+          (r.unread > BigInt.zero || (flag?.marked ?? r.markedUnread))) {
+        hasUnread = true;
+      }
+    }
+    if (anyRoom &&
+        hasNonInvite &&
+        hasNonBridgeBot &&
+        hasNonArchived &&
+        hasNonLow &&
+        hasUnmuted &&
+        hasUnread) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// A code that arrived before this has left Recent and Unread for Codes

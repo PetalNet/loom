@@ -99,11 +99,13 @@ class Conversation extends HookConsumerWidget {
     final RoomSummary? first = opened.value;
     if (first == null) return _chat(person);
     // Accepted, the room may turn out to be somebody already here.
-    final Contact? owner = ref
-        .watch(contactsProvider(session))
-        .value
-        ?.where((p) => p.routes.any((r) => r.roomId == id))
-        .firstOrNull;
+    final Contact? owner = ref.watch(
+      contactsProvider(session).select(
+        (people) => people.value
+            ?.where((p) => p.routes.any((r) => r.roomId == id))
+            .firstOrNull,
+      ),
+    );
     // One fades into the other.
     return AnimatedSwitcher(
       duration: context.motion,
