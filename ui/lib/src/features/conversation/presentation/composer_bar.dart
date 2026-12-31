@@ -33,7 +33,9 @@ import "../../../shared/keep_awake.dart";
 import "../../../shared/shown_id.dart";
 import "../../composer/application/room_drafts.dart" show isReplyById;
 import "../../composer/application/send.dart";
+import "../../composer/data/clipboard_image.dart";
 import "../../composer/data/location.dart";
+import "../../composer/data/pasted_image.dart";
 import "../../composer/presentation/attach_panel.dart";
 import "../../composer/presentation/emoji_panel.dart";
 import "../../composer/presentation/poll_form.dart";
@@ -181,6 +183,11 @@ class ComposerBar extends HookConsumerWidget {
         state.recording ||
         state.dictating ||
         state.voice != null;
+    final bool canPasteImage = !busy && state.editing == null;
+    final bool androidPaste =
+        canPasteImage &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android;
     // The gap under the composer matches the 12 dp at its sides (#393). A
     // system inset below the chat already supplies part of it, unless the
     // keyboard is over that.
@@ -483,196 +490,238 @@ class ComposerBar extends HookConsumerWidget {
                         canRequestFocus: false,
                         skipTraversal: true,
                         onKeyEvent: (_, k) => text.mentionKey(k, mentioned()),
-                        child: composerField(
-                          c,
-                          hint: state.dictating
-                              ? "Listening…"
-                              : state.picks.isNotEmpty
-                              ? "Add a caption"
-                              : c.hasRail
-                              ? "Message on ${names[route.roomId] ?? routeName(c, route)}"
-                              : "Message",
-                          controller: text.draft,
-                          readOnly:
-                              state.uploading ||
-                              state.dictating ||
-                              state.recording ||
-                              state.capturing ||
-                              state.voice != null,
-                          // A voice note takes over the whole bar (#398).
-                          covered: state.recording || state.voice != null,
-                          cover: (field) => VoiceBar(
-                            recording: state.recording,
-                            draft: state.voice,
-                            levels: controls.recorder.levels,
-                            onDiscard: state.capturing || state.uploading
-                                ? null
-                                : () => composer.record(discard: true),
-                            child: field,
-                          ),
-                          onChanged: composer.typed,
-                          focusNode: text.field,
-                          onTap: composer.tapped,
-                          // Enter presses the focused button here,
-                          // where the composer's own Enter sends.
-                          leading: Shortcuts(
-                            shortcuts: const {
-                              SingleActivator(LogicalKeyboardKey.enter):
-                                  ActivateIntent(),
-                            },
-                            // Above the composer, which grows by the staged
-                            // row over the same time.
-                            child: TweenAnimationBuilder(
-                              tween: Tween<double>(
-                                end: state.picks.isEmpty ? 0 : stagedHeight,
+                        child: Actions(
+                          actions: {
+                            if (androidPaste)
+                              PasteTextIntent: CallbackAction<PasteTextIntent>(
+                                onInvoke: (intent) {
+                                  unawaited(() async {
+                                    if (await composer.pasteClipboardImage()) {
+                                      return;
+                                    }
+                                    if (!c.mounted) return;
+                                    final EditableTextState? editable =
+                                        primaryFocus?.context
+                                            ?.findAncestorStateOfType<
+                                              EditableTextState
+                                            >();
+                                    if (editable != null) {
+                                      await editable.pasteText(intent.cause);
+                                    } else {
+                                      final ClipboardData? data =
+                                          await Clipboard.getData(
+                                            Clipboard.kTextPlain,
+                                          );
+                                      if (c.mounted && data?.text != null) {
+                                        composer.insert(data!.text!);
+                                      }
+                                    }
+                                  }());
+                                  return null;
+                                },
                               ),
-                              duration: c.motion,
-                              curve: Unfold.curve,
-                              builder: (c, staged, button) => MenuAnchor(
-                                controller: controls.attachMenu,
-                                onClose: composer.closeAttach,
-                                alignmentOffset: Offset(
-                                  0,
-                                  -panelHeight - 56 - staged,
+                          },
+                          child: composerField(
+                            c,
+                            hint: state.dictating
+                                ? "Listening…"
+                                : state.picks.isNotEmpty
+                                ? "Add a caption"
+                                : c.hasRail
+                                ? "Message on ${names[route.roomId] ?? routeName(c, route)}"
+                                : "Message",
+                            controller: text.draft,
+                            readOnly: busy,
+                            contentInsertionConfiguration: canPasteImage
+                                ? ContentInsertionConfiguration(
+                                    allowedMimeTypes: imagePasteMimeTypes,
+                                    onContentInserted: composer.insertContent,
+                                  )
+                                : null,
+                            contextMenuBuilder: androidPaste
+                                ? (_, editableTextState) =>
+                                      _AndroidPasteContextMenu(
+                                        editableTextState: editableTextState,
+                                        onPasteImage:
+                                            composer.pasteClipboardImage,
+                                      )
+                                : null,
+                            // A voice note takes over the whole bar (#398).
+                            covered: state.recording || state.voice != null,
+                            cover: (field) => VoiceBar(
+                              recording: state.recording,
+                              draft: state.voice,
+                              levels: controls.recorder.levels,
+                              onDiscard: state.capturing || state.uploading
+                                  ? null
+                                  : () => composer.record(discard: true),
+                              child: field,
+                            ),
+                            onChanged: composer.typed,
+                            focusNode: text.field,
+                            onTap: composer.tapped,
+                            // Enter presses the focused button here,
+                            // where the composer's own Enter sends.
+                            leading: Shortcuts(
+                              shortcuts: const {
+                                SingleActivator(LogicalKeyboardKey.enter):
+                                    ActivateIntent(),
+                              },
+                              // Above the composer, which grows by the staged
+                              // row over the same time.
+                              child: TweenAnimationBuilder(
+                                tween: Tween<double>(
+                                  end: state.picks.isEmpty ? 0 : stagedHeight,
                                 ),
-                                reservedPadding: const EdgeInsets.all(12),
-                                clipBehavior: Clip.antiAlias,
-                                style: const MenuStyle(
-                                  shape: WidgetStatePropertyAll(
-                                    RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.all(
-                                        Radius.circular(16),
+                                duration: c.motion,
+                                curve: Unfold.curve,
+                                builder: (c, staged, button) => MenuAnchor(
+                                  controller: controls.attachMenu,
+                                  onClose: composer.closeAttach,
+                                  alignmentOffset: Offset(
+                                    0,
+                                    -panelHeight - 56 - staged,
+                                  ),
+                                  reservedPadding: const EdgeInsets.all(12),
+                                  clipBehavior: Clip.antiAlias,
+                                  style: const MenuStyle(
+                                    shape: WidgetStatePropertyAll(
+                                      RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.all(
+                                          Radius.circular(16),
+                                        ),
                                       ),
                                     ),
+                                    padding: WidgetStatePropertyAll(
+                                      EdgeInsets.zero,
+                                    ),
                                   ),
-                                  padding: WidgetStatePropertyAll(
-                                    EdgeInsets.zero,
-                                  ),
-                                ),
-                                menuChildren: [
-                                  if (popovers)
-                                    Focus(
-                                      focusNode: controls.attachFocus,
-                                      child: SizedBox(
-                                        width: 384,
-                                        child: attachPanel,
+                                  menuChildren: [
+                                    if (popovers)
+                                      Focus(
+                                        focusNode: controls.attachFocus,
+                                        child: SizedBox(
+                                          width: 384,
+                                          child: attachPanel,
+                                        ),
                                       ),
-                                    ),
-                                ],
-                                child: button,
-                              ),
-                              // A 48 dp target with the mocks' plain outlined
-                              // add_circle (stock2, threads4).
-                              child: SizedBox(
-                                height: 48,
-                                child: DictationLight(
-                                  on: state.dictating,
-                                  child: IconButton(
-                                    style: IconButton.styleFrom(
-                                      fixedSize: const Size.square(48),
-                                    ),
-                                    tooltip: state.attaching && !popovers
-                                        ? "Keyboard"
-                                        : "Attachments",
-                                    color: state.attaching
-                                        ? Theme.of(c).colorScheme.primary
-                                        : Theme.of(c)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                    disabledColor: Theme.of(c).disabledColor,
-                                    onPressed: busy || state.editing != null
-                                        ? null
-                                        : composer.attach,
-                                    icon: Badge.count(
-                                      count: state.picks.length,
-                                      isLabelVisible: state.picks.isNotEmpty,
-                                      child: Icon(
-                                        state.attaching && !popovers
-                                            ? Symbols.keyboard_rounded
-                                            : Symbols.add_circle_rounded,
-                                        size: 24,
+                                  ],
+                                  child: button,
+                                ),
+                                // A 48 dp target with the mocks' plain outlined
+                                // add_circle (stock2, threads4).
+                                child: SizedBox(
+                                  height: 48,
+                                  child: DictationLight(
+                                    on: state.dictating,
+                                    child: IconButton(
+                                      style: IconButton.styleFrom(
+                                        fixedSize: const Size.square(48),
+                                      ),
+                                      tooltip: state.attaching && !popovers
+                                          ? "Keyboard"
+                                          : "Attachments",
+                                      color: state.attaching
+                                          ? Theme.of(c).colorScheme.primary
+                                          : Theme.of(c)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                      disabledColor: Theme.of(c).disabledColor,
+                                      onPressed: busy || state.editing != null
+                                          ? null
+                                          : composer.attach,
+                                      icon: Badge.count(
+                                        count: state.picks.length,
+                                        isLabelVisible: state.picks.isNotEmpty,
+                                        child: Icon(
+                                          state.attaching && !popovers
+                                              ? Symbols.keyboard_rounded
+                                              : Symbols.add_circle_rounded,
+                                          size: 24,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          ),
-                          actions: _Unheard(
-                            hidden: state.dictating,
-                            child: popovers
-                                ? MenuAnchor(
-                                    controller: controls.emojiMenu,
-                                    alignmentOffset: Offset(
-                                      -emojiPopoverSize.width,
-                                      -emojiPopoverSize.height - 8,
-                                    ),
-                                    reservedPadding: const EdgeInsets.all(12),
-                                    clipBehavior: Clip.antiAlias,
-                                    style: const MenuStyle(
-                                      alignment: AlignmentDirectional.topEnd,
-                                      shape: WidgetStatePropertyAll(
-                                        RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.all(
-                                            Radius.circular(16),
-                                          ),
-                                        ),
+                            actions: _Unheard(
+                              hidden: state.dictating,
+                              child: popovers
+                                  ? MenuAnchor(
+                                      controller: controls.emojiMenu,
+                                      alignmentOffset: Offset(
+                                        -emojiPopoverSize.width,
+                                        -emojiPopoverSize.height - 8,
                                       ),
-                                      padding: WidgetStatePropertyAll(
-                                        EdgeInsets.zero,
-                                      ),
-                                    ),
-                                    menuChildren: [
-                                      // Esc closes the picker first; see
-                                      // openEmoji.
-                                      CallbackShortcuts(
-                                        bindings: {
-                                          const SingleActivator(
-                                            LogicalKeyboardKey.escape,
-                                          ): emoji,
-                                        },
-                                        child: Focus(
-                                          focusNode: controls.emojiFocus,
-                                          child: SizedBox(
-                                            width: emojiPopoverSize.width,
-                                            child: EmojiPanel(
-                                              popover: true,
-                                              onPick: pickEmoji,
+                                      reservedPadding: const EdgeInsets.all(12),
+                                      clipBehavior: Clip.antiAlias,
+                                      style: const MenuStyle(
+                                        alignment: AlignmentDirectional.topEnd,
+                                        shape: WidgetStatePropertyAll(
+                                          RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.all(
+                                              Radius.circular(16),
                                             ),
                                           ),
                                         ),
+                                        padding: WidgetStatePropertyAll(
+                                          EdgeInsets.zero,
+                                        ),
                                       ),
-                                    ],
-                                    child: IconButton(
-                                      key: controls.emojiButton,
-                                      tooltip: "Emoji",
+                                      menuChildren: [
+                                        // Esc closes the picker first; see
+                                        // openEmoji.
+                                        CallbackShortcuts(
+                                          bindings: {
+                                            const SingleActivator(
+                                              LogicalKeyboardKey.escape,
+                                            ): emoji,
+                                          },
+                                          child: Focus(
+                                            focusNode: controls.emojiFocus,
+                                            child: SizedBox(
+                                              width: emojiPopoverSize.width,
+                                              child: EmojiPanel(
+                                                popover: true,
+                                                onPick: pickEmoji,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      child: IconButton(
+                                        key: controls.emojiButton,
+                                        tooltip: "Emoji",
+                                        color: c.muted,
+                                        onPressed: sending ? null : emoji,
+                                        icon: const Icon(
+                                          Symbols.mood_rounded,
+                                          size: 22,
+                                        ),
+                                      ),
+                                    )
+                                  : IconButton(
+                                      tooltip: "Camera",
                                       color: c.muted,
-                                      onPressed: sending ? null : emoji,
+                                      // An edit takes no attachments.
+                                      onPressed: busy || state.editing != null
+                                          ? null
+                                          : () {
+                                              ref
+                                                  .read(
+                                                    preferencesProvider
+                                                        .notifier,
+                                                  )
+                                                  .tick();
+                                              unawaited(composer.takePhoto());
+                                            },
                                       icon: const Icon(
-                                        Symbols.mood_rounded,
+                                        Symbols.photo_camera_rounded,
                                         size: 22,
                                       ),
                                     ),
-                                  )
-                                : IconButton(
-                                    tooltip: "Camera",
-                                    color: c.muted,
-                                    // An edit takes no attachments.
-                                    onPressed: busy || state.editing != null
-                                        ? null
-                                        : () {
-                                            ref
-                                                .read(
-                                                  preferencesProvider.notifier,
-                                                )
-                                                .tick();
-                                            unawaited(composer.takePhoto());
-                                          },
-                                    icon: const Icon(
-                                      Symbols.photo_camera_rounded,
-                                      size: 22,
-                                    ),
-                                  ),
+                            ),
                           ),
                         ),
                       ),
@@ -814,6 +863,82 @@ class ComposerBar extends HookConsumerWidget {
       ..add(DoubleProperty("padding", padding))
       ..add(DoubleProperty("keyboard", keyboard))
       ..add(ObjectFlagProperty.has("onReact", onReact));
+  }
+}
+
+/// Android text-selection toolbar that surfaces "Paste" when the system
+/// clipboard holds an image (`image/*`), even without plain text, and routes
+/// image pastes through the composer's staged attachment flow.
+class _AndroidPasteContextMenu extends HookWidget {
+  const new({required this.editableTextState, required this.onPasteImage});
+
+  final EditableTextState editableTextState;
+  final Future<bool> Function() onPasteImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final AsyncSnapshot<bool> image = useFuture(
+      useMemoized(hasClipboardImage, const []),
+    );
+    final List<ContextMenuButtonItem> items = List.of(
+      editableTextState.contextMenuButtonItems,
+    );
+    if (image.data ?? false) {
+      void paste() {
+        editableTextState.hideToolbar();
+        unawaited(() async {
+          if (!await onPasteImage() && editableTextState.mounted) {
+            await editableTextState.pasteText(SelectionChangedCause.toolbar);
+          }
+        }());
+      }
+
+      final int existing = items.indexWhere(
+        (item) => item.type == ContextMenuButtonType.paste,
+      );
+      if (existing >= 0) {
+        items[existing] = ContextMenuButtonItem(
+          onPressed: paste,
+          type: ContextMenuButtonType.paste,
+          label: items[existing].label,
+        );
+      } else {
+        final int afterCopy = items.lastIndexWhere(
+          (item) =>
+              item.type == ContextMenuButtonType.cut ||
+              item.type == ContextMenuButtonType.copy,
+        );
+        items.insert(
+          afterCopy >= 0 ? afterCopy + 1 : 0,
+          ContextMenuButtonItem(
+            onPressed: paste,
+            type: ContextMenuButtonType.paste,
+          ),
+        );
+      }
+    }
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: editableTextState.contextMenuAnchors,
+      buttonItems: items,
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(
+        DiagnosticsProperty<EditableTextState>(
+          "editableTextState",
+          editableTextState,
+        ),
+      )
+      ..add(
+        ObjectFlagProperty<Future<bool> Function()>.has(
+          "onPasteImage",
+          onPasteImage,
+        ),
+      );
   }
 }
 

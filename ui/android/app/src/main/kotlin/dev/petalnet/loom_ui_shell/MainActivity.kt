@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var picker: OpenBubblesPicker? = null
     private var transcripts: VoiceTranscripts? = null
     private var wallpaper: WallpaperPalette? = null
+    private var clipboardImages: ClipboardImages? = null
     private var signIn: MethodChannel? = null
     private var screen: MethodChannel? = null
     // Whether Dart is waiting for the browser. The sign-in itself waits in
@@ -220,6 +221,7 @@ class MainActivity : FlutterActivity() {
         transcripts = VoiceTranscripts(applicationContext, messenger)
         picker = OpenBubblesPicker(this, messenger)
         wallpaper = WallpaperPalette(this, messenger)
+        clipboardImages = ClipboardImages(applicationContext, messenger)
     }
 
     // The manifest's assetsPaths is a new wallpaper palette: without it
@@ -263,6 +265,8 @@ class MainActivity : FlutterActivity() {
         picker = null
         wallpaper?.detach()
         wallpaper = null
+        clipboardImages?.detach()
+        clipboardImages = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

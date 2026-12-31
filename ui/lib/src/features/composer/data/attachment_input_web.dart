@@ -4,35 +4,55 @@ import "dart:ui";
 import "package:image_picker/image_picker.dart";
 import "package:web/web.dart" as web;
 
+import "pasted_image.dart";
+
 void Function() listenForAttachments({
   required bool Function(Offset? point) accepts,
   required void Function(List<XFile> files) onFiles,
 }) {
   final urls = <String>[];
-  void take(web.Event event, web.DataTransfer? transfer) {
-    final web.FileList? files = transfer?.files;
-    if (files == null || files.length == 0) return;
+  void take(
+    web.Event event,
+    web.DataTransfer? transfer, {
+    required bool isPaste,
+  }) {
+    if (transfer == null) return;
+    final fromItems = <web.File>[];
+    final web.DataTransferItemList items = transfer.items;
+    for (var i = 0; i < items.length; i++) {
+      final web.DataTransferItem item = items[i];
+      if (item.kind != "file") continue;
+      final web.File? file = item.getAsFile();
+      if (file != null) fromItems.add(file);
+    }
+    final fromFiles = <web.File>[];
+    final web.FileList files = transfer.files;
+    for (var i = 0; i < files.length; i++) {
+      final web.File? file = files.item(i);
+      if (file != null) fromFiles.add(file);
+    }
+    final List<web.File> chosen = selectTransferFiles(
+      items: fromItems,
+      files: fromFiles,
+      sizeOf: (file) => file.size,
+      skipEmpty: isPaste,
+    );
+    if (chosen.isEmpty) return;
     event.preventDefault();
     final batch = <XFile>[];
-    for (var i = 0; i < files.length; i++) {
-      final web.File file = files.item(i)!;
+    for (final file in chosen) {
       final String url = web.URL.createObjectURL(file);
       urls.add(url);
-      batch.add(
-        XFile(
-          url,
-          name: file.name,
-          mimeType: file.type.isEmpty ? null : file.type,
-          length: file.size,
-        ),
-      );
+      final String? mime = normalizeMimeType(file.type);
+      final String name = pastedFileName(name: file.name, mimeType: mime);
+      batch.add(XFile(url, name: name, mimeType: mime, length: file.size));
     }
     onFiles(batch);
   }
 
   final JSExportedDartFunction<Null Function(web.ClipboardEvent e)> paste =
       ((web.ClipboardEvent e) {
-        if (accepts(null)) take(e, e.clipboardData);
+        if (accepts(null)) take(e, e.clipboardData, isPaste: true);
       }).toJS;
   final JSExportedDartFunction<Null Function(web.DragEvent e)> drag =
       ((web.DragEvent e) {
@@ -45,7 +65,7 @@ void Function() listenForAttachments({
   final JSExportedDartFunction<Null Function(web.DragEvent e)> drop =
       ((web.DragEvent e) {
         if (accepts(Offset(e.clientX.toDouble(), e.clientY.toDouble()))) {
-          take(e, e.dataTransfer);
+          take(e, e.dataTransfer, isPaste: false);
         }
       }).toJS;
   web.window.addEventListener("paste", paste, true.toJS);
