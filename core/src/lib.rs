@@ -1459,7 +1459,7 @@ fn is_empty_sync(res: &matrix_sdk::ruma::api::client::sync::sync_events::v3::Res
 /// Outcome of a single [`guarded_sync`] tick.
 enum GuardedSync {
     /// A full sync response was applied.
-    Synced(matrix_sdk::sync::SyncResponse),
+    Synced(Box<matrix_sdk::sync::SyncResponse>),
     /// An idle web long-poll returned no events; lock and short sync skipped.
     Idle,
     /// Idle HTTP wait was cancelled by a network transition or push kick.
@@ -1510,7 +1510,7 @@ async fn guarded_sync(
         .map_err(|_| anyhow!("sync timed out"))
         .and_then(|res| {
             res.sdk()
-                .map(|opt| opt.map_or(GuardedSync::Cancelled, GuardedSync::Synced))
+                .map(|opt| opt.map_or(GuardedSync::Cancelled, |r| GuardedSync::Synced(Box::new(r))))
         });
     };
     enum WaitOutcome<L> {
@@ -1575,7 +1575,7 @@ async fn guarded_sync(
     shared.recount().await;
     response
         .sdk()
-        .map(|opt| opt.map_or(GuardedSync::Cancelled, GuardedSync::Synced))
+        .map(|opt| opt.map_or(GuardedSync::Cancelled, |r| GuardedSync::Synced(Box::new(r))))
 }
 
 /// Waits while the SDK applies a /sync response and returns whether it was.
@@ -9455,7 +9455,13 @@ mod tests {
         loom.shared_store = Some(std::sync::Arc::new(shared.unwrap()));
         server
             .mock_sync()
-            .respond_with_code_and_json(200, json!({"next_batch": "s1"}))
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "s1",
+                    "account_data": {"events": [{"type": "dev.petalnet.ping", "content": {}}]}
+                }),
+            )
             .mount()
             .await;
         let (tx, mut states) = tokio::sync::mpsc::unbounded_channel();
@@ -9522,7 +9528,13 @@ mod tests {
         let loom = tab(&server).await;
         server
             .mock_sync()
-            .respond_with_code_and_json(200, json!({"next_batch": "s1"}))
+            .respond_with_code_and_json(
+                200,
+                json!({
+                    "next_batch": "s1",
+                    "account_data": {"events": [{"type": "dev.petalnet.ping", "content": {}}]}
+                }),
+            )
             .mount()
             .await;
         loom.set_ghost_presence(true).await.unwrap();
@@ -9575,7 +9587,10 @@ mod tests {
         };
         let server = own_server().await;
         let loom = tab(&server).await;
-        let answer = ResponseTemplate::new(200).set_body_json(json!({"next_batch": "s1"}));
+        let answer = ResponseTemplate::new(200).set_body_json(json!({
+            "next_batch": "s1",
+            "account_data": {"events": [{"type": "dev.petalnet.ping", "content": {}}]}
+        }));
         Mock::given(path_regex("/sync$"))
             .and(query_param("timeout", "30000"))
             .respond_with(answer.clone().set_delay(Duration::from_millis(700)))
