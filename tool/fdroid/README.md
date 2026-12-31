@@ -6,6 +6,20 @@ Each poll processes runs in workflow-run-number order. It waits behind unfinishe
 
 For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--build-name 0.1.$n --build-number $n`; the arm64 split adds 2000. At `561a69e`, `n=32`, matching the existing `0.1.32`/`2032`. Preserve `main`'s first-parent history. If `main` is moved back anyway, the importer skips each push whose code an earlier push already used, records it under `superseded` in the ledger, and resumes with the first higher code. Retrying the same commit is not a new release: the importer rejects different bytes at an already indexed code. Fix forward with a new main commit; never rotate the APK key to resolve a version conflict. The self-hosted builder needs JDK 21; set the **repository variable** `LOOM_JDK21` to the builder's JDK home if its default isn't 21 (not the deploy host's path).
 
+## Release verification
+
+For each main push a separate GitHub runner builds the same commit without
+restoring the Pub, Gradle or Rust caches. The signing job keeps the existing
+release key and ZIP alignment. Loom supports API 24 and later, so APK
+signatures v2 and v3 cover all supported devices and v1 is disabled.
+
+After checking the certificate, package, ABI and version, CI uses
+`apksigcopier` 1.1.1 to copy the release signature onto the second build.
+It compares every byte with the verified APK before uploading anything for
+the importer. A mismatch stops delivery. Check the two build artifacts
+(`unsigned-apk-arm64` and `rebuilt-apk-arm64`, retained for one day) while
+diagnosing failures. Each has its own Gradle debug signature.
+
 ## Rebuilding an Android release
 
 Open the commit's main push in [CI](https://github.com/PetalNet/loom/actions/workflows/ci.yml).
@@ -13,8 +27,23 @@ Download `android-rebuild-attempt-N` from the attempt that built the APK.
 Its `REBUILD.md` records the checkout, Flutter version, version arguments and
 public GlitchTip submission address for that build. Use the SDK and NDK from
 the linked workflow and the Rust toolchain from that checkout. The command
-builds a local APK without the release signing key. It does not prove a
-byte-for-byte match.
+builds a local APK without the release signing key.
+
+To verify it, set `apk` to the absolute path of the published APK from the
+same release. From `ui/`, with Android Build Tools and `apksigcopier` on
+your path, run the following in Bash. Check the printed signer against the
+[pinned release certificate](import_loom.dart).
+
+```bash
+set -e
+apksigner verify --print-certs "$apk"
+rebuilt=build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+apksigcopier copy "$apk" "$rebuilt" build/reproduced.apk
+cmp "$apk" build/reproduced.apk
+```
+
+Releases through 0.1.953 used different signing options. Their ZIP padding
+and v1 metadata can prevent signature copying even when file contents match.
 
 For older releases or expired artifacts, recover the public address from a
 verified copy of the same arm64 APK. In Bash with GNU grep, from the full
