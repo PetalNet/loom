@@ -179,6 +179,22 @@ class Shell extends HookConsumerWidget {
             person: person,
             initialRoom: room ?? selected?.roomId,
           );
+    final ValueNotifier<bool> sidebarCanPop = useState(false);
+    final ValueNotifier<bool> chatCanPop = useState(false);
+    final String? chatId = person?.id;
+    final GlobalKey<NavigatorState> chatNav = useMemoized(
+      () => GlobalKey<NavigatorState>(debugLabel: chatId),
+      [chatId],
+    );
+    useEffect(() {
+      chatCanPop.value = false;
+      return null;
+      // ignore_keys: chatId, front
+    }, [chatId, front]);
+    useEffect(() {
+      if (rail || !front) sidebarCanPop.value = false;
+      return null;
+    }, [rail, front]);
     if (!expanded) {
       return room != null && chat != null ? chat : const Inbox();
     }
@@ -186,117 +202,152 @@ class Shell extends HookConsumerWidget {
     // in one page, and a page may hold only one hero per tag.
     return HeroMode(
       enabled: false,
-      child: Scaffold(
-        // The pages in it make room for the keyboard themselves: the chat has
-        // to know how far it reaches.
-        resizeToAvoidBottomInset: false,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  width: rail ? railWidth : width + _handle,
-                  child: rail
-                      ? null
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (front)
-                              Theme(
-                                data: base.copyWith(
-                                  scaffoldBackgroundColor: tonal,
-                                  appBarTheme: base.appBarTheme.copyWith(
-                                    backgroundColor: tonal,
+      child: PopScope<void>(
+        canPop: !chatCanPop.value && !sidebarCanPop.value,
+        onPopInvokedWithResult: (popped, _) {
+          if (popped) return;
+          if (chatCanPop.value) {
+            chatNav.currentState?.maybePop();
+          } else if (sidebarCanPop.value) {
+            sidebar.nav.currentState?.maybePop();
+          }
+        },
+        child: Scaffold(
+          // The pages in it make room for the keyboard themselves: the chat has
+          // to know how far it reaches.
+          resizeToAvoidBottomInset: false,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: rail ? railWidth : width + _handle,
+                    child: rail
+                        ? null
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (front)
+                                Theme(
+                                  data: base.copyWith(
+                                    scaffoldBackgroundColor: tonal,
+                                    appBarTheme: base.appBarTheme.copyWith(
+                                      backgroundColor: tonal,
+                                    ),
+                                    // Clear of the handle over the sidebar's edge.
+                                    scrollbarTheme: base.scrollbarTheme
+                                        .copyWith(crossAxisMargin: _handle + 2),
                                   ),
-                                  // Clear of the handle over the sidebar's edge.
-                                  scrollbarTheme: base.scrollbarTheme.copyWith(
-                                    crossAxisMargin: _handle + 2,
-                                  ),
-                                ),
-                                child: ColoredBox(
-                                  color: tonal,
-                                  child: SelectedSidebarChat(
-                                    personId: person?.id,
-                                    child: NavigatorPopHandler(
-                                      onPopWithResult: (_) =>
-                                          sidebar.nav.currentState?.maybePop(),
-                                      child: Navigator(
-                                        key: sidebar.nav,
-                                        onGenerateRoute: (_) =>
-                                            MaterialPageRoute<void>(
-                                              builder: (_) => const Inbox(),
+                                  child: ColoredBox(
+                                    color: tonal,
+                                    child: SelectedSidebarChat(
+                                      personId: person?.id,
+                                      child:
+                                          NotificationListener<
+                                            NavigationNotification
+                                          >(
+                                            onNotification: (n) {
+                                              if (n.canHandlePop !=
+                                                  sidebarCanPop.value) {
+                                                sidebarCanPop.value =
+                                                    n.canHandlePop;
+                                              }
+                                              return false;
+                                            },
+                                            child: Navigator(
+                                              key: sidebar.nav,
+                                              onGenerateRoute: (_) =>
+                                                  MaterialPageRoute<void>(
+                                                    builder: (_) =>
+                                                        const Inbox(),
+                                                  ),
                                             ),
-                                      ),
+                                          ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            PositionedDirectional(
-                              end: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: _handle,
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.resizeColumn,
-                                child: GestureDetector(
-                                  behavior: HitTestBehavior.translucent,
-                                  onHorizontalDragUpdate: (d) =>
-                                      sidebar.width.value =
-                                          (sidebar.width.value + d.delta.dx)
-                                              .clamp(320, 560)
-                                              .toDouble(),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                ),
-                Expanded(
-                  // The same chat as the window crosses [wide].
-                  key: const ValueKey("chat pane"),
-                  child: !front
-                      ? const SizedBox.shrink()
-                      : PaneSwitch(
-                          key: sidebar.pane,
-                          child: chat == null
-                              ? const EmptyState(
-                                  key: ValueKey("no chat"),
-                                  Symbols.forum_rounded,
-                                  "No chat open",
-                                  "Pick a chat on the left, or start one with +.",
-                                )
-                              // A route's modal barrier hides everything painted
-                              // before it from screen readers, up to the nearest
-                              // semantics boundary. This one keeps the inbox
-                              // readable beside the chat.
-                              : Semantics(
-                                  key: chat.key,
-                                  container: true,
-                                  child: Navigator(
-                                    // A declarative page updates the sender even
-                                    // when the same person's wide detail pane
-                                    // remains mounted.
-                                    pages: [MaterialPage<void>(child: chat)],
-                                    onDidRemovePage: (_) {},
+                              PositionedDirectional(
+                                end: 0,
+                                top: 0,
+                                bottom: 0,
+                                width: _handle,
+                                child: MouseRegion(
+                                  cursor: SystemMouseCursors.resizeColumn,
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.translucent,
+                                    onHorizontalDragUpdate: (d) =>
+                                        sidebar.width.value =
+                                            (sidebar.width.value + d.delta.dx)
+                                                .clamp(320, 560)
+                                                .toDouble(),
                                   ),
                                 ),
-                        ),
-                ),
-              ],
-            ),
-            if (rail && front)
-              SelectedSidebarChat(
-                personId: person?.id,
-                onOpen: () => sidebar.panel.value = null,
-                child: InboxRail(
-                  key: sidebar.rail,
-                  panel: sidebar.panel,
-                  pages: sidebar.panelPages,
-                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  Expanded(
+                    // The same chat as the window crosses [wide].
+                    key: const ValueKey("chat pane"),
+                    child: !front
+                        ? const SizedBox.shrink()
+                        : PaneSwitch(
+                            key: sidebar.pane,
+                            child: chat == null
+                                ? const EmptyState(
+                                    key: ValueKey("no chat"),
+                                    Symbols.forum_rounded,
+                                    "No chat open",
+                                    "Pick a chat on the left, or start one with +.",
+                                  )
+                                // A route's modal barrier hides everything painted
+                                // before it from screen readers, up to the nearest
+                                // semantics boundary. This one keeps the inbox
+                                // readable beside the chat.
+                                : Semantics(
+                                    key: chat.key,
+                                    container: true,
+                                    child:
+                                        NotificationListener<
+                                          NavigationNotification
+                                        >(
+                                          onNotification: (n) {
+                                            if (n.canHandlePop !=
+                                                chatCanPop.value) {
+                                              chatCanPop.value = n.canHandlePop;
+                                            }
+                                            return false;
+                                          },
+                                          child: Navigator(
+                                            key: chatNav,
+                                            // A declarative page updates the sender even
+                                            // when the same person's wide detail pane
+                                            // remains mounted.
+                                            pages: [
+                                              MaterialPage<void>(child: chat),
+                                            ],
+                                            onDidRemovePage: (_) {},
+                                          ),
+                                        ),
+                                  ),
+                          ),
+                  ),
+                ],
               ),
-          ],
+              if (rail && front)
+                SelectedSidebarChat(
+                  personId: person?.id,
+                  onOpen: () => sidebar.panel.value = null,
+                  child: InboxRail(
+                    key: sidebar.rail,
+                    panel: sidebar.panel,
+                    pages: sidebar.panelPages,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
