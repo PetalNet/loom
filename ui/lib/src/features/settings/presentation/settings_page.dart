@@ -125,7 +125,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Account & devices",
         detail: "Profile, sync and signing out",
         icon: Symbols.manage_accounts_rounded,
-        aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import",
+        aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import mobile data wi-fi wifi cellular fallback",
       ),
       (
         id: "networks",
