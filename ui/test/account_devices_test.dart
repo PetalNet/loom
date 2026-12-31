@@ -362,6 +362,31 @@ Future<_Account?> _open(
 
 @Dependencies([Composer])
 void main() {
+  testWidgets("mobile fallback only changes when explicitly toggled", (
+    t,
+  ) async {
+    const channel = MethodChannel("dev.petalnet.loom/network");
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    final writes = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      check(call.method).equals("mobileFallback");
+      if (call.arguments case final bool value) writes.add(value);
+      return writes.lastOrNull ?? false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _open(t);
+    final Finder label = find.text("Use mobile data if Wi-Fi fails");
+    await t.ensureVisible(label);
+    check(writes).isEmpty();
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true]);
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   test("the sign-out confirmation is one full log out", () {
     final String plain = signOutNote(apple: false);
     check(plain).contains("signed out of everything in Loom on this device");

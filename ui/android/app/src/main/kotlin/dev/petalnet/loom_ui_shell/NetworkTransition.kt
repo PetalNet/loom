@@ -103,3 +103,27 @@ internal fun <T> routeNetworkChange(targets: List<T>, dispatch: (target: T, kick
         dispatch(target, index == 0)
     }
 }
+
+/** One cellular request per outage, shared by the UI and delivery engines. */
+internal class FallbackRoute {
+    var enabled = false
+    var generation = 0L
+        private set
+    private var wifi: Long? = null
+    private var retryAt = 0L
+
+    fun begin(network: Long, now: Long): Boolean {
+        if (!enabled || wifi != null || now < retryAt) return false
+        wifi = network
+        return true
+    }
+
+    fun current(attempt: Long, network: Long?): Boolean =
+        enabled && generation == attempt && wifi != null && wifi == network
+
+    fun reset(next: Long = 0L) {
+        generation++
+        wifi = null
+        retryAt = next
+    }
+}

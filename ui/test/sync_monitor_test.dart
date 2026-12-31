@@ -4,10 +4,38 @@ import "package:checks/checks.dart";
 import "package:flutter/services.dart";
 import "package:flutter/widgets.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:loom_ui_shell/src/features/session/data/mobile_data.dart";
 import "package:loom_ui_shell/src/features/session/data/sync_monitor.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
+  testWidgets("mobile fallback sees sync outcomes without error details", (
+    t,
+  ) async {
+    const channel = MethodChannel("dev.petalnet.loom/network");
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    final events = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      check(call.arguments).isNull();
+      events.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    const statuses = <String>[
+      "running",
+      "error: private details",
+      reconnecting,
+      "synced",
+      signedOut,
+    ];
+    final List<String> observed = await watchMobileData(
+      Stream.fromIterable(statuses),
+    ).toList();
+    check(observed).deepEquals(statuses);
+    check(events).deepEquals(["syncFailed", "syncRecovered", "syncStopped"]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets(
     "native network errors stay with their owner; lost listeners use bounded backoff",
     (t) async {

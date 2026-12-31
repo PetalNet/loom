@@ -21,6 +21,7 @@ internal object NetworkMonitor {
     private val channels = LinkedHashMap<FlutterEngine, MethodChannel>()
     private var appContext: Context? = null
     private var callback: ConnectivityManager.NetworkCallback? = null
+    private var fallback: MobileFallback? = null
     private var tracker: NetworkTransitionTracker? = null
 
     fun attach(context: Context, engine: FlutterEngine) {
@@ -28,10 +29,28 @@ internal object NetworkMonitor {
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
         channels[engine] = channel
         ensureStarted(app)
+        channel.setMethodCallHandler { call, result ->
+            val mobile = fallback
+            if (mobile == null) {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            when (call.method) {
+                "mobileFallback" -> {
+                    (call.arguments as? Boolean)?.let { mobile.enabled = it }
+                    result.success(mobile.enabled)
+                }
+                "syncFailed" -> { mobile.failed(); result.success(null) }
+                "syncRecovered" -> { mobile.synced(); result.success(null) }
+                "syncStopped" -> { mobile.stop(); result.success(null) }
+                else -> result.notImplemented()
+            }
+        }
     }
 
     fun detach(engine: FlutterEngine) {
-        channels.remove(engine)
+        channels.remove(engine)?.setMethodCallHandler(null)
+        if (channels.isEmpty()) fallback?.stop()
         maybeStop()
     }
 
@@ -53,26 +72,31 @@ internal object NetworkMonitor {
             },
             onEmit = { emit() },
         )
+        val mobile = MobileFallback(app, cm, ::emit)
         val newCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val id = network.networkHandle
-                main.post { newTracker.onAvailable(id) }
+                main.post { mobile.defaultChanged(network); newTracker.onAvailable(id) }
             }
 
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 val id = network.networkHandle
                 val transports = transportsOf(caps)
                 val usable = isUsable(caps)
-                main.post { newTracker.onCapabilitiesChanged(id, transports, usable) }
+                main.post {
+                    mobile.defaultChanged(network)
+                    newTracker.onCapabilitiesChanged(id, transports, usable)
+                }
             }
 
             override fun onLost(network: Network) {
                 val id = network.networkHandle
-                main.post { newTracker.onLost(id) }
+                main.post { mobile.lost(network); newTracker.onLost(id) }
             }
         }
         val registered = runCatching { cm.registerDefaultNetworkCallback(newCallback) }.isSuccess
         if (registered) {
+            fallback = mobile
             tracker = newTracker
             callback = newCallback
         } else {
@@ -84,6 +108,8 @@ internal object NetworkMonitor {
         if (channels.isNotEmpty() || MatrixDelivery.needsRecovery()) return
         val cb = callback ?: return
         callback = null
+        fallback?.stop()
+        fallback = null
         tracker?.dispose()
         tracker = null
         val cm = appContext?.getSystemService(ConnectivityManager::class.java)

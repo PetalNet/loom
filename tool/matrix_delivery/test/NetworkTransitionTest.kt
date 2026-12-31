@@ -2,6 +2,7 @@ package dev.petalnet.loom_ui_shell
 
 // Standalone JVM checks: ci.yml compiles this with NetworkTransition.kt.
 fun main() {
+    fallbackChecks()
     class FakeClock {
         private var now = 0L
         private val pending = mutableListOf<Pair<Long, () -> Unit>>()
@@ -142,4 +143,25 @@ fun main() {
     }
 
     println("Network transition debounce and routing checks passed")
+}
+
+private fun fallbackChecks() {
+    val route = FallbackRoute()
+    check(!route.begin(1L, 0L)) // opt-in
+    route.enabled = true
+    check(route.begin(1L, 0L))
+    check(!route.begin(1L, 100L)) // another engine sees the same outage
+    val old = route.generation
+    route.reset()
+    check(!route.current(old, 1L)) // a late probe after Wi-Fi changed
+    check(route.begin(2L, 200L))
+    check(!route.current(route.generation, 1L))
+    val attempt = route.generation
+    check(route.current(attempt, 2L))
+    route.reset(30_000L)
+    check(!route.begin(2L, 29_999L))
+    check(route.begin(2L, 30_000L))
+    route.enabled = false
+    check(!route.current(route.generation, 2L))
+    check(!route.begin(2L, 31_000L))
 }

@@ -20,6 +20,7 @@ import "../../ghost/ghost_store.dart";
 import "../../media/data/link_preview_service.dart";
 import "../../settings/application/control.dart";
 import "../domain/session.dart";
+import "mobile_data.dart";
 import "record_watch.dart";
 import "resilient_stream.dart";
 import "saved_identity.dart"
@@ -121,6 +122,7 @@ class LiveSession
   /// saved record. Sealing takes a moment, and a write that ended after the
   /// record was removed would put the account back.
   static Future<void> stopKeepingRecord() async {
+    await stopMobileFallback();
     _stopKeeping?.call();
     _stopKeeping = null;
     await _keeping;
@@ -555,7 +557,7 @@ class LiveSession
             final SavedRecord saved = _savedRecord(handle, await _dir);
             return await saved.refused() ? status : "running";
           })
-        : handle.startSync();
+        : watchMobileData(handle.startSync());
   }
 
   Future<bool> _ghosted(rust.LoomSession handle) async {
