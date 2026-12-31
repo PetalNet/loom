@@ -223,7 +223,12 @@ class ChatPage extends HookConsumerWidget {
               ModalRoute.of(c)?.isCurrent != true) {
             return false;
           }
-          if (point == null) return controls.text.field.hasFocus;
+          if (point == null) {
+            return controls.text.field.hasFocus ||
+                primaryFocus?.context
+                        ?.findAncestorWidgetOfExactType<EditableText>() ==
+                    null;
+          }
           final box = c.findRenderObject() as RenderBox?;
           return box != null && box.size.contains(box.globalToLocal(point));
         },

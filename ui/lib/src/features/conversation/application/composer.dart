@@ -24,8 +24,10 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/draft_sync.dart";
 import "../../composer/application/room_drafts.dart";
+import "../../composer/data/clipboard_image.dart";
 import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
+import "../../composer/data/pasted_image.dart";
 import "../../ghost/ghost_store.dart";
 import "../../media/data/media_drafts.dart" show DamagedDraft;
 import "../../media/data/staged_drafts.dart";
@@ -1220,6 +1222,34 @@ class Composer extends _$Composer {
     _set(_now.copyWith(library: _now.library.insertAll(0, files)));
     _pick(files);
     saveDraft();
+  }
+
+  /// Stages an image inserted by an Android keyboard (Gboard/Samsung clipboard
+  /// bar, GIFs, stickers) through `ContentInsertionConfiguration`.
+  void insertContent(KeyboardInsertedContent content) {
+    if (!_canPick) return;
+    final XFile? file = xFileFromInsertedContent(content);
+    if (file != null) return addPhotos([file]);
+    final String? mime = normalizeMimeType(content.mimeType);
+    if (mime != null && mime.startsWith("image/")) {
+      report("Could not paste this image.");
+    }
+  }
+
+  /// Stages any image on Android's system clipboard. Returns `true` when the
+  /// clipboard held an image (staged or reported as unreadable), or `false`
+  /// when no image was present so the caller can fall back to text paste.
+  Future<bool> pasteClipboardImage() async {
+    if (!_canPick) return false;
+    final List<XFile>? files = await readClipboardImages();
+    if (files == null) return false;
+    if (!ref.mounted) return true;
+    if (files.isEmpty) {
+      report("Could not paste this image.");
+      return true;
+    }
+    if (_canPick) addPhotos(files);
+    return true;
   }
 
   Future<void> browse() async {

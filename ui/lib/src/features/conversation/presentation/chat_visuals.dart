@@ -209,6 +209,8 @@ Widget composerField(
   FocusNode? focusNode,
   VoidCallback? onTap,
   ValueChanged<String>? onChanged,
+  ContentInsertionConfiguration? contentInsertionConfiguration,
+  EditableTextContextMenuBuilder? contextMenuBuilder,
   bool readOnly = false,
   String hint = "Message",
   // While something covers the field, its buttons take no keyboard focus.
@@ -223,6 +225,8 @@ Widget composerField(
     focusNode: focusNode,
     onTap: onTap,
     onChanged: onChanged,
+    contentInsertionConfiguration: contentInsertionConfiguration,
+    contextMenuBuilder: contextMenuBuilder,
     readOnly: readOnly,
     hint: hint,
   );
@@ -237,6 +241,8 @@ Widget _composerField(
   required FocusNode? focusNode,
   required VoidCallback? onTap,
   required ValueChanged<String>? onChanged,
+  required ContentInsertionConfiguration? contentInsertionConfiguration,
+  required EditableTextContextMenuBuilder? contextMenuBuilder,
   required bool readOnly,
   required String hint,
 }) => Semantics(
@@ -250,6 +256,8 @@ Widget _composerField(
     focusNode: focusNode,
     onTap: onTap,
     onChanged: onChanged,
+    contentInsertionConfiguration: contentInsertionConfiguration,
+    contextMenuBuilder: contextMenuBuilder,
     readOnly: readOnly, // About six lines, then it scrolls inside.
     maxLines: 6,
     minLines: 1,
