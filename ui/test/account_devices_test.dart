@@ -1394,6 +1394,7 @@ void main() {
     await openDevices(t, account);
     check(find.textContaining("Last active 58s")).findsOne();
     await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
     check(find.textContaining("Last active 59s")).findsOne();
     await t.pump(const Duration(seconds: 1));
     check(find.textContaining("Last active 1m")).findsOne();

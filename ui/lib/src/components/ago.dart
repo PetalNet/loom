@@ -1,9 +1,12 @@
+import "dart:async";
+
 import "package:clock/clock.dart";
 import "package:flutter/foundation.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
-import "package:intl/intl.dart";
+import "package:intl/intl.dart" show DateFormat;
 import "package:material_ui/material_ui.dart";
 
+import "../app/theme.dart";
 import "../shared/clock.dart";
 
 String clockTime(DateTime t) =>
@@ -69,13 +72,6 @@ String photoDayLabel(DateTime t, DateTime now, [String? locale]) {
   };
 }
 
-String watchAgo(WidgetRef ref, DateTime time) {
-  final (String label, Tick? tick) = ago(time, clock.now());
-  // A shared daily tick can be hours old when a new label first subscribes.
-  if (tick != null) ref.watch(nowProvider(tick));
-  return label;
-}
-
 /// [ago] for [time], refreshed with every other label in the same bucket.
 /// Labels off screen are disposed or paused, which stops their ticks.
 class Ago extends ConsumerWidget {
@@ -89,7 +85,16 @@ class Ago extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (time.millisecondsSinceEpoch == 0) return const SizedBox.shrink();
-    final String label = watchAgo(ref, time);
+    final (String label, Tick? tick) = ago(time, clock.now());
+    if (tick != null) ref.watch(nowProvider(tick));
+    if (tick == Tick.second && !MediaQuery.disableAnimationsOf(context)) {
+      return _Seconds(
+        label.substring(0, label.length - 1),
+        prefix,
+        style,
+        key: ValueKey(time),
+      );
+    }
     return Text("$prefix$label", style: style);
   }
 
@@ -100,5 +105,101 @@ class Ago extends ConsumerWidget {
       ..add(DiagnosticsProperty<DateTime>("time", time))
       ..add(DiagnosticsProperty<TextStyle?>("style", style))
       ..add(StringProperty("prefix", prefix));
+  }
+}
+
+class _Seconds extends StatefulWidget {
+  const new(this.digits, this.prefix, this.style, {required super.key});
+  final String digits;
+  final String prefix;
+  final TextStyle? style;
+
+  @override
+  State<_Seconds> createState() => _SecondsState();
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(StringProperty("digits", digits))
+      ..add(StringProperty("prefix", prefix))
+      ..add(DiagnosticsProperty<TextStyle>("style", style));
+  }
+}
+
+class _SecondsState extends State<_Seconds>
+    with SingleTickerProviderStateMixin {
+  late final _roll = AnimationController(vsync: this);
+  String? _before;
+
+  @override
+  void didUpdateWidget(_Seconds oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.digits == oldWidget.digits) return;
+    // A resumed tab can skip many ticks. Never replay the missing seconds.
+    if (int.parse(widget.digits) != int.parse(oldWidget.digits) + 1) {
+      _roll.stop();
+      _before = null;
+      return;
+    }
+    _before = oldWidget.digits.padLeft(widget.digits.length);
+    _roll.duration = context.springMotion;
+    unawaited(
+      _roll.forward(from: 0).whenComplete(() {
+        if (mounted) setState(() => _before = null);
+      }),
+    );
+  }
+
+  @override
+  void dispose() {
+    _roll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String? before = _before;
+    final String digits = widget.digits;
+    final label = "${widget.prefix}${digits}s";
+    final TextStyle style = (widget.style ?? const TextStyle()).merge(figures);
+    if (before == null) return Text(label, style: style);
+
+    // One drum per changed digit, all driven by the same spring on a carry.
+    final Animation<double> turn = _roll.drive(CurveTween(curve: springy));
+    Widget drum(int i) {
+      if (before[i] == digits[i]) return Text(digits[i], style: style);
+      Widget face(String value, double start) => SlideTransition(
+        position: turn.drive(
+          Tween<Offset>(begin: Offset(0, start), end: Offset(0, start - 1)),
+        ),
+        child: Text(value, style: style),
+      );
+      return ClipRect(
+        child: Stack(children: [face(before[i], 0), face(digits[i], 1)]),
+      );
+    }
+
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(text: widget.prefix),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              textDirection: TextDirection.ltr,
+              children: [
+                for (var i = 0; i < digits.length; i++) drum(i),
+                Text("s", style: style),
+              ],
+            ),
+          ),
+        ],
+      ),
+      semanticsLabel: label,
+      style: style,
+    );
   }
 }

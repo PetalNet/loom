@@ -411,6 +411,7 @@ class SettingsRow extends StatelessWidget {
   const new(
     this.title, {
     this.detail,
+    this.detailWidget,
     this.source,
     this.own = false,
     this.parts = const [],
@@ -426,6 +427,7 @@ class SettingsRow extends StatelessWidget {
   });
   final String title;
   final String? detail;
+  final Widget? detailWidget;
 
   /// Where the value comes from, on a page that can set its own: the place
   /// it follows, or that it is [own] to this page.
@@ -463,7 +465,11 @@ class SettingsRow extends StatelessWidget {
       onTap: v != null && onChanged != null ? () => onChanged!(!v) : onTap,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          minHeight: detail == null && source == null && parts.isEmpty
+          minHeight:
+              detail == null &&
+                  detailWidget == null &&
+                  source == null &&
+                  parts.isEmpty
               ? 56
               : 72,
         ),
@@ -485,13 +491,13 @@ class SettingsRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    if (detail case final d?) ...[
+                    if (detail != null || detailWidget != null) ...[
                       const SizedBox(height: 3),
-                      Text(
-                        d,
+                      DefaultTextStyle.merge(
                         style: text.bodyMedium?.copyWith(
                           color: failed ? s.error : quiet,
                         ),
+                        child: detailWidget ?? Text(detail!),
                       ),
                     ],
                     if (source case final from?) ...[

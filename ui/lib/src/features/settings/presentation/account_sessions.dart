@@ -344,19 +344,19 @@ class _Sessions extends ConsumerState<AccountSessions> {
     if (choice == "revoke") await _revoke(row);
   }
 
-  Widget _row(AccountRow row) => Consumer(
-    builder: (context, ref, child) {
-      final seen = row["seen"] as int?;
-      final active = seen == null
-          ? "Last activity unknown"
-          : "Last active ${watchAgo(ref, DateTime.fromMillisecondsSinceEpoch(seen))}";
-      return SettingsRow(
-        _name(row),
-        detail: "${row["id"]} · $active",
-        onTap: _busy ? null : () => _open(row),
-      );
-    },
-  );
+  Widget _row(AccountRow row) {
+    final seen = row["seen"] as int?;
+    return SettingsRow(
+      _name(row),
+      detailWidget: seen == null
+          ? Text("${row["id"]} · Last activity unknown")
+          : Ago(
+              DateTime.fromMillisecondsSinceEpoch(seen),
+              prefix: "${row["id"]} · Last active ",
+            ),
+      onTap: _busy ? null : () => _open(row),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
