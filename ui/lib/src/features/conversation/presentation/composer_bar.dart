@@ -687,26 +687,35 @@ class ComposerBar extends HookConsumerWidget {
         if (!popovers)
           // A short window has less room than a panel.
           Flexible(
-            child: PanelSlot(
-              height: panelHeight,
-              keyboard: keyboard,
-              waiting: state.handoff,
-              gap: 12 - composerGap,
-              onHeight: (height) => controls.panel = height,
-              onLift: (lifted) => controls.panelLifted = lifted,
-              child: state.panel
-                  ? CallbackShortcuts(
-                      bindings: {
-                        const SingleActivator(LogicalKeyboardKey.escape): emoji,
-                      },
-                      child: Focus(
-                        focusNode: controls.emojiFocus,
-                        child: EmojiPanel(onPick: pickEmoji),
-                      ),
-                    )
-                  : state.attaching
-                  ? attachPanel
-                  : null,
+            child: PopScope<void>(
+              canPop: !(state.panel || state.attaching),
+              onPopInvokedWithResult: (popped, _) {
+                if (!popped && (state.panel || state.attaching)) {
+                  composer.closePanels();
+                }
+              },
+              child: PanelSlot(
+                height: panelHeight,
+                keyboard: keyboard,
+                waiting: state.handoff,
+                gap: 12 - composerGap,
+                onHeight: (height) => controls.panel = height,
+                onLift: (lifted) => controls.panelLifted = lifted,
+                child: state.panel
+                    ? CallbackShortcuts(
+                        bindings: {
+                          const SingleActivator(LogicalKeyboardKey.escape):
+                              emoji,
+                        },
+                        child: Focus(
+                          focusNode: controls.emojiFocus,
+                          child: EmojiPanel(onPick: pickEmoji),
+                        ),
+                      )
+                    : state.attaching
+                    ? attachPanel
+                    : null,
+              ),
             ),
           ),
       ],

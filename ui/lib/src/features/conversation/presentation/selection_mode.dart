@@ -47,7 +47,7 @@ class SelectionExits extends HookConsumerWidget {
     return PopScope<void>(
       canPop: !selecting,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) selection.clear();
+        if (!popped && selecting) selection.clear();
       },
       child: Focus(
         focusNode: focus,

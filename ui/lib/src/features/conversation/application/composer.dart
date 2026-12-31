@@ -1460,7 +1460,8 @@ class Composer extends _$Composer {
     }
   }
 
-  void closePanels() => _set(_now.copyWith(panel: false, attaching: false));
+  void closePanels() =>
+      _set(_now.copyWith(panel: false, attaching: false, reactTo: null));
 
   /// The field was tapped: an open panel gives way to the keyboard.
   void tapped() {
