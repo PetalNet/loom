@@ -8,17 +8,16 @@ For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--b
 
 ## Release verification
 
-For each main push a separate GitHub runner builds the same commit without
-restoring the Pub, Gradle or Rust caches. The signing job keeps the existing
-release key and ZIP alignment. Loom supports API 24 and later, so APK
-signatures v2 and v3 cover all supported devices and v1 is disabled.
+CI builds the arm64 APK once. The signing job keeps the existing release
+key and ZIP alignment. Loom supports API 24 and later, so APK signatures v2
+and v3 cover all supported devices and v1 is disabled.
 
-After checking the certificate, package, ABI and version, CI uses
-`apksigcopier` 1.1.1 to copy the release signature onto the second build.
-It compares every byte with the verified APK before uploading anything for
-the importer. A mismatch stops delivery. Check the two build artifacts
-(`unsigned-apk-arm64` and `rebuilt-apk-arm64`, retained for one day) while
-diagnosing failures. Each has its own Gradle debug signature.
+After verifying the certificate, package, ABI and version, CI uses
+`apksigcopier` 1.1.1 to copy the release signature onto the original
+`unsigned-apk-arm64` input, replacing its Gradle debug signature. The result
+must match the verified release APK byte for byte before upload. This checks
+signature copying only. To check source reproducibility, rebuild separately
+using the instructions below.
 
 ## Rebuilding an Android release
 
