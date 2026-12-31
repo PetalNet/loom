@@ -1550,7 +1550,8 @@ void ageTests() {
     () {
       (String, Tick?) at(Duration d) => ago(now.subtract(d), now, "en_US");
       for (var second = 0; second < 60; second++) {
-        check(at(Duration(seconds: second))).equals(("${second}s", Tick.second));
+        check(at(Duration(seconds: second)))
+            .equals(("${second}s", Tick.second));
       }
       check(at(const Duration(seconds: 60))).equals(("1m", Tick.minute));
       check(at(const Duration(minutes: 59, seconds: 59)))
