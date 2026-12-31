@@ -78,6 +78,10 @@ PreviewPresentation previewPresentation(String raw) => switch (raw.trim()) {
     icon: Symbols.attach_file_rounded,
     text: "Attachment unavailable",
   ),
+  "Attachments unavailable" => (
+    icon: Symbols.attach_file_rounded,
+    text: "Attachments unavailable",
+  ),
   "Location" => (icon: Symbols.location_on_rounded, text: "Location"),
   stickerLabel => (icon: Symbols.sticker_rounded, text: stickerLabel),
   "Voice call" => (icon: Symbols.call_rounded, text: "Voice call"),

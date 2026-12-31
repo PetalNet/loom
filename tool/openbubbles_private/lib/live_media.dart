@@ -5,7 +5,6 @@ part of "adapter.dart";
 // LiveMediaStore seals them separately, for use by this worker alone.
 extension _MediaRows on DirectMessages {
   Json? _attach(
-    String id,
     native.Attachment attachment,
     String caption,
     bool voice,
@@ -14,9 +13,11 @@ extension _MediaRows on DirectMessages {
       native.AttachmentType_Inline(:final field0) => field0.length,
       native.AttachmentType_MMCS(:final field0) => field0.size,
     };
+    final mime = openBubblesMediaMime(attachment.mime);
     if (length <= 0 ||
         length > openBubblesMediaLimit ||
         attachment.iris ||
+        mime == "application/smil" ||
         attachment.name.length > 255)
       return null;
     final random = Random.secure();
@@ -24,12 +25,12 @@ extension _MediaRows on DirectMessages {
       List.generate(24, (_) => random.nextInt(256)),
     );
     final source = "loom-imessage:$token";
-    _attachments[id] = attachment;
+    _attachments[source] = attachment;
     onAttachment?.call(source, attachment);
     return {
       "source": source,
       "filename": attachment.name.replaceAll(RegExp(r"[/\\\x00-\x1f]"), "_"),
-      "mimetype": openBubblesMediaMime(attachment.mime),
+      "mimetype": mime,
       "size": length,
       "voice": voice,
       if (caption.isNotEmpty) "caption": caption,
@@ -68,18 +69,18 @@ extension _MediaLane on OpenBubblesAdapter {
     }
     final source = cmd["source"]! as String;
     final row = _messages._messages.values
-        .where((r) => (r.data["media"] as Json?)?["source"] == source)
+        .where((r) => _messages._hasSource(r.data, source))
         .firstOrNull;
     if (!LiveMediaStore.valid(source)) throw invalid;
     // A saved row can outlive its worker or the live window. Its source then
     // finds the sealed descriptor instead.
-    final attachment = _messages._attachments[row?.data["id"]];
+    final attachment = _messages._attachments[source];
     final generation = _media.generation;
     bool current() =>
         _connected &&
         _historyScope == scope &&
         _media.generation == generation &&
-        (row == null || row.data["media"] != null);
+        (row == null || _messages._hasSource(row.data, source));
     if (!current()) throw invalid;
     return _runtime!.mediaRequest(
       op,
@@ -168,7 +169,7 @@ extension _MediaLane on OpenBubblesAdapter {
             caption: caption,
           )
         : await operation.photo(upload, restore: (_) => attachment);
-    final media = _messages._attach(id, attachment, caption, voice);
+    final media = _messages._attach(attachment, caption, voice);
     if (media == null || !current()) throw invalid;
     _messages._put(id, {
       "id": id,

@@ -169,7 +169,7 @@ class HistoryOperations {
       for (final key in ["subject", "text"])
         if (fields[key] case final String value when value.trim().isNotEmpty)
           value,
-      if (fields["hasAttachments"] == true) "[Attachment unavailable]",
+      if (fields["hasAttachments"] == true) "Attachment unavailable",
     ].join("\n");
     if (text.isEmpty || text.length > 16384) return null;
     final reply = fields["threadOriginatorGuid"];

@@ -406,19 +406,19 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
         // The source is an opaque name. Only the worker can turn it into a
         // download, so the snapshot still holds no credentials.
         row.optJSONObject("media")?.let { media ->
-            val source = media.optString("source")
-            val filename = media.optString("filename")
-            val mimetype = media.optString("mimetype")
-            val size = media.optLong("size")
-            val caption = media.optString("caption")
-            if (source.matches(MEDIA) && filename.length <= 255 && mimetype.length <= 255 &&
-                size > 0 && caption.length <= 16384) {
-                val kept = JSONObject().put("source", source).put("filename", filename)
-                    .put("mimetype", mimetype).put("size", size)
-                    .put("voice", media.optBoolean("voice"))
-                if (caption.isNotEmpty()) kept.put("caption", caption)
-                result.put("media", kept)
+            projectMedia(media)?.let { result.put("media", it) }
+        }
+        row.optJSONArray("attachments")?.let { attachments ->
+            val kept = JSONArray()
+            val count = minOf(attachments.length(), 128)
+            for (i in 0 until count) {
+                val item = attachments.optJSONObject(i) ?: continue
+                projectMedia(item)?.let { kept.put(it) }
             }
+            if (kept.length() > 0) result.put("attachments", kept)
+        }
+        row.optInt("unavailableAttachments").takeIf { it in 1..128 }?.let {
+            result.put("unavailableAttachments", it)
         }
         row.optJSONObject("game")?.let { game ->
             val url = game.opt("url") as? String
@@ -431,6 +431,21 @@ internal class LiveHistory(private val disk: LiveSnapshots) {
             }
         }
         return result
+    }
+
+    private fun projectMedia(media: JSONObject): JSONObject? {
+        val source = media.optString("source")
+        val filename = media.optString("filename")
+        val mimetype = media.optString("mimetype")
+        val size = media.optLong("size")
+        val caption = media.optString("caption")
+        if (!source.matches(MEDIA) || filename.length > 255 || mimetype.length > 255 ||
+            size <= 0 || caption.length > 16384) return null
+        val kept = JSONObject().put("source", source).put("filename", filename)
+            .put("mimetype", mimetype).put("size", size)
+            .put("voice", media.optBoolean("voice"))
+        if (caption.isNotEmpty()) kept.put("caption", caption)
+        return kept
     }
 
     private companion object {

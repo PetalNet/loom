@@ -1332,3 +1332,105 @@ async fn only_what_was_sent_in_one_go_moves_with_what_was_answered() {
         .collect();
     assert_eq!(order, ["dinner?", "sure", "home yet?"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn multi_attachment_imessage_renders_each_file_with_caption_on_first() {
+    let phone = Phone::new().await;
+    let first = format!("loom-imessage:{}", "a".repeat(32));
+    let second = format!("loom-imessage:{}", "b".repeat(32));
+    phone.hear(json!([row(
+        1,
+        false,
+        "Two trail photos",
+        json!({
+            "attachments": [
+                {"source": first, "filename": "cedar.jpg", "mimetype": "image/jpeg",
+                 "size": 100, "voice": false, "caption": "Two trail photos"},
+                {"source": second, "filename": "fern.jpg", "mimetype": "image/jpeg",
+                 "size": 200, "voice": false},
+            ],
+            "unavailableAttachments": 1,
+        }),
+    )]));
+    let items = phone
+        .timeline(|list| {
+            list.iter().filter(|i| i.kind == "image").count() == 2
+                && list.iter().any(|i| i.body == "Attachment unavailable")
+        })
+        .await;
+    let images: Vec<_> = items.iter().filter(|i| i.kind == "image").collect();
+    assert_eq!(images.len(), 2);
+    let m0 = images[0].media.as_ref().unwrap();
+    let m1 = images[1].media.as_ref().unwrap();
+    assert_eq!(m0.filename, "cedar.jpg");
+    assert_eq!(m0.caption.as_deref(), Some("Two trail photos"));
+    assert_eq!(m1.filename, "fern.jpg");
+    assert_eq!(m1.caption, None);
+    assert_ne!(m0.source, m1.source);
+    assert_eq!(images[0].ts, images[1].ts);
+    // Both attachments download independently through the local engine.
+    assert_eq!(
+        phone.loom.media_bytes(&m0.source, None).await.unwrap(),
+        b"a picture"
+    );
+    assert_eq!(
+        phone.loom.media_bytes(&m1.source, None).await.unwrap(),
+        b"a picture"
+    );
+    let asked: Vec<_> = phone
+        .engine
+        .asked("file")
+        .into_iter()
+        .map(|q| q["source"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(asked, vec![first, second]);
+    for item in &items {
+        assert!(!item.body.contains("[Attachment]"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn raw_attachment_placeholders_are_cleaned_without_leaking() {
+    let phone = Phone::new().await;
+    phone.hear(json!([
+        row(
+            1,
+            false,
+            "[Attachment][Attachment]Photos from lunch",
+            json!({})
+        ),
+        row(2, false, "[Attachment][Attachment]", json!({})),
+        row(3, false, "Notes\n[Attachment unavailable]", json!({})),
+        row(
+            4,
+            false,
+            "cedar.jpg",
+            json!({"media": {
+                "source": format!("loom-imessage:{}", "c".repeat(32)),
+                "filename": "cedar.jpg", "mimetype": "image/jpeg",
+                "size": 12, "voice": false, "caption": "[Attachment]Sunny patio",
+            }})
+        ),
+    ]));
+    phone
+        .message("Attachment unavailable\nPhotos from lunch", |i| {
+            i.kind == "text"
+        })
+        .await;
+    phone
+        .message("Attachment unavailable", |i| i.kind == "text")
+        .await;
+    phone
+        .message("Notes\nAttachment unavailable", |i| i.kind == "text")
+        .await;
+    let photo = phone.message("Sunny patio", |i| i.kind == "image").await;
+    assert_eq!(
+        photo.media.as_ref().unwrap().caption.as_deref(),
+        Some("Sunny patio")
+    );
+    let all = phone.timeline(|list| list.len() >= 4).await;
+    for item in &all {
+        assert!(!item.body.contains("[Attachment]"));
+        assert!(!item.body.contains("[Attachment unavailable]"));
+    }
+}
