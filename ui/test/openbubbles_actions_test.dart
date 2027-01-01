@@ -1681,6 +1681,20 @@ void main() {
   );
 
   testWidgets(
+    "the iMessage header uses the inbox contact over the raw handle",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(t);
+      check(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text("Inés Park"),
+        ),
+      ).findsOne();
+    },
+  );
+
+  testWidgets(
     "holding a shared tapback shows both people without changing it",
     (t) async {
       final chat = _Chat();

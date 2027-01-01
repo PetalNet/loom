@@ -84,6 +84,16 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       currentChatProvider,
     );
     final Endpoint route = ref.watch(chatRouteProvider);
+    // A local room can be named by a bare handle. Follow the same live
+    // contact as the inbox, including renames while this page stays open.
+    final String? contactName = ref.watch(
+      contactByIdProvider((session, p.id)).select(
+        (card) =>
+            card != null && card.routes.any((r) => r.roomId == route.roomId)
+            ? card.name
+            : null,
+      ),
+    );
     final ChatAdapter chat = ref
         .watch(networkRegistryProvider(session))
         .forRoom(route.roomId)
@@ -370,7 +380,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              ref.watch(
+                              contactName ??
+                                  ref.watch(
                                     roomNameProvider(session, route.roomId),
                                   ) ??
                                   p.name,
