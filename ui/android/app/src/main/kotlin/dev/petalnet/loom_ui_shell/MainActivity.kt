@@ -29,6 +29,7 @@ class MainActivity : FlutterActivity() {
     private var picker: OpenBubblesPicker? = null
     private var transcripts: VoiceTranscripts? = null
     private var wallpaper: WallpaperPalette? = null
+    private val shares = IncomingShares()
     private var clipboardImages: ClipboardImages? = null
     private var signIn: MethodChannel? = null
     private var screen: MethodChannel? = null
@@ -40,6 +41,7 @@ class MainActivity : FlutterActivity() {
     @Volatile private var tappedChat: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) shares.offer(intent)
         // Before Flutter reads the intent: the callback is not a route.
         takeSignIn(intent)
         takeTappedChat(intent)
@@ -71,6 +73,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        shares.offer(intent)
         takeSignIn(intent)
         takeTappedChat(intent)
         super.onNewIntent(intent)
@@ -118,6 +121,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        shares.attach(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         Haptics.listen(this, flutterEngine.dartExecutor.binaryMessenger)
         signIn = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.petalnet.loom/sign_in").also {
             it.setMethodCallHandler { call, result ->
@@ -245,6 +249,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        shares.detach()
         localAlerts?.setMethodCallHandler(null)
         localAlerts = null
         diagnostics?.setMethodCallHandler(null)
