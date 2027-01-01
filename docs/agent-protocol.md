@@ -198,8 +198,19 @@ Validate the responding user, room, run and advertised values on receipt.
 Use `diffs` for up to 32 unified patches. Each entry needs a file name, a text
 patch of at most 32,768 UTF-16 code units and a status of `added`, `modified`,
 `deleted` or `renamed`. Loom displays the patch for review without applying it.
-The example also illustrates draft fields `subagents` and
-`revert_supported`, which this version ignores.
+List child sessions in the parent run’s `subagents` array. Each needs a
+distinct `id`, a `title` and a status of `pending`, `running`, `completed`,
+`error` or `cancelled`. The sheet links only to rooms already in the contact
+list. A running child may supply its own `cancel_key`. After confirmation,
+Loom reacts to the **parent status event** with that exact key. Keep these
+keys unique across the parent, children and choices. Omit the key when the
+bridge cannot target that child independently.
+
+Set `controls.revert_supported` on each turn that can be restored. In encrypted
+chats Loom can request a staged undo or clear that undo. The request replies
+to the advertised turn. Check the requesting user's authorization and the
+target before touching files. Report the result back to the room. Loom
+does not commit a revert or delete Matrix history.
 
 ```json
 {
@@ -243,7 +254,7 @@ The example also illustrates draft fields `subagents` and
   - Switch model/variant: `{ "v": 1, "action": "switch_model", "run": "$user_request_event_id", "model": "anthropic/claude-sonnet-4-5#high" }`
   - Steer vs Queue message: attach `dev.petalnet.loom.delivery: "steer" | "queue"` on the user's `m.room.message`
   - Cancel active run: `m.reaction` with `cancel_key` on the active status event
-  - Draft only, revert turn: `{ "v": 1, "action": "revert_stage" | "revert_clear", "event_id": "$target_event_id" }`
+  - Stage or clear a turn undo: `{ "v": 1, "action": "revert_stage" | "revert_clear", "event_id": "$target_event_id" }`
 
 ---
 

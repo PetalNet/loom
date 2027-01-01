@@ -58,6 +58,51 @@ void main() {
     (w) => w is Semantics && w.properties.label == "Agent",
   );
 
+  testWidgets("child stop and staged undo use only their advertised targets", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    session.receive(
+      _room,
+      "Inspecting",
+      DateTime.utc(2026, 12, 31),
+      sender: _agent,
+      agentJson: r'{"v":1,"state":"working","run":"$request"}',
+      agentParts: '{"dev.petalnet.loom.run":{"v":1,"subagents":[{"id":"one","title":"Read docs","status":"running","cancel_key":"❎"},{"id":"two","title":"List files","status":"completed"}]}}',
+    );
+    await t.pumpAndSettle();
+    await pick(t, "1 subagent running");
+    check(find.text("List files")).findsOne();
+    check(find.byTooltip("Stop List files")).findsNothing();
+    await window(t, "Stop Read docs");
+    check(session.answers).isEmpty();
+    await pick(t, "Stop");
+    check(session.answers.single.$3).equals("❎");
+    session.receive(
+      _room,
+      "Changed the title",
+      DateTime.utc(2026, 12, 31, 0, 1),
+      sender: _agent,
+      agentJson: r'{"v":1,"state":"done","run":"$request"}',
+      agentParts: '{"dev.petalnet.loom.run":{"v":1,"controls":{"revert_supported":true}}}',
+    );
+    await t.pumpAndSettle();
+    await window(t, "Undo options");
+    await pick(t, "Undo to here");
+    check(session.sent).isEmpty();
+    await pick(t, "Stage undo");
+    check(session.sent.single.$3)
+        .equals('{"v":1,"action":"revert_stage","event_id":"in-1"}');
+    await window(t, "Undo options");
+    await pick(t, "Clear staged undo");
+    await pick(t, "Clear");
+    check(session.sent.last.$3)
+        .equals('{"v":1,"action":"revert_clear","event_id":"in-1"}');
+  });
+
   testWidgets("Gallery follows trusted revisions and asks without sending", (
     t,
   ) async {

@@ -74,6 +74,7 @@ import "hold_option.dart";
 import "mention_menu.dart";
 import "message_parts.dart";
 import "network_swipe.dart";
+import "open_chat.dart";
 import "panel_slot.dart";
 import "piece_view.dart";
 import "send_label.dart";
@@ -432,6 +433,78 @@ class ComposerBar extends HookConsumerWidget {
       if (c.mounted && !sent && stopping.value == stopId) stopping.value = null;
     }
 
+    final List<ChildRun> children = parts?.children ?? const [];
+    final int activeChildren = children
+        .where((child) => child.state == "running")
+        .length;
+    @Dependencies([chatRoute])
+    Future<void> showChildren() async {
+      if (run == null || !current()) return;
+      final contacts = <String, Contact>{
+        for (final contact
+            in ref.read(contactsProvider(session)).value ?? const <Contact>[])
+          for (final endpoint in contact.routes) endpoint.roomId: contact,
+      };
+      final Set<String> keys = {for (final child in children) ?child.cancel};
+      final ({ChildRun child, bool stop})?
+      result = await showModalBottomSheet<({ChildRun child, bool stop})>(
+        context: c,
+        showDragHandle: true,
+        useSafeArea: true,
+        builder: (sheet) => ListView(
+          shrinkWrap: true,
+          children: [
+            for (final child in children)
+              ListTile(
+                title: Text(child.title),
+                subtitle: Text(
+                  [
+                    child.state,
+                    if (child.cost case final amount?)
+                      "\$${amount.toStringAsFixed(2)}",
+                    if (contacts[child.room] case final person?) person.name,
+                  ].join(" · "),
+                ),
+                onTap: contacts.containsKey(child.room)
+                    ? () => Navigator.pop(sheet, (child: child, stop: false))
+                    : null,
+                trailing:
+                    child.cancel != null &&
+                        child.cancel != parts?.cancelKey &&
+                        keys.length ==
+                            children.where((r) => r.cancel != null).length &&
+                        !run.choices.any(
+                          (choice) => choice.key == child.cancel,
+                        ) &&
+                        !run.event.myReactions.containsKey(child.cancel) &&
+                        actions.reacts(run.event)
+                    ? IconButton(
+                        tooltip: "Stop ${child.title}",
+                        onPressed: () =>
+                            Navigator.pop(sheet, (child: child, stop: true)),
+                        icon: const Icon(Symbols.stop_circle_rounded),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+      );
+      if (result == null || !c.mounted || !current()) return;
+      final ChildRun child = result.child;
+      if (result.stop) {
+        if (await c.confirm(
+              title: "Stop subagent?",
+              action: "Stop",
+              subject: Text(child.title),
+            ) &&
+            current()) {
+          await actions.sendReaction(run.event, child.cancel!);
+        }
+      } else if (contacts[child.room] case final person?) {
+        openChat(c, person, room: child.room);
+      }
+    }
+
     @Dependencies([chatRoute])
     Future<bool> reject(AgentRun prompt, String note) async {
       final String? id = prompt.event.eventId;
@@ -535,6 +608,17 @@ class ComposerBar extends HookConsumerWidget {
                       run.event.body,
                     )),
                     run: run,
+                    childRuns: children.isEmpty
+                        ? null
+                        : TextButton.icon(
+                            onPressed: showChildren,
+                            icon: const Icon(Symbols.account_tree_rounded),
+                            label: Text(
+                              activeChildren == 0
+                                  ? "View subagents"
+                                  : "$activeChildren ${activeChildren == 1 ? "subagent" : "subagents"} running",
+                            ),
+                          ),
                     onReject: outgoing == null ? null : reject,
                     onChoice:
                         run.event.eventId != null && actions.reacts(run.event)
