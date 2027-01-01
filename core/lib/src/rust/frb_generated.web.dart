@@ -248,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
 
   @protected
+  PushAgent dco_decode_box_push_agent(dynamic raw);
+
+  @protected
   BridgeDown dco_decode_bridge_down(dynamic raw);
 
   @protected
@@ -441,6 +444,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
+  PushAgent? dco_decode_opt_box_push_agent(dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
@@ -472,6 +478,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PollAnswer dco_decode_poll_answer(dynamic raw);
+
+  @protected
+  PushAgent dco_decode_push_agent(dynamic raw);
 
   @protected
   PushPreview dco_decode_push_preview(dynamic raw);
@@ -855,6 +864,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  PushAgent sse_decode_box_push_agent(SseDeserializer deserializer);
+
+  @protected
   BridgeDown sse_decode_bridge_down(SseDeserializer deserializer);
 
   @protected
@@ -1082,6 +1094,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  PushAgent? sse_decode_opt_box_push_agent(SseDeserializer deserializer);
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
@@ -1119,6 +1134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PollAnswer sse_decode_poll_answer(SseDeserializer deserializer);
+
+  @protected
+  PushAgent sse_decode_push_agent(SseDeserializer deserializer);
 
   @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer);
@@ -1586,6 +1604,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_push_agent(PushAgent self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_down(BridgeDown self, SseSerializer serializer);
 
   @protected
@@ -1886,6 +1907,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_push_agent(PushAgent? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -1932,6 +1956,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_poll_answer(PollAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_agent(PushAgent self, SseSerializer serializer);
 
   @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer);

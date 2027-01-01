@@ -7291,6 +7291,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent dco_decode_box_push_agent(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_push_agent(raw);
+  }
+
+  @protected
   BridgeDown dco_decode_bridge_down(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -7790,6 +7796,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent? dco_decode_opt_box_push_agent(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_push_agent(raw);
+  }
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
@@ -7909,6 +7921,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent dco_decode_push_agent(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PushAgent(
+      json: dco_decode_String(arr[0]),
+      editOf: dco_decode_opt_String(arr[1]),
+    );
+  }
+
+  @protected
   PushPreview dco_decode_push_preview(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     switch (raw[0]) {
@@ -7923,8 +7947,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           image: dco_decode_opt_String(raw[7]),
           isDirect: dco_decode_bool(raw[8]),
           ts: dco_decode_u_64(raw[9]),
-          agentJson: dco_decode_opt_String(raw[10]),
-          agentEditOf: dco_decode_opt_String(raw[11]),
+          agent: dco_decode_opt_box_push_agent(raw[10]),
         );
       case 1:
         return PushPreview_Filtered();
@@ -9017,6 +9040,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent sse_decode_box_push_agent(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_push_agent(deserializer));
+  }
+
+  @protected
   BridgeDown sse_decode_bridge_down(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_network = sse_decode_String(deserializer);
@@ -9774,6 +9803,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent? sse_decode_opt_box_push_agent(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_push_agent(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -9932,6 +9972,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PushAgent sse_decode_push_agent(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_json = sse_decode_String(deserializer);
+    var var_editOf = sse_decode_opt_String(deserializer);
+    return PushAgent(json: var_json, editOf: var_editOf);
+  }
+
+  @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -9947,8 +9995,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_image = sse_decode_opt_String(deserializer);
         var var_isDirect = sse_decode_bool(deserializer);
         var var_ts = sse_decode_u_64(deserializer);
-        var var_agentJson = sse_decode_opt_String(deserializer);
-        var var_agentEditOf = sse_decode_opt_String(deserializer);
+        var var_agent = sse_decode_opt_box_push_agent(deserializer);
         return PushPreview_Message(
           room: var_room,
           sender: var_sender,
@@ -9959,8 +10006,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           image: var_image,
           isDirect: var_isDirect,
           ts: var_ts,
-          agentJson: var_agentJson,
-          agentEditOf: var_agentEditOf,
+          agent: var_agent,
         );
       case 1:
         return PushPreview_Filtered();
@@ -11355,6 +11401,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_push_agent(PushAgent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_push_agent(self, serializer);
+  }
+
+  @protected
   void sse_encode_bridge_down(BridgeDown self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.network, serializer);
@@ -12033,6 +12085,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_push_agent(
+    PushAgent? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_push_agent(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_String(
     List<String>? self,
     SseSerializer serializer,
@@ -12160,6 +12225,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_push_agent(PushAgent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.json, serializer);
+    sse_encode_opt_String(self.editOf, serializer);
+  }
+
+  @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
@@ -12173,8 +12245,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         image: final image,
         isDirect: final isDirect,
         ts: final ts,
-        agentJson: final agentJson,
-        agentEditOf: final agentEditOf,
+        agent: final agent,
       ):
         sse_encode_i_32(0, serializer);
         sse_encode_String(room, serializer);
@@ -12186,8 +12257,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_opt_String(image, serializer);
         sse_encode_bool(isDirect, serializer);
         sse_encode_u_64(ts, serializer);
-        sse_encode_opt_String(agentJson, serializer);
-        sse_encode_opt_String(agentEditOf, serializer);
+        sse_encode_opt_box_push_agent(agent, serializer);
       case PushPreview_Filtered():
         sse_encode_i_32(1, serializer);
       case PushPreview_Redacted():

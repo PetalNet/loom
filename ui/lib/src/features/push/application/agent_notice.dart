@@ -40,8 +40,8 @@ class AgentNotices {
     String event,
     bool Function(String) trusted,
   ) {
-    final String? target = message.agentEditOf;
-    final String? raw = message.agentJson;
+    final String? target = message.agent?.editOf;
+    final String? raw = message.agent?.json;
     if (raw == null || !trusted(message.senderId)) return target == null;
     final RunState? state = AgentRun.parseStatus(raw, target ?? event)?.state;
     if (state == null) return target == null;

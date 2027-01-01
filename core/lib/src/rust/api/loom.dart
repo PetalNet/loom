@@ -11,7 +11,7 @@ part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `share`, `shared`, `typer`, `view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -1615,6 +1615,27 @@ class PollAnswer {
           mine == other.mine;
 }
 
+class PushAgent {
+  /// Bounded MSC4564 claim evaluated by the account's contact book.
+  final String json;
+
+  /// Edits stay silent unless the client confirms a trusted transition.
+  final String? editOf;
+
+  const PushAgent({required this.json, this.editOf});
+
+  @override
+  int get hashCode => json.hashCode ^ editOf.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PushAgent &&
+          runtimeType == other.runtimeType &&
+          json == other.json &&
+          editOf == other.editOf;
+}
+
 @freezed
 sealed class PushPreview with _$PushPreview {
   const PushPreview._();
@@ -1635,12 +1656,7 @@ sealed class PushPreview with _$PushPreview {
     String? image,
     required bool isDirect,
     required BigInt ts,
-
-    /// Bounded MSC4564 claim, evaluated by the account's contact book.
-    String? agentJson,
-
-    /// Edits stay silent unless the client confirms a trusted transition.
-    String? agentEditOf,
+    PushAgent? agent,
   }) = PushPreview_Message;
   const factory PushPreview.filtered() = PushPreview_Filtered;
   const factory PushPreview.redacted() = PushPreview_Redacted;

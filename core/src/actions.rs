@@ -135,6 +135,14 @@ pub enum ItemAction {
 }
 
 #[derive(Clone)]
+pub struct PushAgent {
+    /// Bounded MSC4564 claim evaluated by the account's contact book.
+    pub json: String,
+    /// Edits stay silent unless the client confirms a trusted transition.
+    pub edit_of: Option<String>,
+}
+
+#[derive(Clone)]
 pub enum PushResult {
     Message {
         room: String,
@@ -150,10 +158,7 @@ pub enum PushResult {
         image: Option<String>,
         is_direct: bool,
         ts: u64,
-        /// Bounded MSC4564 claim, evaluated by the account's contact book.
-        agent_json: Option<String>,
-        /// Edits stay silent unless the client confirms a trusted transition.
-        agent_edit_of: Option<String>,
+        agent: Option<Box<PushAgent>>,
     },
     Filtered,
     Redacted,
@@ -1673,20 +1678,22 @@ async fn notice_result(
             return PushResult::Filtered;
         }
         let mut result = push_result(room, &effective).await;
-        if let PushResult::Message {
-            agent_json,
-            agent_edit_of,
-            ..
-        } = &mut result
-        {
-            *agent_json = Some(claim);
-            *agent_edit_of = Some(edit.event_id.to_string());
+        if let PushResult::Message { agent, .. } = &mut result {
+            *agent = Some(Box::new(PushAgent {
+                json: claim,
+                edit_of: Some(edit.event_id.to_string()),
+            }));
         }
         return result;
     }
     let mut result = push_result(room, parsed).await;
-    if let PushResult::Message { agent_json, .. } = &mut result {
-        *agent_json = crate::agent::envelope(json, false);
+    if let PushResult::Message { agent, .. } = &mut result {
+        *agent = crate::agent::envelope(json, false).map(|json| {
+            Box::new(PushAgent {
+                json,
+                edit_of: None,
+            })
+        });
     }
     result
 }
@@ -1802,8 +1809,7 @@ pub(crate) async fn push_result(
         image,
         is_direct: identity.is_direct,
         ts: parsed.origin_server_ts().0.into(),
-        agent_json: None,
-        agent_edit_of: None,
+        agent: None,
     }
 }
 
@@ -3988,30 +3994,28 @@ mod read_tests {
             super::notice_result(&room, &parsed, &raw.to_string()).await
         };
         let PushResult::Message {
-            agent_json: Some(raw),
-            agent_edit_of: None,
-            ..
+            agent: Some(raw), ..
         } = result(&start).await
         else {
             panic!("missing status")
         };
-        assert!(raw.contains("working"));
+        assert!(raw.edit_of.is_none());
+        assert!(raw.json.contains("working"));
         let mut edit = json!({"type":"m.room.message","sender":"@desk:loom.test","event_id":"$edit",
             "origin_server_ts":2,"content":{"msgtype":"m.notice","body":"* fallback",
                 "m.relates_to":{"rel_type":"m.replace","event_id":"$start"},
                 "m.new_content":{"msgtype":"m.notice","body":"Finished","m.agent":{"v":1,"state":"done"}}}});
         let PushResult::Message {
-            agent_json: Some(raw),
-            agent_edit_of: Some(target),
+            agent: Some(raw),
             body: Some(body),
             ..
         } = result(&edit).await
         else {
             panic!("missing edit")
         };
-        assert_eq!(target, "$start");
+        assert_eq!(raw.edit_of.as_deref(), Some("$start"));
         assert_eq!(body, "Finished");
-        assert!(raw.contains("done"));
+        assert!(raw.json.contains("done"));
         edit["sender"] = json!("@other:loom.test");
         assert!(matches!(result(&edit).await, PushResult::Filtered));
     }

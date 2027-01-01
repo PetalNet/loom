@@ -2909,8 +2909,7 @@ fn preview(r: loom_core::actions::PushResult) -> PushPreview {
             image,
             is_direct,
             ts,
-            agent_json,
-            agent_edit_of,
+            agent,
         } => PushPreview::Message {
             room,
             sender,
@@ -2921,8 +2920,12 @@ fn preview(r: loom_core::actions::PushResult) -> PushPreview {
             image,
             is_direct,
             ts,
-            agent_json,
-            agent_edit_of,
+            agent: agent.map(|a| {
+                Box::new(PushAgent {
+                    json: a.json,
+                    edit_of: a.edit_of,
+                })
+            }),
         },
         P::Filtered => PushPreview::Filtered,
         P::Redacted => PushPreview::Redacted,
@@ -2981,6 +2984,14 @@ pub struct InAppNotice {
     pub preview: PushPreview,
 }
 
+#[derive(Clone)]
+pub struct PushAgent {
+    /// Bounded MSC4564 claim evaluated by the account's contact book.
+    pub json: String,
+    /// Edits stay silent unless the client confirms a trusted transition.
+    pub edit_of: Option<String>,
+}
+
 pub enum PushPreview {
     Message {
         room: String,
@@ -2995,10 +3006,7 @@ pub enum PushPreview {
         image: Option<String>,
         is_direct: bool,
         ts: u64,
-        /// Bounded MSC4564 claim, evaluated by the account's contact book.
-        agent_json: Option<String>,
-        /// Edits stay silent unless the client confirms a trusted transition.
-        agent_edit_of: Option<String>,
+        agent: Option<Box<PushAgent>>,
     },
     Filtered,
     Redacted,

@@ -579,8 +579,7 @@ rust.PushPreview_Message asContact(
     image: m.image,
     isDirect: m.isDirect,
     ts: m.ts,
-    agentJson: m.agentJson,
-    agentEditOf: m.agentEditOf,
+    agent: m.agent,
   );
 }
 
