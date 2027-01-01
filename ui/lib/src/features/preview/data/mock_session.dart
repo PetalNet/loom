@@ -627,13 +627,21 @@ class MockLoom
   }
 
   /// A message arrives in [roomId] at [at], as from the other side.
-  void receive(String roomId, String body, DateTime at) {
+  void receive(
+    String roomId,
+    String body,
+    DateTime at, {
+    String? sender,
+    String? agentJson,
+  }) {
     final Contact p = _people.singleWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
     );
     _events[p.id]!.add(
       Event(
         id: "in-${_sequence++}",
+        sender: sender,
+        agentJson: agentJson,
         roomId: roomId,
         body: body,
         time: at,
@@ -1740,6 +1748,7 @@ echo "$sheets sheets written to $out"''';
                   null => null,
                 },
                 isOwn: e.delivery != Delivery.received,
+                agentJson: e.agentJson,
                 poll: switch (e.poll) {
                   final Poll poll? => _voted(
                     _closed(poll, ended: _ended.contains((roomId, e.id))),

@@ -8394,8 +8394,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TimelineEntry dco_decode_timeline_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 33)
-      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
+    if (arr.length != 34)
+      throw Exception('unexpected arr length: expect 34 but see ${arr.length}');
     return TimelineEntry(
       id: dco_decode_String(arr[0]),
       sender: dco_decode_String(arr[1]),
@@ -8428,8 +8428,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       thread: dco_decode_opt_box_autoadd_thread_summary(arr[28]),
       geoUri: dco_decode_opt_String(arr[29]),
       html: dco_decode_opt_String(arr[30]),
-      poll: dco_decode_opt_box_autoadd_poll(arr[31]),
-      share: dco_decode_opt_box_autoadd_shared_post(arr[32]),
+      agentJson: dco_decode_opt_String(arr[31]),
+      poll: dco_decode_opt_box_autoadd_poll(arr[32]),
+      share: dco_decode_opt_box_autoadd_shared_post(arr[33]),
     );
   }
 
@@ -10490,6 +10491,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_thread = sse_decode_opt_box_autoadd_thread_summary(deserializer);
     var var_geoUri = sse_decode_opt_String(deserializer);
     var var_html = sse_decode_opt_String(deserializer);
+    var var_agentJson = sse_decode_opt_String(deserializer);
     var var_poll = sse_decode_opt_box_autoadd_poll(deserializer);
     var var_share = sse_decode_opt_box_autoadd_shared_post(deserializer);
     return TimelineEntry(
@@ -10524,6 +10526,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       thread: var_thread,
       geoUri: var_geoUri,
       html: var_html,
+      agentJson: var_agentJson,
       poll: var_poll,
       share: var_share,
     );
@@ -12501,6 +12504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_thread_summary(self.thread, serializer);
     sse_encode_opt_String(self.geoUri, serializer);
     sse_encode_opt_String(self.html, serializer);
+    sse_encode_opt_String(self.agentJson, serializer);
     sse_encode_opt_box_autoadd_poll(self.poll, serializer);
     sse_encode_opt_box_autoadd_shared_post(self.share, serializer);
   }

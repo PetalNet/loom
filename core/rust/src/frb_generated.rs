@@ -10981,6 +10981,7 @@ impl SseDecode for crate::api::loom::TimelineEntry {
         let mut var_thread = <Option<crate::api::loom::ThreadSummary>>::sse_decode(deserializer);
         let mut var_geoUri = <Option<String>>::sse_decode(deserializer);
         let mut var_html = <Option<String>>::sse_decode(deserializer);
+        let mut var_agentJson = <Option<String>>::sse_decode(deserializer);
         let mut var_poll = <Option<crate::api::loom::Poll>>::sse_decode(deserializer);
         let mut var_share = <Option<crate::api::loom::SharedPost>>::sse_decode(deserializer);
         return crate::api::loom::TimelineEntry {
@@ -11015,6 +11016,7 @@ impl SseDecode for crate::api::loom::TimelineEntry {
             thread: var_thread,
             geo_uri: var_geoUri,
             html: var_html,
+            agent_json: var_agentJson,
             poll: var_poll,
             share: var_share,
         };
@@ -13028,6 +13030,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::TimelineEntry {
             self.thread.into_into_dart().into_dart(),
             self.geo_uri.into_into_dart().into_dart(),
             self.html.into_into_dart().into_dart(),
+            self.agent_json.into_into_dart().into_dart(),
             self.poll.into_into_dart().into_dart(),
             self.share.into_into_dart().into_dart(),
         ]
@@ -14695,6 +14698,7 @@ impl SseEncode for crate::api::loom::TimelineEntry {
         <Option<crate::api::loom::ThreadSummary>>::sse_encode(self.thread, serializer);
         <Option<String>>::sse_encode(self.geo_uri, serializer);
         <Option<String>>::sse_encode(self.html, serializer);
+        <Option<String>>::sse_encode(self.agent_json, serializer);
         <Option<crate::api::loom::Poll>>::sse_encode(self.poll, serializer);
         <Option<crate::api::loom::SharedPost>>::sse_encode(self.share, serializer);
     }
