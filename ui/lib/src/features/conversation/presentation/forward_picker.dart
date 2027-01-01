@@ -13,6 +13,7 @@ import "../../../components/avatar.dart";
 import "../../../components/loom_dialog.dart";
 import "../../../components/tick.dart";
 import "../../../components/unfold.dart";
+import "../../networks/chat_adapter.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
@@ -41,22 +42,44 @@ Future<bool> showForwardPicker(
     ) ??
     false;
 
+/// Unlike a forward, an external share has no source room or event.
+Future<void> showSharePicker(
+  BuildContext context, {
+  required String text,
+  required List<ChatAttachment> files,
+  required ValueChanged<String> failedUnseen,
+}) async {
+  await showLoomDialog<bool>(
+    context: context,
+    constraints: const BoxConstraints(maxWidth: 440),
+    builder: (_) => _ForwardPicker(
+      share: (text: text, files: files),
+      failedUnseen: failedUnseen,
+    ),
+  );
+}
+
+typedef _Share = ({String text, List<ChatAttachment> files});
+
 typedef _Target = ({Contact contact, RoomSummary room, String? network});
 
 class _ForwardPicker extends HookConsumerWidget {
   const new({
-    required this.events,
-    required this.send,
     required this.failedUnseen,
+    this.events = const [],
+    this.send,
+    this.share,
   });
   final List<Event> events;
-  final ForwardMessage send;
+  final ForwardMessage? send;
+  final _Share? share;
   final ValueChanged<String> failedUnseen;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(ObjectFlagProperty<_Share>.has("share", share))
       ..add(IterableProperty<Event>("events", events))
       ..add(ObjectFlagProperty<ForwardMessage>.has("send", send))
       ..add(
@@ -86,6 +109,15 @@ class _ForwardPicker extends HookConsumerWidget {
     // What has gone to each chat, so that trying again sends only the rest.
     final ObjectRef<Map<String, int>> sent = useRef(<String, int>{});
 
+    final _Share? incoming = share;
+    final int count = incoming == null
+        ? events.length
+        : incoming.files.isEmpty
+        ? 1
+        : incoming.files.length;
+    final NetworkRegistry registry = ref.watch(
+      networkRegistryProvider(session),
+    );
     final bool places = events.any((e) => e.geo != null);
     // Only where a message can be sent; a bridge bot would read it as a
     // command. One row for each chat, never one standing for another account.
@@ -137,7 +169,7 @@ class _ForwardPicker extends HookConsumerWidget {
     ];
 
     Future<void> go() async {
-      if (busy.value || picked.value.isEmpty) return;
+      if (busy.value || done.value || picked.value.isEmpty) return;
       busy.value = true;
       problem.value = null;
       final failed = <String>[];
@@ -145,8 +177,25 @@ class _ForwardPicker extends HookConsumerWidget {
         final String name = nameOf(room);
         try {
           // In order, and none past one that failed, so trying again keeps it.
-          for (int i = sent.value[room] ?? 0; i < events.length; i++) {
-            await send(events[i], room);
+          for (int i = sent.value[room] ?? 0; i < count; i++) {
+            if (incoming == null) {
+              await send!(events[i], room);
+            } else {
+              if (!c.mounted || !all.any((t) => t.room.id == room)) {
+                throw StateError("Chat unavailable");
+              }
+              final ChatAdapter chat = registry.forRoom(room).chat;
+              final String? issue = incoming.files.isEmpty
+                  ? await chat.send(
+                      ref,
+                      room,
+                      incoming.text,
+                      incoming.text,
+                      null,
+                    )
+                  : await chat.media(room, incoming.files[i], null);
+              if (issue != null) throw StateError(issue);
+            }
             sent.value[room] = i + 1;
           }
         } on Object {
@@ -155,7 +204,7 @@ class _ForwardPicker extends HookConsumerWidget {
       }
       final String? wrong = failed.isEmpty
           ? null
-          : "Not forwarded to ${failed.join(", ")}.";
+          : "Not ${incoming == null ? "forwarded" : "sent"} to ${failed.join(", ")}.";
       if (!c.mounted) {
         if (wrong != null) failedUnseen(wrong);
         return;
@@ -190,10 +239,34 @@ class _ForwardPicker extends HookConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             LoomDialogHeader(
-              title: events.length == 1
+              title: incoming != null
+                  ? "Share to"
+                  : events.length == 1
                   ? "Forward to"
                   : "Forward ${events.length} messages to",
             ),
+            if (incoming != null && MediaQuery.viewInsetsOf(c).bottom == 0)
+              Container(
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                constraints: const BoxConstraints(maxHeight: 100),
+                child: SingleChildScrollView(
+                  child: Text(
+                    [
+                      if (incoming.text.isNotEmpty) incoming.text,
+                      for (final file in incoming.files) file.name,
+                    ].join("\n"),
+                    style: type(14, FontWeight.w500, cs.onSurface),
+                  ),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: TextField(
@@ -220,6 +293,7 @@ class _ForwardPicker extends HookConsumerWidget {
                     final bool ticked = picked.value.contains(id);
                     void toggle() {
                       if (busy.value || done.value) return;
+                      FocusScope.of(c).unfocus();
                       problem.value = null;
                       picked.value = ticked
                           ? picked.value.remove(id)
@@ -306,9 +380,13 @@ class _ForwardPicker extends HookConsumerWidget {
                         ),
                   label: Text(
                     done.value
-                        ? "Forwarded"
+                        ? incoming == null
+                              ? "Forwarded"
+                              : "Sent"
                         : busy.value
-                        ? "Forwarding"
+                        ? incoming == null
+                              ? "Forwarding"
+                              : "Sending"
                         : problem.value != null
                         ? "Try again"
                         : "Send",
