@@ -151,17 +151,21 @@ An edit also needs a locally cached original by the same sender. Use a fresh
 `m.text` for decisions and important results. Unrecognized senders keep
 ordinary message behavior and their edits stay silent.
 
-## Draft extensions for bridge authors
+## Optional run controls
 
-**This release has no support for the extensions below.** These proposed
-formats describe how a future client and bridge would interact. Keep using
-readable messages and MSC4564 until the client advertises support. Scope
-capabilities by user, room and device. Missing capabilities default to off.
-Authorize every incoming action independently of advertised capabilities.
-Keep sensitive tool output and credentials out of messages.
+Include `dev.petalnet.loom.run` alongside the status and repeat it in each
+replacement. Omission withdraws the corresponding controls. Tool details and
+checklists come from the actual arrays. A bare MSC4564 step count supplies
+neither a checklist nor a total. Keep each list to 64 items or fewer.
+Do not send credentials, private tool output or secrets.
 
-### Optional OpenCode-Aligned Extensions (`dev.petalnet.loom.run`)
-Agents that expose richer session state may include optional `dev.petalnet.loom.run` alongside `org.fluxchat.agent`. The proposed client renders each control **only when advertised**:
+The focused composer offers named models and slash command completions.
+Use distinct IDs and labels with at most one active model. Selecting a command
+fills the draft. Hold Send and choose Delivery to steer or queue typed text.
+An ordinary tap uses the normal send path. Structured sends require encryption.
+Validate the responding user, room, run and advertised values on receipt.
+The example also illustrates draft fields `diffs`, `subagents` and
+`revert_supported`, which this version ignores.
 
 ```json
 {
@@ -202,12 +206,18 @@ Agents that expose richer session state may include optional `dev.petalnet.loom.
 - **Tool statuses:** `"streaming" | "running" | "completed" | "error"` (OpenCode `ToolState`).
 - **Todo statuses:** `"pending" | "in_progress" | "completed" | "cancelled"` (OpenCode `todowrite`).
 - **User control commands (Loom -> Agent):** Sent as normal encrypted `m.room.message` (with plain-text fallback) carrying `dev.petalnet.loom.control`:
-  - Switch model/variant: `{ "v": 1, "action": "switch_model", "model": "anthropic/claude-sonnet-4-5#high" }`
+  - Switch model/variant: `{ "v": 1, "action": "switch_model", "run": "$user_request_event_id", "model": "anthropic/claude-sonnet-4-5#high" }`
   - Steer vs Queue message: attach `dev.petalnet.loom.delivery: "steer" | "queue"` on the user's `m.room.message`
-  - Cancel active run: `m.reaction` with `cancel_key` on the active status event (or `dev.petalnet.loom.control: { "v": 1, "action": "interrupt", "run": "$run_id" }`)
-  - Revert turn: `{ "v": 1, "action": "revert_stage" | "revert_clear", "event_id": "$target_event_id" }`
+  - Cancel active run: `m.reaction` with `cancel_key` on the active status event
+  - Draft only, revert turn: `{ "v": 1, "action": "revert_stage" | "revert_clear", "event_id": "$target_event_id" }`
 
 ---
+
+## Draft extensions for bridge authors
+
+The features below are proposals. Keep using readable messages and MSC4564
+until the client advertises support. Scope capabilities by user, room and
+device. Missing capabilities default to off.
 
 ### Tier 1 Native Declarative UI (`dev.petalnet.loom.ui`)
 

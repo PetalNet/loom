@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 import "dart:math" show min;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
@@ -1726,7 +1727,9 @@ class Composer extends _$Composer {
     }
   }
 
-  Future<void> send() async {
+  Future<void> send({
+    ({AgentMessages sender, String mode, String room})? delivery,
+  }) async {
     // Stop first: words may still be on their way.
     if (_now.dictating) return;
     if (_readOnly || _now.busy) return;
@@ -1748,6 +1751,12 @@ class Composer extends _$Composer {
     if (quoted != null && quoted.roomId != target.roomId) {
       return report("Choose the original network to reply.");
     }
+    if (delivery != null &&
+        (target.roomId != delivery.room ||
+            _now.hasMedia ||
+            (quoted != null && quoted.eventId == null))) {
+      return report("Delivery changed. Check the destination.");
+    }
     final ChatAdapter chat = _chat(target.roomId);
     _controls.hold();
     // The field stays editable during a send (#120): clear it now, so text
@@ -1758,13 +1767,24 @@ class Composer extends _$Composer {
     // The next message is still to be begun, here or on another device.
     _loaded = (text: "", reply: null);
     _loadedAt = _touched;
-    final Future<String?> answer = chat.send(
-      ref,
-      target.roomId,
-      raw,
-      text,
-      quoted,
-    );
+    Future<String?> directed(AgentMessages sender, String mode) async {
+      try {
+        await sender.sendAgentMessage(
+          roomId: target.roomId,
+          body: text,
+          field: "dev.petalnet.loom.delivery",
+          data: jsonEncode(mode),
+          replyTo: quoted?.eventId,
+        );
+        return null;
+      } on Object {
+        return "Delivery not confirmed. Check the conversation before trying again.";
+      }
+    }
+
+    final Future<String?> answer = delivery != null
+        ? directed(delivery.sender, delivery.mode)
+        : chat.send(ref, target.roomId, raw, text, quoted);
     // Only now, as a network that keeps a copy of what waits to go out has
     // taken it over (#447).
     saveDraft();

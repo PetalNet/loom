@@ -165,6 +165,64 @@ void main() {
     check(find.text("Hold seats?")).findsNothing();
   });
 
+  testWidgets("agent controls follow the advertised run and exact model ID", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    session.receive(
+      _room,
+      "Inspecting",
+      DateTime.utc(2026, 12, 31),
+      sender: _agent,
+      agentJson: r'{"v":1,"state":"working","run":"$request"}',
+      agentParts: '''
+        {"dev.petalnet.loom.run":{"v":1,
+        "tools":[{"name":"Search","status":"running","detail":"Seats"}],
+        "todos":[{"content":"Check seats","status":"in_progress"}],
+        "controls":{"delivery":["steer","queue"],"cancel_key":"🛑","models":[{"id":"p/a#medium","label":"A · Medium","active":true},
+        {"id":"p/b#high","label":"B · High"}],"commands":[{"name":"plan"}]}}}''',
+    );
+    await t.pumpAndSettle();
+    await pick(t, "0/1 steps");
+    check(find.textContaining("Check seats")).findsOne();
+    await pick(t, "Used Search");
+    check(find.textContaining("running · Seats")).findsOne();
+    check(find.byTooltip("Change model")).findsNothing();
+    await t.tap(find.byType(EditableText).last);
+    await t.pumpAndSettle();
+    await pick(t, "A · Medium");
+    await pick(t, "B · High");
+    check(session.sent.single).equals((
+      _room,
+      "dev.petalnet.loom.control",
+      r'{"v":1,"action":"switch_model","model":"p/b#high","run":"$request"}',
+    ));
+    await t.enterText(find.byType(EditableText).last, "/pl");
+    await t.pumpAndSettle();
+    await pick(t, "/plan");
+    check(
+      t.widget<EditableText>(find.byType(EditableText).last).controller.text,
+    ).equals("/plan ");
+    final TestGesture holdSend = await t.startGesture(
+      t.getCenter(find.byTooltip("Send message")),
+    );
+    await t.pump(const Duration(milliseconds: 700));
+    await t.pumpAndSettle();
+    await holdSend.moveTo(t.getCenter(find.text("Delivery")));
+    await holdSend.up();
+    await t.pumpAndSettle();
+    await pick(t, "Queue");
+    check(session.sent.last)
+        .equals((_room, "dev.petalnet.loom.delivery", '"queue"'));
+    await t.tap(find.byTooltip("Stop run"));
+    await t.tap(find.byTooltip("Stop run"));
+    await t.pumpAndSettle();
+    check(session.answers.single).equals((_room, "in-0", "🛑"));
+  });
+
   testWidgets("a choice reacts once with the exact key on its own prompt", (
     t,
   ) async {
@@ -463,8 +521,20 @@ void main() {
 const _room = "!marquee-discord:example.org";
 const _agent = "@marquee:example.org";
 
-class _Prompts extends MockLoom {
+class _Prompts extends MockLoom implements AgentMessages {
   new() : super(agents: true, dmUsers: const {_room: _agent});
+  final sent = <(String, String, String)>[];
+  @override
+  Future<void> sendAgentMessage({
+    required String roomId,
+    required String body,
+    required String field,
+    required String data,
+    String? replyTo,
+  }) async {
+    sent.add((roomId, field, data));
+  }
+
   final answers = <(String, String, String)>[];
 
   @override

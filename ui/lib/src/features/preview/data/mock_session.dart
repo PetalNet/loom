@@ -633,6 +633,7 @@ class MockLoom
     DateTime at, {
     String? sender,
     String? agentJson,
+    String? agentParts,
   }) {
     final Contact p = _people.singleWhere(
       (p) => p.routes.any((r) => r.roomId == roomId),
@@ -642,6 +643,7 @@ class MockLoom
         id: "in-${_sequence++}",
         sender: sender,
         agentJson: agentJson,
+        agentParts: agentParts,
         roomId: roomId,
         body: body,
         time: at,
@@ -1761,6 +1763,7 @@ echo "$sheets sheets written to $out"''';
                 },
                 isOwn: e.delivery != Delivery.received,
                 agentJson: e.agentJson,
+                agentParts: e.agentParts,
                 poll: switch (e.poll) {
                   final Poll poll? => _voted(
                     _closed(poll, ended: _ended.contains((roomId, e.id))),

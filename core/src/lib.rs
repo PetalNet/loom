@@ -582,6 +582,7 @@ pub struct TimelineEntry {
     /// that HTML, already sanitized and without its reply fallback.
     pub html: Option<String>,
     pub agent_json: Option<String>,
+    pub agent_parts: Option<String>,
     /// A poll's answers and votes.
     pub poll: Option<Poll>,
     /// A shared reel, post or story, drawn as a card around `media`.
@@ -5730,6 +5731,16 @@ fn entry(
             .original_json()
             .and_then(|raw| outbox::written(raw, ev.timestamp().0.into())),
         is_own: ev.is_own(),
+        agent_parts: if matches!(
+            kind.as_str(),
+            "text" | "notice" | "file" | "image" | "video" | "audio"
+        ) {
+            let edit = ev.latest_edit_json();
+            edit.or_else(|| ev.original_json())
+                .and_then(|raw| agent::extensions(raw.json().get(), edit.is_some()))
+        } else {
+            None
+        },
         agent_json: if !ev.is_own() && matches!(kind.as_str(), "text" | "notice") {
             let edit = ev.latest_edit_json();
             edit.or_else(|| ev.original_json())

@@ -522,6 +522,7 @@ pub struct TimelineEntry {
     /// The message's sanitized HTML `formatted_body`, if it has one.
     pub html: Option<String>,
     pub agent_json: Option<String>,
+    pub agent_parts: Option<String>,
 
     /// `kind` "poll" only: its answers and votes; `body` is the question.
     pub poll: Option<Poll>,
@@ -1339,6 +1340,7 @@ impl LoomSession {
                             geo_uri: i.geo_uri,
                             html: i.html,
                             agent_json: i.agent_json,
+                            agent_parts: i.agent_parts,
                             poll: i.poll.map(|p| Poll {
                                 question: p.question,
                                 answers: p
@@ -1439,6 +1441,29 @@ impl LoomSession {
                 next_batch: page.next_batch,
                 rooms: page.rooms,
             })
+        })
+        .await
+    }
+
+    pub async fn send_agent_message(
+        &self,
+        room_id: String,
+        body: String,
+        field: String,
+        data: String,
+        thread: Option<String>,
+        reply_to: Option<String>,
+    ) -> Result<()> {
+        let c = self.inner.clone();
+        on_rt(async move {
+            c.send_agent_message(
+                view(&room_id, &thread),
+                &body,
+                &field,
+                &data,
+                reply_to.as_deref(),
+            )
+            .await
         })
         .await
     }

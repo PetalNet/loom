@@ -9,6 +9,7 @@ import "package:material_ui/material_ui.dart";
 import "../../../components/unfold.dart";
 import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
+import "../domain/agent_parts.dart";
 import "../domain/agent_run.dart";
 
 typedef AnswerAgent = Future<bool> Function(AgentRun, String);
@@ -44,7 +45,10 @@ class AgentDock extends HookWidget {
       if (run.cost case final cost?) "\$${cost.toStringAsFixed(2)}",
       ?run.cwd,
     ];
-    final bool canExpand = !waiting || run.step != null || details.isNotEmpty;
+    final List<AgentTask> tasks = AgentParts(run.event).tasks;
+    final int finished = tasks.where((t) => t.state == "completed").length;
+    final bool canExpand =
+        tasks.isNotEmpty || !waiting || run.step != null || details.isNotEmpty;
     Future<void> choose(AgentChoice choice) async {
       if (sending.value ||
           picked.value != null ||
@@ -97,6 +101,8 @@ class AgentDock extends HookWidget {
                         child: Text(
                           waiting
                               ? "Waiting on you"
+                              : tasks.isNotEmpty
+                              ? "$finished/${tasks.length} steps"
                               : switch (run.steps) {
                                   1 => "1 step",
                                   final int count => "$count steps",
@@ -134,6 +140,13 @@ class AgentDock extends HookWidget {
                         if (!waiting) run.label,
                         if (waiting && run.step != null) run.step!,
                         ...details,
+                        for (final task in tasks)
+                          "${switch (task.state) {
+                            'completed' => 'Done',
+                            'cancelled' => 'Cancelled',
+                            'in_progress' => 'In progress',
+                            _ => 'Pending',
+                          }} · ${task.text}",
                       ].join("\n"),
                       style: theme.textTheme.bodySmall,
                     ),

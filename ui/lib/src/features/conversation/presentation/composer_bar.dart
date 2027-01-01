@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 import "dart:math" as math;
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
@@ -41,6 +42,7 @@ import "../../composer/presentation/emoji_panel.dart";
 import "../../composer/presentation/poll_form.dart";
 import "../../media/presentation/review.dart";
 import "../../networks/chat_adapter.dart";
+import "../../networks/matrix_chat.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
@@ -58,6 +60,7 @@ import "../application/members.dart";
 import "../application/message_actions.dart";
 import "../application/quoted.dart";
 import "../application/timeline.dart";
+import "../domain/agent_parts.dart";
 import "../domain/agent_run.dart";
 import "../domain/sender_label.dart";
 import "agent_dock.dart";
@@ -124,6 +127,7 @@ class ComposerBar extends HookConsumerWidget {
     final Composer composer = ref.watch(composerProvider.notifier);
     // Null where there is no speech engine: the web and all but arm64.
     final Transcripts? speech = ref.watch(transcriptsProvider);
+    final ValueNotifier<String?> stopping = useState<String?>(null);
     useKeepAwake(on: state.recording || state.dictating);
     Future<void> dictate() async {
       if (speech == null) return;
@@ -299,7 +303,122 @@ class ComposerBar extends HookConsumerWidget {
             book.isAgentUser,
           )
         : null;
+    final AgentParts? parts = run == null ? null : AgentParts(run.event);
+    final bool encrypted = ref.watch(
+      roomMapProvider(session)
+          .select((m) => m.value?[route.roomId]?.encrypted == true),
+    );
+    final AgentMessages? outgoing =
+        encrypted &&
+            adapter is MatrixChatAdapter &&
+            adapter.messages is AgentMessages
+        ? adapter.messages as AgentMessages
+        : null;
+    @Dependencies([chatRoute])
+    bool current() {
+      if (!c.mounted ||
+          run == null ||
+          ref.read(chatRouteProvider).roomId != route.roomId) {
+        return false;
+      }
+      final AddressBook now = ref.read(addressBookProvider(session));
+      return activeRun(
+            ref.read(events).reversed.where((e) => e.roomId == route.roomId),
+            now.isAgentUser,
+          )?.event ==
+          run.event;
+    }
+
+    @Dependencies([chatRoute, Composer])
+    Future<void> chooseDelivery() async {
+      if (parts == null || outgoing == null || !current()) return;
+      final String draft = text.draft.text;
+      final String? choice = await showModalBottomSheet<String>(
+        context: c,
+        builder: (sheet) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final mode in parts.delivery)
+                ListTile(
+                  leading: Icon(
+                    mode == "steer"
+                        ? Symbols.turn_right_rounded
+                        : Symbols.queue_rounded,
+                  ),
+                  title: Text(mode == "steer" ? "Steer" : "Queue"),
+                  subtitle: Text(
+                    mode == "steer"
+                        ? "Send into the current run"
+                        : "Send after the current run",
+                  ),
+                  onTap: () => Navigator.pop(sheet, mode),
+                ),
+              if (speech != null)
+                ListTile(
+                  leading: const Icon(Symbols.speech_to_text_rounded),
+                  title: const Text("Dictate"),
+                  onTap: () => Navigator.pop(sheet, "dictate"),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (choice == null ||
+          !current() ||
+          text.draft.text != draft ||
+          ref.read(composerProvider).editing != null) {
+        return;
+      }
+      if (choice == "dictate") return await dictate();
+      if (parts.delivery.contains(choice)) {
+        await composer.send(
+          delivery: (sender: outgoing, mode: choice, room: route.roomId),
+        );
+      }
+    }
+
+    @Dependencies([chatRoute])
+    Future<void> changeModel(AgentModel model) async {
+      if (outgoing == null || run == null || !current() || model.active) return;
+      try {
+        await outgoing.sendAgentMessage(
+          roomId: route.roomId,
+          body: "Switch model to ${model.label}",
+          field: "dev.petalnet.loom.control",
+          data: jsonEncode({
+            "v": 1,
+            "action": "switch_model",
+            "model": model.id,
+            "run": run.run,
+          }),
+          replyTo: run.event.eventId,
+        );
+      } on Object {
+        if (c.mounted) composer.report("Model change not confirmed.");
+      }
+    }
+
     final MessageActions actions = ref.watch(messageActionsProvider.notifier);
+    final String? cancelKey = parts?.cancelKey;
+    final String? stopId = run?.event.eventId;
+    final bool canStop =
+        run != null &&
+        run.state == RunState.working &&
+        cancelKey != null &&
+        stopId != null &&
+        actions.reacts(run.event) &&
+        state.editing == null &&
+        state.reply == null &&
+        !run.event.myReactions.containsKey(cancelKey);
+    @Dependencies([chatRoute])
+    Future<void> stopRun() async {
+      if (!canStop || stopping.value == stopId || !current()) return;
+      stopping.value = stopId;
+      final bool sent = await actions.sendReaction(run.event, cancelKey);
+      if (c.mounted && !sent && stopping.value == stopId) stopping.value = null;
+    }
+
     @Dependencies([chatRoute])
     Future<bool> answer(AgentRun prompt, String key) async {
       final Event target = prompt.event;
@@ -349,6 +468,7 @@ class ComposerBar extends HookConsumerWidget {
                 run.event.roomId,
                 run.event.id,
                 run.event.agentJson,
+                run.event.agentParts,
                 run.event.body,
               )),
               run: run,
@@ -496,6 +616,14 @@ class ComposerBar extends HookConsumerWidget {
                                   ? sendMedia
                                   : () => unawaited(composer.send()),
                             )
+                          : canStop
+                          ? (
+                              "Stop run",
+                              Symbols.stop_rounded,
+                              stopping.value == stopId || state.busy || sending
+                                  ? null
+                                  : () => unawaited(stopRun()),
+                            )
                           : (
                               "Record voice",
                               Symbols.mic_rounded,
@@ -503,22 +631,35 @@ class ComposerBar extends HookConsumerWidget {
                                   ? null
                                   : composer.record,
                             );
+                      final bool directed =
+                          typed &&
+                          !state.busy &&
+                          !state.hasMedia &&
+                          state.editing == null &&
+                          run?.state == RunState.working &&
+                          outgoing != null &&
+                          parts != null &&
+                          parts.delivery.isNotEmpty;
                       return HoldOption(
-                        label: "Dictate",
-                        icon: Symbols.speech_to_text_rounded,
-                        onPick:
-                            speech == null ||
-                                state.recording ||
-                                state.dictating ||
-                                state.capturing ||
-                                state.voice != null ||
-                                sending
+                        label: directed ? "Delivery" : "Dictate",
+                        icon: directed
+                            ? Symbols.send_rounded
+                            : Symbols.speech_to_text_rounded,
+                        onPick: directed
+                            ? () => unawaited(chooseDelivery())
+                            : speech == null ||
+                                  state.recording ||
+                                  state.dictating ||
+                                  state.capturing ||
+                                  state.voice != null ||
+                                  sending
                             ? null
                             : () => unawaited(dictate()),
                         onFeel: ref.read(preferencesProvider.notifier).tick,
                         child: composerButton(
                           c,
                           tip: tip,
+                          destructive: tip == "Stop run",
                           icon: icon,
                           action: action,
                         ),
@@ -528,6 +669,140 @@ class ComposerBar extends HookConsumerWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (parts != null &&
+                          outgoing != null &&
+                          state.editing == null &&
+                          !state.hasMedia &&
+                          !state.busy &&
+                          (parts.models.isNotEmpty ||
+                              parts.commands.isNotEmpty))
+                        ListenableBuilder(
+                          listenable: Listenable.merge([
+                            text.field,
+                            text.draft,
+                          ]),
+                          builder: (c, _) {
+                            final String draft = text.draft.text;
+                            final List<AgentCommand> matches =
+                                draft.startsWith("/")
+                                ? parts.commands
+                                      .where(
+                                        (cmd) =>
+                                            "/${cmd.name}".startsWith(draft),
+                                      )
+                                      .take(4)
+                                      .toList()
+                                : [];
+                            final AgentModel? model = parts.models
+                                .where((m) => m.active)
+                                .firstOrNull;
+                            return UnfoldSlot(
+                              child: !text.field.hasFocus
+                                  ? null
+                                  : Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        if (parts.models.isNotEmpty)
+                                          ActionChip(
+                                            tooltip: "Change model",
+                                            onPressed: () async {
+                                              final AgentModel? picked =
+                                                  await showModalBottomSheet<
+                                                    AgentModel
+                                                  >(
+                                                    context: c,
+                                                    builder: (sheet) => SafeArea(
+                                                      child: ListView(
+                                                        shrinkWrap: true,
+                                                        children: [
+                                                          for (final m
+                                                              in parts.models)
+                                                            ListTile(
+                                                              title: Text(
+                                                                m.label,
+                                                              ),
+                                                              selected:
+                                                                  m.active,
+                                                              trailing: m.active
+                                                                  ? const Icon(
+                                                                      Symbols
+                                                                          .check_rounded,
+                                                                    )
+                                                                  : null,
+                                                              onTap: () =>
+                                                                  Navigator.pop(
+                                                                    sheet,
+                                                                    m,
+                                                                  ),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  );
+                                              if (picked != null) {
+                                                await changeModel(picked);
+                                              }
+                                            },
+                                            label: Text(
+                                              model?.label ?? "Model",
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            avatar: const Icon(
+                                              Symbols.expand_more_rounded,
+                                              size: 16,
+                                            ),
+                                          ),
+                                        if (matches.isNotEmpty)
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxHeight: 144,
+                                            ),
+                                            child: ListView(
+                                              shrinkWrap: true,
+                                              primary: false,
+                                              children: [
+                                                for (final cmd in matches)
+                                                  ListTile(
+                                                    dense: true,
+                                                    title: Text("/${cmd.name}"),
+                                                    subtitle:
+                                                        cmd.description.isEmpty
+                                                        ? null
+                                                        : Text(
+                                                            cmd.description,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                    onTap: () {
+                                                      if (!current()) return;
+                                                      final next =
+                                                          "/${cmd.name} ";
+                                                      text
+                                                          .draft
+                                                          .value = TextEditingValue(
+                                                        text: next,
+                                                        selection:
+                                                            TextSelection.collapsed(
+                                                              offset:
+                                                                  next.length,
+                                                            ),
+                                                      );
+                                                      text.field.requestFocus();
+                                                    },
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                            );
+                          },
+                        ),
                       UnfoldSlot(
                         child: state.picks.isEmpty
                             ? null

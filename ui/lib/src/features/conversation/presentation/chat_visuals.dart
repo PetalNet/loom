@@ -306,14 +306,17 @@ Widget composerButton(
   required String tip,
   required IconData icon,
   required VoidCallback? action,
+  bool destructive = false,
 }) {
   final ColorScheme cs = Theme.of(c).colorScheme;
   return IconButton.filled(
     tooltip: tip,
     style: IconButton.styleFrom(
       fixedSize: const Size.square(48),
-      backgroundColor: cs.primaryContainer,
-      foregroundColor: cs.onPrimaryContainer,
+      backgroundColor: destructive ? cs.errorContainer : cs.primaryContainer,
+      foregroundColor: destructive
+          ? cs.onErrorContainer
+          : cs.onPrimaryContainer,
       disabledBackgroundColor: cs.primaryContainer,
       disabledForegroundColor: cs.onPrimaryContainer.withValues(alpha: .5),
     ),

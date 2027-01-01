@@ -115,6 +115,96 @@ pub(crate) async fn updates(
     (!found.is_empty()).then_some(found)
 }
 
+/// Carry only the named application payloads. Never expose the entire
+/// decrypted event (or arbitrary relations) to a widget.
+pub(crate) fn extensions(json: &str, edited: bool) -> Option<String> {
+    if !json.contains("dev.petalnet.loom.") {
+        return None;
+    }
+    let mut event: serde_json::Value = serde_json::from_str(json).ok()?;
+    let mut content = event.get_mut("content")?;
+    if edited {
+        content = content.get_mut("m.new_content")?;
+    }
+    let mut fields = serde_json::Map::new();
+    for name in [
+        "dev.petalnet.loom.run",
+        "dev.petalnet.loom.ui",
+        "dev.petalnet.loom.ui_event",
+        "dev.petalnet.loom.artifact",
+        "dev.petalnet.loom.prompt",
+    ] {
+        if let Some(value) = content.get_mut(name).filter(|v| v.is_object()) {
+            fields.insert(name.to_owned(), value.take());
+        }
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    let raw = serde_json::to_string(&fields).ok()?;
+    (raw.len() <= 49152).then_some(raw)
+}
+
+fn attach(content: &mut serde_json::Value, field: &str, data: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(data.len() <= 32768, "agent response too large");
+    let value: serde_json::Value = serde_json::from_str(data)?;
+    match field {
+        "dev.petalnet.loom.delivery" => anyhow::ensure!(
+            matches!(value.as_str(), Some("steer" | "queue")),
+            "invalid delivery"
+        ),
+        "dev.petalnet.loom.control"
+        | "dev.petalnet.loom.ui_event"
+        | "dev.petalnet.loom.prompt_reply" => {
+            anyhow::ensure!(value["v"].as_u64() == Some(1), "invalid version")
+        }
+        _ => anyhow::bail!("unsupported agent response"),
+    }
+    content[field] = value;
+    Ok(())
+}
+
+impl crate::LoomClient {
+    /// Use the SDK send queue for encryption, ordering, retries and local echo.
+    pub async fn send_agent_message(
+        &self,
+        view: crate::ChatView<'_>,
+        body: &str,
+        field: &str,
+        data: &str,
+        reply_to: Option<&str>,
+    ) -> anyhow::Result<()> {
+        use crate::SdkResult;
+        use matrix_sdk::ruma::{EventId, serde::Raw};
+        let room = self.room(view.room)?;
+        anyhow::ensure!(
+            room.encryption_state().is_encrypted(),
+            "agent controls require encryption"
+        );
+        anyhow::ensure!(!body.trim().is_empty(), "missing text fallback");
+        let message = self.typed_message(view.room, body).await;
+        let relation = self.relation_in(view).await?;
+        let mut content = serde_json::to_value(message.with_relation(relation))?;
+        attach(&mut content, field, data)?;
+        if let Some(id) = reply_to {
+            let id = EventId::parse(id)?;
+            let rel = &mut content["m.relates_to"];
+            rel["m.in_reply_to"] = serde_json::json!({"event_id":id});
+            if let Some(map) = rel.as_object_mut() {
+                map.remove("is_falling_back");
+            }
+        }
+        room.send_queue()
+            .send_raw(
+                Raw::new(&content)?.cast_unchecked(),
+                "m.room.message".to_owned(),
+            )
+            .await
+            .sdk()?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::envelope;
@@ -170,6 +260,23 @@ mod tests {
             .await
             .is_none()
         );
+    }
+
+    #[test]
+    fn extensions_are_scoped_and_cannot_overwrite_matrix_fields() {
+        let event = r#"{"content":{"dev.petalnet.loom.run":{"v":1},"m.new_content":{"dev.petalnet.loom.prompt":{"v":1},"private":"hidden"}}}"#;
+        assert_eq!(
+            super::extensions(event, true).as_deref(),
+            Some(r#"{"dev.petalnet.loom.prompt":{"v":1}}"#)
+        );
+        let mut content = serde_json::json!({"msgtype":"m.text","body":"Follow up"});
+        assert!(super::attach(&mut content, "body", r#""replacement""#).is_err());
+        assert!(
+            super::attach(&mut content, "dev.petalnet.loom.delivery", r#""interrupt""#).is_err()
+        );
+        super::attach(&mut content, "dev.petalnet.loom.delivery", r#""queue""#).unwrap();
+        assert_eq!(content["dev.petalnet.loom.delivery"], "queue");
+        assert_eq!(content["body"], "Follow up");
     }
 
     #[test]
