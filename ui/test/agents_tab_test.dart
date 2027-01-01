@@ -289,6 +289,32 @@ void main() {
     },
   );
 
+  testWidgets("review opens beside a wide chat and dedents the narrow patch", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    session.receive(
+      _room,
+      "Review the edit",
+      DateTime.utc(2026, 12, 31),
+      sender: _agent,
+      agentParts: r'{"dev.petalnet.loom.run":{"v":1,"diffs":[{"file":"app.dart","status":"modified","patch":"@@ -1 +1 @@\n-    old\n+    new"}]}}',
+    );
+    await t.pumpAndSettle();
+    await pick(t, "app.dart");
+    check(find.text("+new")).findsOne();
+    check(find.text("Review the edit")).findsNothing();
+    t.view.physicalSize = const Size(1280, 900);
+    await t.pumpAndSettle();
+    check(find.text("Review changes")).findsOne();
+    check(find.text("Review the edit")).findsOne();
+    await window(t, "Close review");
+    check(find.text("Review changes")).findsNothing();
+  });
+
   testWidgets("agent controls follow the advertised run and exact model ID", (
     t,
   ) async {

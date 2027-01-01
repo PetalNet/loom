@@ -2,6 +2,7 @@ import "package:collection/collection.dart";
 
 import "../../../shared/untrusted_text.dart";
 import "../../session/domain/session.dart";
+import "agent_diff.dart";
 import "agent_parts.dart";
 import "piece_patch.dart";
 
@@ -45,10 +46,20 @@ class PieceIndex {
           event.delivery != Delivery.received ||
           event.agentParts == null ||
           event.body.trim().isEmpty ||
-          !enabled(event.roomId) ||
           !trusted(sender)) {
         continue;
       }
+      final PieceLocation location = (room: event.roomId, event: id);
+      if (artifact(event) case final tag?) {
+        final PieceKey key = (room: event.roomId, sender: sender, id: tag.id);
+        if ((artifacts[key]?.tag.rev ?? 0) < tag.rev) {
+          artifacts[key] = (home: location, tag: tag);
+        }
+      }
+      for (final AgentDiff file in diffFiles(event)) {
+        changes.add((home: location, file: file));
+      }
+      if (!enabled(event.roomId)) continue;
       final AgentMap? value = agentField(event, "ui");
       if (value == null) continue;
       final PieceLocation source = (room: event.roomId, event: id);
@@ -60,6 +71,8 @@ class PieceIndex {
     }
   }
 
+  final changes = <({PieceLocation home, AgentDiff file})>[];
+  final artifacts = <PieceKey, ({PieceLocation home, Deliverable tag})>{};
   final histories = <PieceKey, PieceHistory>{};
   final links = <PieceLocation, PieceHistory>{};
   final errors = <PieceLocation, String>{};

@@ -97,14 +97,32 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       p.id,
       thread: thread,
     );
-    final List<PieceHistory> pieces = ref
-        .watch(source)
-        .histories
-        .values
-        .where((history) => onScreen.contains(history.home.room))
-        .toList()
-        .reversed
-        .toList();
+    final PieceIndex index = ref.watch(source);
+    final pieces = <({PieceLocation home, String title, String detail})>[
+      for (final piece in index.histories.values.toList().reversed)
+        if (onScreen.contains(piece.home.room))
+          (
+            home: piece.home,
+            title: piece.current.title,
+            detail: "${piece.kind} · v${piece.current.rev}",
+          ),
+      for (final change in index.changes.reversed)
+        if (onScreen.contains(change.home.room))
+          (
+            home: change.home,
+            title: change.file.file,
+            detail: "Review changes",
+          ),
+      for (final item in index.artifacts.values.toList().reversed)
+        if (onScreen.contains(item.home.room) &&
+            !index.links.containsKey(item.home) &&
+            !index.changes.any((v) => v.home == item.home))
+          (
+            home: item.home,
+            title: item.tag.title,
+            detail: "${item.tag.kind} · v${item.tag.rev}",
+          ),
+    ];
     @Dependencies([ChatHistory])
     Future<void> openPieces() async {
       final PieceLocation? result = await showModalBottomSheet<PieceLocation>(
@@ -127,8 +145,8 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
               for (final piece in pieces)
                 ListTile(
                   leading: const Icon(Symbols.layers_rounded),
-                  title: Text(piece.current.title),
-                  subtitle: Text("${piece.kind} · v${piece.current.rev}"),
+                  title: Text(piece.title),
+                  subtitle: Text(piece.detail),
                   onTap: () => Navigator.pop(sheet, piece.home),
                   trailing: TextButton(
                     onPressed: () => Navigator.pop(sheet, piece.home),
@@ -141,7 +159,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       );
       if (result == null ||
           !c.mounted ||
-          ref.read(source).links[result]?.home != result) {
+          !pieces.any((piece) => piece.home == result)) {
         return;
       }
       await ref

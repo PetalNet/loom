@@ -14,8 +14,10 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/derived.dart";
+import "../domain/agent_diff.dart";
 import "../domain/agent_parts.dart";
 import "../domain/piece_history.dart";
+import "agent_review.dart";
 import "chat_history.dart";
 
 typedef PieceSend = Future<void> Function(
@@ -53,6 +55,33 @@ class PieceView extends HookConsumerWidget {
     final ValueNotifier<String?> sent = useState<String?>(null);
     final ValueNotifier<String?> error = useState<String?>(null);
     if (history == null) {
+      final List<AgentDiff> diffs = diffFiles(event);
+      if (diffs.isNotEmpty) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            fallback,
+            for (final diff in diffs) diffCard(context, event, diff),
+          ],
+        );
+      }
+      if (artifact(event) case final tag?) {
+        return Card.outlined(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Symbols.layers_rounded),
+                title: Text(tag.title),
+                subtitle: Text("${tag.kind} · v${tag.rev}"),
+              ),
+              Padding(padding: const EdgeInsets.all(12), child: fallback),
+            ],
+          ),
+        );
+      }
       final String? issue = index.errors[source];
       return issue == null
           ? fallback

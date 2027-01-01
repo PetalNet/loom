@@ -195,7 +195,10 @@ Use distinct IDs and labels with at most one active model. Selecting a command
 fills the draft. Hold Send and choose Delivery to steer or queue typed text.
 An ordinary tap uses the normal send path. Structured sends require encryption.
 Validate the responding user, room, run and advertised values on receipt.
-The example also illustrates draft fields `diffs`, `subagents` and
+Use `diffs` for up to 32 unified patches. Each entry needs a file name, a text
+patch of at most 32,768 UTF-16 code units and a status of `added`, `modified`,
+`deleted` or `renamed`. Loom displays the patch for review without applying it.
+The example also illustrates draft fields `subagents` and
 `revert_supported`, which this version ignores.
 
 ```json
@@ -338,9 +341,31 @@ When a user submits a choice, form, question set, or widget action, Loom sends a
 
 ---
 
+### Tagging Deliverables (`dev.petalnet.loom.artifact`)
+A trusted agent can tag a message or attachment for the chat’s Generated
+widgets list. The latest numbered revision of each artifact in the loaded
+timeline wins, scoped by sender and room. Tags are metadata and cannot
+authorize a widget or run code. The cross-agent Gallery is still planned.
+
+```json
+{
+  "dev.petalnet.loom.artifact": {
+    "v": 1,
+    "id": "morning-digest",
+    "rev": 2,
+    "kind": "doc",
+    "title": "Morning digest",
+    "tags": ["daily"]
+  }
+}
+```
+Allowed `kind` values: `"pitch" | "research" | "mock" | "piece" | "doc" | "media" | "diff"`.
+
 ## Draft extensions
 
 The following features are proposals. Missing capabilities default to off.
+See [the inline prototype findings](inline-widget-spike.md) for the current
+browser isolation and Android performance limits.
 
 ### Tier 2 True Inline Custom HTML Widgets (`custom_html`)
 
@@ -410,25 +435,6 @@ Loom injects `<meta name="loom-bridge" content='{"capability":"<random>","hostOr
 | Loom -> Widget | `loom/snapshot` | Requests `data:image/svg+xml;...` snapshot (<= 2 MB) before off-screen virtualization |
 
 ---
-
-### Deliverable Tagging & Capability Discovery
-
-#### Tagging Deliverables (`dev.petalnet.loom.artifact`)
-Any `m.room.message` or file attachment may include `dev.petalnet.loom.artifact` so it appears in the chat's `[layers N]` sheet and the cross-agent Gallery:
-
-```json
-{
-  "dev.petalnet.loom.artifact": {
-    "v": 1,
-    "id": "morning-digest",
-    "rev": 2,
-    "kind": "doc",
-    "title": "Morning digest",
-    "tags": ["daily"]
-  }
-}
-```
-Allowed `kind` values: `"pitch" | "research" | "mock" | "piece" | "doc" | "media" | "diff"`.
 
 #### Private Capability Handshake (`#472` `dev.petalnet.loom.hello`)
 Subject to [#472](https://github.com/PetalNet/loom/issues/472), the client would send an Olm-encrypted `to-device` `dev.petalnet.loom.hello` to trusted agents when opening or updating a chat's UI/sandbox settings:
