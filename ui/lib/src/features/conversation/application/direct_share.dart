@@ -3,7 +3,6 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:hooks_riverpod/misc.dart" show ProviderFamily;
 import "package:loom_conversations/loom_conversations.dart";
 
-import "../../ghost/ghost_store.dart";
 import "../../inbox/application/room_flags.dart";
 import "../../inbox/domain/room_flags.dart";
 import "../../networks/registry.dart";
@@ -64,7 +63,6 @@ final ProviderFamily<IList<ShareChat>?, LoomSession> directShareProvider =
           .watch(contactsProvider(session))
           .value;
       final Control prefs = ref.watch(controlProvider(session));
-      final GhostController ghost = ref.watch(ghostProvider(session));
       final Map<String, RoomFlags> flags = ref.watch(
         roomFlagsProvider(session),
       );
@@ -73,9 +71,7 @@ final ProviderFamily<IList<ShareChat>?, LoomSession> directShareProvider =
         contacts,
         rooms,
         flags,
-        (id) =>
-            !ghost.isRoomProtected(id) &&
-            noticeVisibility(prefs, id).$2 != NoticePreview.private,
+        (id) => noticeVisibility(prefs, id).$2 != NoticePreview.private,
       );
     });
 

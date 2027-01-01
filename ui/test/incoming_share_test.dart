@@ -6,6 +6,7 @@ import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/conversation/application/direct_share.dart";
+import "package:loom_ui_shell/src/features/ghost/ghost_store.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -90,6 +91,34 @@ void main() {
     check(account.sent).isEmpty();
     await t.tap(find.text("Send"));
     await t.pumpAndSettle();
+  }
+
+  for (final global in [false, true]) {
+    testWidgets(
+      "Direct Share keeps suggestions in ${global ? "global" : "per-chat"} Ghost Mode",
+      (t) async {
+        await open(t, "A link");
+        final ProviderContainer scope = ProviderScope.containerOf(
+          t.element(find.byType(LoomApp)),
+          listen: false,
+        );
+        final ProviderSubscription<IList<ShareChat>?> suggestions = scope
+            .listen(directShareProvider(account), (_, _) {});
+        addTearDown(suggestions.close);
+        final IList<ShareChat> before = suggestions.read()!;
+        check(before).isNotEmpty();
+        final GhostController ghost = scope.read(ghostProvider(account));
+        final String id = before.first.id;
+        if (global) {
+          await ghost.setGlobal(ghostForever);
+        } else {
+          await ghost.setChat(id, ghostForever, rooms: [id]);
+        }
+        await t.pumpAndSettle();
+        check(ghost.isRoomProtected(id)).isTrue();
+        check(suggestions.read()).equals(before);
+      },
+    );
   }
 
   test("suggestions skip private and archived chats", () async {
