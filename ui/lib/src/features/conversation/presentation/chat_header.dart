@@ -40,6 +40,7 @@ import "../application/derived.dart";
 import "../application/members.dart";
 import "../application/offline.dart";
 import "../application/presence.dart";
+import "../domain/agent_run.dart";
 import "chat_visuals.dart";
 import "network_chips.dart";
 import "trust_lock.dart";
@@ -509,6 +510,21 @@ class _HeaderStatus extends ConsumerWidget {
           ),
         ],
       );
+    }
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    if (book.agentsShown) {
+      final IList<Event> events = ref.watch(
+        timelineListProvider(session, p.id, rooms: shown, thread: thread),
+      );
+      final AgentRun? active = activeRun(events.reversed, book.isAgentUser);
+      if (active != null) {
+        return Text(
+          active.label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        );
+      }
     }
     if (typers.isNotEmpty) {
       return Text(

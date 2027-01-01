@@ -781,6 +781,8 @@ abstract class Event with _$Event {
     /// (#239).
     @Default(false) bool mentionsMe,
 
+    String? agentJson,
+
     /// A poll's answers and votes; [body] is its question (#237).
     Poll? poll,
 

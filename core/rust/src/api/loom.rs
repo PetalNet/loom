@@ -513,6 +513,8 @@ pub struct TimelineEntry {
     pub geo_uri: Option<String>,
     /// The message's sanitized HTML `formatted_body`, if it has one.
     pub html: Option<String>,
+    pub agent_json: Option<String>,
+
     /// `kind` "poll" only: its answers and votes; `body` is the question.
     pub poll: Option<Poll>,
     /// A shared reel, post or story, drawn as a card around `media`.
@@ -1317,6 +1319,7 @@ impl LoomSession {
                             }),
                             geo_uri: i.geo_uri,
                             html: i.html,
+                            agent_json: i.agent_json,
                             poll: i.poll.map(|p| Poll {
                                 question: p.question,
                                 answers: p

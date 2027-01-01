@@ -194,6 +194,7 @@ bool _sameEntry(TimelineEntry a, TimelineEntry b) =>
     a.media == b.media &&
     a.share == b.share &&
     a.reply == b.reply &&
+    a.agentJson == b.agentJson &&
     _samePoll(a.poll, b.poll) &&
     _sameThread(a.thread, b.thread) &&
     _sameIn(a.reactions, b.reactions) &&
@@ -319,6 +320,7 @@ class RoomEvents {
       kind: e.kind,
       edited: e.edited,
       mentionsMe: e.mentionsMe,
+      agentJson: e.agentJson,
       poll: _samePoll(was?.poll, e.poll) ? was?.poll : e.poll,
       threadRoot: e.threadRoot,
       thread: _sameThread(was?.thread, e.thread) ? was?.thread : e.thread,

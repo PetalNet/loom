@@ -57,6 +57,41 @@ void main() {
     (w) => w is Semantics && w.properties.label == "Agent",
   );
 
+  testWidgets("run status follows the sender mark, not the room", (t) async {
+    const room = "!marquee-discord:example.org";
+    const sender = "@marquee:example.org";
+    const status = r'{"v":1,"run":"$request","state":"working","steps":2}';
+    final session = MockLoom(agents: true, dmUsers: const {room: sender});
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    final at = DateTime.utc(2026, 12, 31);
+    session.receive(
+      room,
+      "First",
+      at,
+      sender: "@other:example.org",
+      agentJson: status,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Running · 2 steps")).findsNothing();
+    session.receive(
+      room,
+      "Second",
+      at.add(const Duration(seconds: 1)),
+      sender: sender,
+      agentJson: status,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Running · 2 steps")).findsOne();
+    await ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+      listen: false,
+    ).read(addressBookProvider(session)).setAgentAccount(sender, on: false);
+    await t.pumpAndSettle();
+    check(find.text("Running · 2 steps")).findsNothing();
+  });
+
   testWidgets("nothing of agents shows until one is marked", (t) async {
     await open(t, plain());
     check(find.byTooltip("Channels")).findsOne();

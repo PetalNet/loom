@@ -2785,6 +2785,7 @@ class TimelineEntry {
 
   /// The message's sanitized HTML `formatted_body`, if it has one.
   final String? html;
+  final String? agentJson;
 
   /// `kind` "poll" only: its answers and votes; `body` is the question.
   final Poll? poll;
@@ -2824,6 +2825,7 @@ class TimelineEntry {
     this.thread,
     this.geoUri,
     this.html,
+    this.agentJson,
     this.poll,
     this.share,
   });
@@ -2861,6 +2863,7 @@ class TimelineEntry {
       thread.hashCode ^
       geoUri.hashCode ^
       html.hashCode ^
+      agentJson.hashCode ^
       poll.hashCode ^
       share.hashCode;
 
@@ -2900,6 +2903,7 @@ class TimelineEntry {
           thread == other.thread &&
           geoUri == other.geoUri &&
           html == other.html &&
+          agentJson == other.agentJson &&
           poll == other.poll &&
           share == other.share;
 }
