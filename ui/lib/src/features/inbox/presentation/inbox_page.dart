@@ -1350,7 +1350,7 @@ class _Toolbar extends StatelessWidget {
     Symbols.search_rounded,
     Symbols.chat_bubble_rounded,
     Symbols.tag_rounded,
-    Symbols.smart_toy_rounded,
+    Symbols.asterisk_rounded,
   ];
 
   /// Agents' slot opens and closes as the destination comes and goes, rather

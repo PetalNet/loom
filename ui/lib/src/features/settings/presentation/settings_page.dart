@@ -242,7 +242,7 @@ class SettingsPage extends HookConsumerWidget {
           id: "agents",
           title: "Agents",
           detail: "Chats",
-          icon: Symbols.smart_toy_rounded,
+          icon: Symbols.asterisk_rounded,
           aliases: "agent bot assistant rule rules matrix id server invite join auto",
         ),
         (

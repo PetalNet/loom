@@ -256,7 +256,7 @@ class _Down extends HookConsumerWidget {
                 "${dayLabel(since, clock.now())} · ${DateFormat.jm().format(since)}",
               shownId(bridge.bot),
             ].join("\n"),
-            leading: const Icon(Symbols.smart_toy_rounded),
+            leading: const Icon(Symbols.asterisk_rounded),
           ),
         ]),
       ],

@@ -46,7 +46,7 @@ class AgentBadged extends StatelessWidget {
                       size: badge,
                       color: cs.tertiaryContainer,
                       child: Icon(
-                        Symbols.smart_toy_rounded,
+                        Symbols.asterisk_rounded,
                         size: badge * .66,
                         fill: 1,
                         color: cs.onTertiaryContainer,

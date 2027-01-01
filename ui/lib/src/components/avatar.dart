@@ -476,6 +476,6 @@ Widget _initial(Contact p, double size, IconData? icon) =>
             ? Symbols.person_rounded
             : p.kind == Kind.channels
             ? Symbols.radio_rounded
-            : icon ?? Symbols.smart_toy_rounded,
+            : icon ?? Symbols.asterisk_rounded,
         size: size * (size >= 56 ? .48 : .44),
       );
