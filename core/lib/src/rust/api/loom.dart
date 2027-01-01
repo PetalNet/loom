@@ -1607,6 +1607,12 @@ sealed class PushPreview with _$PushPreview {
     String? image,
     required bool isDirect,
     required BigInt ts,
+
+    /// Bounded MSC4564 claim, evaluated by the account's contact book.
+    String? agentJson,
+
+    /// Edits stay silent unless the client confirms a trusted transition.
+    String? agentEditOf,
   }) = PushPreview_Message;
   const factory PushPreview.filtered() = PushPreview_Filtered;
   const factory PushPreview.redacted() = PushPreview_Redacted;

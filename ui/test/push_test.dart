@@ -2,15 +2,55 @@ import "package:checks/checks.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_contacts/loom_contacts.dart";
 import "package:loom_spike/src/rust/api/loom.dart" as rust;
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/application/agent_notice.dart";
 import "package:loom_ui_shell/src/features/push/application/push.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
 void main() {
+  test("only a trusted sender can quiet a push or alert on an edit", () {
+    const login = "@me:x";
+    const sender = "@desk-bot:x";
+    final store = ContactStore()..put("agentRule/@*-bot:x", true);
+    final notices = AgentNotices();
+    bool shows(int n, String? raw, {String? target}) => notices.allows(
+      rust.PushPreview_Message(
+        room: "Desk",
+        sender: "Desk",
+        senderId: sender,
+        isDirect: true,
+        ts: BigInt.from(n),
+        body: "Update",
+        agentJson: raw,
+        agentEditOf: target,
+      ),
+      "!desk:x",
+      "\$$n",
+      (id) => savedAgent(store, login, id),
+    );
+    const working = '{"v":1,"state":"working"}';
+    const waiting = '{"v":1,"state":"waiting"}';
+    const done = '{"v":1,"state":"done"}';
+    const original = r"$1";
+    check(shows(1, working)).isFalse();
+    check(shows(2, waiting, target: original)).isTrue();
+    check(shows(3, waiting, target: original)).isFalse();
+    check(shows(4, waiting)).isTrue();
+    check(shows(5, done, target: original)).isTrue();
+    check(shows(6, '{"v":1,"state":"failed"}', target: original)).isTrue();
+    check(shows(7, null)).isTrue();
+    check(shows(8, '{"v":2,"state":"working"}')).isTrue();
+    check(shows(9, "{}", target: original)).isFalse();
+    store.put("agentMark/${ContactStore.key(login, sender)}", false);
+    check(shows(10, working)).isTrue();
+    check(shows(11, done, target: original)).isFalse();
+  });
+
   test("tray IDs are deterministic across processes and releases", () {
     check(notificationId("!dm:beeper.local")).equals(88550622);
   });

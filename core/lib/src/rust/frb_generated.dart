@@ -7897,6 +7897,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           image: dco_decode_opt_String(raw[7]),
           isDirect: dco_decode_bool(raw[8]),
           ts: dco_decode_u_64(raw[9]),
+          agentJson: dco_decode_opt_String(raw[10]),
+          agentEditOf: dco_decode_opt_String(raw[11]),
         );
       case 1:
         return PushPreview_Filtered();
@@ -9878,6 +9880,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_image = sse_decode_opt_String(deserializer);
         var var_isDirect = sse_decode_bool(deserializer);
         var var_ts = sse_decode_u_64(deserializer);
+        var var_agentJson = sse_decode_opt_String(deserializer);
+        var var_agentEditOf = sse_decode_opt_String(deserializer);
         return PushPreview_Message(
           room: var_room,
           sender: var_sender,
@@ -9888,6 +9892,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           image: var_image,
           isDirect: var_isDirect,
           ts: var_ts,
+          agentJson: var_agentJson,
+          agentEditOf: var_agentEditOf,
         );
       case 1:
         return PushPreview_Filtered();
@@ -12064,6 +12070,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         image: final image,
         isDirect: final isDirect,
         ts: final ts,
+        agentJson: final agentJson,
+        agentEditOf: final agentEditOf,
       ):
         sse_encode_i_32(0, serializer);
         sse_encode_String(room, serializer);
@@ -12075,6 +12083,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_opt_String(image, serializer);
         sse_encode_bool(isDirect, serializer);
         sse_encode_u_64(ts, serializer);
+        sse_encode_opt_String(agentJson, serializer);
+        sse_encode_opt_String(agentEditOf, serializer);
       case PushPreview_Filtered():
         sse_encode_i_32(1, serializer);
       case PushPreview_Redacted():

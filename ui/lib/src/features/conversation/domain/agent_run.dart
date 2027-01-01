@@ -5,6 +5,8 @@ import "../../session/domain/session.dart";
 
 enum RunState { working, waiting, done, failed }
 
+typedef AgentStatus = ({Map<String, dynamic> data, String id, RunState state});
+
 typedef AgentChoice = ({String key, String label});
 
 /// A claim by a confirmed agent, never authority to run a command.
@@ -49,16 +51,9 @@ class AgentRun {
     ].join(" · ");
   }
 
-  static AgentRun? read(Event event, bool Function(String) trusted) {
-    final String? raw = event.agentJson;
-    final String? sender = event.sender;
-    if (raw == null ||
-        sender == null ||
-        event.delivery != Delivery.received ||
-        (event.kind != "text" && event.kind != "notice") ||
-        !trusted(sender)) {
-      return null;
-    }
+  /// Validate the envelope identically in the timeline and after decryption
+  /// of a push. Callers must check the sender before passing the claim.
+  static AgentStatus? parseStatus(String raw, String? eventId) {
     final Object? data;
     try {
       data = jsonDecode(raw);
@@ -75,7 +70,7 @@ class AgentRun {
       "failed" => RunState.failed,
       _ => null,
     };
-    final Object? id = data["run"] ?? event.eventId;
+    final Object? id = data["run"] ?? eventId;
     if (state == null ||
         id is! String ||
         !id.startsWith(r"$") ||
@@ -84,6 +79,25 @@ class AgentRun {
         id.contains(RegExp("[^!-~]"))) {
       return null;
     }
+
+    return (data: data, id: id, state: state);
+  }
+
+  static AgentRun? read(Event event, bool Function(String) trusted) {
+    final String? raw = event.agentJson;
+    final String? sender = event.sender;
+    if (raw == null ||
+        sender == null ||
+        event.delivery != Delivery.received ||
+        (event.kind != "text" && event.kind != "notice") ||
+        !trusted(sender)) {
+      return null;
+    }
+    final AgentStatus? status = parseStatus(raw, event.eventId);
+    if (status == null) return null;
+    final Map<String, dynamic> data = status.data;
+    final String id = status.id;
+    final RunState state = status.state;
 
     String? text(Object? value) {
       if (value is! String) return null;

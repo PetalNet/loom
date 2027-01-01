@@ -2890,6 +2890,8 @@ fn preview(r: loom_core::actions::PushResult) -> PushPreview {
             image,
             is_direct,
             ts,
+            agent_json,
+            agent_edit_of,
         } => PushPreview::Message {
             room,
             sender,
@@ -2900,6 +2902,8 @@ fn preview(r: loom_core::actions::PushResult) -> PushPreview {
             image,
             is_direct,
             ts,
+            agent_json,
+            agent_edit_of,
         },
         P::Filtered => PushPreview::Filtered,
         P::Redacted => PushPreview::Redacted,
@@ -2972,6 +2976,10 @@ pub enum PushPreview {
         image: Option<String>,
         is_direct: bool,
         ts: u64,
+        /// Bounded MSC4564 claim, evaluated by the account's contact book.
+        agent_json: Option<String>,
+        /// Edits stay silent unless the client confirms a trusted transition.
+        agent_edit_of: Option<String>,
     },
     Filtered,
     Redacted,

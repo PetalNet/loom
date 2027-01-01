@@ -36,6 +36,7 @@ import "../../session/domain/session.dart"
     show LoomSession, RoomMessages, RoomSummary, Threads;
 import "../../settings/application/control.dart";
 import "../data/web_notify.dart" show closeAllNotices, closeNotices;
+import "agent_notice.dart";
 import "notice_policy.dart";
 
 export "notice_policy.dart";
@@ -578,6 +579,8 @@ rust.PushPreview_Message asContact(
     image: m.image,
     isDirect: m.isDirect,
     ts: m.ts,
+    agentJson: m.agentJson,
+    agentEditOf: m.agentEditOf,
   );
 }
 
@@ -823,9 +826,24 @@ Future<void> showRoomNotice(
     return policy;
   }
 
+  final SharedPreferences saved = await SharedPreferences.getInstance();
+  final String login = session.userId();
+  if (!AgentNotices.of(session).allows(message, roomId, event, (sender) {
+    try {
+      final String? raw = PrefsStorage(saved).read(addressKey(login))?.data;
+      if (raw == null) return false;
+      final store = ContactStore()
+        ..merge((jsonDecode(raw) as Map<String, dynamic>)["store"] as String);
+      return savedAgent(store, login, sender);
+    } on Object {
+      return false;
+    }
+  })) {
+    return;
+  }
   final rust.PushPreview_Message m = asContact(
     message,
-    savedProfiles(await SharedPreferences.getInstance(), session.userId()),
+    savedProfiles(saved, login),
   );
   // commitPush already reloaded SharedPreferences right before calling us.
   final NoticePolicy? policy = await currentPolicy(reload: false);

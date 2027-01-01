@@ -10271,6 +10271,8 @@ impl SseDecode for crate::api::loom::PushPreview {
                 let mut var_image = <Option<String>>::sse_decode(deserializer);
                 let mut var_isDirect = <bool>::sse_decode(deserializer);
                 let mut var_ts = <u64>::sse_decode(deserializer);
+                let mut var_agentJson = <Option<String>>::sse_decode(deserializer);
+                let mut var_agentEditOf = <Option<String>>::sse_decode(deserializer);
                 return crate::api::loom::PushPreview::Message {
                     room: var_room,
                     sender: var_sender,
@@ -10281,6 +10283,8 @@ impl SseDecode for crate::api::loom::PushPreview {
                     image: var_image,
                     is_direct: var_isDirect,
                     ts: var_ts,
+                    agent_json: var_agentJson,
+                    agent_edit_of: var_agentEditOf,
                 };
             }
             1 => {
@@ -12327,6 +12331,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
                 image,
                 is_direct,
                 ts,
+                agent_json,
+                agent_edit_of,
             } => [
                 0.into_dart(),
                 room.into_into_dart().into_dart(),
@@ -12338,6 +12344,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
                 image.into_into_dart().into_dart(),
                 is_direct.into_into_dart().into_dart(),
                 ts.into_into_dart().into_dart(),
+                agent_json.into_into_dart().into_dart(),
+                agent_edit_of.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::loom::PushPreview::Filtered => [1.into_dart()].into_dart(),
@@ -14170,6 +14178,8 @@ impl SseEncode for crate::api::loom::PushPreview {
                 image,
                 is_direct,
                 ts,
+                agent_json,
+                agent_edit_of,
             } => {
                 <i32>::sse_encode(0, serializer);
                 <String>::sse_encode(room, serializer);
@@ -14181,6 +14191,8 @@ impl SseEncode for crate::api::loom::PushPreview {
                 <Option<String>>::sse_encode(image, serializer);
                 <bool>::sse_encode(is_direct, serializer);
                 <u64>::sse_encode(ts, serializer);
+                <Option<String>>::sse_encode(agent_json, serializer);
+                <Option<String>>::sse_encode(agent_edit_of, serializer);
             }
             crate::api::loom::PushPreview::Filtered => {
                 <i32>::sse_encode(1, serializer);
