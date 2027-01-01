@@ -2192,6 +2192,16 @@ impl LoomSession {
         on_rt(async move { c.write_contacts(&data).await }).await
     }
 
+    /// Read a local widget or replace its sealed state on this device.
+    pub async fn piece_state(
+        &self,
+        fingerprint: String,
+        update: Option<String>,
+    ) -> Result<Option<String>> {
+        let c = self.inner.clone();
+        on_rt(async move { c.piece_state(&fingerprint, update).await }).await
+    }
+
     /// The room's unsent draft as synced through the account (#413), as the
     /// app's JSON; `None` when there is none.
     pub async fn read_draft(&self, room_id: String) -> Result<Option<String>> {

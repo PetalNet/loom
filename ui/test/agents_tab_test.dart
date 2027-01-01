@@ -237,6 +237,39 @@ void main() {
   );
 
   testWidgets(
+    "waiting questions have a single answer surface in the composer",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+        listen: false,
+      ).read(addressBookProvider(session));
+      await book.setPiecesEnabled(_room, on: true);
+      session.receive(
+        _room,
+        "Screening?",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentJson: r'{"v":1,"state":"waiting","run":"$request"}',
+        agentParts: '{"dev.petalnet.loom.ui":{"v":1,"id":"schedule","rev":1,"piece":"questions","data":{"questions":[{"id":"time","question":"When?","options":[{"label":"Noon"},{"label":"Evening"}]}]}}}',
+      );
+      await t.pumpAndSettle();
+      check(find.text("Noon")).findsOne();
+      check(
+        find.descendant(
+          of: find.byType(AgentTurn),
+          matching: find.text("Noon"),
+        ),
+      ).findsNothing();
+      await pick(t, "Noon");
+      check(session.sent.single.$3).contains('"value":{"time":"Noon"}');
+    },
+  );
+
+  testWidgets(
     "only opted-in rooms show native questions and send the chosen value",
     (t) async {
       final session = _Prompts();
@@ -303,8 +336,19 @@ void main() {
       await pick(t, "Submit");
       check(find.text("Complete Seats.")).findsOne();
       await t.enterText(find.byType(TextFormField), "2");
+      await book.setPiecesEnabled(_room, on: false);
+      await t.pumpAndSettle();
+      check(find.byType(TextFormField)).findsNothing();
+      await book.setPiecesEnabled(_room, on: true);
+      await t.pumpAndSettle();
+      check(find.text("2")).findsOne();
       await pick(t, "Submit");
       check(session.sent.single.$3).contains('"value":{"n":2}');
+      await book.setPiecesEnabled(_room, on: false);
+      await t.pumpAndSettle();
+      await book.setPiecesEnabled(_room, on: true);
+      await t.pumpAndSettle();
+      check(find.text("Change")).findsOne();
       await piece(
         '{"v":1,"id":"films","piece":"cards","rev":1,"data":{"items":[{"id":"a","title":"Film","actions":[{"id":"reserve","label":"Reserve"}]}]}}',
       );
@@ -709,8 +753,15 @@ void main() {
 const _room = "!marquee-discord:example.org";
 const _agent = "@marquee:example.org";
 
-class _Prompts extends MockLoom implements AgentMessages {
+class _Prompts extends MockLoom implements AgentMessages, PieceStorage {
   new() : super(agents: true, dmUsers: const {_room: _agent});
+  final local = <String, String>{};
+  @override
+  Future<String?> pieceState(String fingerprint, {String? update}) async {
+    if (update != null) local[fingerprint] = update;
+    return local[fingerprint];
+  }
+
   String? target;
   final sent = <(String, String, String)>[];
   @override

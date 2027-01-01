@@ -301,6 +301,17 @@ payload within 49,152 UTF-8 bytes. UI events are limited to 32,768 bytes.
 | chart | `{"kind":"line","x":"day","series":[{"key":"n"}],"rows":[{"day":"Mon","n":1},{"day":"Tue","n":4}]}` | Local inspection. Use line, bar or area with 2–256 rows and up to six numeric series |
 | diagram | `{"nodes":[{"id":"a","label":"Build"},{"id":"b","label":"Test"}],"edges":[{"from":"a","to":"b"}]}` | Native directed edges, up to 32 nodes and 48 edges |
 
+For a docked question set, put an MSC4564 `waiting` status on the same
+message as the `questions` payload, with no reaction choices. Keep its
+plain-text question in the body. The current request appears above the
+composer on the selected route. Update the status when the request closes.
+
+Verified devices seal form drafts, question answers, table sort order and
+the last sent summary in their local Matrix store. Nothing is sent to the
+agent until submission. A different sender, room, widget ID, source event,
+revision, title, kind or data starts fresh. Changing devices does too.
+On unverified devices these controls work without persistent storage.
+
 ### Revisions
 
 Scope each ID by room and agent account. Start with revision 1. To preserve

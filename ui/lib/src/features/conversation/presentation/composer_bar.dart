@@ -75,6 +75,7 @@ import "mention_menu.dart";
 import "message_parts.dart";
 import "network_swipe.dart";
 import "panel_slot.dart";
+import "piece_view.dart";
 import "send_label.dart";
 import "voice_bar.dart";
 
@@ -304,6 +305,18 @@ class ComposerBar extends HookConsumerWidget {
           )
         : null;
     final AgentParts? parts = run == null ? null : AgentParts(run.event);
+    final bool questions =
+        run != null &&
+        run.state == RunState.waiting &&
+        run.choices.isEmpty &&
+        run.event.eventId != null &&
+        ref
+                .watch(
+                  conversationPiecesProvider(session, p.id, thread: thread),
+                )
+                .links[(room: route.roomId, event: run.event.eventId!)]
+                ?.kind ==
+            "questions";
     final bool encrypted = ref.watch(
       roomMapProvider(session)
           .select((m) => m.value?[route.roomId]?.encrypted == true),
@@ -498,20 +511,36 @@ class ComposerBar extends HookConsumerWidget {
             !state.panel &&
             !state.attaching)
           Flexible(
-            child: AgentDock(
-              key: ValueKey((
-                run.event.roomId,
-                run.event.id,
-                run.event.agentJson,
-                run.event.agentParts,
-                run.event.body,
-              )),
-              run: run,
-              onReject: outgoing == null ? null : reject,
-              onChoice: run.event.eventId != null && actions.reacts(run.event)
-                  ? answer
-                  : null,
-            ),
+            child: questions
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(c).height * .4,
+                    ),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+                      child: PieceView(
+                        run.event,
+                        Text(run.event.body),
+                        docked: true,
+                        key: ValueKey(run.event.eventId),
+                      ),
+                    ),
+                  )
+                : AgentDock(
+                    key: ValueKey((
+                      run.event.roomId,
+                      run.event.id,
+                      run.event.agentJson,
+                      run.event.agentParts,
+                      run.event.body,
+                    )),
+                    run: run,
+                    onReject: outgoing == null ? null : reject,
+                    onChoice:
+                        run.event.eventId != null && actions.reacts(run.event)
+                        ? answer
+                        : null,
+                  ),
           ),
         const _Shortcodes(),
         const _MentionPicker(),
