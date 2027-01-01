@@ -91,6 +91,7 @@ void useIncomingShares(BuildContext context, {required bool active}) {
           await showSharePicker(
             context,
             text: text,
+            suggestedRoom: data["room"] as String?,
             files: attachments,
             failedUnseen: (message) => unawaited(report(message)),
           );

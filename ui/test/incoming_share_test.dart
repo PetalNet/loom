@@ -1,9 +1,11 @@
 import "package:checks/checks.dart";
+import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
+import "package:loom_ui_shell/src/features/conversation/application/direct_share.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
@@ -46,7 +48,7 @@ void main() {
   late String room;
   late List<Map<String, Object>> queue;
 
-  Future<void> open(WidgetTester t, String initial) async {
+  Future<void> open(WidgetTester t, String initial, {String? shortcut}) async {
     account = _Account();
     room = account.book.contacts
         .firstWhere((p) => p.id == "theo")
@@ -54,7 +56,11 @@ void main() {
         .first
         .roomId;
     queue = [
-      {"text": initial, "files": []},
+      {
+        "text": initial,
+        "files": [],
+        if (shortcut != null) "room": shortcut == "theo" ? room : shortcut,
+      },
     ];
     t.binding.defaultBinaryMessenger.setMockMethodCallHandler(_share, (
       call,
@@ -85,6 +91,53 @@ void main() {
     await t.tap(find.text("Send"));
     await t.pumpAndSettle();
   }
+
+  test("suggestions skip private and archived chats", () async {
+    final session = MockLoom();
+    final rooms = <String, RoomSummary>{
+      for (final room in await session.rooms().first) room.id: room,
+    };
+    final List<Contact> contacts = session.book.contacts;
+    final IList<ShareChat> before = recentShareChats(
+      contacts,
+      rooms,
+      const {},
+      (_) => true,
+    );
+    check(before.length).equals(4);
+    final IList<ShareChat> after = recentShareChats(contacts, rooms, {
+      before[1].id: (archived: true, low: null, muted: null, marked: null),
+    }, (id) => id != before.first.id);
+    check(after.first).equals(before[2]);
+    check(after.contains(before.first)).isFalse();
+    check(after.contains(before[1])).isFalse();
+  });
+
+  testWidgets(
+    "a direct share preselects its visible destination and waits for Send",
+    (t) async {
+      await open(t, "Review this", shortcut: "theo");
+      check(find.byKey(ValueKey("forward to $room"))).findsOne();
+      check(account.sent).isEmpty();
+      await t.tap(find.text("Send"));
+      await t.pumpAndSettle();
+      check(account.sent).deepEquals([(room, "Review this")]);
+      await t.pump(const Duration(seconds: 1));
+      await t.pumpAndSettle();
+    },
+  );
+
+  testWidgets("an unknown shortcut leaves the ordinary picker unselected", (
+    t,
+  ) async {
+    await open(t, "No such chat", shortcut: "!gone:example.org");
+    check(find.text("Share to")).findsOne();
+    check(find.text("Send")).findsNothing();
+    await select(t);
+    check(account.sent).deepEquals([(room, "No such chat")]);
+    await t.pump(const Duration(seconds: 1));
+    await t.pumpAndSettle();
+  });
 
   testWidgets("cold share waits for a destination and explicit send", (
     t,

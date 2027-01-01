@@ -47,19 +47,24 @@ Future<void> showSharePicker(
   BuildContext context, {
   required String text,
   required List<ChatAttachment> files,
+  required String? suggestedRoom,
   required ValueChanged<String> failedUnseen,
 }) async {
   await showLoomDialog<bool>(
     context: context,
     constraints: const BoxConstraints(maxWidth: 440),
     builder: (_) => _ForwardPicker(
-      share: (text: text, files: files),
+      share: (text: text, files: files, suggestedRoom: suggestedRoom),
       failedUnseen: failedUnseen,
     ),
   );
 }
 
-typedef _Share = ({String text, List<ChatAttachment> files});
+typedef _Share = ({
+  String text,
+  List<ChatAttachment> files,
+  String? suggestedRoom,
+});
 
 typedef _Target = ({Contact contact, RoomSummary room, String? network});
 
@@ -147,10 +152,38 @@ class _ForwardPicker extends HookConsumerWidget {
             a.room.lastTs ?? BigInt.zero,
           ),
         );
+    // EXTRA_SHORTCUT_ID can come from any app. Offer a visible, checked
+    // row only for a current destination, and never dispatch on receipt.
+    final String? suggestion = incoming?.suggestedRoom;
+    final _Target? suggested = all
+        .where((t) => t.room.id == suggestion)
+        .firstOrNull;
+    final ObjectRef<bool> offered = useRef(false);
+    useEffect(() {
+      if (offered.value ||
+          suggestion == null ||
+          suggestion.isEmpty ||
+          !ref.read(contactsProvider(session)).hasValue ||
+          !ref.read(roomMapProvider(session)).hasValue) {
+        return null;
+      }
+      offered.value = true;
+      if (suggested != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (c.mounted && picked.value.isEmpty) {
+            picked.value = [suggested.room.id].toIList();
+          }
+        });
+      }
+      return null;
+    }, [suggested, suggestion, picked.value, ref]);
     final String needle = query.value.trim().toLowerCase();
     final List<_Target> shown = [
+      if (suggested != null && picked.value.contains(suggestion)) suggested,
       for (final t in all)
-        if (needle.isEmpty || t.contact.name.toLowerCase().contains(needle)) t,
+        if ((t != suggested || !picked.value.contains(suggestion)) &&
+            (needle.isEmpty || t.contact.name.toLowerCase().contains(needle)))
+          t,
     ];
     String nameOf(String room) =>
         all.where((t) => t.room.id == room).firstOrNull?.contact.name ??
@@ -170,6 +203,14 @@ class _ForwardPicker extends HookConsumerWidget {
 
     Future<void> go() async {
       if (busy.value || done.value || picked.value.isEmpty) return;
+      if (incoming != null &&
+          picked.value.any((id) => !all.any((t) => t.room.id == id))) {
+        picked.value = picked.value
+            .where((id) => all.any((t) => t.room.id == id))
+            .toIList();
+        problem.value = "A selected chat is no longer available.";
+        return;
+      }
       busy.value = true;
       problem.value = null;
       final failed = <String>[];

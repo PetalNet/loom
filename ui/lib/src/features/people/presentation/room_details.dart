@@ -32,6 +32,7 @@ import "../../inbox/data/room_list.dart" show roomsFromCacheProvider;
 import "../../networks/registry.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../application/address_book.dart";
 import "../application/new_chat.dart";
 
 /// Who can read the room, said plainly at the top of its page, and its topic
@@ -539,6 +540,30 @@ String _changedMeanwhile(String now, String action) {
       ? "Someone just removed it. $action again to use yours."
       : "Someone just changed it to “$shown”. $action again to replace that.";
 }
+
+/// Unlike a room state change this never calls a network's rename API.
+Future<void> showPrivateChatName(
+  BuildContext context,
+  AddressBook book,
+  Contact chat,
+) => showLoomDialog<void>(
+  context: context,
+  constraints: const BoxConstraints(maxWidth: 440),
+  builder: (_) => _EntryDialog(
+    title: "Rename for me",
+    label: "Chat name",
+    initial: book.chatAlias(chat.id) ?? book.originalName(chat),
+    action: "Save",
+    note: "Only you see this name in Loom and notifications. Clear it to restore the original name.",
+    failed: "Couldn’t save the name. Try again.",
+    check: (name) =>
+        name.characters.length > 255 ? "That name is too long" : null,
+    submit: (name) async {
+      await book.renameForMe(chat.id, name);
+      return null;
+    },
+  ),
+);
 
 /// Asks for the room's new name and renames it. The dialog stays open until
 /// the server has taken the name, and says so when it has not.

@@ -71,7 +71,7 @@ class _ContactEditPageState extends ConsumerState<ContactEditPage> {
     final String id = book.store.root(widget.contact.id);
     final Contact p =
         book.cards.where((c) => c.id == id).firstOrNull ?? widget.contact;
-    final (String, String) parts = _splitName(p.name);
+    final (String, String) parts = _splitName(book.originalName(p));
     _first = TextEditingController(text: parts.$1);
     _last = TextEditingController(text: parts.$2);
 

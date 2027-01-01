@@ -258,7 +258,7 @@ class LoomApp extends HookConsumerWidget {
           return log("quiet agent update");
         }
         final (String title, String body) = noticeText(
-          asContact(m, ref.read(profilesProvider(s))),
+          asContact(m, ref.read(profilesProvider(s)), roomId: n.roomId),
           room: ref.read(roomNameProvider(s, n.roomId)),
           direct: room?.isDirect,
           preview: policy.preview,

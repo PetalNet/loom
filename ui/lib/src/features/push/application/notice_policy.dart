@@ -89,13 +89,10 @@ class NoticePolicy {
   }
 }
 
-Future<NoticePolicy> _resolve(
-  Control prefs,
-  GhostController ghost,
-  String id,
-) async {
+/// Both notifications and Android share suggestions can reveal a chat name.
+(bool, NoticePreview) noticeVisibility(Control prefs, String id) {
+  if (!prefs.valid) return (false, NoticePreview.private);
   final String scope = roomScope(id);
-  if (!prefs.valid) return NoticePolicy.unknown;
   final String? service = prefs.service(id);
   final bool uncertain =
       prefs.account(id) == null &&
@@ -110,7 +107,6 @@ Future<NoticePolicy> _resolve(
                 (service == null || account.startsWith("account:$service:")) &&
                 prefs.turnedOff(account),
           ));
-  final bool known = prefs.knows(id);
   NoticePreview preview = enabled
       ? NoticePreview.parse(
           prefs.value("notificationPreview", "full", scope: scope),
@@ -127,6 +123,18 @@ Future<NoticePolicy> _resolve(
       }
     }
   }
+  return (enabled, preview);
+}
+
+Future<NoticePolicy> _resolve(
+  Control prefs,
+  GhostController ghost,
+  String id,
+) async {
+  final String scope = roomScope(id);
+  if (!prefs.valid) return NoticePolicy.unknown;
+  final (bool enabled, NoticePreview preview) = noticeVisibility(prefs, id);
+  final bool known = prefs.knows(id);
   final canIdentify = preview != NoticePreview.private;
   final String? icon = canIdentify ? prefs.icon(id) : null;
   // Only a name chosen for the account: the app the other person uses

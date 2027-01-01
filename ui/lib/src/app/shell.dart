@@ -11,6 +11,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../components/empty_state.dart";
+import "../features/conversation/application/direct_share.dart";
 import "../features/conversation/presentation/conversation_page.dart";
 import "../features/conversation/presentation/incoming_share.dart";
 import "../features/inbox/application/inbox_rows.dart";
@@ -116,6 +117,20 @@ class Shell extends HookConsumerWidget {
     useListenable(router?.routerDelegate);
     final bool front = router == null || _front(router) == room;
     useIncomingShares(context, active: front);
+    useEffect(() {
+      if (!front || !pushSupported || session is! LiveSession) return null;
+      final ProviderSubscription<IList<ShareChat>?> subscription = ref
+          .listenManual(directShareProvider(session), (before, chats) {
+            if (chats != null && chats != before) {
+              unawaited(
+                publishShareChats(chats).catchError((Object _) {
+                  trace("Android share suggestions unavailable");
+                }),
+              );
+            }
+          }, fireImmediately: true);
+      return subscription.close;
+    }, [front, session]);
     final bool expanded = context.hasPane;
     final bool rail = context.hasRail;
     // A panel left open does not come back when the window narrows again.

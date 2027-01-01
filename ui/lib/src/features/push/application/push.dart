@@ -565,16 +565,18 @@ const _burstQuietMs = 1500;
 /// room's. A DM's title and picture are its sender's, so they follow.
 rust.PushPreview_Message asContact(
   rust.PushPreview_Message m,
-  Profiles profiles,
-) {
+  Profiles profiles, {
+  String? roomId,
+}) {
   final AppProfile? p = profiles[m.senderId];
-  if (p == null) return m;
+  final String? title = roomId == null ? null : profiles.chatTitle(roomId);
+  if (p == null && title == null) return m;
   return rust.PushPreview_Message(
-    room: m.room,
-    sender: p.name,
+    room: title ?? m.room,
+    sender: (m.isDirect ? title : null) ?? p?.name ?? m.sender,
     senderId: m.senderId,
-    senderAvatar: p.avatar ?? m.senderAvatar,
-    roomAvatar: m.isDirect ? p.avatar ?? m.roomAvatar : m.roomAvatar,
+    senderAvatar: p?.avatar ?? m.senderAvatar,
+    roomAvatar: m.isDirect ? p?.avatar ?? m.roomAvatar : m.roomAvatar,
     body: m.body,
     image: m.image,
     isDirect: m.isDirect,
@@ -843,6 +845,7 @@ Future<void> showRoomNotice(
   final rust.PushPreview_Message m = asContact(
     message,
     savedProfiles(saved, login),
+    roomId: roomId,
   );
   // commitPush already reloaded SharedPreferences right before calling us.
   final NoticePolicy? policy = await currentPolicy(reload: false);

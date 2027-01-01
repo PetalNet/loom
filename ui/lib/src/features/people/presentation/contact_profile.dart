@@ -1499,7 +1499,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                                 context,
                                 control: control,
                                 roomId: groupRoute.roomId,
-                                current: groupRow?.name ?? p.name,
+                                current: groupRow?.name ?? book.originalName(p),
                               ),
                             );
                           }

@@ -278,7 +278,7 @@ internal object IMessageAlerts {
                         persist()
                         if (notify) {
                             val sender = call.argument<String>("sender")
-                            val person = known(sender)
+                            val person = known(chat) ?: known(sender)
                             val preview = state.optString("preview", "private")
                             val (title, text) = content(preview, person?.first ?: sender, call.argument("text"))
                             post(context, manager, notice, chat, title, text, person?.second,

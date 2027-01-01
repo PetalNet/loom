@@ -36,3 +36,7 @@ Future<void> drawFace(
 /// without alerting again. Call after showing it with the room's shortcut.
 Future<void> allowBubble(int id, String roomId) =>
     _channel.invokeMethod("bubble", {"id": id, "roomId": roomId});
+
+/// Refresh Android Direct Share without publishing message bodies.
+Future<void> shareConversations(List<Map<String, String>> rooms) =>
+    _channel.invokeMethod("recent", {"rooms": rooms});
