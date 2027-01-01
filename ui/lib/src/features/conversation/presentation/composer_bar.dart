@@ -420,6 +420,41 @@ class ComposerBar extends HookConsumerWidget {
     }
 
     @Dependencies([chatRoute])
+    Future<bool> reject(AgentRun prompt, String note) async {
+      final String? id = prompt.event.eventId;
+      if (outgoing == null ||
+          id == null ||
+          !current() ||
+          prompt != run ||
+          prompt.state != RunState.waiting ||
+          !actions.reacts(prompt.event) ||
+          !prompt.choices.any((choice) => choice.key == "❌") ||
+          AgentPermission.read(prompt.event)?.feedback != true ||
+          prompt.choices.any(
+            (choice) => prompt.event.myReactions.containsKey(choice.key),
+          )) {
+        return false;
+      }
+      try {
+        await outgoing.sendAgentMessage(
+          roomId: route.roomId,
+          body: "Denied: $note",
+          field: "dev.petalnet.loom.prompt_reply",
+          data: jsonEncode({
+            "v": 1,
+            "decision": "reject",
+            "key": "❌",
+            "message": note,
+          }),
+          replyTo: id,
+        );
+        return true;
+      } on Object {
+        return false;
+      }
+    }
+
+    @Dependencies([chatRoute])
     Future<bool> answer(AgentRun prompt, String key) async {
       final Event target = prompt.event;
       final Event? now = ref
@@ -472,6 +507,7 @@ class ComposerBar extends HookConsumerWidget {
                 run.event.body,
               )),
               run: run,
+              onReject: outgoing == null ? null : reject,
               onChoice: run.event.eventId != null && actions.reacts(run.event)
                   ? answer
                   : null,

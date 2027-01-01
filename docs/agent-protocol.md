@@ -129,6 +129,37 @@ Update the prompt's own state with `m.replace` when answered or expired.
 A local reaction confirms a selection. Wait for the agent to report execution.
 
 
+### Permission prompts
+
+For a permission decision, add a sibling object to the waiting message.
+Keep the request, exact command and impact readable in the body too.
+
+```json
+{
+  "dev.petalnet.loom.prompt": {
+    "v": 1, "kind": "permission", "category": "Grant access",
+    "command": "npm test", "cwd": "/workspace/example",
+    "save_patterns": ["bash:npm test"], "allow_feedback": true
+  }
+}
+```
+
+Use ✅ for once, 🔁 for always and ❌ for deny in the advertised choices.
+Only offer 🔁 with explicit nonempty save patterns. Loom shows the patterns
+before selection. Commands and paths must be single-line display-safe text.
+The client never executes a command.
+
+With ❌ and feedback enabled, the user may send a denial with a note instead
+of reacting. This is an encrypted message replying to the prompt event,
+with a readable body and the following content field.
+
+```json
+{"dev.petalnet.loom.prompt_reply":{"v":1,"decision":"reject","key":"❌","message":"Use the local suite"}}
+```
+
+Validate the sender and reply target exactly as for a reaction. Treat the note
+as feedback, never as authorization. Close the prompt after either response.
+
 ### Status in the Agents list
 
 The inbox uses local room history without opening a chat or requesting more

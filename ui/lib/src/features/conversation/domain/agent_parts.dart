@@ -108,3 +108,41 @@ class AgentParts {
   final tasks = <AgentTask>[];
   String? cancelKey;
 }
+
+/// Permission keys are exact protocol values. Never infer consent from prose.
+class AgentPermission {
+  new(AgentMap data) {
+    category = _text(data["category"]) ?? "Grant access";
+    command = _text(data["command"], limit: 4096);
+    cwd = _text(data["cwd"], limit: 1024);
+    valid =
+        (data["command"] == null || command != null) &&
+        (data["cwd"] == null || cwd != null);
+    feedback = data["allow_feedback"] == true;
+    final Object? values = data["save_patterns"];
+    if (values is List<Object?> && values.length <= 16) {
+      for (final Object? pattern in values) {
+        final String? value = _text(pattern, limit: 512);
+        if (value == null) {
+          patterns.clear();
+          return;
+        }
+        patterns.add(value);
+      }
+    }
+  }
+
+  static AgentPermission? read(Event event) {
+    final AgentMap? data = agentField(event, "prompt");
+    return data != null && data["kind"] == "permission"
+        ? AgentPermission(data)
+        : null;
+  }
+
+  late final String category;
+  late final String? command;
+  late final String? cwd;
+  late final bool valid;
+  late final bool feedback;
+  final patterns = <String>[];
+}

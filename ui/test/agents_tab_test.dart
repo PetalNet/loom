@@ -165,6 +165,39 @@ void main() {
     check(find.text("Hold seats?")).findsNothing();
   });
 
+  testWidgets(
+    "permission note replies to the prompt without a second reaction",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      session.receive(
+        _room,
+        "Run staging checks?",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentJson: r'{"v":1,"state":"waiting","run":"$request","choices":[{"key":"❌","label":"Deny"},{"key":"🔁","label":"Always"},{"key":"✅","label":"Once"}]}',
+        agentParts: '{"dev.petalnet.loom.prompt":{"v":1,"kind":"permission","command":"npm test","allow_feedback":true}}',
+      );
+      await t.pumpAndSettle();
+      check(find.text("Grant access")).findsOne();
+      check(find.text("npm test")).findsOne();
+      check(find.text("Always")).findsNothing();
+      await pick(t, "Deny with note…");
+      await t.enterText(find.byType(EditableText).last, "Use the local suite");
+      await pick(t, "Send denial");
+      check(session.answers).isEmpty();
+      check(session.target).equals("in-0");
+      check(session.sent.single).equals((
+        _room,
+        "dev.petalnet.loom.prompt_reply",
+        '{"v":1,"decision":"reject","key":"❌","message":"Use the local suite"}',
+      ));
+      check(find.text("Once")).findsNothing();
+    },
+  );
+
   testWidgets("agent controls follow the advertised run and exact model ID", (
     t,
   ) async {
@@ -523,6 +556,7 @@ const _agent = "@marquee:example.org";
 
 class _Prompts extends MockLoom implements AgentMessages {
   new() : super(agents: true, dmUsers: const {_room: _agent});
+  String? target;
   final sent = <(String, String, String)>[];
   @override
   Future<void> sendAgentMessage({
@@ -532,6 +566,7 @@ class _Prompts extends MockLoom implements AgentMessages {
     required String data,
     String? replyTo,
   }) async {
+    target = replyTo;
     sent.add((roomId, field, data));
   }
 
