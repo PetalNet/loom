@@ -505,13 +505,15 @@ Widget? _form(AgentMap data, PieceSend send) {
         !keys.add(id) ||
         label == null ||
         type is! String ||
-        !const {"text", "select", "toggle", "number", "date"}.contains(type))
+        !const {"text", "select", "toggle", "number", "date"}.contains(type)) {
       return null;
+    }
     final options = <String>[];
     if (type == "select") {
       final Object? offered = item["options"];
-      if (offered is! List<Object?> || offered.isEmpty || offered.length > 32)
+      if (offered is! List<Object?> || offered.isEmpty || offered.length > 32) {
         return null;
+      }
       for (final Object? option in offered) {
         final String? name = _label(option);
         if (name == null || options.contains(name)) return null;
@@ -605,8 +607,9 @@ Widget? _form(AgentMap data, PieceSend send) {
                     firstDate: DateTime(1900),
                     lastDate: DateTime(2200, 12, 31),
                   );
-                  if (date != null && context.mounted)
+                  if (date != null && context.mounted) {
                     set(field, date.toIso8601String().substring(0, 10));
+                  }
                 },
               ),
               _ => TextFormField(
@@ -631,8 +634,9 @@ Widget? _form(AgentMap data, PieceSend send) {
 
 Widget? _items(AgentMap data, PieceSend send, {required bool cards}) {
   final Object? items = data["items"];
-  if (items is! List<Object?> || items.isEmpty || items.length > 32)
+  if (items is! List<Object?> || items.isEmpty || items.length > 32) {
     return null;
+  }
   final children = <Widget>[];
   for (final Object? item in items) {
     if (item is! AgentMap) return null;
@@ -681,8 +685,9 @@ Widget? _diagram(AgentMap data) {
       nodes.isEmpty ||
       nodes.length > 32 ||
       edges is! List<Object?> ||
-      edges.length > 48)
+      edges.length > 48) {
     return null;
+  }
   final names = <String, String>{};
   final unused = <String>{};
   for (final Object? node in nodes) {
@@ -735,8 +740,9 @@ Widget? _chart(AgentMap data) {
       rows is! List<Object?> ||
       rows.length < 2 ||
       rows.length > 256 ||
-      x == null)
+      x == null) {
     return null;
+  }
   final labels = <String>[];
   final keys = <String>[];
   for (final Object? entry in series) {
@@ -831,12 +837,9 @@ class _Plot extends CustomPainter {
     double y(double value) =>
         6 + (size.height - 12) * ((max - value) / (max - min));
     final guide = Paint()..color = colors.last.withValues(alpha: .5);
-    canvas..drawLine(Offset(0, y(0)), Offset(size.width, y(0)), guide)
-    ..drawLine(
-      Offset(x(cursor), 0),
-      Offset(x(cursor), size.height),
-      guide,
-    );
+    canvas
+      ..drawLine(Offset(0, y(0)), Offset(size.width, y(0)), guide)
+      ..drawLine(Offset(x(cursor), 0), Offset(x(cursor), size.height), guide);
     for (var i = 0; i < rows.first.length; i++) {
       final paint = Paint()
         ..color = colors[i]

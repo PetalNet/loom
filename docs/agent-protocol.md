@@ -244,15 +244,12 @@ The example also illustrates draft fields `diffs`, `subagents` and
 
 ---
 
-## Draft extensions for bridge authors
+## Native interactive messages
 
-The features below are proposals. Keep using readable messages and MSC4564
-until the client advertises support. Scope capabilities by user, room and
-device. Missing capabilities default to off.
-
-### Tier 1 Native Declarative UI (`dev.petalnet.loom.ui`)
-
-Gated by the user's `tier1_ui` trust toggle (off by default).
+These require both a trusted agent and an encrypted room where the user
+enabled **Interactive widgets**. The setting defaults to off. Send a complete
+plain-text fallback with each message. No HTML or scripts are evaluated.
+The header and its menu list widgets in the loaded conversation.
 
 #### Message Schema
 ```json
@@ -285,19 +282,34 @@ Gated by the user's `tier1_ui` trust toggle (off by default).
 }
 ```
 
-#### Built-In Tier 1 `piece` Types
-- `questions`: Multi-step tabbed Q&A (2–6 options + automatic `"Other…"` free-text + Review/Submit; single single-select collapses to 1 tap).
-- `choices`: Single or multi-select option picker + optional `"Other…"`.
-- `form`: Typed fields (`text`, `select`, `toggle`, `number`, `date`).
-- `table`: Sortable/filterable structured table.
-- `cards` / `list`: Structured item cards with optional action buttons.
-- `chart`: Native Flutter line/bar/area chart.
-- `diagram`: Mermaid or structured diagram.
+### Native pieces and replies
 
-#### In-Place Revisions & Patches
-- To update an existing widget, send either an `m.replace` edit OR a new `m.room.message` with the same `id`, `rev: prev + 1`, `base_rev: prev`, and either full `data` OR an RFC 6902 JSON Patch array in `patch`.
-- Scope IDs by room and sender. Reject invalid patches atomically. By default the widget updates in place at its **home** message and the new message displays a 1-line `UpdatePointer` (`Updated <Title> above · Show`). Set `move: true` to relocate home to the new message.
-- Users can step back through `< v1/2 >` in dimmed read-only mode.
+All examples below are the `data` object. Labels and IDs must be nonempty,
+single-line text without invisible formatting. Keep the combined extension
+payload within 49,152 UTF-8 bytes. UI events are limited to 32,768 bytes.
+
+| Piece | Data | Reply name and value |
+| --- | --- | --- |
+| questions | Up to 12 questions as above, each with 2–6 options. A single single-select submits on tap. Others have a review step. | `answers` with question IDs mapped to labels, or lists for multi-select |
+| choices | One question without an ID. Set `other` to true for a free-text alternative. | `choice` with a label or list |
+| form | Up to 16 fields, each with an ID, label, type and optional required flag. Types are text, toggle, select, number and date. Select takes a string array in options. | `submit` with a field map. Dates use YYYY-MM-DD |
+| table | `{"columns":["Team","Count"],"rows":[["A",4],["B",2]]}` with up to 12 columns and 100 rows | Local filtering and sorting |
+| cards, list | `{"items":[{"id":"item1","title":"Plan","detail":"Ready","actions":[{"id":"pick","label":"Choose"}]}]}` with up to 32 items | `action` with `{"item":"item1","action":"pick"}` |
+| chart | `{"kind":"line","x":"day","series":[{"key":"n"}],"rows":[{"day":"Mon","n":1},{"day":"Tue","n":4}]}` | Local inspection. Use line, bar or area with 2–256 rows and up to six numeric series |
+| diagram | `{"nodes":[{"id":"a","label":"Build"},{"id":"b","label":"Test"}],"edges":[{"from":"a","to":"b"}]}` | Native directed edges, up to 32 nodes and 48 edges |
+
+### Revisions
+
+Scope each ID by room and agent account. Start with revision 1. To preserve
+history, send a new message with the same ID and piece type, `rev` increased
+by one, `base_rev` equal to the previous revision, and exactly one of `data`
+or `patch`. A patch is an RFC 6902 array acting on the data object, with at
+most 64 operations. An invalid operation rejects the entire update.
+The first message remains the home unless an update sets `move: true`.
+Earlier versions are read-only. A Matrix replacement may hide the original
+data on reload, so include the full current data in `m.new_content` for edits.
+Use follow-up messages for patches. Supply a full snapshot when history may
+be unavailable.
 
 #### Receiving User UI Events (Loom -> Agent)
 Verify the responding user, room, target, schema and current revision. Deduplicate by `eid`.
@@ -325,6 +337,10 @@ When a user submits a choice, form, question set, or widget action, Loom sends a
 ```
 
 ---
+
+## Draft extensions
+
+The following features are proposals. Missing capabilities default to off.
 
 ### Tier 2 True Inline Custom HTML Widgets (`custom_html`)
 

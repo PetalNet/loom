@@ -221,6 +221,10 @@ void main() {
       check(find.text("Tonight")).findsNothing();
       await book.setPiecesEnabled(_room, on: true);
       await t.pumpAndSettle();
+      check(find.byTooltip("Generated widgets")).findsOne();
+      await window(t, "Generated widgets");
+      check(find.text("Jump")).findsOne();
+      await pick(t, "Jump");
       await pick(t, "Tonight");
       check(session.sent.single.$2).equals("dev.petalnet.loom.ui_event");
       check(session.sent.single.$3).contains('"value":{"time":"Tonight"}');
@@ -228,6 +232,60 @@ void main() {
       await t.pumpAndSettle();
       check(find.text("Tonight")).findsNothing();
       check(find.text("Choose a time")).findsOne();
+    },
+  );
+
+  testWidgets(
+    "typed form, card action and updated chart share the widget list",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+        listen: false,
+      ).read(addressBookProvider(session));
+      await book.setPiecesEnabled(_room, on: true);
+      var seq = 0;
+      Future<void> piece(String json) async {
+        session.receive(
+          _room,
+          "Plain fallback",
+          DateTime.utc(2026, 12, 31, 0, 0, seq++),
+          sender: _agent,
+          agentParts: '{"dev.petalnet.loom.ui":$json}',
+        );
+        await t.pumpAndSettle();
+      }
+
+      await piece(
+        '{"v":1,"id":"seats","piece":"form","rev":1,"data":{"fields":[{"type":"number","label":"Seats","id":"n","required":true}]}}',
+      );
+      await pick(t, "Submit");
+      check(find.text("Complete Seats.")).findsOne();
+      await t.enterText(find.byType(TextFormField), "2");
+      await pick(t, "Submit");
+      check(session.sent.single.$3).contains('"value":{"n":2}');
+      await piece(
+        '{"v":1,"id":"films","piece":"cards","rev":1,"data":{"items":[{"id":"a","title":"Film","actions":[{"id":"reserve","label":"Reserve"}]}]}}',
+      );
+      await pick(t, "Reserve");
+      check(session.sent.last.$3)
+          .contains('"value":{"item":"a","action":"reserve"}');
+      await piece(
+        '{"v":1,"id":"prices","piece":"chart","title":"Seats sold","rev":1,"data":{"kind":"bar","x":"day","series":[{"key":"num"}],"rows":[{"day":"Sun","num":2},{"day":"Mon","num":3}]}}',
+      );
+      await piece(
+        '{"v":1,"id":"prices","piece":"chart","rev":2,"base_rev":1,"patch":[{"op":"replace","path":"/rows/1/num","value":8}]}',
+      );
+      check(find.text("num 8.0")).findsOne();
+      check(find.text("Updated Seats sold · Show")).findsOne();
+      await window(t, "Previous version");
+      check(find.text("num 3.0")).findsOne();
+      await window(t, "More options");
+      await pick(t, "Generated widgets");
+      check(find.text("Jump").evaluate().length).equals(3);
     },
   );
 
