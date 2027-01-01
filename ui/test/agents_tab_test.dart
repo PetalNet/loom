@@ -92,6 +92,41 @@ void main() {
     check(find.text("Running · 2 steps")).findsNothing();
   });
 
+  testWidgets("a choice reacts once with the exact key on its own prompt", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    const status =
+        r'{"v":1,"run":"$request","state":"waiting","choices":[{"key":"✅","label":"Hold seats"},{"key":"❌","label":"Skip"}]}';
+    final at = DateTime.utc(2026, 12, 31);
+    session.receive(
+      _room,
+      "Hold these seats?",
+      at,
+      sender: _agent,
+      agentJson: status,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Hold seats")).findsOne();
+    check(find.text(_agent)).findsAtLeast(1);
+    check(session.answers).isEmpty();
+    await t.tap(find.text("Hold seats"));
+    await t.tap(find.text("Hold seats"));
+    await t.pumpAndSettle();
+    check(session.answers.single).equals((_room, "in-0", "✅"));
+    check(find.text("You chose Hold seats")).findsOne();
+    check(find.text("Skip")).findsNothing();
+    await ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+      listen: false,
+    ).read(addressBookProvider(session)).setAgentAccount(_agent, on: false);
+    await t.pumpAndSettle();
+    check(find.text("You chose Hold seats")).findsNothing();
+  });
+
   testWidgets("nothing of agents shows until one is marked", (t) async {
     await open(t, plain());
     check(find.byTooltip("Channels")).findsOne();
@@ -350,4 +385,22 @@ void main() {
     await quiet(t);
     check(find.text(name).hitTestable()).findsOne();
   });
+}
+
+const _room = "!marquee-discord:example.org";
+const _agent = "@marquee:example.org";
+
+class _Prompts extends MockLoom {
+  new() : super(agents: true, dmUsers: const {_room: _agent});
+  final answers = <(String, String, String)>[];
+
+  @override
+  Future<void> react({
+    required String roomId,
+    required String itemId,
+    required String key,
+  }) {
+    answers.add((roomId, itemId, key));
+    return super.react(roomId: roomId, itemId: itemId, key: key);
+  }
 }

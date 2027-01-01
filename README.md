@@ -23,6 +23,7 @@ without warning. The web version is unstable. Desktop and iOS are planned.
   readable by a hosted bridge or the network, or not encrypted. Tap it for the
   chain of parties in between and the plain facts about that network
 - Replies, edits, reactions, drafts, voice messages
+- [Matrix agent integration](docs/agent-protocol.md) for run status and decisions
 - Sign-in codes shown as digits you tap to copy, with old ones tucked into
   their own view instead of deleted
 - Cached inbox that opens before sync finishes
