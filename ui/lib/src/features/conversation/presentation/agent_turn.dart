@@ -1,0 +1,131 @@
+import "package:flutter/foundation.dart"
+    show
+        DiagnosticPropertiesBuilder,
+        DiagnosticsProperty,
+        FlagProperty,
+        ObjectFlagProperty;
+import "package:flutter/services.dart" show Clipboard, ClipboardData;
+import "package:flutter_hooks/flutter_hooks.dart";
+import "package:material_symbols_icons/symbols.dart";
+import "package:material_ui/material_ui.dart";
+
+import "../../../components/ago.dart";
+import "../../../components/run_dots.dart";
+import "../../../components/unfold.dart";
+import "../../session/domain/session.dart";
+import "../domain/agent_run.dart";
+
+/// Keep Loom's normal message renderer and selection inside the disclosure.
+/// Only an explicit status can collapse. Ordinary replies stay readable.
+class AgentTurn extends HookWidget {
+  const new({
+    required this.event,
+    required this.run,
+    required this.onReact,
+    required this.selecting,
+    required this.child,
+    super.key,
+  });
+  final Event event;
+  final AgentRun? run;
+  final VoidCallback? onReact;
+  final bool selecting;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext c) {
+    final ValueNotifier<bool> open = useState(false);
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    final AgentRun? status = run;
+    final running = status?.state == RunState.working;
+    final bool disclosure =
+        status != null &&
+        (running || (event.kind == "notice" && status.state == RunState.done));
+    final TextStyle? label = Theme.of(c).textTheme.labelMedium
+        ?.copyWith(color: colors.onSurfaceVariant);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (disclosure)
+            InkWell(
+              onTap: () => open.value = !open.value,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    if (running)
+                      const RunDots()
+                    else
+                      Icon(
+                        Symbols.layers_rounded,
+                        color: colors.onSurfaceVariant,
+                        size: 18,
+                      ),
+                    Expanded(
+                      child: Text(
+                        status.step ??
+                            status.result ??
+                            (running ? "Working" : "Finished"),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: label,
+                      ),
+                    ),
+                    Icon(
+                      open.value
+                          ? Symbols.expand_less_rounded
+                          : Symbols.chevron_right_rounded,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (disclosure)
+            Unfold(open: open.value || selecting, child: child)
+          else
+            child,
+          if (!selecting && (!disclosure || open.value))
+            Row(
+              children: [
+                IconButton(
+                  tooltip: "Copy reply",
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 16,
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: event.body));
+                  },
+                  icon: const Icon(Symbols.content_copy_rounded),
+                ),
+                if (onReact != null)
+                  IconButton(
+                    tooltip: "React to reply",
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    onPressed: onReact,
+                    icon: const Icon(Symbols.add_reaction_rounded),
+                  ),
+                const SizedBox(width: 6),
+                Flexible(child: Ago(event.time, style: label)),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(DiagnosticsProperty<AgentRun>("run", run))
+      ..add(FlagProperty("selecting", value: selecting, ifTrue: "selecting"))
+      ..add(ObjectFlagProperty<VoidCallback?>.has("onReact", onReact));
+  }
+}
