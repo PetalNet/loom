@@ -2,6 +2,7 @@ import "package:flutter/services.dart";
 
 import "../../people/domain/app_profile.dart";
 import "../../people/domain/people_book.dart" show mergeKey;
+import "contacts.dart" show isLocalRoom;
 
 const _alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
 
@@ -16,7 +17,7 @@ Future<List<AlertPerson>> alertPeople(
 ) async {
   final byHandle = <String, AppProfile>{
     for (final MapEntry(:key, :value) in profiles.byUser.entries)
-      ?mergeKey(key): value,
+      ?(isLocalRoom(key) ? key : mergeKey(key)): value,
   };
   final pictured = <String, (String, AppProfile)>{
     for (final MapEntry(:key, :value) in byHandle.entries)

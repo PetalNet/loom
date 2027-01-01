@@ -28,6 +28,7 @@ import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/presentation/call_menu.dart";
 import "../../people/presentation/contact_profile.dart";
+import "../../people/presentation/room_details.dart" show showPrivateChatName;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -83,6 +84,16 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       currentChatProvider,
     );
     final Endpoint route = ref.watch(chatRouteProvider);
+    // A local room can be named by a bare handle. Follow the same live
+    // contact as the inbox, including renames while this page stays open.
+    final String? contactName = ref.watch(
+      contactByIdProvider((session, p.id)).select(
+        (card) =>
+            card != null && card.routes.any((r) => r.roomId == route.roomId)
+            ? card.name
+            : null,
+      ),
+    );
     final ChatAdapter chat = ref
         .watch(networkRegistryProvider(session))
         .forRoom(route.roomId)
@@ -204,6 +215,14 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
             icon: const Icon(Symbols.more_vert_rounded),
             onSelected: (action) {
               switch (action) {
+                case _MenuAction.rename:
+                  unawaited(
+                    showPrivateChatName(
+                      c,
+                      ref.read(addressBookProvider(session)),
+                      p,
+                    ),
+                  );
                 case _MenuAction.widgets:
                   unawaited(openPieces());
                 case _MenuAction.media:
@@ -245,6 +264,11 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                   "Shared media",
                   value: _MenuAction.media,
                   first: true,
+                ),
+                RoundedMenuItem.icon(
+                  Symbols.edit_rounded,
+                  "Rename for me",
+                  value: _MenuAction.rename,
                 ),
                 if (pieces.isNotEmpty)
                   RoundedMenuItem.icon(
@@ -356,15 +380,11 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              !chat.members
-                                  ? p.name
-                                  : ref.watch(
-                                          roomNameProvider(
-                                            session,
-                                            route.roomId,
-                                          ),
-                                        ) ??
-                                        p.name,
+                              contactName ??
+                                  ref.watch(
+                                    roomNameProvider(session, route.roomId),
+                                  ) ??
+                                  p.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: compact
@@ -701,7 +721,7 @@ class _HeaderStatus extends ConsumerWidget {
   }
 }
 
-enum _MenuAction { widgets, media, ghost, networks, settings }
+enum _MenuAction { rename, widgets, media, ghost, networks, settings }
 
 class _CallButton extends ConsumerWidget {
   const new({required this.person, required this.current});

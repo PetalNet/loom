@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -41,11 +42,14 @@ class BubbleActivity : FlutterActivity()
  */
 class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     companion object {
+        private const val SHARE = "dev.petalnet.loom.SHARE_CHAT"
+        @Volatile private var ranks = emptyMap<String, Int>()
         private const val MAX_ICON_PX = 128
         private const val MAX_CACHE_ENTRIES = 128
         private val published = ConcurrentHashMap<String, String>()
 
         fun clearShortcutCache() {
+            ranks = emptyMap()
             published.clear()
         }
     }
@@ -71,6 +75,7 @@ class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "recent" -> recent(call.argument<List<Map<String, String>>>("rooms").orEmpty())
             "publish" -> publish(
                 call.argument<String>("roomId")!!,
                 call.argument<String>("name")!!,
@@ -155,6 +160,51 @@ class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         }
     }
 
+    // Reuse the notification shortcut and its avatar. Updating the rank
+    // alone must not count as a new message or overwrite the room photo.
+    private fun recent(rooms: List<Map<String, String>>) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val manager = context.getSystemService(ShortcutManager::class.java) ?: return
+        val wanted = rooms.take(manager.maxShortcutCountPerActivity)
+        val current = manager.dynamicShortcuts.associateBy { it.id }
+        ranks = wanted.mapIndexed { rank, room -> room.getValue("id") to rank }.toMap()
+        val stale = current.values.filter { it.categories?.contains(SHARE) == true && it.id !in ranks }.map { it.id }
+        if (stale.isNotEmpty()) {
+            manager.removeDynamicShortcuts(stale)
+            manager.removeLongLivedShortcuts(stale)
+            stale.forEach { published.remove(it) }
+        }
+        for (room in wanted.asReversed()) {
+            val id = room.getValue("id")
+            val name = room.getValue("name")
+            val old = current[id]
+            val rank = ranks[id] ?: continue
+            if (old == null) {
+                published.remove(id)
+                publish(id, name, null, room["group"] == "true")
+            } else if (old.rank != rank || old.shortLabel != name || old.categories?.contains(SHARE) != true) {
+                manager.updateShortcuts(listOf(android.content.pm.ShortcutInfo.Builder(context, id)
+                    .setShortLabel(name).setCategories(setOf(SHARE)).setRank(rank).build()))
+            }
+        }
+    }
+
+    private fun monogram(name: String, id: String): Bitmap {
+        val size = MAX_ICON_PX
+        val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val half = size / 2f
+        paint.color = Color.HSVToColor(floatArrayOf((id.hashCode() and 0xffff) % 360f, .48f, .54f))
+        canvas.drawCircle(half, half, half, paint)
+        paint.color = Color.WHITE
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = size * .5f
+        val first = name.substring(0, name.offsetByCodePoints(0, 1))
+        canvas.drawText(first, half, half - (paint.ascent() + paint.descent()) / 2, paint)
+        return image
+    }
+
     private fun publish(roomId: String, name: String, icon: String?, group: Boolean) {
         val stamp = "$name|${icon.orEmpty()}|$group"
         if (published[roomId] == stamp) return
@@ -168,9 +218,11 @@ class LoomConversationsPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             .setLocusId(LocusIdCompat(roomId))
             .setIcon(
                 if (photo != null) IconCompat.createWithBitmap(photo)
+                else if (name.isNotBlank() && roomId in ranks) IconCompat.createWithBitmap(monogram(name, roomId))
                 else IconCompat.createWithResource(context, context.applicationInfo.icon),
             )
             .setIntent(launch.setAction(Intent.ACTION_VIEW).setData(roomUri(roomId)))
+        ranks[roomId]?.let { shortcut.setCategories(setOf(SHARE)).setRank(it) }
         if (!group) shortcut.setPerson(Person.Builder().setKey(roomId).setName(name).build())
         ShortcutManagerCompat.pushDynamicShortcut(context, shortcut.build())
         if (published.size >= MAX_CACHE_ENTRIES) published.clear()

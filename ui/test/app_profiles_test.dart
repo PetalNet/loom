@@ -341,6 +341,94 @@ void main() {
     });
   });
 
+  test(
+    "clearing a private DM name restores the saved contact after pinning",
+    () async {
+      final AddressBook book = _book([_dm]);
+      final String id = book.cards.single.id;
+      book.store.put("name/$id", "Sam from work");
+      await book.commit();
+      await book.renameForMe(id, "Coach");
+      check(book.cards.single.name).equals("Coach");
+      check(book.originalName(book.cards.single)).equals("Sam from work");
+      check(book.profiles[_sam]?.name).equals("Coach");
+      await book.pin(id, true);
+      await book.renameForMe(id, "");
+      check(book.cards.single.name).equals("Sam from work");
+      check(book.profiles[_sam]?.name).equals("Sam from work");
+    },
+  );
+
+  test("a private group title survives a headless push without renaming the sender", () async {
+    SharedPreferences.setMockInitialValues({});
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String user = MockLoom().userId();
+    final AddressBook book = _book([_group], cache: PrefsStorage(prefs));
+    final String id = book.cards.single.id;
+    await book.renameForMe(id, "  Weekend crew  ");
+    await pumpEventQueue();
+    final raw = rust.PushPreview_Message(
+      room: "Climbing",
+      sender: "Sam",
+      senderId: _sam,
+      body: "Ready?",
+      isDirect: false,
+      ts: BigInt.one,
+    );
+    rust.PushPreview_Message push() =>
+        asContact(raw, savedProfiles(prefs, user), roomId: _group.id);
+    check(book.names[_group.id]).equals("Weekend crew");
+    check(noticeText(push())).equals(("Weekend crew", "Sam: Ready?"));
+    check(noticeText(push(), preview: NoticePreview.private))
+        .equals(("Loom", "New message"));
+    check(raw.room).equals("Climbing");
+    await book.renameForMe(id, "");
+    await pumpEventQueue();
+    check(noticeText(push())).equals(("Climbing", "Sam: Ready?"));
+  });
+
+  testWidgets(
+    "Rename for me updates the open group and clearing it restores the name",
+    (t) async {
+      _view(t);
+      final s = _Session([_group]);
+      addTearDown(s.typers.close);
+      final c = ProviderContainer.test(overrides: previewOverrides(s));
+      final AddressBook book = c
+          .listen(addressBookProvider(s), (_, _) {})
+          .read();
+      await t.pumpWidget(
+        UncontrolledProviderScope(container: c, child: const SizedBox()),
+      );
+      await t.pumpAndSettle();
+      final Contact group = book.cards.firstWhere((p) => p.name == "Climbing");
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(home: Conversation(person: group)),
+        ),
+      );
+      await t.pumpAndSettle();
+      Future<void> rename(String value) async {
+        await t.tap(find.byTooltip("More options").first);
+        await t.pumpAndSettle();
+        await t.tap(find.text("Rename for me"));
+        await t.pumpAndSettle();
+        await t.enterText(find.byType(TextField).last, value);
+        await t.tap(find.text("Save"));
+        await t.pumpAndSettle();
+      }
+
+      await rename("Weekend crew");
+      check(find.text("Weekend crew")).findsOne();
+      check(c.read(contactsProvider(s)).requireValue.single.name)
+          .equals("Weekend crew");
+      await rename("");
+      check(find.text("Climbing")).findsOne();
+      check(s.sent).isEmpty();
+    },
+  );
+
   test("notifications use the contact saved on the device", () async {
     SharedPreferences.setMockInitialValues({});
     final SharedPreferences prefs = await SharedPreferences.getInstance();

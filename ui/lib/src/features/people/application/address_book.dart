@@ -191,6 +191,11 @@ class AddressBook extends ChangeNotifier {
   String get _cacheKey => addressKey(session.userId());
   List<Contact> cards = [];
   Map<String, String> names = {};
+
+  // Keep the underlying label distinct so pinning or editing a contact
+  // never bakes a private title into the name that Clear should restore.
+  final _underlying = <String, String>{};
+  String originalName(Contact card) => _underlying[card.id] ?? card.name;
   List<RoomSummary> rooms = [];
 
   /// The [rooms] that are direct, and those that are with one person.
@@ -365,6 +370,18 @@ class AddressBook extends ChangeNotifier {
 
   void _indexProfiles(Map<String, List<RoomSummary>> groups) {
     final next = <String, AppProfile>{};
+    // Groups have no single partner. Save their private title under the
+    // room, separately from the sender, for background notifications.
+    for (final Contact card in cards) {
+      if (chatAlias(card.id) == null) continue;
+      for (final Endpoint route in card.routes) {
+        next[route.roomId] = (
+          contactId: card.id,
+          name: card.name,
+          avatar: null,
+        );
+      }
+    }
     final byHandle = <String, AppProfile>{};
     final shared = <String>{};
     final String me = session.userId();
@@ -385,6 +402,7 @@ class AddressBook extends ChangeNotifier {
       // A chat titled with a bare number or user ID is worse than any name
       // a room has.
       if (!store.saved(p.id) &&
+          chatAlias(p.id) == null &&
           (p.name.startsWith("@") ||
               RegExp(r"^[+\d\s().-]+$").hasMatch(p.name))) {
         continue;
@@ -940,6 +958,7 @@ class AddressBook extends ChangeNotifier {
             ],
           ),
     ];
+    _underlying.clear();
     names = {
       for (final r in rooms)
         if (r.invite) r.id: inviterName(r),
@@ -974,7 +993,7 @@ class AddressBook extends ChangeNotifier {
       final String id = entry.key;
       final List<RoomSummary> group = entry.value;
       final List<String> ids = members[id] ?? [id];
-      final String name =
+      final String original =
           [
             store.get("name/$id"),
             for (final i in ids) store.get("phone/$i"),
@@ -987,6 +1006,9 @@ class AddressBook extends ChangeNotifier {
             if (group.firstOrNull case final r?) chatName(r),
           ].whereType<String>().where((s) => s.isNotEmpty).firstOrNull ??
           unnamed;
+      final String? alias = chatAlias(id);
+      if (alias != null) _underlying[id] = original;
+      final String name = alias ?? original;
       for (final r in group) {
         names[r.id] = name;
       }
@@ -1242,7 +1264,7 @@ class AddressBook extends ChangeNotifier {
   Future<void> setAgent(String id, {required bool on}) async {
     final Contact? card = cards.where((p) => p.id == id).firstOrNull;
     if (card != null && !store.has("profile/$id")) {
-      store.put("profile/$id", card.name);
+      store.put("profile/$id", originalName(card));
     }
     for (final String member in {id, ...?members[id]}) {
       store.put(_agentField(member), on);
@@ -1621,10 +1643,23 @@ class AddressBook extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A private title belongs to the merged conversation. Clearing it
+  /// reveals the latest underlying contact or room name, even after sync.
+  String? chatAlias(String id) => switch (store.get("chatAlias/$id")) {
+    final String name when name.trim().isNotEmpty => name,
+    _ => null,
+  };
+
+  Future<void> renameForMe(String id, String name) async {
+    final String clean = name.trim();
+    store.put("chatAlias/$id", clean.isEmpty ? null : clean);
+    await commit();
+  }
+
   Future<void> pin(String id, bool value) async {
     final Contact? card = cards.where((p) => p.id == id).firstOrNull;
     if (card != null && !store.has("profile/$id")) {
-      store.put("profile/$id", card.name);
+      store.put("profile/$id", originalName(card));
     }
     store.pin(id, value);
     await commit();
@@ -1670,7 +1705,7 @@ class AddressBook extends ChangeNotifier {
     // [members] and [split] go by those.
     for (final Contact p in cards) {
       if ((p.id == into || p.id == from) && !store.has("profile/${p.id}")) {
-        store.put("profile/${p.id}", p.name);
+        store.put("profile/${p.id}", originalName(p));
       }
     }
     if (store.get("edited/$into") != null ||

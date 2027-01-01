@@ -18,6 +18,8 @@ void main() {
           "mailto:Ada@example.test": ada,
           "tel:+15555550101": bo,
           "@ada:example.test": ada,
+          "!local:imessage.loom.localhost": bo,
+          "!other:example.test": ada,
         }),
       ),
       (_, profile) async {
@@ -26,6 +28,7 @@ void main() {
       },
     );
     check(people.toSet()).deepEquals({
+      (handle: "!local:imessage.loom.localhost", name: "Bo", face: null),
       (handle: "tel:+15555550100", name: "Ada", face: "/faces/a.png"),
       (handle: "mailto:ada@example.test", name: "Ada", face: "/faces/a.png"),
       (handle: "tel:+15555550101", name: "Bo", face: null),

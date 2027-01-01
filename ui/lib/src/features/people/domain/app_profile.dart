@@ -40,6 +40,10 @@ extension type const Profiles(IMap<String, AppProfile> byUser) {
       ? null
       : byUser[userId] ?? byUser[mergeKey(userId) ?? userId];
 
+  /// Matrix room IDs and user IDs have distinct sigils. Never normalize
+  /// a room ID as a phone number, email address or sender.
+  String? chatTitle(String roomId) => byUser[roomId]?.name;
+
   Typer typer(Typer t) => switch (this[t.userId]) {
     null => t,
     final AppProfile p => Typer(

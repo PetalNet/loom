@@ -107,5 +107,6 @@ internal fun readShare(context: Context, intent: Intent): Map<String, Any> {
         }
         mapOf("name" to name, "mime" to mime, "bytes" to bytes)
     }
-    return mapOf("text" to text, "files" to files)
+    val room = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID).orEmpty()
+    return mapOf("text" to text, "files" to files, "room" to room)
 }
