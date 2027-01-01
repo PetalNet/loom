@@ -1016,7 +1016,7 @@ class _AccountAlertState extends ConsumerState<AccountAlertControls> {
                   : "Agents alert only when they mention you or use a keyword. "
                         "People still alert as above, and a chat’s own setting wins.",
               failed: _agentsFailed,
-              leading: const Icon(Symbols.smart_toy_rounded),
+              leading: const Icon(Symbols.asterisk_rounded),
               value: agents.agentQuiet,
               onChanged: (on) => unawaited(_quietAgents(agents, on)),
             ),

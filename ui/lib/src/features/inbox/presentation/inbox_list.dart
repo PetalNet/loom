@@ -808,7 +808,7 @@ class _EmptyInbox extends ConsumerWidget {
     }
     if (filter.agents) {
       return EmptyState(
-        Symbols.smart_toy_rounded,
+        Symbols.asterisk_rounded,
         "No agents yet",
         "Chats with your agents show up here. ${c.hold} a chat and pick Mark as agent, or add a rule in Settings.",
       );

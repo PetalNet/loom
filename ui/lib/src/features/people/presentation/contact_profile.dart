@@ -1595,7 +1595,7 @@ class _ProfileState extends ConsumerState<_Profile> {
                       final agentItem = RoundedMenuItem<_TopAction>.icon(
                         p.agent
                             ? Symbols.person_rounded
-                            : Symbols.smart_toy_rounded,
+                            : Symbols.asterisk_rounded,
                         p.agent ? "Unmark as agent" : "Mark as agent",
                         value: _TopAction.toggleAgent,
                         first: bare,

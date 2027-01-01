@@ -91,13 +91,13 @@ extension ChatMenu on BuildContext {
         ),
       if (toAgents case final to?)
         MenuEntry(
-          to ? Symbols.smart_toy_rounded : Symbols.chat_bubble_rounded,
+          to ? Symbols.asterisk_rounded : Symbols.chat_bubble_rounded,
           to ? "Move to Agents" : "Move to Chats",
           ChatAction.moveAgent,
         ),
       if (agent case final marked?)
         MenuEntry(
-          marked ? Symbols.person_rounded : Symbols.smart_toy_rounded,
+          marked ? Symbols.person_rounded : Symbols.asterisk_rounded,
           marked ? "Unmark as agent" : "Mark as agent",
           ChatAction.agent,
         ),
