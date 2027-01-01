@@ -198,6 +198,39 @@ void main() {
     },
   );
 
+  testWidgets(
+    "only opted-in rooms show native questions and send the chosen value",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+        listen: false,
+      ).read(addressBookProvider(session));
+      session.receive(
+        _room,
+        "Choose a time",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentParts: '{"dev.petalnet.loom.ui":{"v":1,"id":"show","rev":1,"title":"Showtime","piece":"questions","data":{"questions":[{"id":"time","question":"When?","options":[{"label":"Tonight"},{"label":"Tomorrow"}]}]}}}',
+      );
+      await t.pumpAndSettle();
+      check(find.text("Choose a time")).findsOne();
+      check(find.text("Tonight")).findsNothing();
+      await book.setPiecesEnabled(_room, on: true);
+      await t.pumpAndSettle();
+      await pick(t, "Tonight");
+      check(session.sent.single.$2).equals("dev.petalnet.loom.ui_event");
+      check(session.sent.single.$3).contains('"value":{"time":"Tonight"}');
+      await book.setAgentAccount(_agent, on: false);
+      await t.pumpAndSettle();
+      check(find.text("Tonight")).findsNothing();
+      check(find.text("Choose a time")).findsOne();
+    },
+  );
+
   testWidgets("agent controls follow the advertised run and exact model ID", (
     t,
   ) async {

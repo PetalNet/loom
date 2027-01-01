@@ -42,6 +42,7 @@ import "message_content.dart";
 import "message_dialogs.dart";
 import "message_parts.dart";
 import "photo_stack.dart";
+import "piece_view.dart";
 import "reaction_people.dart";
 import "reaction_pills.dart";
 import "row_anchors.dart";
@@ -194,9 +195,9 @@ class _MessageRow extends ConsumerWidget {
     final own = e.delivery != Delivery.received;
     // The menu's quick reactions, as far as three fit on the hover bar.
     final IList<String> saved = ref.watch(
-      controlProvider(session).select(
-        (prefs) => reactionsFor(prefs, roomScope(e.roomId)).quick.lock,
-      ),
+      controlProvider(
+        session,
+      ).select((prefs) => reactionsFor(prefs, roomScope(e.roomId)).quick.lock),
     );
     final List<String>? choices = actions
         .chat(e.roomId)
@@ -306,6 +307,7 @@ class _MessageRow extends ConsumerWidget {
     final double width = editorial
         ? (TimelinePane.widthOf(c) - 32).clamp(160.0, 840.0)
         : bubbleMax(c, TimelinePane.widthOf(c));
+    @Dependencies([currentChat, ChatHistory])
     Widget turn(Widget content) {
       if (!editorial) return content;
       return AgentTurn(
@@ -319,7 +321,9 @@ class _MessageRow extends ConsumerWidget {
             ? null
             : () => dialogs.openEmoji(e),
         selecting: selecting,
-        child: content,
+        child: e.agentParts != null && e.eventId != null && !selecting
+            ? PieceView(e, content, key: ValueKey(e.agentParts))
+            : content,
       );
     }
 

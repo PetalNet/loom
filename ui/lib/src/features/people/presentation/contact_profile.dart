@@ -25,6 +25,7 @@ import "../../../components/context_menu.dart";
 import "../../../components/identity.dart";
 import "../../../components/rounded_menu_item.dart";
 import "../../../components/say.dart";
+import "../../../components/settings_rows.dart";
 import "../../../components/swap_text.dart";
 import "../../../components/touch_hold.dart";
 import "../../../components/unfold.dart";
@@ -1135,6 +1136,26 @@ class _ProfileState extends ConsumerState<_Profile> {
                         // Only a full Matrix ID names one account.
                         if (user.startsWith("@") && user.contains(":")) user,
                     ]),
+
+                  for (final route in p.routes)
+                    if (book.offersPieces(route.roomId) ||
+                        book.piecesEnabled(route.roomId))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: SettingsSurface(
+                          above: 0,
+                          below: 0,
+                          child: SettingsRow(
+                            "Interactive widgets",
+                            detail:
+                                "Show native forms and views from trusted agents in ${shownId(route.roomId)}",
+                            value: book.piecesEnabled(route.roomId),
+                            onChanged: (on) => unawaited(
+                              book.setPiecesEnabled(route.roomId, on: on),
+                            ),
+                          ),
+                        ),
+                      ),
 
                   if (groupRoute != null)
                     RoomAboutCard(

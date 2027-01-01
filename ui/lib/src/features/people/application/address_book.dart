@@ -1124,6 +1124,19 @@ class AddressBook extends ChangeNotifier {
   bool isAgentUser(String userId) =>
       userId != session.userId() && (_marked[userId] ?? _matchesRule(userId));
 
+  /// Interactive messages need a separate per-room opt-in. Trust is
+  /// checked again on every render and action, including after a rule edit.
+  bool piecesEnabled(String room) => store.get("agentPieces/$room") == true;
+
+  bool offersPieces(String room) =>
+      rooms.any((r) => r.id == room && r.encrypted && _hasAgent(r));
+
+  Future<void> setPiecesEnabled(String room, {required bool on}) async {
+    if (on && !offersPieces(room)) return;
+    store.put("agentPieces/$room", on);
+    await commit();
+  }
+
   /// The rooms with nobody but agents beside this account: the only ones that
   /// archive themselves.
   ISet<String> agentChats = const ISet.empty();
