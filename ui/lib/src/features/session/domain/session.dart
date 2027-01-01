@@ -298,6 +298,11 @@ abstract interface class RoomModerator {
 /// A message's thread: its room, and the event ID of the thread's root (#236).
 typedef ThreadRef = ({String room, String root});
 
+/// Device-local widget storage, available to verified sessions.
+abstract interface class PieceStorage {
+  Future<String?> pieceState(String fingerprint, {String? update});
+}
+
 /// Encrypted structured messages with a readable Matrix fallback.
 abstract interface class AgentMessages {
   Future<void> sendAgentMessage({

@@ -21,7 +21,12 @@ import "package:flutter/foundation.dart"
         mapEquals,
         visibleForTesting;
 import "package:flutter/gestures.dart"
-    show PointerDeviceKind, VelocityTracker, kLongPressTimeout, kPressTimeout, kTouchSlop;
+    show
+        PointerDeviceKind,
+        VelocityTracker,
+        kLongPressTimeout,
+        kPressTimeout,
+        kTouchSlop;
 import "package:flutter/physics.dart";
 import "package:flutter/rendering.dart"
     show SliverConstraints, SliverGridGeometry, SliverGridLayout;
@@ -64,6 +69,9 @@ import "../../../components/unfold.dart";
 import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/carried.dart";
+import "../../conversation/application/gallery.dart";
+import "../../conversation/application/message_search.dart";
+import "../../conversation/application/timeline.dart";
 import "../../conversation/domain/agent_run.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart";
@@ -103,6 +111,7 @@ import "swipe_row.dart";
 import "thread_track.dart";
 import "view_switcher.dart";
 
+part "agent_gallery.dart";
 part "agent_missions.dart";
 part "channels_view.dart";
 part "inbox_list.dart";
@@ -770,8 +779,8 @@ class _InboxRow extends HookWidget {
       );
     }
 
-    final _MissionLine? mission =
-        c.dependOnInheritedWidgetOfExactType<_MissionLine>();
+    final _MissionLine? mission = c
+        .dependOnInheritedWidgetOfExactType<_MissionLine>();
     Widget regular({required bool hero}) => Padding(
       padding: compact
           ? const EdgeInsets.fromLTRB(12, 8, 16, 8)
@@ -846,8 +855,15 @@ class _InboxRow extends HookWidget {
     Widget content({required bool hero}) {
       if (mission != null && !failed && !invite) {
         return _missionContent(
-          c, mission, contact, preview.value ?? "", unread, time,
-          pickable, hero, hovered.value && actions.isNotEmpty,
+          c,
+          mission,
+          contact,
+          preview.value ?? "",
+          unread,
+          time,
+          pickable,
+          hero,
+          hovered.value && actions.isNotEmpty,
         );
       }
       return regular(hero: hero);

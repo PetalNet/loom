@@ -37,6 +37,7 @@ final class BrowserSignInCancelled implements Exception {
 class LiveSession
     implements
         LoomSession,
+        PieceStorage,
         AgentMessages,
         DeviceVerification,
         RestoringDevice,
@@ -593,10 +594,7 @@ class LiveSession
       final rust.SubscriptionCancellation stop =
           await rust.SubscriptionCancellation.create();
       try {
-        return (
-          stream: session.rooms(cancellation: stop),
-          cancel: stop.cancel,
-        );
+        return (stream: session.rooms(cancellation: stop), cancel: stop.cancel);
       } on Object {
         unawaited(stop.cancel().catchError((Object _) {}));
         rethrow;
@@ -1258,6 +1256,10 @@ class LiveSession
     required List<String> rules,
     required List<String> users,
   }) => ready.then((h) => h.watchAgents(rules: rules, users: users));
+  @override
+  Future<String?> pieceState(String fingerprint, {String? update}) =>
+      ready.then((h) => h.pieceState(fingerprint: fingerprint, update: update));
+
   @override
   Future<String?> readDraft({required String roomId}) =>
       ready.then((h) => h.readDraft(roomId: roomId));

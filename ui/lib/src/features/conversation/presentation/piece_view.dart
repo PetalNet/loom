@@ -14,8 +14,10 @@ import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/chat.dart";
 import "../application/derived.dart";
+import "../application/piece_state.dart";
 import "../domain/agent_diff.dart";
 import "../domain/agent_parts.dart";
+import "../domain/agent_run.dart";
 import "../domain/piece_history.dart";
 import "agent_review.dart";
 import "chat_history.dart";
@@ -28,14 +30,17 @@ typedef PieceSend = Future<void> Function(
 
 @Dependencies([currentChat, ChatHistory])
 class PieceView extends HookConsumerWidget {
-  const new(this.event, this.fallback, {super.key});
+  const new(this.event, this.fallback, {this.docked = false, super.key});
+  final bool docked;
   final Event event;
   final Widget fallback;
 
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<Event>("event", event));
+    properties
+      ..add(DiagnosticsProperty<Event>("event", event))
+      ..add(DiagnosticsProperty<bool>("docked", docked));
   }
 
   @override
@@ -51,8 +56,7 @@ class PieceView extends HookConsumerWidget {
     final PieceLocation source = (room: event.roomId, event: event.eventId!);
     final PieceHistory? history = index.links[source];
     final ValueNotifier<int?> past = useState<int?>(null);
-    final ValueNotifier<bool> busy = useState(false);
-    final ValueNotifier<String?> sent = useState<String?>(null);
+
     final ValueNotifier<String?> error = useState<String?>(null);
     if (history == null) {
       final List<AgentDiff> diffs = diffFiles(event);
@@ -110,6 +114,17 @@ class PieceView extends HookConsumerWidget {
         },
       );
     }
+    if (!docked && history.kind == "questions") {
+      // A waiting question has a single input surface. Keep its readable
+      // message in history, including after the agent closes the request.
+      final AgentRun? status = AgentRun.read(
+        event,
+        (sender) => sender == history.key.sender,
+      );
+      if (status?.state == RunState.waiting && status!.choices.isEmpty) {
+        return fallback;
+      }
+    }
     final List<PieceVersion> versions = history.versions;
     final int position = (past.value ?? (versions.length - 1)).clamp(
       0,
@@ -117,128 +132,176 @@ class PieceView extends HookConsumerWidget {
     );
     final PieceVersion version = versions[position];
     final latest = position == versions.length - 1;
-    final RoomMessages? messages = chat.thread == null
-        ? session
-        : session is Threads
-        ? (session as Threads).inThread(chat.thread!.root)
-        : null;
-    Future<void> send(String name, Object value, String text) async {
-      if (busy.value || !latest || messages is! AgentMessages) return;
-      final PieceHistory? current = ref.read(provider).links[source];
-      if (current == null ||
-          current.home != source ||
-          current.key != history.key ||
-          current.current != version) {
-        return;
-      }
-      final random = Random.secure();
-      final String eid = base64UrlEncode(
-        List.generate(16, (_) => random.nextInt(256)),
-      );
-      final String data = jsonEncode({
-        "v": 1,
-        "ui_id": history.key.id,
-        "rev": version.rev,
-        "piece": history.kind,
-        "name": name,
-        "value": value,
-        "text": text,
-        "eid": eid,
-      });
-      busy.value = true;
-      error.value = null;
-      try {
-        await (messages! as AgentMessages).sendAgentMessage(
-          roomId: event.roomId,
-          body: "${version.title}: $text",
-          field: "dev.petalnet.loom.ui_event",
-          data: data,
-          replyTo: source.event,
+    final String fingerprint = pieceFingerprint(history, version);
+    return HookBuilder(
+      key: ValueKey((session, fingerprint)),
+      builder: (context) {
+        final PieceState state = useMemoized(
+          () => PieceState(
+            session is PieceStorage ? session as PieceStorage : null,
+            fingerprint,
+          ),
+          [session, fingerprint],
         );
-        if (context.mounted) sent.value = text;
-      } on Object {
-        if (context.mounted) {
-          error.value =
-              "Couldn’t confirm delivery. Check the chat before retrying.";
-        }
-      } finally {
-        if (context.mounted) busy.value = false;
-      }
-    }
-
-    final Widget? piece = switch (history.kind) {
-      "questions" || "choices" => _questions(history, version, send),
-      "form" => _form(version.data, send),
-      "cards" ||
-      "list" => _items(version.data, send, cards: history.kind == "cards"),
-      "chart" => _chart(version.data),
-      "diagram" => _diagram(version.data),
-      "table" => _table(version.data),
-      _ => null,
-    };
-    if (piece == null) return fallback;
-    return Card.outlined(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    version.title,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                if (versions.length > 1) ...[
-                  IconButton(
-                    tooltip: "Previous version",
-                    onPressed: position == 0
-                        ? null
-                        : () => past.value = position - 1,
-                    icon: const Icon(Symbols.chevron_left_rounded),
-                  ),
-                  Text("v${position + 1}/${versions.length}"),
-                  IconButton(
-                    tooltip: "Next version",
-                    onPressed: latest
-                        ? null
-                        : () => past.value = position == versions.length - 2
-                              ? null
-                              : position + 1,
-                    icon: const Icon(Symbols.chevron_right_rounded),
-                  ),
-                ],
-              ],
-            ),
-            if (!latest) const Text("Previous version · Read only"),
-            IgnorePointer(
-              ignoring:
-                  !latest ||
-                  busy.value ||
+        useEffect(() => state.flush, const []);
+        final AsyncSnapshot<PieceState> snapshot = useFuture(
+          useMemoized(state.load),
+        );
+        if (!snapshot.hasData) return fallback;
+        return HookBuilder(
+          builder: (context) {
+            final ValueNotifier<bool> busy = useState(false);
+            final ValueNotifier<String?> sent = useState<String?>(
+              state.data["sent"] as String?,
+            );
+            final RoomMessages? messages = chat.thread == null
+                ? session
+                : session is Threads
+                ? (session as Threads).inThread(chat.thread!.root)
+                : null;
+            Future<void> send(String name, Object value, String text) async {
+              if (busy.value ||
                   sent.value != null ||
-                  messages is! AgentMessages,
-              child: Opacity(
-                opacity: latest ? 1 : .6,
-                child: KeyedSubtree(key: ValueKey(version.rev), child: piece),
+                  !latest ||
+                  messages is! AgentMessages) {
+                return;
+              }
+              final PieceHistory? current = ref.read(provider).links[source];
+              if (current == null ||
+                  current.home != source ||
+                  current.key != history.key ||
+                  current.current != version) {
+                return;
+              }
+              final random = Random.secure();
+              final String eid = base64UrlEncode(
+                List.generate(16, (_) => random.nextInt(256)),
+              );
+              final String data = jsonEncode({
+                "v": 1,
+                "ui_id": history.key.id,
+                "rev": version.rev,
+                "piece": history.kind,
+                "name": name,
+                "value": value,
+                "text": text,
+                "eid": eid,
+              });
+              busy.value = true;
+              error.value = null;
+              try {
+                await (messages! as AgentMessages).sendAgentMessage(
+                  roomId: event.roomId,
+                  body: "${version.title}: $text",
+                  field: "dev.petalnet.loom.ui_event",
+                  data: data,
+                  replyTo: source.event,
+                );
+                state
+                  ..set("sent", text)
+                  ..flush();
+                if (context.mounted) sent.value = text;
+              } on Object {
+                if (context.mounted) {
+                  error.value = "Couldn’t confirm delivery. Check the chat before retrying.";
+                }
+              } finally {
+                if (context.mounted) busy.value = false;
+              }
+            }
+
+            final Widget? piece = switch (history.kind) {
+              "questions" ||
+              "choices" => _questions(history, version, send, state),
+              "form" => _form(version.data, send, state),
+              "cards" || "list" => _items(
+                version.data,
+                send,
+                cards: history.kind == "cards",
               ),
-            ),
-            if (error.value case final message?) Text(message),
-            if (sent.value case final result?)
-              Row(
-                children: [
-                  Expanded(child: Text("You sent $result")),
-                  TextButton(
-                    onPressed: () => sent.value = null,
-                    child: const Text("Change"),
-                  ),
-                ],
+              "chart" => _chart(version.data),
+              "diagram" => _diagram(version.data),
+              "table" => _table(version.data, state),
+              _ => null,
+            };
+            if (piece == null) return fallback;
+            final bool readOnly =
+                !latest ||
+                busy.value ||
+                sent.value != null ||
+                messages is! AgentMessages;
+            return Card.outlined(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            version.title,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        if (versions.length > 1) ...[
+                          IconButton(
+                            tooltip: "Previous version",
+                            onPressed: position == 0
+                                ? null
+                                : () => past.value = position - 1,
+                            icon: const Icon(Symbols.chevron_left_rounded),
+                          ),
+                          Text("v${position + 1}/${versions.length}"),
+                          IconButton(
+                            tooltip: "Next version",
+                            onPressed: latest
+                                ? null
+                                : () => past.value =
+                                      position == versions.length - 2
+                                      ? null
+                                      : position + 1,
+                            icon: const Icon(Symbols.chevron_right_rounded),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (!latest) const Text("Previous version · Read only"),
+                    ExcludeFocus(
+                      excluding: readOnly,
+                      child: IgnorePointer(
+                        ignoring: readOnly,
+                        child: Opacity(
+                          opacity: latest ? 1 : .6,
+                          child: KeyedSubtree(
+                            key: ValueKey(version.rev),
+                            child: piece,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (error.value case final message?) Text(message),
+                    if (sent.value case final result?)
+                      Row(
+                        children: [
+                          Expanded(child: Text("You sent $result")),
+                          TextButton(
+                            onPressed: () {
+                              state.set("sent", null);
+                              sent.value = null;
+                            },
+                            child: const Text("Change"),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
-          ],
-        ),
-      ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -253,7 +316,7 @@ String? _label(Object? value) {
   return value;
 }
 
-Widget? _table(AgentMap data) {
+Widget? _table(AgentMap data, PieceState state) {
   final Object? columns = data["columns"];
   final Object? rows = data["rows"];
   if (columns is! List<Object?> ||
@@ -286,8 +349,10 @@ Widget? _table(AgentMap data) {
   }
   return HookBuilder(
     builder: (context) {
-      final ValueNotifier<int?> sort = useState<int?>(null);
-      final ValueNotifier<bool> ascending = useState(true);
+      final ValueNotifier<int?> sort = useState<int?>(
+        state.data["sort"] as int?,
+      );
+      final ValueNotifier<bool> ascending = useState(state.data["up"] != false);
       final ValueNotifier<String> query = useState("");
       final List<List<String>> shown = values
           .where((row) => row.any((v) => v.toLowerCase().contains(query.value)))
@@ -320,6 +385,9 @@ Widget? _table(AgentMap data) {
                   DataColumn(
                     label: Text(label),
                     onSort: (i, up) {
+                      state
+                        ..set("sort", i)
+                        ..set("up", up);
                       sort.value = i;
                       ascending.value = up;
                     },
@@ -348,7 +416,12 @@ typedef _Question = ({
   bool other,
 });
 
-Widget? _questions(PieceHistory history, PieceVersion version, PieceSend send) {
+Widget? _questions(
+  PieceHistory history,
+  PieceVersion version,
+  PieceSend send,
+  PieceState state,
+) {
   final single = history.kind == "choices";
   final Object? raw = single ? [version.data] : version.data["questions"];
   if (raw is! List<Object?> || raw.isEmpty || raw.length > 12) return null;
@@ -390,13 +463,35 @@ Widget? _questions(PieceHistory history, PieceVersion version, PieceSend send) {
   }
   return HookBuilder(
     builder: (context) {
-      final ValueNotifier<int> page = useState(0);
-      final ValueNotifier<Map<String, List<String>>> answers = useState(
-        <String, List<String>>{},
-      );
+      final ValueNotifier<int> page = useState(state.data["page"] as int? ?? 0);
+      final ValueNotifier<Map<String, List<String>>> answers = useState({
+        for (final entry
+            in (state.data["answers"] as AgentMap? ?? const <String, dynamic>{})
+                .entries)
+          entry.key: List<String>.from(entry.value as List),
+      });
       final ValueNotifier<Map<String, String>> free = useState(
-        <String, String>{},
+        Map<String, String>.from(
+          state.data["free"] as AgentMap? ?? const <String, String>{},
+        ),
       );
+      useEffect(() {
+        void save() {
+          state
+            ..set("page", page.value)
+            ..set("answers", answers.value)
+            ..set("free", free.value);
+        }
+
+        page.addListener(save);
+        answers.addListener(save);
+        free.addListener(save);
+        return () {
+          page.removeListener(save);
+          answers.removeListener(save);
+          free.removeListener(save);
+        };
+      }, const []);
       final bool quick = questions.length == 1 && !questions.first.multi;
       List<String> values(_Question q) => [
         ...?answers.value[q.id],
@@ -520,7 +615,7 @@ typedef _Field = ({
   List<String> options,
 });
 
-Widget? _form(AgentMap data, PieceSend send) {
+Widget? _form(AgentMap data, PieceSend send, PieceState state) {
   final Object? raw = data["fields"];
   if (raw is! List<Object?> || raw.isEmpty || raw.length > 16) return null;
   final fields = <_Field>[];
@@ -563,11 +658,13 @@ Widget? _form(AgentMap data, PieceSend send) {
         <String, Object>{
           for (final field in fields)
             if (field.type == "toggle") field.key: false,
+          ...?(state.data["fields"] as AgentMap?)?.cast<String, Object>(),
         },
       );
       final ValueNotifier<String?> issue = useState<String?>(null);
       void set(_Field field, Object value) {
         values.value = {...values.value, field.key: value};
+        state.set("fields", values.value);
         issue.value = null;
       }
 
@@ -612,6 +709,7 @@ Widget? _form(AgentMap data, PieceSend send) {
                 onChanged: (v) => set(field, v),
               ),
               "select" => DropdownButtonFormField<String>(
+                initialValue: values.value[field.key] as String?,
                 decoration: InputDecoration(labelText: field.label),
                 isExpanded: true,
                 items: [
@@ -642,6 +740,7 @@ Widget? _form(AgentMap data, PieceSend send) {
                 },
               ),
               _ => TextFormField(
+                initialValue: values.value[field.key] as String?,
                 decoration: InputDecoration(labelText: field.label),
                 maxLength: 512,
                 keyboardType: field.type == "number"

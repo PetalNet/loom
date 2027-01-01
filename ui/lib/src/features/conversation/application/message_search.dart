@@ -170,7 +170,13 @@ String? searchLimits({
 /// Search hits for the chat holding any of [rooms] to step through, newest
 /// first; [at] is the one to show first.
 final class ChatMatches {
-  const new({required this.rooms, required this.keys, required this.at});
+  const new({
+    required this.rooms,
+    required this.keys,
+    required this.at,
+    this.ask,
+  });
+  final Event? ask;
   final Set<String> rooms;
   final List<(String, String)> keys;
   final int at;
@@ -190,7 +196,8 @@ class FoundInChat extends Notifier<ChatMatches?> {
     required Set<String> rooms,
     required List<(String, String)> keys,
     required int at,
-  }) => state = ChatMatches(rooms: rooms, keys: keys, at: at);
+    Event? ask,
+  }) => state = ChatMatches(rooms: rooms, keys: keys, at: at, ask: ask);
 
   /// Puts [matches] away once the chat they were handed to is done with
   /// them. Hits handed over since stay.

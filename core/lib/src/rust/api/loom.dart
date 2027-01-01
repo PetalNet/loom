@@ -428,6 +428,9 @@ abstract class LoomSession implements RustOpaqueInterface {
   /// Contacts combined or split by hand, as account-data JSON (#111).
   Future<String> peopleLinks();
 
+  /// Read a local widget or replace its sealed state on this device.
+  Future<String?> pieceState({required String fingerprint, String? update});
+
   /// The room's pinned messages (`m.room.pinned_events`), now and on
   /// every change (#247).
   Stream<RoomPins> pins({

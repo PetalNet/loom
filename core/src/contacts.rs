@@ -358,6 +358,41 @@ impl HeadState {
 }
 
 impl LoomClient {
+    /// Widget state belongs to this device. Use the verified account's existing
+    /// sealing key with a separate authenticated name, never account data.
+    pub async fn piece_state(
+        &self,
+        fingerprint: &str,
+        update: Option<String>,
+    ) -> Result<Option<String>> {
+        ensure!(
+            fingerprint.len() == 64 && fingerprint.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid widget fingerprint"
+        );
+        let Some(keys) = self.derived_contact_key().await? else {
+            return Ok(None);
+        };
+        let name = format!("dev.petalnet.loom.local-widget.v1.{fingerprint}");
+        let store = self.client.state_store();
+        if let Some(data) = update {
+            ensure!(data.len() <= 65536, "Widget state too large");
+            let sealed = keys.book.seal(&name, &data)?;
+            store
+                .set_custom_value_no_read(name.as_bytes(), serde_json::to_vec(&sealed)?)
+                .await
+                .sdk()?;
+            return Ok(None);
+        }
+        let Some(raw) = store.get_custom_value(name.as_bytes()).await.sdk()? else {
+            return Ok(None);
+        };
+        let sealed: Sealed = serde_json::from_slice(&raw)?;
+        if sealed.key_id != keys.book.key_id {
+            return Ok(None);
+        }
+        Ok(Some(keys.book.open(&name, &sealed)?))
+    }
+
     pub async fn unlock_contacts(&self, key: &str) -> Result<()> {
         let store = self
             .client
@@ -1080,6 +1115,43 @@ pub(crate) mod tests {
                 "test device should be cross-signed"
             );
             fixture
+        }
+
+        #[tokio::test]
+        async fn widget_draft_survives_restart_on_its_verified_device_only() {
+            let server = MatrixMockServer::new().await;
+            let account = mount_account_data(&server).await;
+            let tmp = TempDir::new();
+            let (phone, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            let id = "a".repeat(64);
+            let name = format!("dev.petalnet.loom.local-widget.v1.{id}");
+            let draft = r#"{"fields":{"seat":"balcony"}}"#;
+            phone.piece_state(&id, Some(draft.into())).await.unwrap();
+            let store = phone.client().state_store();
+            assert!(
+                store
+                    .get_custom_value(name.as_bytes())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let fixture = verify_with_cross_signing(phone.client(), None).await;
+            phone.piece_state(&id, Some(draft.into())).await.unwrap();
+            let raw = store
+                .get_custom_value(name.as_bytes())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!String::from_utf8(raw).unwrap().contains("balcony"));
+            assert!(!account.lock().unwrap().contains_key(&name));
+            let (other, _) = make_device(&server, tmp.path(), "IPAD2").await;
+            verify_with_cross_signing(other.client(), Some(&fixture)).await;
+            assert!(other.piece_state(&id, None).await.unwrap().is_none());
+            let (again, _) = make_device(&server, tmp.path(), "PHONE1").await;
+            assert_eq!(
+                again.piece_state(&id, None).await.unwrap().as_deref(),
+                Some(draft)
+            );
         }
 
         #[tokio::test]
