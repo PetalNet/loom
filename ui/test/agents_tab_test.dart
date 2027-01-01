@@ -198,6 +198,123 @@ void main() {
     },
   );
 
+  testWidgets(
+    "only opted-in rooms show native questions and send the chosen value",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+        listen: false,
+      ).read(addressBookProvider(session));
+      session.receive(
+        _room,
+        "Choose a time",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentParts: '{"dev.petalnet.loom.ui":{"v":1,"id":"show","rev":1,"title":"Showtime","piece":"questions","data":{"questions":[{"id":"time","question":"When?","options":[{"label":"Tonight"},{"label":"Tomorrow"}]}]}}}',
+      );
+      await t.pumpAndSettle();
+      check(find.text("Choose a time")).findsOne();
+      check(find.text("Tonight")).findsNothing();
+      await book.setPiecesEnabled(_room, on: true);
+      await t.pumpAndSettle();
+      check(find.byTooltip("Generated widgets")).findsOne();
+      await window(t, "Generated widgets");
+      check(find.text("Jump")).findsOne();
+      await pick(t, "Jump");
+      await pick(t, "Tonight");
+      check(session.sent.single.$2).equals("dev.petalnet.loom.ui_event");
+      check(session.sent.single.$3).contains('"value":{"time":"Tonight"}');
+      await book.setAgentAccount(_agent, on: false);
+      await t.pumpAndSettle();
+      check(find.text("Tonight")).findsNothing();
+      check(find.text("Choose a time")).findsOne();
+    },
+  );
+
+  testWidgets(
+    "typed form, card action and updated chart share the widget list",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      await pick(t, "Marquee");
+      final AddressBook book = ProviderScope.containerOf(
+        t.element(find.byType(LoomApp)),
+        listen: false,
+      ).read(addressBookProvider(session));
+      await book.setPiecesEnabled(_room, on: true);
+      var seq = 0;
+      Future<void> piece(String json) async {
+        session.receive(
+          _room,
+          "Plain fallback",
+          DateTime.utc(2026, 12, 31, 0, 0, seq++),
+          sender: _agent,
+          agentParts: '{"dev.petalnet.loom.ui":$json}',
+        );
+        await t.pumpAndSettle();
+      }
+
+      await piece(
+        '{"v":1,"id":"seats","piece":"form","rev":1,"data":{"fields":[{"type":"number","label":"Seats","id":"n","required":true}]}}',
+      );
+      await pick(t, "Submit");
+      check(find.text("Complete Seats.")).findsOne();
+      await t.enterText(find.byType(TextFormField), "2");
+      await pick(t, "Submit");
+      check(session.sent.single.$3).contains('"value":{"n":2}');
+      await piece(
+        '{"v":1,"id":"films","piece":"cards","rev":1,"data":{"items":[{"id":"a","title":"Film","actions":[{"id":"reserve","label":"Reserve"}]}]}}',
+      );
+      await pick(t, "Reserve");
+      check(session.sent.last.$3)
+          .contains('"value":{"item":"a","action":"reserve"}');
+      await piece(
+        '{"v":1,"id":"prices","piece":"chart","title":"Seats sold","rev":1,"data":{"kind":"bar","x":"day","series":[{"key":"num"}],"rows":[{"day":"Sun","num":2},{"day":"Mon","num":3}]}}',
+      );
+      await piece(
+        '{"v":1,"id":"prices","piece":"chart","rev":2,"base_rev":1,"patch":[{"op":"replace","path":"/rows/1/num","value":8}]}',
+      );
+      check(find.text("num 8.0")).findsOne();
+      check(find.text("Updated Seats sold · Show")).findsOne();
+      await window(t, "Previous version");
+      check(find.text("num 3.0")).findsOne();
+      await window(t, "More options");
+      await pick(t, "Generated widgets");
+      check(find.text("Jump").evaluate().length).equals(3);
+    },
+  );
+
+  testWidgets("review opens beside a wide chat and dedents the narrow patch", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    session.receive(
+      _room,
+      "Review the edit",
+      DateTime.utc(2026, 12, 31),
+      sender: _agent,
+      agentParts: r'{"dev.petalnet.loom.run":{"v":1,"diffs":[{"file":"app.dart","status":"modified","patch":"@@ -1 +1 @@\n-    old\n+    new"}]}}',
+    );
+    await t.pumpAndSettle();
+    await pick(t, "app.dart");
+    check(find.text("+new")).findsOne();
+    check(find.text("Review the edit")).findsNothing();
+    t.view.physicalSize = const Size(1280, 900);
+    await t.pumpAndSettle();
+    check(find.text("Review changes")).findsOne();
+    check(find.text("Review the edit")).findsOne();
+    await window(t, "Close review");
+    check(find.text("Review changes")).findsNothing();
+  });
+
   testWidgets("agent controls follow the advertised run and exact model ID", (
     t,
   ) async {

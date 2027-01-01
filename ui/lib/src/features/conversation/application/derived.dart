@@ -8,6 +8,7 @@ import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
 import "../../session/domain/session.dart";
 import "../domain/photo_stack.dart";
+import "../domain/piece_history.dart";
 import "../domain/room_events.dart";
 import "../domain/sender_label.dart";
 import "../presentation/message_parts.dart" show LineSide, ReplyLine;
@@ -65,9 +66,8 @@ IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) =>
     // The contact projection also drives pin badges. A partially loaded
     // timeline (especially missing a split route) must never reorder them.
     ref.watch(
-      contactByIdProvider(
-        (session, personId),
-      ).select((person) => person?.routes.toIList() ?? const IListConst([])),
+      contactByIdProvider((session, personId))
+          .select((person) => person?.routes.toIList() ?? const IListConst([])),
     );
 
 /// A reader under a bubble, with the name and photo to show for them.
@@ -258,4 +258,24 @@ IMap<RowKey, RowReply> replyLines(
         );
       }(),
   });
+}
+
+/// Share one revision fold among all visible rows of this conversation.
+@riverpod
+PieceIndex conversationPieces(
+  Ref ref,
+  LoomSession session,
+  String personId, {
+  ThreadRef? thread,
+}) {
+  final AddressBook book = ref.watch(addressBookProvider(session));
+  final enabled = <String>{
+    for (final room in book.rooms)
+      if (room.encrypted && book.piecesEnabled(room.id)) room.id,
+  };
+  return PieceIndex(
+    ref.watch(timelineListProvider(session, personId, thread: thread)),
+    enabled: enabled.contains,
+    trusted: book.isAgentUser,
+  );
 }

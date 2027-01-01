@@ -195,7 +195,10 @@ Use distinct IDs and labels with at most one active model. Selecting a command
 fills the draft. Hold Send and choose Delivery to steer or queue typed text.
 An ordinary tap uses the normal send path. Structured sends require encryption.
 Validate the responding user, room, run and advertised values on receipt.
-The example also illustrates draft fields `diffs`, `subagents` and
+Use `diffs` for up to 32 unified patches. Each entry needs a file name, a text
+patch of at most 32,768 UTF-16 code units and a status of `added`, `modified`,
+`deleted` or `renamed`. Loom displays the patch for review without applying it.
+The example also illustrates draft fields `subagents` and
 `revert_supported`, which this version ignores.
 
 ```json
@@ -244,15 +247,12 @@ The example also illustrates draft fields `diffs`, `subagents` and
 
 ---
 
-## Draft extensions for bridge authors
+## Native interactive messages
 
-The features below are proposals. Keep using readable messages and MSC4564
-until the client advertises support. Scope capabilities by user, room and
-device. Missing capabilities default to off.
-
-### Tier 1 Native Declarative UI (`dev.petalnet.loom.ui`)
-
-Gated by the user's `tier1_ui` trust toggle (off by default).
+These require both a trusted agent and an encrypted room where the user
+enabled **Interactive widgets**. The setting defaults to off. Send a complete
+plain-text fallback with each message. No HTML or scripts are evaluated.
+The header and its menu list widgets in the loaded conversation.
 
 #### Message Schema
 ```json
@@ -285,19 +285,34 @@ Gated by the user's `tier1_ui` trust toggle (off by default).
 }
 ```
 
-#### Built-In Tier 1 `piece` Types
-- `questions`: Multi-step tabbed Q&A (2–6 options + automatic `"Other…"` free-text + Review/Submit; single single-select collapses to 1 tap).
-- `choices`: Single or multi-select option picker + optional `"Other…"`.
-- `form`: Typed fields (`text`, `select`, `toggle`, `number`, `date`).
-- `table`: Sortable/filterable structured table.
-- `cards` / `list`: Structured item cards with optional action buttons.
-- `chart`: Native Flutter line/bar/area chart.
-- `diagram`: Mermaid or structured diagram.
+### Native pieces and replies
 
-#### In-Place Revisions & Patches
-- To update an existing widget, send either an `m.replace` edit OR a new `m.room.message` with the same `id`, `rev: prev + 1`, `base_rev: prev`, and either full `data` OR an RFC 6902 JSON Patch array in `patch`.
-- Scope IDs by room and sender. Reject invalid patches atomically. By default the widget updates in place at its **home** message and the new message displays a 1-line `UpdatePointer` (`Updated <Title> above · Show`). Set `move: true` to relocate home to the new message.
-- Users can step back through `< v1/2 >` in dimmed read-only mode.
+All examples below are the `data` object. Labels and IDs must be nonempty,
+single-line text without invisible formatting. Keep the combined extension
+payload within 49,152 UTF-8 bytes. UI events are limited to 32,768 bytes.
+
+| Piece | Data | Reply name and value |
+| --- | --- | --- |
+| questions | Up to 12 questions as above, each with 2–6 options. A single single-select submits on tap. Others have a review step. | `answers` with question IDs mapped to labels, or lists for multi-select |
+| choices | One question without an ID. Set `other` to true for a free-text alternative. | `choice` with a label or list |
+| form | Up to 16 fields, each with an ID, label, type and optional required flag. Types are text, toggle, select, number and date. Select takes a string array in options. | `submit` with a field map. Dates use YYYY-MM-DD |
+| table | `{"columns":["Team","Count"],"rows":[["A",4],["B",2]]}` with up to 12 columns and 100 rows | Local filtering and sorting |
+| cards, list | `{"items":[{"id":"item1","title":"Plan","detail":"Ready","actions":[{"id":"pick","label":"Choose"}]}]}` with up to 32 items | `action` with `{"item":"item1","action":"pick"}` |
+| chart | `{"kind":"line","x":"day","series":[{"key":"n"}],"rows":[{"day":"Mon","n":1},{"day":"Tue","n":4}]}` | Local inspection. Use line, bar or area with 2–256 rows and up to six numeric series |
+| diagram | `{"nodes":[{"id":"a","label":"Build"},{"id":"b","label":"Test"}],"edges":[{"from":"a","to":"b"}]}` | Native directed edges, up to 32 nodes and 48 edges |
+
+### Revisions
+
+Scope each ID by room and agent account. Start with revision 1. To preserve
+history, send a new message with the same ID and piece type, `rev` increased
+by one, `base_rev` equal to the previous revision, and exactly one of `data`
+or `patch`. A patch is an RFC 6902 array acting on the data object, with at
+most 64 operations. An invalid operation rejects the entire update.
+The first message remains the home unless an update sets `move: true`.
+Earlier versions are read-only. A Matrix replacement may hide the original
+data on reload, so include the full current data in `m.new_content` for edits.
+Use follow-up messages for patches. Supply a full snapshot when history may
+be unavailable.
 
 #### Receiving User UI Events (Loom -> Agent)
 Verify the responding user, room, target, schema and current revision. Deduplicate by `eid`.
@@ -325,6 +340,32 @@ When a user submits a choice, form, question set, or widget action, Loom sends a
 ```
 
 ---
+
+### Tagging Deliverables (`dev.petalnet.loom.artifact`)
+A trusted agent can tag a message or attachment for the chat’s Generated
+widgets list. The latest numbered revision of each artifact in the loaded
+timeline wins, scoped by sender and room. Tags are metadata and cannot
+authorize a widget or run code. The cross-agent Gallery is still planned.
+
+```json
+{
+  "dev.petalnet.loom.artifact": {
+    "v": 1,
+    "id": "morning-digest",
+    "rev": 2,
+    "kind": "doc",
+    "title": "Morning digest",
+    "tags": ["daily"]
+  }
+}
+```
+Allowed `kind` values: `"pitch" | "research" | "mock" | "piece" | "doc" | "media" | "diff"`.
+
+## Draft extensions
+
+The following features are proposals. Missing capabilities default to off.
+See [the inline prototype findings](inline-widget-spike.md) for the current
+browser isolation and Android performance limits.
 
 ### Tier 2 True Inline Custom HTML Widgets (`custom_html`)
 
@@ -394,25 +435,6 @@ Loom injects `<meta name="loom-bridge" content='{"capability":"<random>","hostOr
 | Loom -> Widget | `loom/snapshot` | Requests `data:image/svg+xml;...` snapshot (<= 2 MB) before off-screen virtualization |
 
 ---
-
-### Deliverable Tagging & Capability Discovery
-
-#### Tagging Deliverables (`dev.petalnet.loom.artifact`)
-Any `m.room.message` or file attachment may include `dev.petalnet.loom.artifact` so it appears in the chat's `[layers N]` sheet and the cross-agent Gallery:
-
-```json
-{
-  "dev.petalnet.loom.artifact": {
-    "v": 1,
-    "id": "morning-digest",
-    "rev": 2,
-    "kind": "doc",
-    "title": "Morning digest",
-    "tags": ["daily"]
-  }
-}
-```
-Allowed `kind` values: `"pitch" | "research" | "mock" | "piece" | "doc" | "media" | "diff"`.
 
 #### Private Capability Handshake (`#472` `dev.petalnet.loom.hello`)
 Subject to [#472](https://github.com/PetalNet/loom/issues/472), the client would send an Olm-encrypted `to-device` `dev.petalnet.loom.hello` to trusted agents when opening or updating a chat's UI/sandbox settings:

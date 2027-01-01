@@ -421,3 +421,106 @@ final class ReplyLinesFamily extends $Family
   @override
   String toString() => r'replyLinesProvider';
 }
+
+/// Share one revision fold among all visible rows of this conversation.
+
+@ProviderFor(conversationPieces)
+final conversationPiecesProvider = ConversationPiecesFamily._();
+
+/// Share one revision fold among all visible rows of this conversation.
+
+final class ConversationPiecesProvider
+    extends $FunctionalProvider<PieceIndex, PieceIndex, PieceIndex>
+    with $Provider<PieceIndex> {
+  /// Share one revision fold among all visible rows of this conversation.
+  ConversationPiecesProvider._({
+    required ConversationPiecesFamily super.from,
+    required (LoomSession, String, {ThreadRef? thread}) super.argument,
+  }) : super(
+         retry: null,
+         name: r'conversationPiecesProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$conversationPiecesHash();
+
+  @override
+  String toString() {
+    return r'conversationPiecesProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<PieceIndex> $createElement($ProviderPointer pointer) =>
+      $ProviderElement(pointer);
+
+  @override
+  PieceIndex create(Ref ref) {
+    final argument =
+        this.argument as (LoomSession, String, {ThreadRef? thread});
+    return conversationPieces(
+      ref,
+      argument.$1,
+      argument.$2,
+      thread: argument.thread,
+    );
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(PieceIndex value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<PieceIndex>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ConversationPiecesProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$conversationPiecesHash() =>
+    r'77d29eef6f57b864d60dc2207ffc2959063db99b';
+
+/// Share one revision fold among all visible rows of this conversation.
+
+final class ConversationPiecesFamily extends $Family
+    with
+        $FunctionalFamilyOverride<
+          PieceIndex,
+          (LoomSession, String, {ThreadRef? thread})
+        > {
+  ConversationPiecesFamily._()
+    : super(
+        retry: null,
+        name: r'conversationPiecesProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// Share one revision fold among all visible rows of this conversation.
+
+  ConversationPiecesProvider call(
+    LoomSession session,
+    String personId, {
+    ThreadRef? thread,
+  }) => ConversationPiecesProvider._(
+    argument: (session, personId, thread: thread),
+    from: this,
+  );
+
+  @override
+  String toString() => r'conversationPiecesProvider';
+}

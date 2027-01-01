@@ -41,6 +41,8 @@ import "../application/members.dart";
 import "../application/offline.dart";
 import "../application/presence.dart";
 import "../domain/agent_run.dart";
+import "../domain/piece_history.dart";
+import "chat_history.dart";
 import "chat_visuals.dart";
 import "network_chips.dart";
 import "trust_lock.dart";
@@ -57,6 +59,7 @@ import "typing.dart";
   networkNames,
   heard,
   Composer,
+  ChatHistory,
 ])
 class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
   const new({required this.behind, super.key, this.compact = false});
@@ -89,6 +92,81 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
       for (final r in p.routes)
         if (shown?.contains(r.roomId) ?? true) r.roomId,
     ];
+    final ConversationPiecesProvider source = conversationPiecesProvider(
+      session,
+      p.id,
+      thread: thread,
+    );
+    final PieceIndex index = ref.watch(source);
+    final pieces = <({PieceLocation home, String title, String detail})>[
+      for (final piece in index.histories.values.toList().reversed)
+        if (onScreen.contains(piece.home.room))
+          (
+            home: piece.home,
+            title: piece.current.title,
+            detail: "${piece.kind} · v${piece.current.rev}",
+          ),
+      for (final change in index.changes.reversed)
+        if (onScreen.contains(change.home.room))
+          (
+            home: change.home,
+            title: change.file.file,
+            detail: "Review changes",
+          ),
+      for (final item in index.artifacts.values.toList().reversed)
+        if (onScreen.contains(item.home.room) &&
+            !index.links.containsKey(item.home) &&
+            !index.changes.any((v) => v.home == item.home))
+          (
+            home: item.home,
+            title: item.tag.title,
+            detail: "${item.tag.kind} · v${item.tag.rev}",
+          ),
+    ];
+    @Dependencies([ChatHistory])
+    Future<void> openPieces() async {
+      final PieceLocation? result = await showModalBottomSheet<PieceLocation>(
+        context: c,
+        showDragHandle: true,
+        builder: (sheet) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 8,
+                ),
+                child: Text(
+                  "Generated widgets",
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+              ),
+              for (final piece in pieces)
+                ListTile(
+                  leading: const Icon(Symbols.layers_rounded),
+                  title: Text(piece.title),
+                  subtitle: Text(piece.detail),
+                  onTap: () => Navigator.pop(sheet, piece.home),
+                  trailing: TextButton(
+                    onPressed: () => Navigator.pop(sheet, piece.home),
+                    child: const Text("Jump"),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (result == null ||
+          !c.mounted ||
+          !pieces.any((piece) => piece.home == result)) {
+        return;
+      }
+      await ref
+          .read(chatHistoryProvider.notifier)
+          .openMessage(room: result.room, id: result.event);
+    }
+
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
     final double face = compact ? 36 : 44;
     final double badge = compact ? 18 : 20;
@@ -104,17 +182,30 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
               constraints: BoxConstraints(
                 // Beside the rail, the face, 80 dp of the name and the two
                 // buttons after this.
-                maxWidth: MediaQuery.sizeOf(c).width - 320,
+                maxWidth:
+                    (MediaQuery.sizeOf(c).width - (pieces.isEmpty ? 320 : 368))
+                        .clamp(0.0, double.infinity),
               ),
               child: const ChatNetworks(compact: true),
             ),
           GhostHeaderPill(target: p.id, rooms: onScreen),
           if (direct) _CallButton(person: p, current: route),
+          if (pieces.isNotEmpty)
+            IconButton(
+              tooltip: "Generated widgets",
+              onPressed: openPieces,
+              icon: Badge.count(
+                count: pieces.length,
+                child: const Icon(Symbols.layers_rounded),
+              ),
+            ),
           PopupMenuButton<_MenuAction>(
             tooltip: "More options",
             icon: const Icon(Symbols.more_vert_rounded),
             onSelected: (action) {
               switch (action) {
+                case _MenuAction.widgets:
+                  unawaited(openPieces());
                 case _MenuAction.media:
                   unawaited(c.openPage<void>(SharedMediaPage(p)));
                 case _MenuAction.ghost:
@@ -155,6 +246,12 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                   value: _MenuAction.media,
                   first: true,
                 ),
+                if (pieces.isNotEmpty)
+                  RoundedMenuItem.icon(
+                    Symbols.layers_rounded,
+                    "Generated widgets",
+                    value: _MenuAction.widgets,
+                  ),
                 RoundedMenuItem(
                   value: _MenuAction.ghost,
                   child: Row(
@@ -604,7 +701,7 @@ class _HeaderStatus extends ConsumerWidget {
   }
 }
 
-enum _MenuAction { media, ghost, networks, settings }
+enum _MenuAction { widgets, media, ghost, networks, settings }
 
 class _CallButton extends ConsumerWidget {
   const new({required this.person, required this.current});

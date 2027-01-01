@@ -36,6 +36,7 @@ import "../application/message_actions.dart";
 import "../application/message_search.dart";
 import "../application/message_selection.dart";
 import "../application/receipts.dart";
+import "agent_review.dart";
 import "chat_background.dart";
 import "chat_controls.dart";
 import "chat_header.dart";
@@ -304,7 +305,7 @@ class ChatPage extends HookConsumerWidget {
     // On a wide window the header ends level with the inbox's 70 dp one beside
     // it.
     final gap = SizedBox(height: c.isWide ? 6 : 4);
-    return SelectionExits(
+    final chatBody = SelectionExits(
       child: Scaffold(
         key: controls.page,
         appBar: thread == null
@@ -410,6 +411,7 @@ class ChatPage extends HookConsumerWidget {
         ),
       ),
     );
+    return ReviewHost(child: chatBody);
   }
 }
 
