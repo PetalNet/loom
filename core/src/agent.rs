@@ -30,9 +30,147 @@ pub(crate) fn envelope(json: &str, edited: bool) -> Option<String> {
     (raw.len() <= 8192 && raw.starts_with('{')).then(|| raw.to_owned())
 }
 
+/// A recent effective message from a possible agent. Only the contact book
+/// knows about explicit opt-outs, so keep the extension opaque here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentUpdate {
+    pub sender: String,
+    pub event_id: String,
+    pub ts: u64,
+    pub claim: String,
+}
+
+/// Fold only the local cache. Do not open timelines or fetch history for the
+/// inbox. An edit can clear a claim, but cannot supply its own author or
+/// resurrect a hidden, missing or redacted original.
+pub(crate) async fn updates(
+    room: &matrix_sdk::Room,
+    candidates: &[String],
+    muted: &crate::Muted,
+    hidden: &crate::Hidden,
+) -> Option<Vec<AgentUpdate>> {
+    use matrix_sdk::ruma::events::room::message::{MessageType, Relation};
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T};
+    use std::collections::HashMap;
+    if candidates.is_empty() {
+        return None;
+    }
+    let client = room.client();
+    let (cache, _keep) = client.event_cache()?.room(room.room_id()).await.ok()?;
+    let mut edits = HashMap::new();
+    let mut found = Vec::new();
+    let mut scanned = 0;
+    cache
+        .rfind_map_event_in_memory_by(|e| {
+            scanned += 1;
+            if scanned > 512 || found.len() >= 32 {
+                return Some(());
+            }
+            let sender = e.sender()?;
+            if muted.contains(sender.as_str())
+                || !candidates.iter().any(|id| id == sender.as_str())
+                || crate::deleted_for_me(e, hidden)
+            {
+                return None;
+            }
+            let T::MessageLike(M::RoomMessage(m)) = e.raw().deserialize().ok()? else {
+                return None;
+            };
+            let m = m.as_original()?;
+            let ts = u64::from(m.origin_server_ts.0);
+            let raw = e.raw().json().get();
+            if let Some(Relation::Replacement(edit)) = &m.content.relates_to {
+                let key = (m.sender.clone(), edit.event_id.clone());
+                let claim = matches!(
+                    edit.new_content.msgtype,
+                    MessageType::Text(_) | MessageType::Notice(_)
+                )
+                .then(|| envelope(raw, true))
+                .flatten();
+                if edits.get(&key).is_none_or(|(last, _)| ts > *last) {
+                    edits.insert(key, (ts, claim));
+                }
+                return None;
+            }
+            if !matches!(
+                m.content.msgtype,
+                MessageType::Text(_) | MessageType::Notice(_)
+            ) {
+                return None;
+            }
+            let (ts, claim) = edits
+                .remove(&(m.sender.clone(), m.event_id.clone()))
+                .unwrap_or_else(|| (ts, envelope(raw, false)));
+            found.push(AgentUpdate {
+                sender: m.sender.to_string(),
+                event_id: m.event_id.to_string(),
+                ts,
+                claim: claim?,
+            });
+            None
+        })
+        .await
+        .ok()?;
+    found.sort_by_key(|event| std::cmp::Reverse(event.ts));
+    (!found.is_empty()).then_some(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::envelope;
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn inbox_status_folds_same_sender_edits_and_honours_deletions() {
+        use matrix_sdk::{ruma::room_id, test_utils::mocks::MatrixMockServer};
+        use serde_json::json;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let _loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        let room_id = room_id!("!desk:loom.test");
+        let agent = "@desk:loom.test";
+        let other = "@other:loom.test";
+        let event = |id: &str, sender: &str, ts: u64, state: &str| {
+            let mut content =
+                json!({"msgtype":"m.notice","body":"Fallback","m.agent":{"v":1,"state":state}});
+            if ts > 1 {
+                content = json!({"msgtype":"m.notice","body":"* Fallback","m.new_content":content,
+                    "m.relates_to":{"rel_type":"m.replace","event_id":"$start"}});
+            }
+            json!({"type":"m.room.message","sender":sender,"event_id":id,"origin_server_ts":ts,"content":content})
+        };
+        server.mock_sync().respond_with_code_and_json(200,json!({"next_batch":"one","rooms":{"join":{room_id.as_str():{"timeline":{"events":[
+            event("$start",agent,1,"working"), event("$next",agent,2,"waiting"),event("$false",other,3,"done")
+        ]}}}}})).mount().await;
+        client.sync_once(Default::default()).await.unwrap();
+        let room = client.get_room(room_id).unwrap();
+        let (cache, _keep) = client.event_cache().unwrap().room(room_id).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while cache.events().await.unwrap().len() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let members = [agent.to_owned(), other.to_owned()];
+        let updates = super::updates(&room, &members, &Default::default(), &Default::default())
+            .await
+            .unwrap();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].event_id, "$start");
+        assert_eq!(updates[0].ts, 2);
+        assert!(updates[0].claim.contains("waiting"));
+        assert!(
+            super::updates(
+                &room,
+                &members,
+                &Default::default(),
+                &["$start".to_owned()].into()
+            )
+            .await
+            .is_none()
+        );
+    }
 
     #[test]
     fn only_the_effective_content_crosses_the_bridge() {

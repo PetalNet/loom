@@ -129,6 +129,28 @@ Update the prompt's own state with `m.replace` when answered or expired.
 A local reaction confirms a selection. Wait for the agent to report execution.
 
 
+### Status in the Agents list
+
+The inbox uses local room history without opening a chat or requesting more
+events from the server. It scans up to 512 recent cached events and retains
+up to 32 effective status messages per room. A missing status is inconclusive.
+Keep each open decision on a separate event and edit it closed. A waiting
+prompt takes priority over running work. The list also uses the latest
+`result` as a summary when supplied.
+
+### Notification delivery
+
+Loom checks the local sender mark after decryption. Working updates stay
+quiet. A waiting, done or failed status can alert when the account and room
+rules permit it. Distinct prompt events can alert independently. Keep using
+one event for progress edits so the client can suppress repeated updates
+to the same state within the session.
+
+The server and SDK can drop notices and edits before Loom receives them.
+An edit also needs a locally cached original by the same sender. Use a fresh
+`m.text` for decisions and important results. Unrecognized senders keep
+ordinary message behavior and their edits stay silent.
+
 ## Draft extensions for bridge authors
 
 **This release has no support for the extensions below.** These proposed

@@ -135,6 +135,14 @@ pub enum ItemAction {
 }
 
 #[derive(Clone)]
+pub struct PushAgent {
+    /// Bounded MSC4564 claim evaluated by the account's contact book.
+    pub json: String,
+    /// Edits stay silent unless the client confirms a trusted transition.
+    pub edit_of: Option<String>,
+}
+
+#[derive(Clone)]
 pub enum PushResult {
     Message {
         room: String,
@@ -150,6 +158,7 @@ pub enum PushResult {
         image: Option<String>,
         is_direct: bool,
         ts: u64,
+        agent: Option<Box<PushAgent>>,
     },
     Filtered,
     Redacted,
@@ -1501,7 +1510,7 @@ impl LoomClient {
         if self.quieted(&room, ev.raw()).await {
             return Ok(PushResult::Filtered);
         }
-        let result = push_result(&room, &parsed).await;
+        let result = notice_result(&room, &parsed, ev.raw().json().get()).await;
         Ok(named_share(&room, ev.raw(), result).await)
     }
 
@@ -1577,7 +1586,9 @@ impl LoomClient {
                     {
                         return;
                     }
-                    if let r @ PushResult::Message { .. } = push_result(&room, &parsed).await {
+                    if let r @ PushResult::Message { .. } =
+                        notice_result(&room, &parsed, raw.json().get()).await
+                    {
                         let r = named_share(&room, &raw, r).await;
                         let _ =
                             on.send((room.room_id().to_string(), parsed.event_id().to_string(), r));
@@ -1599,6 +1610,90 @@ async fn named_share(
         && let Some(label) = crate::shares::label_of(raw, network)
     {
         *body = Some(label.to_owned());
+    }
+    result
+}
+
+/// Preserve the normal notification policy. Only a text or notice edit of
+/// the same sender's cached original may reach the client's trust check.
+/// Never fetch an arbitrary target named by an incoming event.
+async fn notice_result(
+    room: &matrix_sdk::Room,
+    parsed: &matrix_sdk::ruma::events::AnySyncTimelineEvent,
+    json: &str,
+) -> PushResult {
+    use matrix_sdk::ruma::events::room::message::{MessageType, Relation};
+    use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent as M, AnySyncTimelineEvent as T};
+    let T::MessageLike(M::RoomMessage(message)) = parsed else {
+        return push_result(room, parsed).await;
+    };
+    let Some(m) = message.as_original() else {
+        return PushResult::Redacted;
+    };
+    if !matches!(
+        m.content.msgtype,
+        MessageType::Text(_) | MessageType::Notice(_)
+    ) {
+        return push_result(room, parsed).await;
+    }
+    if let Some(Relation::Replacement(edit)) = &m.content.relates_to {
+        let Some(claim) = crate::agent::envelope(json, true) else {
+            return PushResult::Filtered;
+        };
+        let Some(caches) = room.client().event_cache().cloned() else {
+            return PushResult::Filtered;
+        };
+        let Ok((cache, _keep)) = caches.room(room.room_id()).await else {
+            return PushResult::Filtered;
+        };
+        let Ok(Some(original)) = cache.find_event(&edit.event_id).await else {
+            return PushResult::Filtered;
+        };
+        let Ok(T::MessageLike(M::RoomMessage(original))) = original.raw().deserialize() else {
+            return PushResult::Filtered;
+        };
+        if !original.as_original().is_some_and(|o| {
+            o.sender == m.sender
+                && matches!(
+                    o.content.msgtype,
+                    MessageType::Text(_) | MessageType::Notice(_)
+                )
+                && !matches!(o.content.relates_to, Some(Relation::Replacement(_)))
+        }) {
+            return PushResult::Filtered;
+        }
+        let mut effective = parsed.clone();
+        let T::MessageLike(M::RoomMessage(
+            matrix_sdk::ruma::events::SyncMessageLikeEvent::Original(ref mut event),
+        )) = effective
+        else {
+            return PushResult::Filtered;
+        };
+        event.content.relates_to = None;
+        event.content.msgtype = edit.new_content.msgtype.clone();
+        if !matches!(
+            event.content.msgtype,
+            MessageType::Text(_) | MessageType::Notice(_)
+        ) {
+            return PushResult::Filtered;
+        }
+        let mut result = push_result(room, &effective).await;
+        if let PushResult::Message { agent, .. } = &mut result {
+            *agent = Some(Box::new(PushAgent {
+                json: claim,
+                edit_of: Some(edit.event_id.to_string()),
+            }));
+        }
+        return result;
+    }
+    let mut result = push_result(room, parsed).await;
+    if let PushResult::Message { agent, .. } = &mut result {
+        *agent = crate::agent::envelope(json, false).map(|json| {
+            Box::new(PushAgent {
+                json,
+                edit_of: None,
+            })
+        });
     }
     result
 }
@@ -1714,6 +1809,7 @@ pub(crate) async fn push_result(
         image,
         is_direct: identity.is_direct,
         ts: parsed.origin_server_ts().0.into(),
+        agent: None,
     }
 }
 
@@ -3868,6 +3964,60 @@ mod read_tests {
         assert_eq!(marker.ts, None);
         assert_eq!(loom.fully_read("!never:loom.test").await.unwrap(), None);
         assert!(loom.fully_read("!gone:loom.test").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn only_the_original_sender_can_update_an_agent_notice() {
+        use super::PushResult;
+        let server = MatrixMockServer::new().await;
+        let client = server.client_builder().build().await;
+        let _loom = crate::LoomClient::new(client.clone(), std::env::temp_dir());
+        let id = matrix_sdk::ruma::room_id!("!desk:loom.test");
+        let start = json!({"type":"m.room.message","sender":"@desk:loom.test","event_id":"$start",
+            "origin_server_ts":1,"content":{"msgtype":"m.notice","body":"Starting",
+                "org.fluxchat.agent":{"v":1,"state":"working"}}});
+        server.mock_sync().respond_with_code_and_json(200,
+            json!({"next_batch":"one","rooms":{"join":{id.as_str():{"timeline":{"events":[start]}}}}}))
+            .mount().await;
+        client.sync_once(Default::default()).await.unwrap();
+        let room = client.get_room(id).unwrap();
+        let (cache, _keep) = client.event_cache().unwrap().room(id).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while cache.events().await.unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let result = async |raw: &serde_json::Value| {
+            let parsed = serde_json::from_value(raw.clone()).unwrap();
+            super::notice_result(&room, &parsed, &raw.to_string()).await
+        };
+        let PushResult::Message {
+            agent: Some(raw), ..
+        } = result(&start).await
+        else {
+            panic!("missing status")
+        };
+        assert!(raw.edit_of.is_none());
+        assert!(raw.json.contains("working"));
+        let mut edit = json!({"type":"m.room.message","sender":"@desk:loom.test","event_id":"$edit",
+            "origin_server_ts":2,"content":{"msgtype":"m.notice","body":"* fallback",
+                "m.relates_to":{"rel_type":"m.replace","event_id":"$start"},
+                "m.new_content":{"msgtype":"m.notice","body":"Finished","m.agent":{"v":1,"state":"done"}}}});
+        let PushResult::Message {
+            agent: Some(raw),
+            body: Some(body),
+            ..
+        } = result(&edit).await
+        else {
+            panic!("missing edit")
+        };
+        assert_eq!(raw.edit_of.as_deref(), Some("$start"));
+        assert_eq!(body, "Finished");
+        assert!(raw.json.contains("done"));
+        edit["sender"] = json!("@other:loom.test");
+        assert!(matches!(result(&edit).await, PushResult::Filtered));
     }
 
     #[tokio::test]

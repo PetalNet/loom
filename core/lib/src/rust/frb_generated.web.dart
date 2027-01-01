@@ -173,6 +173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AgentUpdate dco_decode_agent_update(dynamic raw);
+
+  @protected
   AlertLevel dco_decode_alert_level(dynamic raw);
 
   @protected
@@ -245,6 +248,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
 
   @protected
+  PushAgent dco_decode_box_push_agent(dynamic raw);
+
+  @protected
   BridgeDown dco_decode_bridge_down(dynamic raw);
 
   @protected
@@ -291,6 +297,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AgentUpdate> dco_decode_list_agent_update(dynamic raw);
 
   @protected
   List<BridgeDown> dco_decode_list_bridge_down(dynamic raw);
@@ -435,7 +444,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
+  PushAgent? dco_decode_opt_box_push_agent(dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
+  List<AgentUpdate>? dco_decode_opt_list_agent_update(dynamic raw);
 
   @protected
   Float32List? dco_decode_opt_list_prim_f_32_strict(dynamic raw);
@@ -463,6 +478,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PollAnswer dco_decode_poll_answer(dynamic raw);
+
+  @protected
+  PushAgent dco_decode_push_agent(dynamic raw);
 
   @protected
   PushPreview dco_decode_push_preview(dynamic raw);
@@ -759,6 +777,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AgentUpdate sse_decode_agent_update(SseDeserializer deserializer);
+
+  @protected
   AlertLevel sse_decode_alert_level(SseDeserializer deserializer);
 
   @protected
@@ -843,6 +864,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  PushAgent sse_decode_box_push_agent(SseDeserializer deserializer);
+
+  @protected
   BridgeDown sse_decode_bridge_down(SseDeserializer deserializer);
 
   @protected
@@ -889,6 +913,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AgentUpdate> sse_decode_list_agent_update(SseDeserializer deserializer);
 
   @protected
   List<BridgeDown> sse_decode_list_bridge_down(SseDeserializer deserializer);
@@ -1067,7 +1094,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  PushAgent? sse_decode_opt_box_push_agent(SseDeserializer deserializer);
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AgentUpdate>? sse_decode_opt_list_agent_update(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Float32List? sse_decode_opt_list_prim_f_32_strict(
@@ -1099,6 +1134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PollAnswer sse_decode_poll_answer(SseDeserializer deserializer);
+
+  @protected
+  PushAgent sse_decode_push_agent(SseDeserializer deserializer);
 
   @protected
   PushPreview sse_decode_push_preview(SseDeserializer deserializer);
@@ -1446,6 +1484,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_agent_update(AgentUpdate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_alert_level(AlertLevel self, SseSerializer serializer);
 
   @protected
@@ -1563,6 +1604,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_push_agent(PushAgent self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bridge_down(BridgeDown self, SseSerializer serializer);
 
   @protected
@@ -1612,6 +1656,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_agent_update(
+    List<AgentUpdate> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_bridge_down(
@@ -1857,7 +1907,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_push_agent(PushAgent? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_agent_update(
+    List<AgentUpdate>? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_list_prim_f_32_strict(
@@ -1897,6 +1956,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_poll_answer(PollAnswer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_push_agent(PushAgent self, SseSerializer serializer);
 
   @protected
   void sse_encode_push_preview(PushPreview self, SseSerializer serializer);

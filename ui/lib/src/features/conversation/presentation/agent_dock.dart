@@ -97,7 +97,11 @@ class AgentDock extends HookWidget {
                         child: Text(
                           waiting
                               ? "Waiting on you"
-                              : run.step ?? "Run details",
+                              : switch (run.steps) {
+                                  1 => "1 step",
+                                  final int count => "$count steps",
+                                  null => "Run details",
+                                },
                           style: theme.textTheme.labelLarge,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,

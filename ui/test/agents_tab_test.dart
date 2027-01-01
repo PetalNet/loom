@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/agent_badge.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/agent_turn.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -90,6 +91,78 @@ void main() {
     ).read(addressBookProvider(session)).setAgentAccount(sender, on: false);
     await t.pumpAndSettle();
     check(find.text("Running · 2 steps")).findsNothing();
+  });
+
+  testWidgets("only a marked sender gets an expandable progress row", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    await pick(t, "Marquee");
+    const status =
+        r'{"v":1,"run":"$r","state":"working","step":"Checking seats"}';
+    final at = DateTime.utc(2026, 12, 31);
+    session.receive(
+      _room,
+      "Waiting on the cinema",
+      at,
+      sender: "@other:example.org",
+      agentJson: status,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Checking seats")).findsNothing();
+    session.receive(
+      _room,
+      "Checking the seating plan",
+      at.add(const Duration(seconds: 1)),
+      sender: _agent,
+      agentJson: status,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Checking seats")).findsOne();
+    final Finder progress = find.ancestor(
+      of: find.text("Checking seats"),
+      matching: find.byType(AgentTurn),
+    );
+    Finder action(String label) => find
+        .descendant(of: progress, matching: find.byTooltip(label))
+        .hitTestable();
+    check(action("Copy reply")).findsNothing();
+    await pick(t, "Checking seats");
+    check(action("Copy reply")).findsOne();
+    check(action("React to reply")).findsOne();
+  });
+
+  testWidgets("Needs you finds a trusted prompt before its chat opens", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    const waiting = r'{"v":1,"state":"waiting","run":"$request"}';
+    final at = DateTime.utc(2026, 12, 31);
+    session.receive(
+      _room,
+      "Hold seats?",
+      at,
+      sender: _agent,
+      agentJson: waiting,
+    );
+    await t.pumpAndSettle();
+    await window(t, "Needs you");
+    check(find.text("Needs you 1")).findsOne();
+    check(find.text("Marquee")).findsOne();
+    check(find.text("Weather")).findsNothing();
+    await window(t, "Group by agent");
+    check(find.byTooltip("Group by status")).findsOne();
+    await ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+      listen: false,
+    ).read(addressBookProvider(session)).setAgentAccount(_agent, on: false);
+    await t.pumpAndSettle();
+    check(find.text("Needs you 0")).findsOne();
+    check(find.text("Hold seats?")).findsNothing();
   });
 
   testWidgets("a choice reacts once with the exact key on its own prompt", (

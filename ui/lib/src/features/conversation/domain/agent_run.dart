@@ -5,6 +5,8 @@ import "../../session/domain/session.dart";
 
 enum RunState { working, waiting, done, failed }
 
+typedef AgentStatus = ({Map<String, dynamic> data, String id, RunState state});
+
 typedef AgentChoice = ({String key, String label});
 
 /// A claim by a confirmed agent, never authority to run a command.
@@ -49,16 +51,9 @@ class AgentRun {
     ].join(" · ");
   }
 
-  static AgentRun? read(Event event, bool Function(String) trusted) {
-    final String? raw = event.agentJson;
-    final String? sender = event.sender;
-    if (raw == null ||
-        sender == null ||
-        event.delivery != Delivery.received ||
-        (event.kind != "text" && event.kind != "notice") ||
-        !trusted(sender)) {
-      return null;
-    }
+  /// Validate the envelope identically in the timeline and after decryption
+  /// of a push. Callers must check the sender before passing the claim.
+  static AgentStatus? parseStatus(String raw, String? eventId) {
     final Object? data;
     try {
       data = jsonDecode(raw);
@@ -75,7 +70,7 @@ class AgentRun {
       "failed" => RunState.failed,
       _ => null,
     };
-    final Object? id = data["run"] ?? event.eventId;
+    final Object? id = data["run"] ?? eventId;
     if (state == null ||
         id is! String ||
         !id.startsWith(r"$") ||
@@ -84,6 +79,25 @@ class AgentRun {
         id.contains(RegExp("[^!-~]"))) {
       return null;
     }
+
+    return (data: data, id: id, state: state);
+  }
+
+  static AgentRun? read(Event event, bool Function(String) trusted) {
+    final String? raw = event.agentJson;
+    final String? sender = event.sender;
+    if (raw == null ||
+        sender == null ||
+        event.delivery != Delivery.received ||
+        (event.kind != "text" && event.kind != "notice") ||
+        !trusted(sender)) {
+      return null;
+    }
+    final AgentStatus? status = parseStatus(raw, event.eventId);
+    if (status == null) return null;
+    final Map<String, dynamic> data = status.data;
+    final String id = status.id;
+    final RunState state = status.state;
 
     String? text(Object? value) {
       if (value is! String) return null;
@@ -162,4 +176,32 @@ AgentRun? activeRun(
     if (status.state == RunState.working) working ??= status;
   }
   return working;
+}
+
+/// Most recent effective events from the local room cache. The core's
+/// membership filter is a hint only. Recheck personal exclusions here.
+AgentRun? roomRun(RoomSummary room, bool Function(String) trusted) {
+  final List<AgentUpdate>? updates = room.agentUpdates;
+  if (updates == null || room.invite || room.isBridgeBot) return null;
+  final events = <Event>[
+    for (final update in updates)
+      if (trusted(update.sender) &&
+          update.ts >= BigInt.zero &&
+          update.ts <= BigInt.from(8640000000000000))
+        Event(
+          id: update.eventId,
+          eventId: update.eventId,
+          roomId: room.id,
+          sender: update.sender,
+          time: DateTime.fromMillisecondsSinceEpoch(
+            update.ts.toInt(),
+            isUtc: true,
+          ),
+          delivery: Delivery.received,
+          body: "",
+          agentJson: update.claim,
+        ),
+  ];
+  return activeRun(events, trusted) ??
+      events.map((e) => AgentRun.read(e, trusted)).nonNulls.firstOrNull;
 }

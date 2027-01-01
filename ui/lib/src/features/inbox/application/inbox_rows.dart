@@ -5,6 +5,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../../../shared/clock.dart";
+import "../../conversation/domain/agent_run.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../networks/registry.dart";
 import "../../people/application/address_book.dart";
@@ -182,6 +183,16 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   final ISet<String> agentChats = ref.watch(
     addressBookProvider(session).select((b) => b.agentChats),
   );
+  final ISet<String> busy = ref.watch(
+    addressBookProvider(session).select(
+      (contacts) => ISet({
+        for (final room in rooms.value ?? const <RoomSummary>[])
+          if (roomRun(room, contacts.isAgentUser)?.state
+              case RunState.working || RunState.waiting)
+            room.id,
+      }),
+    ),
+  );
   // A finished agent's chat archives itself: nobody there but agents, read,
   // not pinned and quiet. It is only listed so, with nothing written to the
   // room, and a new message brings it back.
@@ -190,7 +201,9 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           r.folder == Folder.inbox &&
           !r.pinned &&
           r.unread == 0 &&
-          r.contact.routes.every((e) => agentChats.contains(e.roomId)) &&
+          r.contact.routes.every(
+            (e) => agentChats.contains(e.roomId) && !busy.contains(e.roomId),
+          ) &&
           quietSince(
             r.latest.time,
             before: quietBefore,

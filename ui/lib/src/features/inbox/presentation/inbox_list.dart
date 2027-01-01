@@ -545,7 +545,7 @@ class _InboxList extends HookConsumerWidget {
                 if (filter.chats)
                   const SliverToBoxAdapter(child: _MovedNotice()),
               ],
-              if (!channels)
+              if (!channels && !agents)
                 SliverFadeTransition(
                   opacity: swap.shown,
                   sliver: _PinGrid(scope: scope),
@@ -560,6 +560,8 @@ class _InboxList extends HookConsumerWidget {
                 )
               else if (channels)
                 const _ChannelsView()
+              else if (agents && visible.isNotEmpty)
+                const _AgentMissions()
               else
                 SliverFadeTransition(
                   opacity: swap.shown,
@@ -831,7 +833,8 @@ class _EmptyInbox extends ConsumerWidget {
 /// the complete person and the same initial send route as the unfiltered row.
 void _open(BuildContext c, WidgetRef ref, InboxEntry entry) {
   ref.read(preferencesProvider.notifier).tick();
-  openChat(c, entry.person, room: entry.full.latest.roomId);
+  final AgentRun? mission = c.getInheritedWidgetOfExactType<_MissionLine>()?.run;
+  openChat(c, entry.person, room: mission?.event.roomId ?? entry.full.latest.roomId);
 }
 
 /// Chat-row long-press (stock1, 4); right-click on desktop and web. [at] is

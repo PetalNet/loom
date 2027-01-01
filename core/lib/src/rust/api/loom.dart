@@ -11,7 +11,7 @@ part 'loom.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `bridge`, `current`, `forget`, `init_native_logging`, `media`, `on_rt`, `preview`, `read_mark`, `refusal`, `room_move`, `session`, `share`, `shared`, `typer`, `view`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppEngine`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `ask`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 Future<String> beeperRequestCode({required String email}) =>
     RustLib.instance.api.crateApiLoomBeeperRequestCode(email: email);
@@ -806,6 +806,34 @@ abstract class SubscriptionCancellation implements RustOpaqueInterface {
       RustLib.instance.api.crateApiLoomSubscriptionCancellationCreate();
 }
 
+class AgentUpdate {
+  final String sender;
+  final String eventId;
+  final BigInt ts;
+  final String claim;
+
+  const AgentUpdate({
+    required this.sender,
+    required this.eventId,
+    required this.ts,
+    required this.claim,
+  });
+
+  @override
+  int get hashCode =>
+      sender.hashCode ^ eventId.hashCode ^ ts.hashCode ^ claim.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgentUpdate &&
+          runtimeType == other.runtimeType &&
+          sender == other.sender &&
+          eventId == other.eventId &&
+          ts == other.ts &&
+          claim == other.claim;
+}
+
 /// What alerts by default in one kind of chat (#253).
 enum AlertLevel {
   all,
@@ -1587,6 +1615,27 @@ class PollAnswer {
           mine == other.mine;
 }
 
+class PushAgent {
+  /// Bounded MSC4564 claim evaluated by the account's contact book.
+  final String json;
+
+  /// Edits stay silent unless the client confirms a trusted transition.
+  final String? editOf;
+
+  const PushAgent({required this.json, this.editOf});
+
+  @override
+  int get hashCode => json.hashCode ^ editOf.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PushAgent &&
+          runtimeType == other.runtimeType &&
+          json == other.json &&
+          editOf == other.editOf;
+}
+
 @freezed
 sealed class PushPreview with _$PushPreview {
   const PushPreview._();
@@ -1607,6 +1656,7 @@ sealed class PushPreview with _$PushPreview {
     String? image,
     required bool isDirect,
     required BigInt ts,
+    PushAgent? agent,
   }) = PushPreview_Message;
   const factory PushPreview.filtered() = PushPreview_Filtered;
   const factory PushPreview.redacted() = PushPreview_Redacted;
@@ -2213,6 +2263,7 @@ class RoomSummary {
   /// Joined members who may be agents by what `watch_agents` was last
   /// told. None while that cannot be said.
   final List<String>? agentMembers;
+  final List<AgentUpdate>? agentUpdates;
 
   const RoomSummary({
     required this.id,
@@ -2267,6 +2318,7 @@ class RoomSummary {
     this.pollAnswerLength = 200,
     this.pollRepeats = true,
     this.agentMembers,
+    this.agentUpdates,
   });
 
   @override
@@ -2322,7 +2374,8 @@ class RoomSummary {
       pollMaxAnswers.hashCode ^
       pollAnswerLength.hashCode ^
       pollRepeats.hashCode ^
-      agentMembers.hashCode;
+      agentMembers.hashCode ^
+      agentUpdates.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2380,7 +2433,8 @@ class RoomSummary {
           pollMaxAnswers == other.pollMaxAnswers &&
           pollAnswerLength == other.pollAnswerLength &&
           pollRepeats == other.pollRepeats &&
-          agentMembers == other.agentMembers;
+          agentMembers == other.agentMembers &&
+          agentUpdates == other.agentUpdates;
 }
 
 class RoomTrust {

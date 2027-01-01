@@ -44,6 +44,7 @@ import "../features/people/application/people.dart";
 import "../features/preview/application/preview.dart";
 import "../features/preview/data/mock_session.dart";
 import "../features/preview/presentation/reply_line_lab.dart";
+import "../features/push/application/agent_notice.dart";
 import "../features/push/application/matrix_delivery.dart";
 import "../features/push/application/push.dart";
 import "../features/push/application/web_notifications.dart";
@@ -248,6 +249,14 @@ class LoomApp extends HookConsumerWidget {
           return;
         }
         if (!policy.enabled) return log("disabled");
+        if (!AgentNotices.of(s).allows(
+          m,
+          n.roomId,
+          n.eventId,
+          (sender) => ref.read(addressBookProvider(s)).isAgentUser(sender),
+        )) {
+          return log("quiet agent update");
+        }
         final (String title, String body) = noticeText(
           asContact(m, ref.read(profilesProvider(s))),
           room: ref.read(roomNameProvider(s, n.roomId)),

@@ -21,6 +21,7 @@ import "../../../components/identity.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/clock.dart";
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
@@ -31,7 +32,9 @@ import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../application/message_selection.dart";
 import "../application/timeline_row.dart";
+import "../domain/agent_run.dart";
 import "../domain/sender_label.dart";
+import "agent_turn.dart";
 import "chat_history.dart";
 import "chat_visuals.dart";
 import "hover_actions.dart";
@@ -288,6 +291,38 @@ class _MessageRow extends ConsumerWidget {
     final bool selecting = ref.watch(
       messageSelectionProvider.select((s) => s.isNotEmpty),
     );
+    final bool editorial =
+        !own &&
+        !emoji &&
+        e.media == null &&
+        e.share == null &&
+        e.poll == null &&
+        (e.kind == "text" || e.kind == "notice") &&
+        e.sender != null &&
+        ref.watch(
+          addressBookProvider(session)
+              .select((book) => book.isAgentUser(e.sender!)),
+        );
+    final double width = editorial
+        ? (TimelinePane.widthOf(c) - 32).clamp(160.0, 840.0)
+        : bubbleMax(c, TimelinePane.widthOf(c));
+    Widget turn(Widget content) {
+      if (!editorial) return content;
+      return AgentTurn(
+        key: ValueKey((e.roomId, e.id)),
+        event: e,
+        run: AgentRun.read(
+          e,
+          ref.read(addressBookProvider(session)).isAgentUser,
+        ),
+        onReact: selecting || !actions.reacts(e) || r.reactions == false
+            ? null
+            : () => dialogs.openEmoji(e),
+        selecting: selecting,
+        child: content,
+      );
+    }
+
     return SelectableRow(
       events: picks,
       child: Padding(
@@ -399,64 +434,61 @@ class _MessageRow extends ConsumerWidget {
                                   c,
                                   key: bubbleKey,
                                   corners: corners,
-                                  maxWidth: bubbleMax(
-                                    c,
-                                    TimelinePane.widthOf(c),
-                                  ),
+                                  maxWidth: width,
                                   own: own,
                                   first: isFirstBubble,
                                   last: isLastBubble,
                                   tile:
+                                      editorial ||
                                       isTile(e) && !captioned ||
                                       emoji && e.delivery != Delivery.failed,
                                   // Rounded corners would cut into the glyphs,
                                   // and into a story's line; a share's card
                                   // rounds itself.
-                                  clip: !emoji && e.share == null,
+                                  clip: !editorial && !emoji && e.share == null,
                                   flush:
                                       links.isNotEmpty ||
                                       isAttachment(e) ||
                                       e.share != null,
                                   failed: e.delivery == Delivery.failed,
                                   mention: e.mentionsMe,
-                                  child: MessageContent(
-                                    head,
-                                    maxWidth: bubbleMax(
-                                      c,
-                                      TimelinePane.widthOf(c),
-                                    ),
-                                    links: links,
-                                    corners: corners,
-                                    onMenu: (p) => dialogs.openMenu(
+                                  child: turn(
+                                    MessageContent(
                                       head,
-                                      from: _onScreen(bubble),
-                                      at: p & Size.zero,
-                                    ),
-                                    stack: stack == null
-                                        ? null
-                                        : PhotoStack(
-                                            photos: stack.unlockView,
-                                            // A captioned bubble rounds what is
-                                            // in it.
-                                            corners: captioned
-                                                ? BorderRadius.zero
-                                                : corners,
-                                            arrival: anchors.joins[key],
-                                            aim: aim,
-                                            onOpen: (photo) => unawaited(
-                                              dialogs.openLightbox(photo),
-                                            ),
-                                            onMenu: (photo, cell, pointer) =>
-                                                unawaited(
-                                                  dialogs.openMenu(
-                                                    photo,
-                                                    from: _onScreen(cell),
-                                                    at: pointer == null
-                                                        ? null
-                                                        : pointer & Size.zero,
+                                      maxWidth: width,
+                                      links: links,
+                                      corners: corners,
+                                      onMenu: (p) => dialogs.openMenu(
+                                        head,
+                                        from: _onScreen(bubble),
+                                        at: p & Size.zero,
+                                      ),
+                                      stack: stack == null
+                                          ? null
+                                          : PhotoStack(
+                                              photos: stack.unlockView,
+                                              // A captioned bubble rounds what is
+                                              // in it.
+                                              corners: captioned
+                                                  ? BorderRadius.zero
+                                                  : corners,
+                                              arrival: anchors.joins[key],
+                                              aim: aim,
+                                              onOpen: (photo) => unawaited(
+                                                dialogs.openLightbox(photo),
+                                              ),
+                                              onMenu: (photo, cell, pointer) =>
+                                                  unawaited(
+                                                    dialogs.openMenu(
+                                                      photo,
+                                                      from: _onScreen(cell),
+                                                      at: pointer == null
+                                                          ? null
+                                                          : pointer & Size.zero,
+                                                    ),
                                                   ),
-                                                ),
-                                          ),
+                                            ),
+                                    ),
                                   ),
                                 ),
                               ),

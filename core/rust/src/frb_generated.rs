@@ -9292,6 +9292,22 @@ impl SseDecode for String {
     }
 }
 
+impl SseDecode for crate::api::loom::AgentUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_sender = <String>::sse_decode(deserializer);
+        let mut var_eventId = <String>::sse_decode(deserializer);
+        let mut var_ts = <u64>::sse_decode(deserializer);
+        let mut var_claim = <String>::sse_decode(deserializer);
+        return crate::api::loom::AgentUpdate {
+            sender: var_sender,
+            event_id: var_eventId,
+            ts: var_ts,
+            claim: var_claim,
+        };
+    }
+}
+
 impl SseDecode for crate::api::loom::AlertLevel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -9338,6 +9354,13 @@ impl SseDecode for crate::api::loom::BotCommand {
             4 => crate::api::loom::BotCommand::NotChecked,
             _ => unreachable!("Invalid variant for BotCommand: {}", inner),
         };
+    }
+}
+
+impl SseDecode for Box<crate::api::loom::PushAgent> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        return Box::new(<crate::api::loom::PushAgent>::sse_decode(deserializer));
     }
 }
 
@@ -9542,6 +9565,18 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::loom::AgentUpdate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::loom::AgentUpdate>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -10106,11 +10141,35 @@ impl SseDecode for Option<u64> {
     }
 }
 
+impl SseDecode for Option<Box<crate::api::loom::PushAgent>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Box<crate::api::loom::PushAgent>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<Vec<String>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<Vec<String>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::api::loom::AgentUpdate>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::api::loom::AgentUpdate>>::sse_decode(
+                deserializer,
+            ));
         } else {
             return None;
         }
@@ -10256,6 +10315,18 @@ impl SseDecode for crate::api::loom::PollAnswer {
     }
 }
 
+impl SseDecode for crate::api::loom::PushAgent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_json = <String>::sse_decode(deserializer);
+        let mut var_editOf = <Option<String>>::sse_decode(deserializer);
+        return crate::api::loom::PushAgent {
+            json: var_json,
+            edit_of: var_editOf,
+        };
+    }
+}
+
 impl SseDecode for crate::api::loom::PushPreview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -10271,6 +10342,8 @@ impl SseDecode for crate::api::loom::PushPreview {
                 let mut var_image = <Option<String>>::sse_decode(deserializer);
                 let mut var_isDirect = <bool>::sse_decode(deserializer);
                 let mut var_ts = <u64>::sse_decode(deserializer);
+                let mut var_agent =
+                    <Option<Box<crate::api::loom::PushAgent>>>::sse_decode(deserializer);
                 return crate::api::loom::PushPreview::Message {
                     room: var_room,
                     sender: var_sender,
@@ -10281,6 +10354,7 @@ impl SseDecode for crate::api::loom::PushPreview {
                     image: var_image,
                     is_direct: var_isDirect,
                     ts: var_ts,
+                    agent: var_agent,
                 };
             }
             1 => {
@@ -10648,6 +10722,8 @@ impl SseDecode for crate::api::loom::RoomSummary {
         let mut var_pollAnswerLength = <u32>::sse_decode(deserializer);
         let mut var_pollRepeats = <bool>::sse_decode(deserializer);
         let mut var_agentMembers = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_agentUpdates =
+            <Option<Vec<crate::api::loom::AgentUpdate>>>::sse_decode(deserializer);
         return crate::api::loom::RoomSummary {
             id: var_id,
             name: var_name,
@@ -10701,6 +10777,7 @@ impl SseDecode for crate::api::loom::RoomSummary {
             poll_answer_length: var_pollAnswerLength,
             poll_repeats: var_pollRepeats,
             agent_members: var_agentMembers,
+            agent_updates: var_agentUpdates,
         };
     }
 }
@@ -11798,6 +11875,26 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<SubscriptionCancellation>>
 }
 
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::AgentUpdate {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.sender.into_into_dart().into_dart(),
+            self.event_id.into_into_dart().into_dart(),
+            self.ts.into_into_dart().into_dart(),
+            self.claim.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::AgentUpdate {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::AgentUpdate>
+    for crate::api::loom::AgentUpdate
+{
+    fn into_into_dart(self) -> crate::api::loom::AgentUpdate {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::AlertLevel {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -12314,6 +12411,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::PollAnswer>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::loom::PushAgent {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.json.into_into_dart().into_dart(),
+            self.edit_of.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::loom::PushAgent {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::loom::PushAgent>
+    for crate::api::loom::PushAgent
+{
+    fn into_into_dart(self) -> crate::api::loom::PushAgent {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -12327,6 +12442,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
                 image,
                 is_direct,
                 ts,
+                agent,
             } => [
                 0.into_dart(),
                 room.into_into_dart().into_dart(),
@@ -12338,6 +12454,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::PushPreview {
                 image.into_into_dart().into_dart(),
                 is_direct.into_into_dart().into_dart(),
                 ts.into_into_dart().into_dart(),
+                agent.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::loom::PushPreview::Filtered => [1.into_dart()].into_dart(),
@@ -12710,6 +12827,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::loom::RoomSummary {
             self.poll_answer_length.into_into_dart().into_dart(),
             self.poll_repeats.into_into_dart().into_dart(),
             self.agent_members.into_into_dart().into_dart(),
+            self.agent_updates.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -13375,6 +13493,16 @@ impl SseEncode for String {
     }
 }
 
+impl SseEncode for crate::api::loom::AgentUpdate {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.sender, serializer);
+        <String>::sse_encode(self.event_id, serializer);
+        <u64>::sse_encode(self.ts, serializer);
+        <String>::sse_encode(self.claim, serializer);
+    }
+}
+
 impl SseEncode for crate::api::loom::AlertLevel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13424,6 +13552,13 @@ impl SseEncode for crate::api::loom::BotCommand {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for Box<crate::api::loom::PushAgent> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::loom::PushAgent>::sse_encode(*self, serializer);
     }
 }
 
@@ -13590,6 +13725,16 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::loom::AgentUpdate> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::loom::AgentUpdate>::sse_encode(item, serializer);
         }
     }
 }
@@ -14051,12 +14196,32 @@ impl SseEncode for Option<u64> {
     }
 }
 
+impl SseEncode for Option<Box<crate::api::loom::PushAgent>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Box<crate::api::loom::PushAgent>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<Vec<String>> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <Vec<String>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<Vec<crate::api::loom::AgentUpdate>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::loom::AgentUpdate>>::sse_encode(value, serializer);
         }
     }
 }
@@ -14156,6 +14321,14 @@ impl SseEncode for crate::api::loom::PollAnswer {
     }
 }
 
+impl SseEncode for crate::api::loom::PushAgent {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.json, serializer);
+        <Option<String>>::sse_encode(self.edit_of, serializer);
+    }
+}
+
 impl SseEncode for crate::api::loom::PushPreview {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -14170,6 +14343,7 @@ impl SseEncode for crate::api::loom::PushPreview {
                 image,
                 is_direct,
                 ts,
+                agent,
             } => {
                 <i32>::sse_encode(0, serializer);
                 <String>::sse_encode(room, serializer);
@@ -14181,6 +14355,7 @@ impl SseEncode for crate::api::loom::PushPreview {
                 <Option<String>>::sse_encode(image, serializer);
                 <bool>::sse_encode(is_direct, serializer);
                 <u64>::sse_encode(ts, serializer);
+                <Option<Box<crate::api::loom::PushAgent>>>::sse_encode(agent, serializer);
             }
             crate::api::loom::PushPreview::Filtered => {
                 <i32>::sse_encode(1, serializer);
@@ -14479,6 +14654,7 @@ impl SseEncode for crate::api::loom::RoomSummary {
         <u32>::sse_encode(self.poll_answer_length, serializer);
         <bool>::sse_encode(self.poll_repeats, serializer);
         <Option<Vec<String>>>::sse_encode(self.agent_members, serializer);
+        <Option<Vec<crate::api::loom::AgentUpdate>>>::sse_encode(self.agent_updates, serializer);
     }
 }
 
