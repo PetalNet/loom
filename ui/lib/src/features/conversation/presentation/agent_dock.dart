@@ -21,11 +21,13 @@ class AgentDock extends HookWidget {
     required this.run,
     required this.onChoice,
     this.onReject,
+    this.childRuns,
     super.key,
   });
   final AgentRun run;
   final AnswerAgent? onChoice;
   final AnswerAgent? onReject;
+  final Widget? childRuns;
 
   @override
   Widget build(BuildContext context) {
@@ -203,6 +205,7 @@ class AgentDock extends HookWidget {
                     ],
                   ),
                 ),
+                ?childRuns,
                 if (waiting)
                   Text(
                     sender,

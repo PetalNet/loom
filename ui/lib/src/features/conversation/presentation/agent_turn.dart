@@ -25,9 +25,11 @@ class AgentTurn extends HookWidget {
     required this.onReact,
     required this.selecting,
     required this.child,
+    this.revert,
     super.key,
   });
   final Event event;
+  final Future<bool> Function(bool)? revert;
   final AgentRun? run;
   final VoidCallback? onReact;
   final bool selecting;
@@ -36,6 +38,8 @@ class AgentTurn extends HookWidget {
   @override
   Widget build(BuildContext c) {
     final ValueNotifier<bool> open = useState(false);
+    final ValueNotifier<bool> pending = useState(false);
+    final ValueNotifier<String?> result = useState<String?>(null);
     final ColorScheme colors = Theme.of(c).colorScheme;
     final AgentRun? status = run;
     final List<AgentTool> tools = status == null
@@ -135,10 +139,42 @@ class AgentTurn extends HookWidget {
                     onPressed: onReact,
                     icon: const Icon(Symbols.add_reaction_rounded),
                   ),
+                if (revert != null)
+                  PopupMenuButton<bool>(
+                    enabled: !pending.value,
+                    tooltip: "Undo options",
+                    icon: const Icon(Symbols.undo_rounded, size: 16),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: false, child: Text("Undo to here")),
+                      PopupMenuItem(
+                        value: true,
+                        child: Text("Clear staged undo"),
+                      ),
+                    ],
+                    onSelected: (clear) async {
+                      if (pending.value) return;
+                      pending.value = true;
+                      try {
+                        if (await revert!(clear) && c.mounted) {
+                          result.value = clear
+                              ? "Asked to clear undo"
+                              : "Asked to stage undo";
+                        }
+                      } on Object {
+                        if (c.mounted) {
+                          result.value = "Check the chat before retrying.";
+                        }
+                      } finally {
+                        if (c.mounted) pending.value = false;
+                      }
+                    },
+                  ),
                 const SizedBox(width: 6),
                 Flexible(child: Ago(event.time, style: label)),
               ],
             ),
+          if (revert != null && result.value != null)
+            Text(result.value!, style: label),
         ],
       ),
     );
@@ -151,6 +187,9 @@ class AgentTurn extends HookWidget {
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(DiagnosticsProperty<AgentRun>("run", run))
       ..add(FlagProperty("selecting", value: selecting, ifTrue: "selecting"))
+      ..add(
+        ObjectFlagProperty<Future<bool> Function(bool)?>.has("revert", revert),
+      )
       ..add(ObjectFlagProperty<VoidCallback?>.has("onReact", onReact));
   }
 }

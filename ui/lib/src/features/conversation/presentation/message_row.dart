@@ -1,4 +1,5 @@
 import "dart:async";
+import "dart:convert";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
@@ -17,6 +18,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
+import "../../../components/confirm_dialog.dart";
 import "../../../components/identity.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/clock.dart";
@@ -32,6 +34,7 @@ import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../application/message_selection.dart";
 import "../application/timeline_row.dart";
+import "../domain/agent_parts.dart";
 import "../domain/agent_run.dart";
 import "../domain/sender_label.dart";
 import "agent_turn.dart";
@@ -310,13 +313,61 @@ class _MessageRow extends ConsumerWidget {
     @Dependencies([currentChat, ChatHistory])
     Widget turn(Widget content) {
       if (!editorial) return content;
+      final String? target = e.eventId;
+      final AgentRun? run = AgentRun.read(
+        e,
+        ref.read(addressBookProvider(session)).isAgentUser,
+      );
+      final bool supportsUndo =
+          run != null &&
+          target != null &&
+          AgentParts(e).revert &&
+          ref.watch(
+            currentChatProvider.select((chat) => chat.thread == null),
+          ) &&
+          session is AgentMessages &&
+          ref.watch(
+            roomMapProvider(session)
+                .select((rooms) => rooms.value?[e.roomId]?.encrypted == true),
+          );
+      Future<bool> revert(bool clear) async {
+        if (!supportsUndo ||
+            !await c.confirm(
+              title: clear ? "Clear staged undo?" : "Undo to here?",
+              action: clear ? "Clear" : "Stage undo",
+              note: clear ? "Ask the agent to restore the staged changes." : "The agent may restore files to this point. This does not commit the undo.",
+              subject: Text(
+                e.body,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ) ||
+            !c.mounted ||
+            !ref.read(addressBookProvider(session)).isAgentUser(e.sender!) ||
+            ref.read(roomMapProvider(session)).value?[e.roomId]?.encrypted !=
+                true ||
+            !ref.read(timelineListProvider(session, personId)).contains(e)) {
+          return false;
+        }
+        await (session as AgentMessages).sendAgentMessage(
+          roomId: e.roomId,
+          body: clear ? "Clear staged undo" : "Stage undo to this turn",
+          field: "dev.petalnet.loom.control",
+          data: jsonEncode({
+            "v": 1,
+            "action": clear ? "revert_clear" : "revert_stage",
+            "event_id": target,
+          }),
+          replyTo: target,
+        );
+        return true;
+      }
+
       return AgentTurn(
         key: ValueKey((e.roomId, e.id)),
         event: e,
-        run: AgentRun.read(
-          e,
-          ref.read(addressBookProvider(session)).isAgentUser,
-        ),
+        run: run,
+        revert: supportsUndo ? revert : null,
         onReact: selecting || !actions.reacts(e) || r.reactions == false
             ? null
             : () => dialogs.openEmoji(e),

@@ -5,6 +5,14 @@ import "../../session/domain/session.dart";
 
 typedef AgentModel = ({String id, String label, bool active});
 typedef AgentCommand = ({String name, String description});
+typedef ChildRun = ({
+  String id,
+  String title,
+  String state,
+  String? room,
+  String? cancel,
+  double? cost,
+});
 typedef AgentTask = ({String text, String state});
 typedef AgentTool = ({String name, String state, String? detail});
 typedef AgentMap = Map<String, dynamic>;
@@ -69,8 +77,41 @@ class AgentParts {
         }
       }
     }
+    final childrenSeen = <String>{};
+    for (final AgentMap item in _items(run["subagents"])) {
+      final String? id = _text(item["id"]);
+      final String? title = _text(item["title"]);
+      final String? status = _text(item["status"]);
+      if (id == null ||
+          title == null ||
+          status == null ||
+          !const {
+            "pending",
+            "running",
+            "completed",
+            "error",
+            "cancelled",
+          }.contains(status) ||
+          !childrenSeen.add(id)) {
+        continue;
+      }
+      final Object? cost = item["cost_usd"];
+      children.add((
+        id: id,
+        title: title,
+        state: status,
+        room: _text(item["room_id"], limit: 255),
+        cancel: status == "running"
+            ? _text(item["cancel_key"], limit: 255)
+            : null,
+        cost: cost is num && cost.isFinite && cost >= 0
+            ? cost.toDouble()
+            : null,
+      ));
+    }
     final Object? controls = run["controls"];
     if (controls is! AgentMap) return;
+    revert = controls["revert_supported"] == true;
     cancelKey = _text(controls["cancel_key"], limit: 255);
     if (controls["delivery"] case final List<Object?> modes) {
       delivery.addAll(const ["steer", "queue"].where(modes.contains));
@@ -101,6 +142,8 @@ class AgentParts {
     }
   }
 
+  final children = <ChildRun>[];
+  bool revert = false;
   final models = <AgentModel>[];
   final delivery = <String>[];
   final commands = <AgentCommand>[];
