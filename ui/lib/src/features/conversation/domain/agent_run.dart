@@ -177,3 +177,31 @@ AgentRun? activeRun(
   }
   return working;
 }
+
+/// Most recent effective events from the local room cache. The core's
+/// membership filter is a hint only. Recheck personal exclusions here.
+AgentRun? roomRun(RoomSummary room, bool Function(String) trusted) {
+  final List<AgentUpdate>? updates = room.agentUpdates;
+  if (updates == null || room.invite || room.isBridgeBot) return null;
+  final events = <Event>[
+    for (final update in updates)
+      if (trusted(update.sender) &&
+          update.ts >= BigInt.zero &&
+          update.ts <= BigInt.from(8640000000000000))
+        Event(
+          id: update.eventId,
+          eventId: update.eventId,
+          roomId: room.id,
+          sender: update.sender,
+          time: DateTime.fromMillisecondsSinceEpoch(
+            update.ts.toInt(),
+            isUtc: true,
+          ),
+          delivery: Delivery.received,
+          body: "",
+          agentJson: update.claim,
+        ),
+  ];
+  return activeRun(events, trusted) ??
+      events.map((e) => AgentRun.read(e, trusted)).nonNulls.firstOrNull;
+}

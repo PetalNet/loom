@@ -163,6 +163,14 @@ pub struct RoomSummary {
     /// Joined members who may be agents by what `watch_agents` was last
     /// told. None while that cannot be said.
     pub agent_members: Option<Vec<String>>,
+    pub agent_updates: Option<Vec<AgentUpdate>>,
+}
+
+pub struct AgentUpdate {
+    pub sender: String,
+    pub event_id: String,
+    pub ts: u64,
+    pub claim: String,
 }
 
 /// Someone typing; `avatar` is a media source for `LoomSession.mediaBytes`.
@@ -1211,6 +1219,17 @@ impl LoomSession {
                             poll_answer_length: r.poll_answer_length,
                             poll_repeats: r.poll_repeats,
                             agent_members: r.agent_members,
+                            agent_updates: r.agent_updates.map(|events| {
+                                events
+                                    .into_iter()
+                                    .map(|e| AgentUpdate {
+                                        sender: e.sender,
+                                        event_id: e.event_id,
+                                        ts: e.ts,
+                                        claim: e.claim,
+                                    })
+                                    .collect()
+                            }),
                         })
                         .collect(),
                 })

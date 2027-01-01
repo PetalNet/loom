@@ -1657,6 +1657,18 @@ echo "$sheets sheets written to $out"''';
             isDirect: p.kind != Kind.channels && !placed.containsKey(r.roomId),
             dmUser: dmUsers[r.roomId],
             agentMembers: _agentMembers(r.roomId),
+            agentUpdates: [
+              for (final event in _events[p.id]?.reversed ?? const <Event>[])
+                if (event.roomId == r.roomId &&
+                    event.agentJson != null &&
+                    event.sender != null)
+                  AgentUpdate(
+                    sender: event.sender!,
+                    eventId: event.eventId ?? "\$${event.id}",
+                    ts: BigInt.from(event.time.millisecondsSinceEpoch),
+                    claim: event.agentJson!,
+                  ),
+            ],
             memberCount:
                 memberCounts[r.roomId] ??
                 (p.kind != Kind.channels && !placed.containsKey(r.roomId)

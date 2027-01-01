@@ -129,6 +129,15 @@ Update the prompt's own state with `m.replace` when answered or expired.
 A local reaction confirms a selection. Wait for the agent to report execution.
 
 
+### Status in the Agents list
+
+The inbox uses local room history without opening a chat or requesting more
+events from the server. It scans up to 512 recent cached events and retains
+up to 32 effective status messages per room. A missing status is inconclusive.
+Keep each open decision on a separate event and edit it closed. A waiting
+prompt takes priority over running work. The list also uses the latest
+`result` as a summary when supplied.
+
 ### Notification delivery
 
 Loom checks the local sender mark after decryption. Working updates stay

@@ -92,6 +92,37 @@ void main() {
     check(find.text("Running · 2 steps")).findsNothing();
   });
 
+  testWidgets("Needs you finds a trusted prompt before its chat opens", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    const waiting = r'{"v":1,"state":"waiting","run":"$request"}';
+    final at = DateTime.utc(2026, 12, 31);
+    session.receive(
+      _room,
+      "Hold seats?",
+      at,
+      sender: _agent,
+      agentJson: waiting,
+    );
+    await t.pumpAndSettle();
+    await window(t, "Needs you");
+    check(find.text("Needs you 1")).findsOne();
+    check(find.text("Marquee")).findsOne();
+    check(find.text("Weather")).findsNothing();
+    await window(t, "Group by agent");
+    check(find.byTooltip("Group by status")).findsOne();
+    await ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+      listen: false,
+    ).read(addressBookProvider(session)).setAgentAccount(_agent, on: false);
+    await t.pumpAndSettle();
+    check(find.text("Needs you 0")).findsOne();
+    check(find.text("Hold seats?")).findsNothing();
+  });
+
   testWidgets("a choice reacts once with the exact key on its own prompt", (
     t,
   ) async {

@@ -7126,6 +7126,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AgentUpdate dco_decode_agent_update(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return AgentUpdate(
+      sender: dco_decode_String(arr[0]),
+      eventId: dco_decode_String(arr[1]),
+      ts: dco_decode_u_64(arr[2]),
+      claim: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
   AlertLevel dco_decode_alert_level(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return AlertLevel.values[raw as int];
@@ -7434,6 +7448,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<AgentUpdate> dco_decode_list_agent_update(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_agent_update).toList();
   }
 
   @protected
@@ -7773,6 +7793,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
+  }
+
+  @protected
+  List<AgentUpdate>? dco_decode_opt_list_agent_update(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_agent_update(raw);
   }
 
   @protected
@@ -8158,8 +8184,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoomSummary dco_decode_room_summary(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 52)
-      throw Exception('unexpected arr length: expect 52 but see ${arr.length}');
+    if (arr.length != 53)
+      throw Exception('unexpected arr length: expect 53 but see ${arr.length}');
     return RoomSummary(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -8213,6 +8239,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pollAnswerLength: dco_decode_u_32(arr[49]),
       pollRepeats: dco_decode_bool(arr[50]),
       agentMembers: dco_decode_opt_list_String(arr[51]),
+      agentUpdates: dco_decode_opt_list_agent_update(arr[52]),
     );
   }
 
@@ -8806,6 +8833,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AgentUpdate sse_decode_agent_update(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_sender = sse_decode_String(deserializer);
+    var var_eventId = sse_decode_String(deserializer);
+    var var_ts = sse_decode_u_64(deserializer);
+    var var_claim = sse_decode_String(deserializer);
+    return AgentUpdate(
+      sender: var_sender,
+      eventId: var_eventId,
+      ts: var_ts,
+      claim: var_claim,
+    );
+  }
+
+  @protected
   AlertLevel sse_decode_alert_level(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
@@ -9140,6 +9182,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<AgentUpdate> sse_decode_list_agent_update(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <AgentUpdate>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_agent_update(deserializer));
     }
     return ans_;
   }
@@ -9731,6 +9785,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<AgentUpdate>? sse_decode_opt_list_agent_update(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_agent_update(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   Float32List? sse_decode_opt_list_prim_f_32_strict(
     SseDeserializer deserializer,
   ) {
@@ -10221,6 +10288,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_pollAnswerLength = sse_decode_u_32(deserializer);
     var var_pollRepeats = sse_decode_bool(deserializer);
     var var_agentMembers = sse_decode_opt_list_String(deserializer);
+    var var_agentUpdates = sse_decode_opt_list_agent_update(deserializer);
     return RoomSummary(
       id: var_id,
       name: var_name,
@@ -10274,6 +10342,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       pollAnswerLength: var_pollAnswerLength,
       pollRepeats: var_pollRepeats,
       agentMembers: var_agentMembers,
+      agentUpdates: var_agentUpdates,
     );
   }
 
@@ -11086,6 +11155,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_agent_update(AgentUpdate self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.sender, serializer);
+    sse_encode_String(self.eventId, serializer);
+    sse_encode_u_64(self.ts, serializer);
+    sse_encode_String(self.claim, serializer);
+  }
+
+  @protected
   void sse_encode_alert_level(AlertLevel self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
@@ -11399,6 +11477,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_agent_update(
+    List<AgentUpdate> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_agent_update(item, serializer);
     }
   }
 
@@ -11956,6 +12046,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_list_agent_update(
+    List<AgentUpdate>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_agent_update(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_prim_f_32_strict(
     Float32List? self,
     SseSerializer serializer,
@@ -12341,6 +12444,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.pollAnswerLength, serializer);
     sse_encode_bool(self.pollRepeats, serializer);
     sse_encode_opt_list_String(self.agentMembers, serializer);
+    sse_encode_opt_list_agent_update(self.agentUpdates, serializer);
   }
 
   @protected

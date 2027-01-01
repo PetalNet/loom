@@ -360,6 +360,7 @@ pub struct RoomSummary {
     /// None while that cannot be said, because nothing has been told yet or
     /// the room's members have not all come.
     pub agent_members: Option<Vec<String>>,
+    pub agent_updates: Option<Vec<agent::AgentUpdate>>,
 }
 
 /// What a room's network can carry (#402). Bridges state it in
@@ -3249,6 +3250,11 @@ impl LoomClient {
                                 }
                                 _ => agents::members(&room, &row, watched.as_ref()).await,
                             };
+                        }
+                        if rewatch || !kept {
+                            row.agent_updates = agent::updates(
+                                &room, row.agent_members.as_deref().unwrap_or_default(), muted, hidden,
+                            ).await;
                         }
                         (room, row, of, listening, had)
                     }
@@ -8340,6 +8346,7 @@ async fn summarize_in(
         poll_repeats: features.poll_repeats,
         // Filled in by the room list, which knows what is watched for.
         agent_members: None,
+        agent_updates: None,
     };
     if !row.invite {
         return (row, of);

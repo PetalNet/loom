@@ -171,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AgentUpdate dco_decode_agent_update(dynamic raw);
+
+  @protected
   AlertLevel dco_decode_alert_level(dynamic raw);
 
   @protected
@@ -289,6 +292,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<AgentUpdate> dco_decode_list_agent_update(dynamic raw);
 
   @protected
   List<BridgeDown> dco_decode_list_bridge_down(dynamic raw);
@@ -434,6 +440,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
+  List<AgentUpdate>? dco_decode_opt_list_agent_update(dynamic raw);
 
   @protected
   Float32List? dco_decode_opt_list_prim_f_32_strict(dynamic raw);
@@ -757,6 +766,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AgentUpdate sse_decode_agent_update(SseDeserializer deserializer);
+
+  @protected
   AlertLevel sse_decode_alert_level(SseDeserializer deserializer);
 
   @protected
@@ -887,6 +899,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AgentUpdate> sse_decode_list_agent_update(SseDeserializer deserializer);
 
   @protected
   List<BridgeDown> sse_decode_list_bridge_down(SseDeserializer deserializer);
@@ -1066,6 +1081,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<AgentUpdate>? sse_decode_opt_list_agent_update(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Float32List? sse_decode_opt_list_prim_f_32_strict(
@@ -1444,6 +1464,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_agent_update(AgentUpdate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_alert_level(AlertLevel self, SseSerializer serializer);
 
   @protected
@@ -1610,6 +1633,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_agent_update(
+    List<AgentUpdate> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_bridge_down(
@@ -1856,6 +1885,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_agent_update(
+    List<AgentUpdate>? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_list_prim_f_32_strict(

@@ -63,6 +63,7 @@ import "../../../components/unfold.dart";
 import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/carried.dart";
+import "../../conversation/domain/agent_run.dart";
 import "../../conversation/domain/verification_code.dart";
 import "../../conversation/presentation/body_text.dart";
 import "../../conversation/presentation/chat_visuals.dart" show headerSurface;
@@ -101,6 +102,7 @@ import "swipe_row.dart";
 import "thread_track.dart";
 import "view_switcher.dart";
 
+part "agent_missions.dart";
 part "channels_view.dart";
 part "inbox_list.dart";
 part "pin_board.dart";
@@ -767,7 +769,9 @@ class _InboxRow extends HookWidget {
       );
     }
 
-    Widget content({required bool hero}) => Padding(
+    final _MissionLine? mission =
+        c.dependOnInheritedWidgetOfExactType<_MissionLine>();
+    Widget regular({required bool hero}) => Padding(
       padding: compact
           ? const EdgeInsets.fromLTRB(12, 8, 16, 8)
           : const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -838,6 +842,16 @@ class _InboxRow extends HookWidget {
         ],
       ),
     );
+    Widget content({required bool hero}) {
+      if (mission != null && !failed && !invite) {
+        return _missionContent(
+          c, mission, contact, preview.value ?? "", unread, time,
+          pickable, hero, hovered.value && actions.isNotEmpty,
+        );
+      }
+      return regular(hero: hero);
+    }
+
     return MouseRegion(
       onEnter: (e) => hovered.value = e.kind == PointerDeviceKind.mouse,
       onExit: (_) => hovered.value = false,

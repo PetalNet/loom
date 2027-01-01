@@ -806,6 +806,34 @@ abstract class SubscriptionCancellation implements RustOpaqueInterface {
       RustLib.instance.api.crateApiLoomSubscriptionCancellationCreate();
 }
 
+class AgentUpdate {
+  final String sender;
+  final String eventId;
+  final BigInt ts;
+  final String claim;
+
+  const AgentUpdate({
+    required this.sender,
+    required this.eventId,
+    required this.ts,
+    required this.claim,
+  });
+
+  @override
+  int get hashCode =>
+      sender.hashCode ^ eventId.hashCode ^ ts.hashCode ^ claim.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AgentUpdate &&
+          runtimeType == other.runtimeType &&
+          sender == other.sender &&
+          eventId == other.eventId &&
+          ts == other.ts &&
+          claim == other.claim;
+}
+
 /// What alerts by default in one kind of chat (#253).
 enum AlertLevel {
   all,
@@ -2219,6 +2247,7 @@ class RoomSummary {
   /// Joined members who may be agents by what `watch_agents` was last
   /// told. None while that cannot be said.
   final List<String>? agentMembers;
+  final List<AgentUpdate>? agentUpdates;
 
   const RoomSummary({
     required this.id,
@@ -2273,6 +2302,7 @@ class RoomSummary {
     this.pollAnswerLength = 200,
     this.pollRepeats = true,
     this.agentMembers,
+    this.agentUpdates,
   });
 
   @override
@@ -2328,7 +2358,8 @@ class RoomSummary {
       pollMaxAnswers.hashCode ^
       pollAnswerLength.hashCode ^
       pollRepeats.hashCode ^
-      agentMembers.hashCode;
+      agentMembers.hashCode ^
+      agentUpdates.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2386,7 +2417,8 @@ class RoomSummary {
           pollMaxAnswers == other.pollMaxAnswers &&
           pollAnswerLength == other.pollAnswerLength &&
           pollRepeats == other.pollRepeats &&
-          agentMembers == other.agentMembers;
+          agentMembers == other.agentMembers &&
+          agentUpdates == other.agentUpdates;
 }
 
 class RoomTrust {
