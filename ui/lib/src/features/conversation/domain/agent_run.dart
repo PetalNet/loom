@@ -111,7 +111,8 @@ class AgentRun {
         }) {
           final String? shown = text(label);
           if (shown != null &&
-              key.isNotEmpty &&
+              shown == label &&
+              plainName(key, max: 255).isNotEmpty &&
               key.length <= 255 &&
               keys.add(key) &&
               labels.add(shown)) {

@@ -55,9 +55,12 @@ import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
 import "../application/members.dart";
+import "../application/message_actions.dart";
 import "../application/quoted.dart";
 import "../application/timeline.dart";
+import "../domain/agent_run.dart";
 import "../domain/sender_label.dart";
+import "agent_dock.dart";
 import "body_text.dart";
 import "chat_controls.dart";
 import "chat_history.dart";
@@ -82,6 +85,7 @@ import "voice_bar.dart";
   chatRooms,
   networkNames,
   Composer,
+  MessageActions,
   ChatHistory,
 ])
 class ComposerBar extends HookConsumerWidget {
@@ -281,6 +285,42 @@ class ComposerBar extends HookConsumerWidget {
             .select((rooms) => adapter.canPoll(rooms.value?[route.roomId])),
       ),
     );
+    // A choice must go back to the sender on this route, even when
+    // the contact merges several networks into one timeline.
+    final AddressBook book = ref.watch(addressBookProvider(session));
+    final TimelineListProvider events = timelineListProvider(
+      session,
+      p.id,
+      thread: thread,
+    );
+    final AgentRun? run = book.agentsShown
+        ? activeRun(
+            ref.watch(events).reversed.where((e) => e.roomId == route.roomId),
+            book.isAgentUser,
+          )
+        : null;
+    final MessageActions actions = ref.watch(messageActionsProvider.notifier);
+    @Dependencies([chatRoute])
+    Future<bool> answer(AgentRun prompt, String key) async {
+      final Event target = prompt.event;
+      final Event? now = ref
+          .read(events)
+          .where((e) => e.roomId == target.roomId && e.id == target.id)
+          .firstOrNull;
+      if (now == null ||
+          now != target ||
+          !actions.reacts(now) ||
+          !ref.read(addressBookProvider(session)).isAgentUser(now.sender!) ||
+          ref.read(chatRouteProvider).roomId != now.roomId ||
+          !prompt.choices.any((choice) => choice.key == key) ||
+          prompt.choices.any(
+            (choice) => now.myReactions.containsKey(choice.key),
+          )) {
+        return false;
+      }
+      return await actions.sendReaction(now, key);
+    }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -295,6 +335,27 @@ class ComposerBar extends HookConsumerWidget {
           TextButton(
             onPressed: sendMedia,
             child: const Text("Retry failed attachments"),
+          ),
+        if (run != null &&
+            !state.recording &&
+            !state.dictating &&
+            state.editing == null &&
+            !state.hasMedia &&
+            !state.panel &&
+            !state.attaching)
+          Flexible(
+            child: AgentDock(
+              key: ValueKey((
+                run.event.roomId,
+                run.event.id,
+                run.event.agentJson,
+                run.event.body,
+              )),
+              run: run,
+              onChoice: run.event.eventId != null && actions.reacts(run.event)
+                  ? answer
+                  : null,
+            ),
           ),
         const _Shortcodes(),
         const _MentionPicker(),
@@ -527,6 +588,9 @@ class ComposerBar extends HookConsumerWidget {
                                 ? "Listening…"
                                 : state.picks.isNotEmpty
                                 ? "Add a caption"
+                                : run?.state == RunState.working &&
+                                      state.editing == null
+                                ? "Steer or ask"
                                 : c.hasRail
                                 ? "Message on ${names[route.roomId] ?? routeName(c, route)}"
                                 : "Message",

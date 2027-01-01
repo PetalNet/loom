@@ -115,13 +115,19 @@ class MessageActions extends _$MessageActions {
 
   /// Puts [emoji] on [e], or takes it off.
   Future<void> react(Event e, String emoji) async {
+    final bool sent = await sendReaction(e, emoji);
+    if (!sent) _favorites.remove((e.roomId, e.id, emoji));
+  }
+
+  /// Returns whether the SDK accepted the reaction so the prompt can
+  /// lock immediately, before the next timeline snapshot.
+  Future<bool> sendReaction(Event e, String emoji) {
     _tick();
-    final bool sent = await _run(
+    return _run(
       reactMessage((_session, e.roomId, e.id, emoji)),
       "Reaction not confirmed.",
       () => chat(e.roomId).react(e, emoji),
     );
-    if (!sent) _favorites.remove((e.roomId, e.id, emoji));
   }
 
   /// Votes for [answers] in the poll [e]; none takes the vote back (#237).

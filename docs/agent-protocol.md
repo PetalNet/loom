@@ -1,0 +1,370 @@
+# Connecting a Matrix agent to Loom
+
+An agent can use an ordinary Matrix account and a Matrix SDK with end-to-end
+encryption. It needs no Loom backend. Keep the message readable in Beeper and
+Element. Send the examples below as message **content**, before room encryption.
+Use your SDK for encryption, transaction IDs, retries and authenticated sync.
+
+## What works
+
+Loom reads [MSC4564](https://github.com/matrix-org/matrix-spec-proposals/pull/4564)
+status in open chats. The account owner must mark the sender as an agent or
+create a matching Matrix ID rule. A manual exclusion wins. Moving a room into
+Agents, choosing a display name or including JSON grants no permissions.
+
+1. Receive a request and retain its room, sender and event ID.
+2. Send one `m.room.message` with a useful `body`. Retain the returned status
+   event ID. Use `m.notice` for progress and coalesce frequent updates.
+3. Edit that status in place. Send a separate `m.text` prompt for decisions.
+4. Close each prompt by editing it. Finish the status and send a readable
+   answer. Use a normal message for important results because many clients
+   suppress notifications for edits and notices.
+
+### Start a run
+
+Attach the agent state object under `org.fluxchat.agent` (current unstable namespace) or `m.agent` (future stable) on `m.room.message` content, and inside `m.new_content` on `m.replace` edits. Loom reads both (`m.agent` takes precedence if both appear).
+
+```json
+{
+  "msgtype": "m.notice",
+  "body": "Running 128-thread contention suite (3 steps, 60%)",
+  "org.fluxchat.agent": {
+    "v": 1,
+    "run": "$user_request_event_id",
+    "state": "working",
+    "step": "Running 128-thread contention suite",
+    "steps": 3,
+    "progress": 0.6,
+    "model": "claude-sonnet-4-5",
+    "context": 0.42,
+    "cwd": "/workspace/ledger-service",
+    "cost_usd": 0.08
+  }
+}
+```
+
+Use version 1 and include a stable `run` for every associated message. Loom
+groups by room, sender and run. A missing run falls back to the message's own
+event ID, which cannot associate a separate prompt with the run. IDs start
+with `$` and contain 2–255 visible ASCII characters. The extension must be a
+JSON object no larger than 8192 bytes. Unknown versions and states leave the
+ordinary message intact.
+
+| Field | Wire value | Meaning |
+| --- | --- | --- |
+| `v` | integer `1` | Required parser version |
+| `run` | string | Request event ID |
+| `state` | `working`, `waiting`, `done` or `failed` | Required run state |
+| `step`, `steps` | string, nonnegative integer | Activity and number of steps observed so far |
+| `progress`, `context` | numbers from 0 to 1 | Completion and fraction of model context consumed |
+| `model`, `cwd` | strings | Optional model and working directory. Omit private paths |
+| `cost_usd` | nonnegative number | Cumulative cost in USD |
+| `result` | string | Optional one-line completion or failure summary |
+| `choices` | array of key and label pairs | Options for a waiting prompt |
+
+A progress fraction never implies a step total. Loom shows a count and
+percentage when supplied. Opening the status above the composer reveals
+available runtime details. The sender controls these claims.
+
+### Edit the status
+
+Send another `m.room.message` from the same account in the same room. Target
+the **original status** even on subsequent edits. Include the complete updated
+content. An accepted edit without the extension clears the previous status.
+
+```json
+{
+  "msgtype": "m.notice",
+  "body": "* Tests passed",
+  "m.relates_to": {"rel_type": "m.replace", "event_id": "$status"},
+  "m.new_content": {
+    "msgtype": "m.notice",
+    "body": "Tests passed",
+    "org.fluxchat.agent": {
+      "v": 1, "run": "$user_request_event_id", "state": "done",
+      "steps": 5, "progress": 1, "result": "Tests passed"
+    }
+  }
+}
+```
+
+### Ask for a decision
+
+```json
+{
+  "msgtype": "m.text",
+  "body": "Run the staging tests? React ✅ to run once or ❌ to skip.",
+  "org.fluxchat.agent": {
+    "v": 1, "run": "$user_request_event_id", "state": "waiting",
+    "choices": [
+      {"key": "❌", "label": "Skip"},
+      {"key": "✅", "label": "Run once"}
+    ]
+  }
+}
+```
+
+Provide unique, nonempty keys (up to 255 UTF-16 code units) and distinct
+readable single-line labels of at most 160 Unicode code points. Loom hides
+the entire list if a label would change during display sanitization. Plain text must describe the decision and its consequences.
+Use a fresh event for a changed decision. A waiting prompt with valid choices
+takes priority until closed, even after the main status finishes.
+
+In a writable chat with reactions enabled, an explicit tap sends an
+`m.reaction` on the **prompt**. Other clients can react with the same key.
+
+```json
+{
+  "m.relates_to": {
+    "rel_type": "m.annotation", "event_id": "$prompt", "key": "✅"
+  }
+}
+```
+
+The agent must verify the room, exact target ID, authorized responding account
+and exact key against a still-open prompt. Never infer approval from a label,
+a quoted reply or a reaction on another event. Atomically consume at most one
+answer. Deduplicate redeliveries and ignore expired or superseded requests.
+Update the prompt's own state with `m.replace` when answered or expired.
+A local reaction confirms a selection. Wait for the agent to report execution.
+
+
+## Draft extensions for bridge authors
+
+**This release has no support for the extensions below.** These proposed
+formats describe how a future client and bridge would interact. Keep using
+readable messages and MSC4564 until the client advertises support. Scope
+capabilities by user, room and device. Missing capabilities default to off.
+Authorize every incoming action independently of advertised capabilities.
+Keep sensitive tool output and credentials out of messages.
+
+### Optional OpenCode-Aligned Extensions (`dev.petalnet.loom.run`)
+Agents that expose richer session state may include optional `dev.petalnet.loom.run` alongside `org.fluxchat.agent`. The proposed client renders each control **only when advertised**:
+
+```json
+{
+  "dev.petalnet.loom.run": {
+    "v": 1,
+    "tools": [
+      { "id": "t1", "name": "Read file", "status": "completed", "detail": "RateLimiter.swift", "ms": 300 },
+      { "id": "t2", "name": "Run tests", "status": "running", "detail": "128-thread contention suite" }
+    ],
+    "todos": [
+      { "content": "Isolate race in TokenBucketLimiter", "status": "completed" },
+      { "content": "Run 128-thread contention suite", "status": "in_progress" }
+    ],
+    "diffs": [
+      { "file": "Sources/Ledger/RateLimiter.swift", "status": "modified", "additions": 14, "deletions": 6, "patch": "@@ -42,11 +42,19 @@ ..." }
+    ],
+    "subagents": [
+      { "id": "sub_1", "title": "Explore rate limiter callers", "status": "running", "room_id": "!child:example.com", "cost_usd": 0.02 }
+    ],
+    "controls": {
+      "cancel_key": "🛑",
+      "delivery": ["steer", "queue"],
+      "models": [
+        { "id": "anthropic/claude-sonnet-4-5#med", "label": "Sonnet · Med" },
+        { "id": "anthropic/claude-sonnet-4-5#high", "label": "Sonnet · High", "active": true }
+      ],
+      "commands": [
+        { "name": "plan", "description": "Switch to read-only planning" },
+        { "name": "compact", "description": "Compact conversation context" },
+        { "name": "undo", "description": "Revert last turn" }
+      ],
+      "revert_supported": true
+    }
+  }
+}
+```
+
+- **Tool statuses:** `"streaming" | "running" | "completed" | "error"` (OpenCode `ToolState`).
+- **Todo statuses:** `"pending" | "in_progress" | "completed" | "cancelled"` (OpenCode `todowrite`).
+- **User control commands (Loom -> Agent):** Sent as normal encrypted `m.room.message` (with plain-text fallback) carrying `dev.petalnet.loom.control`:
+  - Switch model/variant: `{ "v": 1, "action": "switch_model", "model": "anthropic/claude-sonnet-4-5#high" }`
+  - Steer vs Queue message: attach `dev.petalnet.loom.delivery: "steer" | "queue"` on the user's `m.room.message`
+  - Cancel active run: `m.reaction` with `cancel_key` on the active status event (or `dev.petalnet.loom.control: { "v": 1, "action": "interrupt", "run": "$run_id" }`)
+  - Revert turn: `{ "v": 1, "action": "revert_stage" | "revert_clear", "event_id": "$target_event_id" }`
+
+---
+
+### Tier 1 Native Declarative UI (`dev.petalnet.loom.ui`)
+
+Gated by the user's `tier1_ui` trust toggle (off by default).
+
+#### Message Schema
+```json
+{
+  "msgtype": "m.text",
+  "body": "Before I set up the project:\n1. How should portrait diffs wrap?\n- Auto-dedent hunks in portrait\n- Horizontal scroll only",
+  "dev.petalnet.loom.ui": {
+    "v": 1,
+    "id": "diff-wrap-q",
+    "rev": 1,
+    "base_rev": null,
+    "move": false,
+    "piece": "questions",
+    "title": "Portrait diff preferences",
+    "data": {
+      "questions": [
+        {
+          "id": "wrap",
+          "header": "Wrapping",
+          "question": "How should portrait diffs wrap?",
+          "multi": false,
+          "options": [
+            { "label": "Auto-dedent hunks in portrait", "description": "Strips shared leading spaces on phones" },
+            { "label": "Horizontal scroll only", "description": "Preserves raw file indentation" }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+#### Built-In Tier 1 `piece` Types
+- `questions`: Multi-step tabbed Q&A (2–6 options + automatic `"Other…"` free-text + Review/Submit; single single-select collapses to 1 tap).
+- `choices`: Single or multi-select option picker + optional `"Other…"`.
+- `form`: Typed fields (`text`, `select`, `toggle`, `number`, `date`).
+- `table`: Sortable/filterable structured table.
+- `cards` / `list`: Structured item cards with optional action buttons.
+- `chart`: Native Flutter line/bar/area chart.
+- `diagram`: Mermaid or structured diagram.
+
+#### In-Place Revisions & Patches
+- To update an existing widget, send either an `m.replace` edit OR a new `m.room.message` with the same `id`, `rev: prev + 1`, `base_rev: prev`, and either full `data` OR an RFC 6902 JSON Patch array in `patch`.
+- Scope IDs by room and sender. Reject invalid patches atomically. By default the widget updates in place at its **home** message and the new message displays a 1-line `UpdatePointer` (`Updated <Title> above · Show`). Set `move: true` to relocate home to the new message.
+- Users can step back through `< v1/2 >` in dimmed read-only mode.
+
+#### Receiving User UI Events (Loom -> Agent)
+Verify the responding user, room, target, schema and current revision. Deduplicate by `eid`.
+
+When a user submits a choice, form, question set, or widget action, Loom sends an encrypted `m.room.message` reply (`m.in_reply_to: { event_id: "$home_event_id" }`) with both a readable `body` and structured metadata:
+
+```json
+{
+  "msgtype": "m.text",
+  "body": "Answered Portrait diff preferences: Wrapping = Auto-dedent hunks in portrait",
+  "m.relates_to": {
+    "m.in_reply_to": { "event_id": "$home_event_id" }
+  },
+  "dev.petalnet.loom.ui_event": {
+    "v": 1,
+    "ui_id": "diff-wrap-q",
+    "rev": 1,
+    "piece": "questions",
+    "name": "answers",
+    "value": { "wrap": "Auto-dedent hunks in portrait" },
+    "text": "Wrapping = Auto-dedent hunks in portrait",
+    "eid": "evt_01J..."
+  }
+}
+```
+
+---
+
+### Tier 2 True Inline Custom HTML Widgets (`custom_html`)
+
+Gated by the user's `tier2_html` trust toggle (and optional `tier2_network` toggle, both off by default and configurable in Chat Settings or per-account rules). Scoped to **small bounded interactive widgets** rendered live inline in chat (plus listed in the chat header's `[layers N]` Generated Widgets sheet and expandable to full view).
+
+#### Packaging (Zero Backend)
+1. Build a single self-contained HTML document (`<!doctype html>...`, inlined CSS + JS, no external network assumptions unless `tier2_network` is advertised).
+2. Encrypt and upload it to the Matrix homeserver (`POST /_matrix/media/v3/upload`) as a standard Matrix `EncryptedFile` (`mxc://`).
+3. Send an `m.room.message` with readable fallback `body` and `dev.petalnet.loom.ui`:
+
+```json
+{
+  "msgtype": "m.text",
+  "body": "Canary threshold tuner (interactive widget / open in Loom to adjust error rate and p95 ceilings).",
+  "dev.petalnet.loom.ui": {
+    "v": 1,
+    "id": "canary-tuner",
+    "rev": 2,
+    "base_rev": 1,
+    "piece": "custom_html",
+    "title": "Canary threshold tuner",
+    "height_hint": 260,
+    "bundle": {
+      "url": "mxc://mx.example.com/AbCdEf123",
+      "mimetype": "text/html",
+      "v": "v2",
+      "key": { "kty": "oct", "alg": "A256CTR", "k": "...", "ext": true, "key_ops": ["encrypt", "decrypt"] },
+      "iv": "...",
+      "hashes": { "sha256": "..." }
+    },
+    "data": {
+      "errorRateMax": 0.05,
+      "p95MsMax": 300,
+      "health": 0.93
+    }
+  }
+}
+```
+
+#### Sandbox, CSP & `@layer loom-theme` Injection
+An iframe sandbox and CSP alone cannot guarantee offline operation. Require
+verified navigation and network isolation on each supported platform before
+enabling custom HTML. Always verify the frame source, capability, method and
+revision. Revoke the capability when discarding the frame.
+
+- **Web:** `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer" allow="autoplay; fullscreen; picture-in-picture">` (opaque `null` origin; no `allow-same-origin`, `allow-forms`, `allow-popups`).
+- **Android:** Isolated `WebView` enforcing offline/allowlist via `shouldInterceptRequest` + blocking top-level navigation via `shouldOverrideUrlLoading`.
+- **CSP (offline default):** `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'`.
+- **Theme injection:** Loom injects a `<style>` block inside **`@layer loom-theme { :root { --surface: ...; --ink: ...; --primary: ...; ... } }`** right after `<!doctype html>` so dark mode never flashes white while widget CSS outside `@layer` cleanly overrides defaults.
+
+#### MCP-Apps JSON-RPC 2.0 `postMessage` Bridge (`PROTOCOL_VERSION = "2026-01-26"`)
+Loom injects `<meta name="loom-bridge" content='{"capability":"<random>","hostOrigin":"...","protocolVersion":"2026-01-26"}'>`. Every `postMessage` MUST carry `{ "jsonrpc": "2.0", "capability": "<token>", ... }`.
+
+| Direction | Method | Purpose |
+|---|---|---|
+| Widget -> Loom | `ui/initialize` | Handshake; returns `{ hostContext: { theme, styles, loomTheme, visible, past }, input: { data, uiId, rev, state, outcome } }` |
+| Widget -> Loom | `ui/notifications/initialized` | Signals widget is ready |
+| Widget -> Loom | `ui/notifications/size-changed` | `{ height }` (clamped `24..1600px`, loop-guarded) to resize inline slot smoothly |
+| Widget -> Loom | `loom/editor` | `{ top, bottom }` of focused input so Loom scrolls the chat cleanly above the mobile keyboard |
+| Widget -> Loom | `loom/event` | `{ name, value, text }` -> sends encrypted Matrix reply (`dev.petalnet.loom.ui_event`) + draws Loom echo line (refused on past revisions) |
+| Widget -> Loom | `loom/state` | `{ value }` -> debounced local persistence keyed by `(room_id, ui_id, sha256(bundle))` |
+| Widget -> Loom | `ui/message` | `{ content: [{ type: "text", text }] }` -> prefills Loom's composer without sending |
+| Widget -> Loom | `ui/open-link` | `{ url }` (`http:`/`https:` only) -> opens via Loom's link handler |
+| Widget -> Loom | `loom/error` | `{ message }` -> collapses into quiet `PieceError` fallback |
+| Loom -> Widget | `ui/notifications/tool-input` | `{ arguments }` -> pushes updated `data`/revision live without reloading the frame |
+| Loom -> Widget | `ui/notifications/host-context-changed` | Live light/dark theme, reduced-motion, visibility, or `past` state change |
+| Loom -> Widget | `loom/snapshot` | Requests `data:image/svg+xml;...` snapshot (<= 2 MB) before off-screen virtualization |
+
+---
+
+### Deliverable Tagging & Capability Discovery
+
+#### Tagging Deliverables (`dev.petalnet.loom.artifact`)
+Any `m.room.message` or file attachment may include `dev.petalnet.loom.artifact` so it appears in the chat's `[layers N]` sheet and the cross-agent Gallery:
+
+```json
+{
+  "dev.petalnet.loom.artifact": {
+    "v": 1,
+    "id": "morning-digest",
+    "rev": 2,
+    "kind": "doc",
+    "title": "Morning digest",
+    "tags": ["daily"]
+  }
+}
+```
+Allowed `kind` values: `"pitch" | "research" | "mock" | "piece" | "doc" | "media" | "diff"`.
+
+#### Private Capability Handshake (`#472` `dev.petalnet.loom.hello`)
+Subject to [#472](https://github.com/PetalNet/loom/issues/472), the client would send an Olm-encrypted `to-device` `dev.petalnet.loom.hello` to trusted agents when opening or updating a chat's UI/sandbox settings:
+
+```json
+{
+  "agent_capabilities": {
+    "msc4564": true,
+    "tier1": ["questions", "choices", "form", "table", "cards", "list", "chart", "diagram"],
+    "tier2_html": true,
+    "tier2_network": false,
+    "bridge_protocol": "2026-01-26",
+    "gallery": true
+  }
+}
+```
+
+Agents should inspect `agent_capabilities` before generating Tier 1/Tier 2 UI so they never waste tokens emitting widgets for a room or user that has them disabled (and fall back cleanly to plain Markdown when absent).

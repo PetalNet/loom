@@ -65,6 +65,10 @@ void main() {
       '{"v":1,"state":"waiting","choices":[{"key":"a","label":"Allow"},{"key":"b","label":"Allow"}]}',
     );
     check(AgentRun.read(e, trusted)!.choices).isEmpty();
+    final Event clipped = message(
+      prompt.replaceFirst("Allow", "${"a" * 161} once"),
+    );
+    check(AgentRun.read(clipped, trusted)!.choices).isEmpty();
   });
 
   test("an edit changing only the extension invalidates the cached event", () {
