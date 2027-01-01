@@ -345,7 +345,13 @@ When a user submits a choice, form, question set, or widget action, Loom sends a
 A trusted agent can tag a message or attachment for the chat’s Generated
 widgets list. The latest numbered revision of each artifact in the loaded
 timeline wins, scoped by sender and room. Tags are metadata and cannot
-authorize a widget or run code. The cross-agent Gallery is still planned.
+authorize a widget or run code. Open **Agents → Agent views → Gallery** to search by
+agent, text or title and filter by kind. Gallery reads loaded timelines in
+batches of 20 rooms. It cannot find items that have fallen outside loaded
+history. Pinning follows the artifact ID across revisions. Saving a message
+from its menu records a reference to that event. Neither action stores a
+copy of the message in the address book. **Ask about this** prepares a reply
+in the original room and leaves sending to the user.
 
 ```json
 {

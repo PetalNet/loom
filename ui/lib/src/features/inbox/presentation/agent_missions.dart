@@ -274,6 +274,14 @@ class _AgentMissions extends HookConsumerWidget {
                     : Symbols.folder_rounded,
               ),
             ),
+            PopupMenuButton<String>(
+              tooltip: "Agent views",
+              onSelected: (_) =>
+                  unawaited(c.openPage<void>(const _AgentGallery())),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: "gallery", child: Text("Gallery")),
+              ],
+            ),
           ],
         ),
       ),

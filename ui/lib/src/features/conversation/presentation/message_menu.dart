@@ -52,6 +52,7 @@ enum MessageAction implements MessageChoice {
 
   /// Keep a voice note's file.
   save,
+  gallery,
   delete,
 
   /// Send it on to other chats.
@@ -224,6 +225,7 @@ Future<MessageChoice?> showMessageMenu(
   /// An open poll this account may end.
   bool endPoll = false,
   bool save = false,
+  bool? inGallery,
 
   /// It can be sent on to another chat.
   bool forward = false,
@@ -251,6 +253,12 @@ Future<MessageChoice?> showMessageMenu(
         MessageAction.endPoll,
       ),
     const MenuEntry(Symbols.content_copy_rounded, "Copy", MessageAction.copy),
+    if (inGallery != null)
+      MenuEntry(
+        Symbols.bookmark_rounded,
+        inGallery ? "Remove from Gallery" : "Save to Gallery",
+        MessageAction.gallery,
+      ),
     if (save)
       const MenuEntry(
         Symbols.download_rounded,

@@ -172,6 +172,7 @@ class ChatHistory extends _$ChatHistory {
       if (!ref.mounted) return;
       measure();
       _checkUnread();
+      _ask(_held);
       _openMatch();
       if (inChat) unawaited(_openNoticed());
       // A merged chat can be shorter than the screen while there is more.
@@ -817,7 +818,20 @@ class ChatHistory extends _$ChatHistory {
       ? found
       : null;
 
+  void _ask(ChatMatches? found) {
+    if (found?.ask case final event?) {
+      scheduleMicrotask(() {
+        if (!ref.mounted || !identical(ref.read(foundInChatProvider), found)) {
+          return;
+        }
+        ref.read(foundInChatProvider.notifier).done(found);
+        ref.read(composerProvider.notifier).startReply(event);
+      });
+    }
+  }
+
   void _takeFound(ChatMatches? found) {
+    _ask(found);
     if (found == null && _held == null) return;
     _held = found;
     state = state.copyWith(found: found, match: found?.first ?? 0);

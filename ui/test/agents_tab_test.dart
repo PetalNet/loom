@@ -58,6 +58,44 @@ void main() {
     (w) => w is Semantics && w.properties.label == "Agent",
   );
 
+  testWidgets("Gallery follows trusted revisions and asks without sending", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    void tag(int rev, String title, String sender) => session.receive(
+      _room,
+      "Body for $title",
+      DateTime.utc(2026, 12, 31, 12, 0, rev),
+      sender: sender,
+      agentParts:
+          '{"dev.petalnet.loom.artifact":{"v":1,"id":"plan","rev":$rev,"kind":"doc","title":"$title"}}',
+    );
+    tag(1, "Old plan", _agent);
+    tag(2, "New plan", _agent);
+    tag(3, "Untrusted", "@stranger:example.org");
+    await t.pumpAndSettle();
+    await window(t, "Agent views");
+    await pick(t, "Gallery");
+    check(find.text("New plan")).findsOne();
+    check(find.text("Old plan")).findsNothing();
+    check(find.text("Untrusted")).findsNothing();
+    await window(t, "Pin");
+    await window(t, "List view");
+    check(find.byTooltip("Unpin")).findsOne();
+    await t.enterText(find.byType(EditableText).last, "unmatched");
+    await t.pumpAndSettle();
+    check(find.text("New plan")).findsNothing();
+    await t.enterText(find.byType(EditableText).last, "new");
+    await t.pumpAndSettle();
+    await pick(t, "New plan");
+    check(find.text("Body for New plan")).findsOne();
+    await pick(t, "Ask about this");
+    check(find.text("Body for New plan")).findsExactly(2);
+    check(session.sent).isEmpty();
+  });
+
   testWidgets("run status follows the sender mark, not the room", (t) async {
     const room = "!marquee-discord:example.org";
     const sender = "@marquee:example.org";

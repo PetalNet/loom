@@ -31,6 +31,7 @@ import "../../shares/application/feed.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/derived.dart";
+import "../application/gallery.dart";
 import "../application/message_actions.dart";
 import "../application/message_selection.dart";
 import "../domain/sender_label.dart";
@@ -307,6 +308,9 @@ class MessageDialogs extends _$MessageDialogs {
     final (LoomSession, String) key = (_session, e.roomId);
     final RoomPowers? powers = ref.read(roomPowersProvider(key)).value;
     ref.invalidate(roomPowersProvider(key));
+    final AddressBook book = ref.read(addressBookProvider(_session));
+    final savedKey = "gallerySaved/${galleryKey(e)}";
+    final saved = book.store.get(savedKey) == true;
     final MessageChoice? picked = await showMessageMenu(
       context,
       event: e,
@@ -335,6 +339,9 @@ class MessageDialogs extends _$MessageDialogs {
           _actions.canEndPoll(e) && (own || (powers?.canDeleteOthers ?? false)),
       ignore: adapter.canIgnore(e, _actions.network(e.roomId)),
       pinned: _actions.pinned(e),
+      inGallery: e.eventId != null && book.agentChats.contains(e.roomId)
+          ? saved
+          : null,
       save: isAudio(e),
       moreReactions: choices == null,
       shortcuts: choices == null
@@ -356,6 +363,9 @@ class MessageDialogs extends _$MessageDialogs {
         if (ref.mounted) await _actions.ignore(e);
       case MessageAction.pin || MessageAction.unpin:
         await _actions.pin(e, on: picked == MessageAction.pin);
+      case MessageAction.gallery:
+        book.store.put(savedKey, saved ? null : true);
+        await book.commit();
       case MessageAction.save:
         await _actions.download(e.media!);
       case MessageAction.selectLong:
@@ -521,8 +531,7 @@ class MessageDialogs extends _$MessageDialogs {
       ref.listen(shownTimelineProvider, update),
       ref.listen(chatHistoryProvider, update),
     ];
-    Rect? where() =>
-        card.mounted && card.findRenderObject()!.attached
+    Rect? where() => card.mounted && card.findRenderObject()!.attached
         ? _onScreen(card)
         : null;
     try {
