@@ -2443,6 +2443,7 @@ mod tests {
     fn an_ignored_reader_is_not_named_and_this_account_always_is() {
         let entry = |sender: &str| crate::TimelineEntry {
             agent_json: None,
+            agent_parts: None,
             id: "1".into(),
             sender: sender.into(),
             sender_name: None,

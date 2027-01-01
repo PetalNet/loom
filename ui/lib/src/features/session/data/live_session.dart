@@ -37,6 +37,7 @@ final class BrowserSignInCancelled implements Exception {
 class LiveSession
     implements
         LoomSession,
+        AgentMessages,
         DeviceVerification,
         RestoringDevice,
         PresenceControl,
@@ -659,6 +660,25 @@ class LiveSession
   ) => _sending
       .putIfAbsent(roomId, SerialQueue.new)
       .run(() async => await send(await ready));
+
+  @override
+  Future<void> sendAgentMessage({
+    required String roomId,
+    required String body,
+    required String field,
+    required String data,
+    String? replyTo,
+  }) => _inTurn(
+    roomId,
+    (h) => h.sendAgentMessage(
+      roomId: roomId,
+      body: body,
+      field: field,
+      data: data,
+      thread: _thread,
+      replyTo: replyTo,
+    ),
+  );
 
   @override
   Future<void> sendText({required String roomId, required String body}) =>

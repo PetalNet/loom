@@ -540,6 +540,15 @@ abstract class LoomSession implements RustOpaqueInterface {
     String? nextBatch,
   });
 
+  Future<void> sendAgentMessage({
+    required String roomId,
+    required String body,
+    required String field,
+    required String data,
+    String? thread,
+    String? replyTo,
+  });
+
   /// Sends one command to a bridge's bot, if the server says the chat
   /// holds nobody else now. `encrypted` is what the person was shown.
   Future<BotCommand> sendBotCommand({
@@ -2840,6 +2849,7 @@ class TimelineEntry {
   /// The message's sanitized HTML `formatted_body`, if it has one.
   final String? html;
   final String? agentJson;
+  final String? agentParts;
 
   /// `kind` "poll" only: its answers and votes; `body` is the question.
   final Poll? poll;
@@ -2880,6 +2890,7 @@ class TimelineEntry {
     this.geoUri,
     this.html,
     this.agentJson,
+    this.agentParts,
     this.poll,
     this.share,
   });
@@ -2918,6 +2929,7 @@ class TimelineEntry {
       geoUri.hashCode ^
       html.hashCode ^
       agentJson.hashCode ^
+      agentParts.hashCode ^
       poll.hashCode ^
       share.hashCode;
 
@@ -2958,6 +2970,7 @@ class TimelineEntry {
           geoUri == other.geoUri &&
           html == other.html &&
           agentJson == other.agentJson &&
+          agentParts == other.agentParts &&
           poll == other.poll &&
           share == other.share;
 }

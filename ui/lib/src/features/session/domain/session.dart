@@ -298,6 +298,17 @@ abstract interface class RoomModerator {
 /// A message's thread: its room, and the event ID of the thread's root (#236).
 typedef ThreadRef = ({String room, String root});
 
+/// Encrypted structured messages with a readable Matrix fallback.
+abstract interface class AgentMessages {
+  Future<void> sendAgentMessage({
+    required String roomId,
+    required String body,
+    required String field,
+    required String data,
+    String? replyTo,
+  });
+}
+
 /// Reading, sending and acting on messages, in the chat of each room or in one
 /// thread of it. An item ID holds only for the view its timeline came from.
 abstract interface class RoomMessages {
@@ -782,6 +793,7 @@ abstract class Event with _$Event {
     @Default(false) bool mentionsMe,
 
     String? agentJson,
+    String? agentParts,
 
     /// A poll's answers and votes; [body] is its question (#237).
     Poll? poll,

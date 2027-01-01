@@ -13,6 +13,7 @@ import "../../../components/ago.dart";
 import "../../../components/run_dots.dart";
 import "../../../components/unfold.dart";
 import "../../session/domain/session.dart";
+import "../domain/agent_parts.dart";
 import "../domain/agent_run.dart";
 
 /// Keep Loom's normal message renderer and selection inside the disclosure.
@@ -37,6 +38,15 @@ class AgentTurn extends HookWidget {
     final ValueNotifier<bool> open = useState(false);
     final ColorScheme colors = Theme.of(c).colorScheme;
     final AgentRun? status = run;
+    final List<AgentTool> tools = status == null
+        ? const []
+        : AgentParts(event).tools;
+    final String names = tools.take(2).map((t) => t.name).join(", ");
+    final String? summary = tools.isEmpty
+        ? null
+        : tools.length > 2
+        ? "Used $names, and ${tools.length - 2} more"
+        : "Used $names";
     final running = status?.state == RunState.working;
     final bool disclosure =
         status != null &&
@@ -67,7 +77,8 @@ class AgentTurn extends HookWidget {
                       ),
                     Expanded(
                       child: Text(
-                        status.step ??
+                        summary ??
+                            status.step ??
                             status.result ??
                             (running ? "Working" : "Finished"),
                         maxLines: 2,
@@ -87,7 +98,21 @@ class AgentTurn extends HookWidget {
               ),
             ),
           if (disclosure)
-            Unfold(open: open.value || selecting, child: child)
+            Unfold(
+              open: open.value || selecting,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final tool in tools)
+                    Text(
+                      [tool.name, tool.state, ?tool.detail].join(" · "),
+                      style: label,
+                    ),
+                  child,
+                ],
+              ),
+            )
           else
             child,
           if (!selecting && (!disclosure || open.value))
