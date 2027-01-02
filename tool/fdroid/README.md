@@ -4,7 +4,7 @@
 
 Each poll processes runs in workflow-run-number order. It waits behind unfinished pushes and revisits failed ones in case a retry succeeds. A late successful retry can add its older version to the repo (or archive, according to F-Droid's retention policy) without replacing the newest update. The importer records each push only after `fdroid update` succeeds and it verifies the index. Later polls skip already recorded runs, even when their attempt number changes.
 
-For `n = git rev-list --first-parent --count <built SHA>`, Flutter receives `--build-name 0.1.$n --build-number $n`; the arm64 split adds 2000. At `561a69e`, `n=32`, matching the existing `0.1.32`/`2032`. Preserve `main`'s first-parent history. If `main` is moved back anyway, the importer skips each push whose code an earlier push already used, records it under `superseded` in the ledger, and resumes with the first higher code. Retrying the same commit is not a new release: the importer rejects different bytes at an already indexed code. Fix forward with a new main commit; never rotate the APK key to resolve a version conflict. The self-hosted builder needs JDK 21; set the **repository variable** `LOOM_JDK21` to the builder's JDK home if its default isn't 21 (not the deploy host's path).
+For `n = git rev-list --first-parent --count <built SHA>`, `dart tool/fdroid/version.dart "$n"` gives the public version. Through build 1000 this is `0.1.N`. Build 1001 starts at `0.2.0` and each subsequent build increments the patch number. Flutter receives `--build-name "$version" --build-number $n`; the arm64 split adds 2000. At `561a69e`, `n=32`, matching the existing `0.1.32`/`2032`. Preserve `main`'s first-parent history. If `main` is moved back anyway, the importer skips each push whose code an earlier push already used, records it under `superseded` in the ledger, and resumes with the first higher code. Retrying the same commit is not a new release: the importer rejects different bytes at an already indexed code. Fix forward with a new main commit; never rotate the APK key to resolve a version conflict. The self-hosted builder needs JDK 21; set the **repository variable** `LOOM_JDK21` to the builder's JDK home if its default isn't 21 (not the deploy host's path).
 
 ## Release verification
 
@@ -51,12 +51,13 @@ checkout of the release commit, set `apk` to the absolute APK path and run:
 ```bash
 set -eo pipefail
 n=$(git rev-list --first-parent --count HEAD)
+version=$(dart tool/fdroid/version.dart "$n")
 dsn=$(unzip -p "$apk" lib/arm64-v8a/libapp.so |
   LC_ALL=C grep -aoE 'https://[0-9a-f]{32}@glitchtip[.]petalcat[.]dev/[0-9]+' | sort -u)
 [[ -n "$dsn" && "$dsn" != *$'\n'* ]]
 cd ui
 flutter pub get --enforce-lockfile
-LOOM_REPORT_DSN="$dsn" dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n"
+LOOM_REPORT_DSN="$dsn" dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "$version" --build-number "$n"
 ```
 
 This extraction expects one public address. For a release built without

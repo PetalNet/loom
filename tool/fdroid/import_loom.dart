@@ -11,6 +11,8 @@ import "dart:convert";
 import "dart:io";
 import "dart:math";
 
+import "version.dart";
+
 const repository = "PetalNet/loom";
 const package = "dev.petalnet.loom_ui_shell";
 const certificate =
@@ -147,7 +149,9 @@ Future<int> verify(
   }
   final int code = int.parse(badge[2]!);
   final int n = code - abiOffset;
-  if (n < 32 || badge[3] != "0.1.$n" || (expected != null && expected != n)) {
+  if (n < 32 ||
+      badge[3] != releaseName(n) ||
+      (expected != null && expected != n)) {
     throw RejectedException("unexpected APK version");
   }
   return code;

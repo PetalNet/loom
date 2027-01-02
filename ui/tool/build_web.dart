@@ -9,6 +9,7 @@ import "dart:io";
 import "package:crypto/crypto.dart";
 
 import "../../core/hook/remap_paths.dart";
+import "../../tool/fdroid/version.dart" show releaseName;
 import "build_web_core.dart" show wasmFeatures, wasmPackArgs;
 
 const stem = "rust_lib_loom_spike";
@@ -57,6 +58,7 @@ Future<void> build(String stage) async {
     "--count",
     "HEAD",
   ]);
+  final String name = releaseName(int.parse(n));
   // The renderer comes from this site, not gstatic: the service worker already
   // precaches it, and a cold start needs no second connection (#13).
   await run("flutter", [
@@ -68,7 +70,7 @@ Future<void> build(String stage) async {
     // for them.
     "--enable-wasm-deferred-loading",
     ...["--no-web-resources-cdn", "--dart-define=LOOM_CORE_REV=$revision"],
-    ...["--build-name", "0.1.$n", "--build-number", n],
+    ...["--build-name", name, "--build-number", n],
     "--dart-define=GIT_SHA=$commit",
     // Where opt-in error reports go (#96). Unset, the app has no reports.
     if (Platform.environment["LOOM_REPORT_DSN"] case final dsn?
@@ -125,7 +127,7 @@ Future<void> build(String stage) async {
         when dsn.isNotEmpty)
       '<meta name="loom-reports" content="" data-release="">':
           '<meta name="loom-reports" content="${attribute.convert(dsn)}" '
-          'data-release="loom@0.1.$n+${commit.substring(0, 7)}">',
+          'data-release="loom@$name+${commit.substring(0, 7)}">',
   });
   // flutter.js.map describes the standalone loader, not the assembled bootstrap.
   final bootstrap = File("$site/flutter_bootstrap.js");
