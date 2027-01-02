@@ -117,7 +117,6 @@ enum _Engine { checking, missing, importing, ready, unsupported, failed }
 
 class _EngineSetupState extends State<_EngineSetup> {
   static const _channel = MethodChannel("dev.petalnet.loom/engine_file");
-  static const _file = "OpenBubbles-1.15.0-arm64.loomengine";
   _Engine _state = _Engine.checking;
   String? _error;
 
@@ -142,11 +141,10 @@ class _EngineSetupState extends State<_EngineSetup> {
           _ => _Engine.failed,
         };
         _error = switch (status) {
-          "unsafe" => "The saved engine has an unexpected size or permissions. Reimport the original file.",
-          "mismatch" => "The saved engine failed its integrity check. Reimport the original file.",
-          "unreadable" => "Android couldn’t open the saved engine. Unlock your phone and retry.",
+          "unsafe" || "mismatch" => "The saved OpenBubbles file needs to be added again. Choose the OpenBubbles 1.15.0 APK to set it up.",
+          "unreadable" => "Android couldn’t open the saved OpenBubbles file. Unlock your phone and retry.",
           "missing" when afterImport =>
-            "Loom couldn’t verify the saved file. Try importing it again.",
+            "Loom couldn’t finish setting up that file. Try adding it again.",
           _ => null,
         };
       });
@@ -174,10 +172,10 @@ class _EngineSetupState extends State<_EngineSetup> {
       setState(() {
         _state = _Engine.missing;
         _error = switch (error is PlatformException ? error.code : null) {
-          "wrong_version" => "This library may be from a different version. Choose an unmodified OpenBubbles 1.15.0 APK (build 20002229).",
-          "missing_arm64_split" => "The arm64 library is missing. Choose the full split bundle or arm64 split APK for OpenBubbles 1.15.0 (build 20002229).",
-          "unsafe_archive" => "Loom couldn’t read that archive safely. Choose an unmodified APK, split bundle or engine file.",
-          "wrong_engine" => "That file doesn’t match the OpenBubbles 1.15.0 engine. Choose the original APK, split bundle or engine file.",
+          "wrong_version" => "That looks like a different version of OpenBubbles. Choose an unmodified OpenBubbles 1.15.0 APK (build 20002229).",
+          "missing_arm64_split" => "That file is missing the arm64 version of OpenBubbles. Choose the full split bundle (.apks or .xapk) or the arm64 APK for 1.15.0 (build 20002229).",
+          "unsafe_archive" => "Loom couldn’t read that file safely. Choose an unmodified OpenBubbles 1.15.0 APK or split bundle.",
+          "wrong_engine" => "That doesn’t look like OpenBubbles 1.15.0. Choose the OpenBubbles 1.15.0 APK (build 20002229) or split bundle.",
           _ => "Android couldn’t read that file. Copy it to local storage on this phone and try again.",
         };
       });
@@ -197,7 +195,7 @@ class _EngineSetupState extends State<_EngineSetup> {
               detail: "You can still read chat backups here.",
             ),
             _Engine.failed => SettingsRow(
-              "Couldn’t check the OpenBubbles engine",
+              "Couldn’t check OpenBubbles",
               detail: "Tap to retry.",
               onTap: () {
                 setState(() => _state = _Engine.checking);
@@ -205,18 +203,17 @@ class _EngineSetupState extends State<_EngineSetup> {
               },
             ),
             _Engine.missing => SettingsRow(
-              "Import OpenBubbles 1.15.0",
+              "Add OpenBubbles APK",
               leading: const Icon(Symbols.upload_file_rounded),
-              detail:
-                  "Choose the APK (build 20002229), split bundle (.apks, .xapk or .zip), or $_file. Loom verifies the arm64 library on this phone. You can read backups without it.",
+              detail: "Choose an OpenBubbles 1.15.0 (build 20002229) APK or split bundle (.apks or .xapk) on this phone and Loom sets it up automatically. You can read backups without it.",
               onTap: _pick,
             ),
             _ => SettingsRow(
               _state == _Engine.importing
-                  ? "Extracting and verifying engine…"
-                  : "Checking OpenBubbles engine…",
+                  ? "Setting up OpenBubbles…"
+                  : "Checking OpenBubbles…",
               detail: _state == _Engine.importing
-                  ? "Reading the arm64 library on this phone."
+                  ? "Checking your file on this phone."
                   : null,
               leading: const SizedBox.square(
                 dimension: 20,
@@ -242,7 +239,7 @@ class _EngineSetupState extends State<_EngineSetup> {
         ]),
         const SettingsNote(
           Symbols.info_rounded,
-          "Loom isn’t affiliated with OpenBubbles or Apple. It only reads the local copy you choose and never downloads or includes OpenBubbles.",
+          "Loom isn’t affiliated with OpenBubbles or Apple. It only uses the local copy you choose on this phone and never downloads or includes OpenBubbles.",
         ),
       ],
     );

@@ -24,7 +24,7 @@ void main() {
   const picker = MethodChannel("dev.petalnet.loom/engine_file");
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final Finder connect = find.text("Set up or reconnect iMessage");
-  final Finder pick = find.text("Import OpenBubbles 1.15.0");
+  final Finder pick = find.text("Add OpenBubbles APK");
 
   testWidgets(
     "signed-out users cannot access local settings or start the engine",
@@ -92,7 +92,7 @@ void main() {
   for (final (code, help) in [
     ("wrong_version", "different version"),
     ("missing_arm64_split", "full split bundle"),
-    ("unsafe_archive", "archive safely"),
+    ("unsafe_archive", "file safely"),
     ("engine_unavailable", "local storage"),
   ]) {
     testWidgets("archive picker explains $code and stays locked", (t) async {
@@ -133,11 +133,10 @@ void main() {
         message: "private source path",
       );
     });
-    check(find.textContaining("OpenBubbles-1.15.0-arm64.loomengine"))
-        .findsOne();
+    check(find.textContaining("sets it up automatically")).findsOne();
     await t.tap(pick);
     await t.pumpAndSettle();
-    check(find.textContaining("doesn’t match")).findsOne();
+    check(find.textContaining("doesn’t look like OpenBubbles")).findsOne();
     check(find.textContaining("private source path")).findsNothing();
     check(pick).findsOne();
     check(connect).findsNothing();
@@ -152,12 +151,12 @@ void main() {
       if (call.method == "import") return imported = true;
       return imported ? "ready" : "unsafe";
     });
-    check(find.textContaining("unexpected size or permissions")).findsOne();
+    check(find.textContaining("needs to be added again")).findsOne();
     check(connect).findsNothing();
     await t.tap(pick);
     await t.pumpAndSettle();
     check(connect).findsOne();
-    check(find.textContaining("unexpected size or permissions")).findsNothing();
+    check(find.textContaining("needs to be added again")).findsNothing();
   });
 
   testWidgets("a successful picker result alone cannot enable setup", (
@@ -166,7 +165,7 @@ void main() {
     await open(t, (call) async => call.method == "status" ? "missing" : true);
     await t.tap(pick);
     await t.pumpAndSettle();
-    check(find.textContaining("couldn’t verify")).findsOne();
+    check(find.textContaining("couldn’t finish setting up")).findsOne();
     check(connect).findsNothing();
   });
 
