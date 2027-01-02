@@ -6,6 +6,7 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/avatar.dart";
 import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
+import "package:loom_ui_shell/src/features/conversation/domain/agent_quota.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/agent_turn.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/sender_face.dart";
 import "package:loom_ui_shell/src/features/media/presentation/link_card.dart";
@@ -60,6 +61,108 @@ void main() {
   Finder badge() => find.byWidgetPredicate(
     (w) => w is Semantics && w.properties.label == "Agent",
   );
+
+  const quota =
+      '{"v":1,"provider":"anthropic","pool_id":"cl_a","label":"Claude Primary","checked_at":1798874400000,"status":"exhausted","windows":[{"label":"Five hours","remaining_pct":0,"resets_at":2100000000000,"window_sec":18000},{"label":"Weekly","remaining_pct":64,"window_sec":604800}],"actions":[{"kind":"switch_pool","key":"switch:backup","target_pool_id":"cl_b","label":"Switch to Backup"}]}';
+  test("quota shares pools across trusted senders and moves only the sender that switched", () async {
+    final session = _Prompts();
+    void report(String sender, int second, String pool) {
+      final String data = quota.replaceFirst("cl_a", pool);
+      session.receive(
+        _room,
+        "Limit reached",
+        DateTime.utc(2026, 12, 31, 0, 0, second),
+        sender: sender,
+        agentJson:
+            '{"v":1,"state":"waiting","run":"\$request","_loom_pool":$data}',
+      );
+    }
+
+    const other = "@other:example.org";
+    report(_agent, 1, "cl_a");
+    report(other, 2, "cl_a");
+    report("@stranger:example.org", 3, "cl_bad");
+    bool trusted(String sender) => sender == _agent || sender == other;
+    final List<UsagePool> first = quotaPools(
+      await session.rooms().first,
+      trusted,
+    );
+    check(first.single.agents.length).equals(2);
+    report(_agent, 4, "cl_c");
+    final List<UsagePool> next = quotaPools(
+      await session.rooms().first,
+      trusted,
+    );
+    check(next.length).equals(2);
+    check(next.singleWhere((p) => p.quota.id == "cl_a").agents.single)
+        .equals(other);
+    check(next.singleWhere((p) => p.quota.id == "cl_c").agents.single)
+        .equals(_agent);
+  });
+
+  testWidgets(
+    "quota appears after a trusted report and uses the exact offered switch",
+    (t) async {
+      final session = _Prompts();
+      await open(t, session);
+      await window(t, "Agents");
+      check(find.byTooltip("Usage")).findsNothing();
+      session.receive(
+        _room,
+        "Limit reached",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentJson:
+            '{"v":1,"state":"waiting","run":"\$request","_loom_pool":$quota}',
+        agentParts: '{"dev.petalnet.loom.quota":$quota}',
+      );
+      await t.pumpAndSettle();
+      await window(t, "Usage");
+      check(find.text("Claude Primary")).findsOne();
+      check(find.text("0% left")).findsOne();
+      final ColorScheme scheme = Theme.of(t.element(find.text("Weekly")))
+          .colorScheme;
+      check(t.widget<Text>(find.text("64% left")).style?.color)
+          .equals(scheme.primary);
+      check(t.widget<Text>(find.text("0% left")).style?.color)
+          .equals(scheme.error);
+      check(t.getCenter(find.text("Weekly")).dy)
+          .isCloseTo(t.getCenter(find.text("64% left")).dy, 1);
+      await t.pageBack();
+      await t.pumpAndSettle();
+      await pick(t, "Marquee");
+      await pick(t, "Switch to Backup");
+      check(session.answers.single).equals((_room, "in-0", "switch:backup"));
+      await t.pump(const Duration(seconds: 31));
+      check(find.textContaining("Switch not confirmed")).findsOne();
+    },
+  );
+
+  test("quota status never invents standby actions or post-reset balances", () {
+    final AgentQuota q = AgentQuota.parse({
+      "v": 1,
+      "provider": "openai",
+      "pool_id": "oa_a",
+      "label": "Daily",
+      "status": "exhausted",
+      "checked_at": 1000,
+      "windows": [
+        {"label": "Window", "remaining_pct": 0, "resets_at": 2000},
+      ],
+      "actions": [
+        {
+          "kind": "switch_pool",
+          "key": "shell",
+          "label": "Switch",
+          "target_pool_id": "other",
+        },
+      ],
+    })!;
+    check(q.actions).isEmpty();
+    check(q.warn(1999)).isTrue();
+    check(q.warn(2000)).isFalse();
+    check(q.stale(2000)).isTrue();
+  });
 
   testWidgets("agent byline and linked prose share one column", (t) async {
     const room = "!weekenders-matrix:example.org";

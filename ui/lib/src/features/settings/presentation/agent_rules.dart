@@ -13,6 +13,7 @@ import "../../people/application/address_book.dart";
 import "../../people/domain/agents.dart";
 import "../../people/presentation/agent_join.dart";
 import "../../session/application/account.dart";
+import "../application/control.dart";
 
 /// Settings › Chats › Agents (#439): the MXID rules that make accounts
 /// agents, kept in the encrypted contact book.
@@ -24,6 +25,9 @@ class AgentRules extends HookConsumerWidget {
     final ColorScheme cs = Theme.of(c).colorScheme;
     final AddressBook book = ref.watch(
       addressBookProvider(ref.watch(currentSessionProvider)),
+    );
+    final Control settings = ref.watch(
+      controlProvider(ref.watch(currentSessionProvider)),
     );
     final IList<String> rules = book.agentRules;
     final TextEditingController field = useTextEditingController();
@@ -65,6 +69,25 @@ class AgentRules extends HookConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    SettingsGroup("Usage display", [
+                      SettingsRow(
+                        "Account limits",
+                        trailing: SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: false,
+                              label: Text("Remaining"),
+                            ),
+                            ButtonSegment(value: true, label: Text("Used")),
+                          ],
+                          selected: {settings.value("usageUsed", false)},
+                          onSelectionChanged: (values) => unawaited(
+                            settings.set("usageUsed", values.single),
+                          ),
+                        ),
+                      ),
+                    ]),
                     Padding(
                       padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
                       child: Text(

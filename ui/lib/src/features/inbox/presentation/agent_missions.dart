@@ -117,6 +117,11 @@ class _AgentMissions extends HookConsumerWidget {
     final ValueNotifier<String?> scope = useState(null);
     final ValueNotifier<Set<String>> closed = useState(<String>{});
     final ColorScheme cs = Theme.of(c).colorScheme;
+    final List<UsagePool> pools = ref.watch(usagePoolsProvider);
+    final int now = pools.isEmpty
+        ? 0
+        : ref.watch(wall.nowProvider(wall.Tick.minute)).millisecondsSinceEpoch;
+    final bool warning = pools.any((p) => p.quota.warn(now));
     final missions = <_Mission>[];
     for (final String id in view.visible) {
       final ThreadRow row = view.entries[id]!.row;
@@ -260,6 +265,14 @@ class _AgentMissions extends HookConsumerWidget {
                         grouped.value,
                         () => grouped.value = !grouped.value,
                       ),
+                      if (pools.isNotEmpty)
+                        (
+                          3,
+                          "Usage",
+                          Symbols.donut_large_rounded,
+                          false,
+                          () => unawaited(c.openPage<void>(const UsagePage())),
+                        ),
                       (
                         2,
                         "Gallery",
@@ -284,8 +297,8 @@ class _AgentMissions extends HookConsumerWidget {
                       ),
                     ),
                     icon: Badge(
-                      isLabelVisible: i == 0 && count > 0,
-                      label: Text("$count"),
+                      isLabelVisible: i == 0 && count > 0 || i == 3 && warning,
+                      label: i == 3 ? null : Text("$count"),
                       child: Icon(icon, size: 20),
                     ),
                   ),
