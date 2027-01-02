@@ -10,7 +10,7 @@ Map<String, Object> localCapabilities({
   "commands": <String>[
     if (connected) ...[
       "send",
-      if (scoped) "sendMedia",
+      if (scoped) ...["sendMedia", "reregister"],
       "reaction",
       "edit",
       "unsend",

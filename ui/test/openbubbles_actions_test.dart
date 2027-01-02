@@ -139,7 +139,7 @@ class _Chat extends DeviceLoom {
 
   @override
   Stream<List<TimelineEntry>> timeline({required String roomId}) async* {
-    if (roomId != list.single.id) {
+    if (roomId != list.first.id) {
       yield* super.timeline(roomId: roomId);
       return;
     }
@@ -203,6 +203,7 @@ class _Chat extends DeviceLoom {
     WidgetTester t, {
     bool unified = false,
     RoomSummary? archive,
+    RoomSummary? replacement,
     bool restore = false,
   }) async {
     final network = OpenBubblesNetwork();
@@ -215,6 +216,7 @@ class _Chat extends DeviceLoom {
     if (restore) await network.request("restore");
     list = [archive ?? appleRoom(robin, last: "Theirs", time: clock.now())];
     final String room = list.single.id;
+    if (replacement != null) list = [...list, replacement];
     final Contact original = book.contacts.firstWhere((p) => p.id == "ines");
     final person = Contact(
       id: original.id,
@@ -222,6 +224,8 @@ class _Chat extends DeviceLoom {
       kind: original.kind,
       routes: [
         if (unified) ...original.routes,
+        if (replacement != null)
+          Endpoint(roomId: replacement.id, network: Network.imessage, handle: robin.peer),
         Endpoint(roomId: room, network: Network.imessage, handle: robin.peer),
       ],
     );
@@ -477,6 +481,23 @@ void main() {
     await t.tap(find.text(text));
     await t.pumpAndSettle();
   }
+
+  testWidgets("opening a merged chat at previous history uses the live sender", (t) async {
+    final chat = _Chat();
+    await chat.open(
+      t,
+      archive: appleRoom(robin, scope: "b" * 32, readOnly: true),
+      replacement: appleRoom(robin),
+    );
+    check(find.text("Theirs")).findsOne();
+    check(find.text("Continue chat")).findsNothing();
+    check(find.byType(EditableText)).findsOne();
+    await t.enterText(find.byType(EditableText), "Still here");
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Send message"));
+    await t.pumpAndSettle();
+    check(chat.calls.single["room"]).equals(_room);
+  });
 
   testWidgets("an old login offers a reviewed new chat without sending", (
     t,

@@ -157,6 +157,27 @@ void main() {
     ]);
   });
 
+  test("a renewed Apple ID matches its previous spelling without crossing senders", () {
+    final book = AddressBook(MockLoom(), null, noLinks);
+    addTearDown(book.dispose);
+    final RoomSummary old = appleRoom(
+      (sender: "mailto:Me@Example.org", peer: robin.peer),
+      scope: "b" * 32,
+      readOnly: true,
+    );
+    final RoomSummary live = appleRoom(robin);
+    final RoomSummary work = appleRoom((sender: "mailto:work@example.org", peer: robin.peer));
+    book
+      ..update([old])
+      ..update([live, work, old]);
+    check(book.cards).length.equals(2);
+    final Map<String, RoomSummary> rooms = {for (final r in [old, work, live]) r.id: r};
+    final Iterable<Endpoint> routes = book.cards.expand((p) => p.routes);
+    check(currentAppleRoute(old.id, routes, rooms)).equals(live.id);
+    rooms.remove(live.id);
+    check(currentAppleRoute(old.id, routes, rooms)).isNull();
+  });
+
   test(
     "a bridge login and exact peer are both required for automatic chat links",
     () {

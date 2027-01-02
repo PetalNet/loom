@@ -56,6 +56,18 @@ A room is trusted to be the device's own by its server name alone, so a
 homeserver must never be able to bring one in. That is why the SDK drops them
 from its syncs.
 
+## Returning to iMessage after a new login
+
+A previous login's rooms stay read-only. A direct chat can show their
+history together with a new room when both Apple addresses match. The
+comparison keeps phone handles exact and ignores case in local Apple
+email handles. Other bridges keep their own opaque login identifiers.
+
+When opening that combined conversation from an old preview, Loom selects
+the one writable route with the same pair. There is no automatic transfer
+of drafts, queued messages or edits. A separate timeline, an imported
+archive, a search result and an ambiguous match keep their original room.
+
 ## Sending
 
 The event is stored and shown at once, and put in the outbox in the same step.

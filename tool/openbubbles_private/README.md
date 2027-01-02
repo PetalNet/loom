@@ -106,9 +106,9 @@ require confirmation and a unique request UUID. There is no in-app call UI,
 camera, audio or ringing implementation. Game invitations retain bounded
 inert session data. No extension code is invoked.
 
-Group changes and prepared photo and voice messages have independent
-helpers and synthetic tests. They still require a trusted caller to supply
-the verified group or uploaded media.
+Direct media is wired through the core's file action, the UI's staged blob
+transfer and the worker's `sendMedia` command. See the [adapter comparison](#adapter-comparison)
+for file limits and remaining group limitations.
 
 ## Messages in iCloud
 
@@ -161,3 +161,30 @@ before restoring the saved login with the remaining recovery budget.
 No send is replayed. A sign-in challenge or terminal registration failure
 still needs the user. A registered client does not prove the Apple push
 socket is healthy. The imported engine exposes no socket health query.
+
+## Adapter comparison
+
+Source audit on 2027-01-02 against
+[OpenBubbles commit eed1b633](https://github.com/OpenBubbles/openbubbles-app/tree/eed1b6332efbb17adbf5ebfa2263ad770169f75e).
+All five files in upstream `lib/src/rust` match the copies in
+`loom_openbubbles_engine/lib/src/upstream` byte for byte after substituting
+the local package name for `package:flutter_rust_bridge/`. The generated
+Kotlin file `uniffi/rust_lib_bluebubbles/rust_lib_bluebubbles.kt` matches
+unchanged. The Dart runtime is pinned to 2.3.0. The ARM64 import size and
+digest at the top of this guide come from Loom's `EngineFile.kt`. This
+comparison did not load an Apple account or verify a user's installed binary.
+
+| Area | What Loom does | Remaining differences and limits |
+| --- | --- | --- |
+| Registration | Restores hardware, saved IDS users and Apple account through the imported library. A scoped connected worker advertises `reregister` and calls `doReregister` on the existing IDS client. | A login challenge or non-retryable failure requires intervention. Registration status does not measure APS reachability. |
+| Android delivery | Keeps the private worker bound from the shared foreground service. The receiver handles queue lag and the service can retire a failed worker before restoring. | [Upstream Android](https://github.com/OpenBubbles/openbubbles-app/blob/eed1b6332efbb17adbf5ebfa2263ad770169f75e/rust/src/native.rs#L158-L217) catches receive panics and repeats an unacknowledged **incoming** pointer up to five times. Loom reads events in the worker and has no equivalent pointer replay. Its in-memory window is bounded. |
+| Direct messaging | Text, direct replies, six classic tapbacks, edit, unsend, optional typing and read receipts. Old and current login histories can share a timeline with the same local sending and receiving addresses. | Mutations require live, actionable targets. An uncertain outgoing operation stays unconfirmed. Old login drafts stay separate. |
+| Direct attachments | `core/src/local/imessage.rs` → `OpenBubblesNetwork.ask` → `lib/live_media.dart` → engine upload and send. Downloads use the worker's blob channel. | Up to 16 MiB per outgoing file. The upload allowlist covers JPEG, PNG, GIF, WebP, HEIC, M4A, MP3, MP4, MOV, PDF, plain text and generic binary. Voice uses audio/mp4. A file cannot be sent as a reply. |
+| Group messaging | Group preparation helpers and read-only imported history. | The worker's live message projection accepts direct conversations only. No live group timeline, membership changes or group sending through this adapter. |
+| Calls and extensions | Worker signaling, session and link operations, inert game invitation metadata. | No ringing, in-app call media, camera or execution of game extensions. |
+| Cloud | Read-only staged import of supported direct history on an already trusted account. | No trust enrollment, cloud writes, cloud attachment downloads or full group and reaction reconstruction. |
+
+Hardware checks still needed include an overnight connection across network
+changes, a real IDS renewal, process death during a login transition and
+receipt of messages with the UI closed. Offline tests cannot establish
+delivery or battery behavior on a particular phone.

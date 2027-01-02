@@ -1836,6 +1836,18 @@ _Endpoints? _endpoints(RoomSummary room) {
   try {
     if (jsonDecode(account) case [final String bridge, final String login]
         when bridge.isNotEmpty && login.isNotEmpty) {
+      // A fresh registration can return a differently cased Apple ID. Only
+      // the local iMessage transport uses the sending address as the login.
+      // Other bridges supply opaque, case-sensitive account IDs.
+      if (room.network == "imessage" &&
+          bridge == "imessage" &&
+          isLocalRoom(room.id)) {
+        final String? sender = _appleAddress(login);
+        final String? recipient = room.dmIdentifiers.singleOrNull;
+        final String? peer = recipient == null ? null : _appleAddress(recipient);
+        if (sender == null || peer == null) return null;
+        return (network: room.network, account: sender, peer: peer);
+      }
       final Set<String> handles = room.dmIdentifiers
           .map(mergeKey)
           .nonNulls
@@ -1851,6 +1863,36 @@ _Endpoints? _endpoints(RoomSummary room) {
     return null;
   }
   return null;
+}
+
+// Keep native phone handles exact. Fold only a local Apple email address,
+// never an opaque bridge login, a Matrix ID or the room identifier.
+String? _appleAddress(String value) {
+  if (RegExp(r"^tel:\+?[0-9]+$").hasMatch(value)) return value;
+  if (RegExp(r"^mailto:[^\s@]+@[^\s@]+$").hasMatch(value)) {
+    return value.toLowerCase();
+  }
+  return null;
+}
+
+/// Opening a combined chat on an old login's latest message should still
+/// let the user type on its current route. Never guess between accounts.
+String? currentAppleRoute(
+  String room,
+  Iterable<Endpoint> routes,
+  Map<String, RoomSummary>? rooms,
+) {
+  if (rooms == null || !isLocalRoom(room)) return null;
+  final RoomSummary? old = rooms[room];
+  if (old == null || !old.readOnly || old.network != "imessage") return null;
+  final _Endpoints? pair = _endpoints(old);
+  if (pair == null) return null;
+  return routes
+      .map((r) => rooms[r.roomId])
+      .nonNulls
+      .where((r) => !r.readOnly && isLocalRoom(r.id) && _endpoints(r) == pair)
+      .singleOrNull
+      ?.id;
 }
 
 /// The structural subset of [RoomSummary] that [AddressBook.update] depends on,

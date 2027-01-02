@@ -28,6 +28,22 @@ void main() {
     );
     expect(localCapabilities(connected: true)["automaticSendRetry"], false);
   });
+  test("media and registration refresh need a connected login scope", () {
+    for (final command in ["reregister", "sendMedia"]) {
+      expect(
+        localCapabilities(connected: true, scoped: true)["commands"],
+        contains(command),
+      );
+      expect(
+        localCapabilities(connected: true)["commands"],
+        isNot(contains(command)),
+      );
+      expect(
+        localCapabilities(connected: false, scoped: true)["commands"],
+        isNot(contains(command)),
+      );
+    }
+  });
   test("typing requires explicit fresh consent and expires without writing history", () {
     final action = {
       "type": "typing",
