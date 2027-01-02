@@ -40,6 +40,7 @@ import "bridge_manager.dart";
 import "chat_accounts.dart";
 import "chat_preferences.dart";
 import "ignored_people.dart";
+import "mobile_data_switch.dart";
 import "network_merges_page.dart";
 import "security_page.dart";
 import "theme_picker.dart";
@@ -111,13 +112,16 @@ class SettingsPage extends HookConsumerWidget {
     // The last answer there was: a check that fails doesn't take it back.
     final unverified = e2ee.value?.deviceVerified == false;
     final hasDevices = ref.watch(accountServiceProvider(session)) != null;
+    final bool cellular = hasDevices && pushSupported;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
       for (final r
           in ref.watch(unifiedRoomsProvider(session)).value ?? <RoomSummary>[])
         networkOf(r.network).label,
     };
-    final String needle = query.value.trim().toLowerCase();
+    String normalize(String text) =>
+        text.toLowerCase().replaceAll("’", "'").replaceAll("‑", "-");
+    final String needle = normalize(query.value.trim());
     // In groups, by what someone comes to change (#418):
     // - the accounts chats come through, without which there is nothing else;
     // - how chats look and alert, which is changed most often after that;
@@ -129,7 +133,7 @@ class SettingsPage extends HookConsumerWidget {
         title: "Account & devices",
         detail: "Profile, sync and signing out",
         icon: Symbols.manage_accounts_rounded,
-        aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import mobile data wi-fi wifi cellular fallback",
+        aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import",
       ),
       (
         id: "networks",
@@ -180,6 +184,14 @@ class SettingsPage extends HookConsumerWidget {
         aliases:
             "show room events show chat changes matrix chats only joined left invited renamed name changes topic membership room changes theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
       ),
+      if (cellular)
+        (
+          id: "data",
+          title: "Data & battery",
+          detail: "Wi-Fi, mobile data and background alerts",
+          icon: Symbols.signal_cellular_alt_rounded,
+          aliases: "internet connection network usage",
+        ),
       (
         id: "privacy",
         title: "Privacy",
@@ -273,6 +285,61 @@ class SettingsPage extends HookConsumerWidget {
         ),
       ],
     ];
+    // Search targets are labels from Settings, never account or chat content.
+    // Reuse the destination’s icon and the same highlight as an in-page link.
+    final targets = <String, ({String page, String row})>{};
+    if (needle.isNotEmpty) {
+      void link(String page, String row, String aliases, {String? group}) {
+        final _Category parent = items.firstWhere((item) => item.id == page);
+        final id = "$page/$row";
+        targets[id] = (page: page, row: group ?? row);
+        items.add((
+          id: id,
+          title: row,
+          detail: parent.title,
+          icon: parent.icon,
+          aliases: aliases,
+        ));
+      }
+
+      if (cellular) {
+        link(
+          "data",
+          mobileDataTitle,
+          "wifi wi-fi mobile data cellular fallback internet",
+          group: "Mobile data",
+        );
+      }
+      link("privacy", "Share typing activity", "typing indicators");
+      link("privacy", "Private Matrix receipts", "read receipts seen");
+      link("privacy", "Ghost Mode everywhere", "ghost invisible");
+      link(
+        "appearance",
+        "Show room events",
+        "show chat changes join events membership departures matrix chats only",
+      );
+      link("appearance", "Haptic feedback", "vibration vibrate");
+      link("appearance", "Use system setting", "light dark automatic theme");
+      link("advanced", "What’s new", "updates setup onboarding");
+      link("advanced", "Open-source licenses", "licences license");
+      if (reporter.available) {
+        link("advanced", "Send error reports", "crash reports diagnostics");
+      }
+      if (canAutoCopyCodes) {
+        link(
+          "chats",
+          "Copy codes as they arrive",
+          "verification sign-in otp 2fa clipboard",
+        );
+      }
+      link("chats", "Combine networks", "merged split conversations");
+      link("chats", "Network groups", "group networks");
+      link(
+        "notifications",
+        "Notification previews",
+        "hide message text sender only",
+      );
+    }
     void go(List<String> to) {
       // The verification page may have changed what the Security row says.
       if (trail.value.contains("verification") &&
@@ -284,8 +351,9 @@ class SettingsPage extends HookConsumerWidget {
 
     // A row in the Settings list starts a new trail.
     void pick(String id) {
-      lit.value = null;
-      go([id]);
+      final ({String page, String row})? target = targets[id];
+      lit.value = target;
+      go([target?.page ?? id]);
     }
 
     // A link on a page. A page already on the trail is returned to, not
@@ -315,13 +383,23 @@ class SettingsPage extends HookConsumerWidget {
     const startsGroup = {"chats", "privacy", "advanced"};
     bool opens(_Category i) => needle.isEmpty && startsGroup.contains(i.id);
     final List<_Category> matches = items
-        .where((i) => "${i.title} ${i.aliases}".toLowerCase().contains(needle))
+        .where((i) => normalize("${i.title} ${i.aliases}").contains(needle))
         .toList();
     // The list marks the page on show, or the one a deeper page hangs off.
-    final String marked = shown.reversed.firstWhere(
-      (id) => matches.any((i) => i.id == id),
-      orElse: () => "",
-    );
+    final String marked =
+        matches
+            .where(
+              (item) =>
+                  lit.value != null &&
+                  targets[item.id] == lit.value &&
+                  shown.lastOrNull == lit.value?.page,
+            )
+            .firstOrNull
+            ?.id ??
+        shown.reversed.firstWhere(
+          (id) => matches.any((i) => i.id == id),
+          orElse: () => "",
+        );
     final ThemeData theme = Theme.of(c);
     final ColorScheme colors = theme.colorScheme;
     final TextTheme text = theme.textTheme;
@@ -458,6 +536,17 @@ class SettingsPage extends HookConsumerWidget {
     );
     Widget detail(String active) => switch (active) {
       "account" => const AccountDevices(),
+      "data" => section("Data & battery", [
+        if (cellular) const SettingsGroup("Mobile data", [MobileDataSwitch()]),
+        if (pushSupported)
+          SettingsGroup("Battery", [
+            SettingsRow(
+              "Background alerts",
+              detail: "Connections and Android battery settings",
+              onTap: () => open("delivery"),
+            ),
+          ]),
+      ]),
       "security" => const SecurityPage(),
       "networks" => const ChatAccounts(),
       "bridges" => const BridgeManager(),

@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -104,6 +105,70 @@ Finder _listed(String title) => find.byWidgetPredicate(
 Finder _row(String title) => find.widgetWithText(SettingsRow, title);
 
 void main() {
+  for (final width in [390.0, 1150.0]) {
+    testWidgets("search opens the requested setting at $width", (t) async {
+      await _settings(t, width: width);
+      for (final (term, label) in [
+        ("typing", "Share typing activity"),
+        ("join events", "Show room events"),
+        ("what's new", "What’s new"),
+      ]) {
+        await t.enterText(find.byType(TextField).first, term);
+        await t.pump(const Duration(milliseconds: 500));
+        check(_listed(label)).findsOne();
+        await _tap(t, _listed(label));
+        check(_row(label)).findsOne();
+        if (width < 500) {
+          await t.pageBack();
+          await t.pumpAndSettle();
+        } else {
+          check(t.widget<ListTile>(_listed(label)).selected).isTrue();
+        }
+        check(
+          t.widget<TextField>(find.byType(TextField).first).controller?.text,
+        ).equals(term);
+      }
+    });
+  }
+
+  testWidgets("mobile fallback only changes when explicitly toggled", (
+    t,
+  ) async {
+    const channel = MethodChannel("dev.petalnet.loom/network");
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    final writes = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      check(call.method).equals("mobileFallback");
+      if (call.arguments case final bool value) writes.add(value);
+      return writes.lastOrNull ?? false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _settings(t);
+    for (final term in [
+      "wifi",
+      "Wi-Fi",
+      "mobile data",
+      "cellular",
+      "fallback",
+    ]) {
+      await t.enterText(find.byType(TextField).first, term);
+      await t.pumpAndSettle();
+      check(_listed("Account & devices")).findsNothing();
+      check(_listed("Use mobile data if Wi-Fi fails")).findsOne();
+    }
+    await _tap(t, _listed("Use mobile data if Wi-Fi fails"));
+    final Finder label = find.text("Use mobile data if Wi-Fi fails");
+    await t.ensureVisible(label);
+    check(writes).isEmpty();
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true]);
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets("Security and verification say in plain words that keys are not "
       "backed up yet", (t) async {
     await _settings(
@@ -225,7 +290,7 @@ void main() {
     await _settings(t);
     const order = [
       ["Account & devices", "Chat accounts", "Bridges"],
-      ["Chats", "Notifications", "Appearance"],
+      ["Chats", "Notifications", "Appearance", "Data & battery"],
       ["Privacy", "Security"],
       ["About"],
     ];
@@ -235,6 +300,8 @@ void main() {
     await t.pumpAndSettle();
     check(groups(t)).deepEquals(order);
     // What a search finds is one group, with one start and one end.
+    // Mount both rounded ends even for a one-letter query with many row hits.
+    t.view.physicalSize = const Size(390, 5200);
     for (final words in ["a", "privacy", "devices", "swipe"]) {
       await t.enterText(find.byType(TextField).first, words);
       await t.pumpAndSettle();
