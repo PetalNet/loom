@@ -27,9 +27,12 @@ import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
 import "../../inbox/application/inbox_rows.dart" show selectedChatProvider;
 import "../../networks/registry.dart";
+import "../../people/application/address_book.dart" show currentAppleRoute;
 import "../../people/application/people.dart" show contactsProvider;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/control.dart" show controlProvider;
+import "../../settings/application/sender_labels.dart" show combinedWith;
 import "../application/chat.dart";
 import "../application/composer.dart";
 import "../application/message_actions.dart";
@@ -98,7 +101,24 @@ class Conversation extends HookConsumerWidget {
     final ObjectRef<RoomSummary?> opened = useRef<RoomSummary?>(null);
     if (invite != null) opened.value = invite;
     final RoomSummary? first = opened.value;
-    if (first == null) return _chat(person);
+    if (first == null) {
+      if (thread == null && matches.isEmpty && person.routes.length > 1) {
+        final String? live = ref.watch(
+          roomMapProvider(session).select(
+            (rooms) => currentAppleRoute(id, person.routes, rooms.value),
+          ),
+        );
+        if (live != null &&
+            ref.watch(
+              controlProvider(session).select(
+                (prefs) => combinedWith(prefs, person.routes, id).contains(live),
+              ),
+            )) {
+          return _chat(person, live);
+        }
+      }
+      return _chat(person);
+    }
     // Accepted, the room may turn out to be somebody already here.
     final Contact? owner = ref.watch(
       contactsProvider(session).select(
@@ -130,11 +150,11 @@ class Conversation extends HookConsumerWidget {
     );
   }
 
-  Widget _chat(Contact person) => ProviderScope(
+  Widget _chat(Contact person, [String? live]) => ProviderScope(
     overrides: [
       currentChatProvider.overrideWithValue((
         person: person,
-        room: initialRoom,
+        room: live ?? initialRoom,
         thread: thread,
       )),
       searchMatchesProvider.overrideWithValue(matches.toIList()),
