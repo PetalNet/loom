@@ -18,6 +18,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../data/event_cache.dart";
 import "../domain/room_events.dart";
+import "../domain/sms_reactions.dart";
 
 part "timeline.g.dart";
 
@@ -159,24 +160,22 @@ AsyncValue<IList<Event>> mergedConversation(
         .watch(threadTimelineProvider(session, thread))
         .derive((events) => events.map(profiles.event).toIList());
   }
-  final AsyncValue<IList<String>> roomIds = ref.watch(
+  final AsyncValue<IList<Endpoint>> routes = ref.watch(
     contactsProvider(session).select(
       (people) => people.derive(
-        (list) => [
-          for (final r
-              in list.where((p) => p.id == personId).firstOrNull?.routes ??
-                  const <Endpoint>[])
-            r.roomId,
-        ].lock,
+        (list) =>
+            (list.where((p) => p.id == personId).firstOrNull?.routes ??
+                    const <Endpoint>[])
+                .lock,
       ),
     ),
   );
-  // Whose messages these are is not known until the chats have loaded.
-  if (!roomIds.hasValue) return roomIds.derive((_) => const IListConst([]));
-  final IList<String> ids = roomIds.requireValue;
-  if (ids.isEmpty) return const AsyncData(IListConst([]));
+  if (!routes.hasValue) return routes.derive((_) => const IListConst([]));
+  final IList<Endpoint> endpoints = routes.requireValue;
+  if (endpoints.isEmpty) return const AsyncData(IListConst([]));
   final List<AsyncValue<IList<Event>>> parts = [
-    for (final String id in ids) ref.watch(timelineProvider(session, id)),
+    for (final route in endpoints)
+      ref.watch(timelineProvider(session, route.roomId)),
   ];
   final Profiles profiles = ref.watch(profilesProvider(session));
   final Iterable<AsyncValue<IList<Event>>> loaded = parts.where(
@@ -192,7 +191,12 @@ AsyncValue<IList<Event>> mergedConversation(
     // every view of a message agrees and the cache keeps what rooms say.
     [
       for (final e in byTime([
-        for (final p in loaded) p.requireValue.unlockView,
+        for (final (index, part) in parts.indexed)
+          if (part.hasValue)
+            hydrateSmsReactions(
+              endpoints[index].network,
+              part.requireValue.unlockView,
+            ),
       ]))
         profiles.event(e),
     ].lockUnsafe,
