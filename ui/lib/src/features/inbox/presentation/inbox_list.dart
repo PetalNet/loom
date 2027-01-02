@@ -180,7 +180,7 @@ class _MovedNotice extends HookConsumerWidget {
     final ObjectRef<bool> previous = useRef(open);
     final Duration motion = c.motion;
     useEffect(() {
-      final opening = !previous.value && open;
+      final bool opening = !previous.value && open;
       previous.value = open;
       if (!front || !awake) return null;
       var done = false;
