@@ -378,6 +378,20 @@ void main() {
     });
   });
 
+  test("0.2 restarts the patch counter without resetting Android upgrades", () async {
+    for (final (int code, String name) in const [
+      (3000, "0.1.1000"),
+      (3001, "0.2.0"),
+      (3002, "0.2.1"),
+    ]) {
+      badging =
+          "package: name='${loom.package}' versionCode='$code' versionName='$name'\nnative-code: 'arm64-v8a'";
+      expect(await loom.verify(target, tools, output: output), code);
+    }
+    badging = badging.replaceFirst("0.2.1", "0.1.1002");
+    await expectLater(loom.verify(target, tools, output: output), rejected);
+  });
+
   test("verifies CI's version and newer signer labels", () async {
     cert = "V2 Signer: certificate SHA-256 digest: ${loom.certificate}";
     expect(

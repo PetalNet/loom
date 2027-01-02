@@ -90,7 +90,7 @@ jobs:
           printf '%s\n' "$changed"
           # The core, the bridge, the Android shell, its plugin package, the
           # resolved plugins, the APK script and this workflow.
-          if grep -qE '^(core/|vendor/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.dart$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+          if grep -qE '^(core/|vendor/|ui/android/|ui/packages/|pubspec\.lock$|Cargo\.(toml|lock)$|ui/tool/build_apk\.dart$|tool/fdroid/version\.dart$|\.github/workflows/ci\.yml$)' <<<"$changed"; then
             echo android=true >> "$GITHUB_OUTPUT"
           else
             echo android=false >> "$GITHUB_OUTPUT"
@@ -706,8 +706,9 @@ jobs:
         run: |
           flutter config --no-analytics
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")
+          version=$(dart ../tool/fdroid/version.dart "$n")
           flutter pub get --enforce-lockfile
-          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "0.1.$n" --build-number "$n" $TEST_APP
+          dart tool/build_apk.dart android-arm64 --split-per-abi --build-name "$version" --build-number "$n" $TEST_APP
           mkdir -p "$RUNNER_TEMP/unsigned"
           cp "build/app/outputs/flutter-apk/app-arm64-v8a-release.apk" "$RUNNER_TEMP/unsigned/"
 
@@ -719,6 +720,7 @@ jobs:
           LOOM_REPORT_DSN: ${{ secrets.LOOM_REPORT_DSN }}
         run: |
           n=$(git rev-list --first-parent --count "$GITHUB_SHA")
+          version=$(dart ../tool/fdroid/version.dart "$n")
           apk="$RUNNER_TEMP/unsigned/app-arm64-v8a-release.apk"
           dsn=""
           if [[ -n "$LOOM_REPORT_DSN" ]]; then
@@ -727,7 +729,7 @@ jobs:
             [[ "$dsn" == "$LOOM_REPORT_DSN" && "$dsn" != *$'\n'* ]] || exit 1
           fi
           {
-            echo "# Loom 0.1.$n (arm64)"
+            echo "# Loom $version (arm64)"
             echo
             echo "Use Flutter $FLUTTER_VERSION and JDK 21 on Linux. From a full clone:"
             echo
@@ -735,7 +737,7 @@ jobs:
             echo "git checkout --detach $GITHUB_SHA"
             echo 'cd ui'
             echo 'flutter pub get --enforce-lockfile'
-            echo "LOOM_REPORT_DSN='$dsn' dart tool/build_apk.dart android-arm64 --split-per-abi --build-name 0.1.$n --build-number $n"
+            echo "LOOM_REPORT_DSN='$dsn' dart tool/build_apk.dart android-arm64 --split-per-abi --build-name $version --build-number $n"
             echo '```'
             echo
             echo "Toolchain and build environment: https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/.github/workflows/ci.yml"
