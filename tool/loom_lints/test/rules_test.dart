@@ -6,6 +6,7 @@ import "package:analyzer_testing/analysis_rule/analysis_rule.dart";
 import "package:loom_lints/src/injected_clock.dart";
 import "package:loom_lints/src/no_snackbars.dart";
 import "package:loom_lints/src/shared_dialogs.dart";
+import "package:loom_lints/src/shared_picker.dart";
 import "package:loom_lints/src/test_files.dart";
 import "package:loom_lints/src/waiting_screens.dart";
 import "package:test_reflective_loader/test_reflective_loader.dart";
@@ -15,6 +16,7 @@ void main() => defineReflectiveSuite(() {
   defineReflectiveTests(NoSnackbarsTest);
   defineReflectiveTests(SharedConfirmTest);
   defineReflectiveTests(SharedRemovalTest);
+  defineReflectiveTests(SharedPickerTest);
   defineReflectiveTests(TestFilesTest);
   defineReflectiveTests(WaitingScreensTest);
 });
@@ -160,4 +162,20 @@ class WaitingScreensTest extends _RuleTest {
 
   Future<void> test_deferred_but_not_listed() =>
       _directive('import «"soon.dart"» deferred as soon;');
+}
+
+@reflectiveTest
+class SharedPickerTest extends _RuleTest {
+  @override
+  AbstractAnalysisRule get tested => SharedPicker();
+  Future<void> test_choice_fields_and_action_menus() => reports("""
+class PopupMenuButton<T> {
+  PopupMenuButton({Object? child, Object? icon, T? initialValue});
+}
+class DropdownButton {}
+final a = «PopupMenuButton»<String>(child: "All");
+final b = «PopupMenuButton»<int>(initialValue: 1);
+final c = «DropdownButton»();
+final d = PopupMenuButton<int>(icon: "More");
+""");
 }

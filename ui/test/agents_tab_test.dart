@@ -581,14 +581,39 @@ void main() {
     check(find.text("Move to Agents")).findsNothing();
   });
 
-  testWidgets("a marked contact's chat is under Agents, badged", (t) async {
+  testWidgets("the agent picker resolves a group member without a contact", (
+    t,
+  ) async {
+    final session = _GroupAgent();
+    await open(t, session);
+    await ProviderScope.containerOf(t.element(find.byType(LoomApp)))
+        .read(addressBookProvider(session))
+        .setAgentAccount(_GroupAgent.id, on: true);
+    final AddressBook book = ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+    ).read(addressBookProvider(session));
+    await book.moveAgent(
+      book.cards.singleWhere((p) => p.name == "Weekend walks"),
+      agents: true,
+    );
+    await t.pumpAndSettle();
+    await window(t, "Agents");
+    await window(t, "Choose agent");
+    check(find.text("Garden helper")).findsOne();
+    await pick(t, "Garden helper");
+    check(find.text("Garden helper")).findsOne();
+  });
+
+  testWidgets("a marked contact needs no second agent mark in Agents", (
+    t,
+  ) async {
     await open(t, plain());
     await hold(t, find.text(name));
     await pick(t, "Mark as agent");
     check(find.text(name), because: "it left Chats").findsNothing();
     await window(t, "Agents");
     check(find.text(name)).findsOne();
-    check(badge()).findsOne();
+    check(badge()).findsNothing();
 
     // Unmarking the last agent takes the tab away, and Chats is back.
     await hold(t, find.text(name));
@@ -868,4 +893,19 @@ class _Prompts extends MockLoom implements AgentMessages, PieceStorage {
     answers.add((roomId, itemId, key));
     return super.react(roomId: roomId, itemId: itemId, key: key);
   }
+}
+
+class _GroupAgent extends MockLoom {
+  new()
+    : super(
+        roomMembers: const {
+          "!weekenders-matrix:example.org": [id],
+        },
+        memberCounts: const {"!weekenders-matrix:example.org": 3},
+      );
+  static const id = "@garden-agent:example.org";
+  @override
+  Future<List<Typer>> roomPeople({required String roomId}) async => const [
+    Typer(userId: id, name: "Garden helper"),
+  ];
 }

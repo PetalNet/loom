@@ -56,6 +56,7 @@ import "../../../components/mark_color.dart";
 import "../../../components/merge_mark.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/photo.dart";
+import "../../../components/pick_one.dart";
 import "../../../components/preview_label.dart";
 import "../../../components/run_dots.dart";
 import "../../../components/scroll_edge_fade.dart";
@@ -70,6 +71,7 @@ import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/carried.dart";
 import "../../conversation/application/gallery.dart";
+import "../../conversation/application/members.dart";
 import "../../conversation/application/message_search.dart";
 import "../../conversation/application/timeline.dart";
 import "../../conversation/domain/agent_run.dart";
@@ -862,6 +864,7 @@ class _InboxRow extends HookWidget {
           unread,
           time,
           pickable,
+          ticked || hovered.value,
           hero,
           hovered.value && actions.isNotEmpty,
         );
