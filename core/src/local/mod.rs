@@ -13,6 +13,7 @@
 mod answer;
 pub mod connector;
 pub mod imessage;
+pub mod sharing;
 mod store;
 #[cfg(test)]
 mod tests;
