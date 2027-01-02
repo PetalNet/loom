@@ -16,7 +16,8 @@ import "../../../components/settings_rows.dart";
 import "../../../shared/error_reports.dart";
 import "../../conversation/application/codes.dart";
 import "../../conversation/application/outgoing_typing.dart";
-import "../../conversation/domain/room_events.dart" show roomChangesKey;
+import "../../conversation/domain/room_events.dart"
+    show matrixOnlyKey, roomChangesKey;
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart" show DeriveAsync, unifiedRoomsProvider;
 import "../../people/application/ignored.dart";
@@ -152,7 +153,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Quick actions and reactions"
             : "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks network groups merge merged texting group split conversation gestures double tap joined left invited renamed name changes topic membership room changes verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
+        aliases: "combined combine networks network groups merge merged texting group split conversation gestures double tap verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
       ),
       (
         id: "notifications",
@@ -176,7 +177,7 @@ class SettingsPage extends HookConsumerWidget {
                 : "Light"} · $activeThemeLabel",
         icon: Symbols.palette_rounded,
         aliases:
-            "theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
+            "show room events show chat changes matrix chats only joined left invited renamed name changes topic membership room changes theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
       ),
       (
         id: "privacy",
@@ -518,10 +519,8 @@ class SettingsPage extends HookConsumerWidget {
         SettingsGroup("In a chat", [
           SettingsRow(
             "Show chat changes",
-            detail: "Who joined or left, new names and photos, and changes to the chat itself, as quiet lines between messages. These never notify.",
-            value: controls.value(roomChangesKey, false),
-            onChanged: (enabled) =>
-                controls.set(roomChangesKey, enabled ? true : null),
+            detail: "Appearance · Show room events",
+            onTap: () => open("appearance", row: "Show room events"),
           ),
         ]),
         // A browser only lets a page copy from a tap, so the web has tap
@@ -626,6 +625,25 @@ class SettingsPage extends HookConsumerWidget {
             detail: activeThemeLabel,
             trailing: const ActiveThemeDots(),
             onTap: () => open("themes"),
+          ),
+        ]),
+        SettingsGroup("In a chat", [
+          SettingsRow(
+            "Show room events",
+            detail: "Show joins, departures and room changes between messages. These never notify.",
+            value: controls.value(roomChangesKey, false),
+            onChanged: (enabled) =>
+                controls.set(roomChangesKey, enabled ? true : null),
+          ),
+          SettingsReveal(
+            show: controls.value(roomChangesKey, false),
+            child: SettingsRow(
+              "Matrix chats only",
+              detail: "Hide room events in bridged chats.",
+              value: controls.value(matrixOnlyKey, false),
+              onChanged: (enabled) =>
+                  controls.set(matrixOnlyKey, enabled ? true : null),
+            ),
           ),
         ]),
         // Only settings that change how Loom looks (#419).

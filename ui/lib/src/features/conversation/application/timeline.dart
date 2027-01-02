@@ -15,7 +15,6 @@ import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
-import "../../settings/application/control.dart";
 import "../data/event_cache.dart";
 import "../domain/room_events.dart";
 import "../domain/sms_reactions.dart";
@@ -57,12 +56,7 @@ class Timeline extends _$Timeline {
     final NetworkAdapter adapter = ref
         .watch(networkRegistryProvider(session))
         .forRoom(roomId);
-    // The same choice the live timeline is built with (#241).
-    final bool roomChanges = ref.watch(
-      controlProvider(
-        session,
-      ).select((p) => p.value(roomChangesKey, false, scope: roomScope(roomId))),
-    );
+    final bool roomChanges = showRoomChanges(ref, session, roomId);
     if (ref.watch(cacheStorageProvider) case final storage?
         when !adapter.deviceOnly) {
       persist(

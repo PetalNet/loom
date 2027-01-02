@@ -1,5 +1,29 @@
 part of "registry.dart";
 
+/// Live and cached timelines share this decision. Both Matrix chats and
+/// bridge portals use the Matrix adapter, so check the individual room.
+bool showRoomChanges(Ref ref, LoomSession session, String id) {
+  final (bool enabled, bool matrixOnly) = ref.watch(
+    controlProvider(session).select(
+      (p) => (
+        p.value(roomChangesKey, false, scope: roomScope(id)),
+        p.value(matrixOnlyKey, false),
+      ),
+    ),
+  );
+  if (!enabled || !matrixOnly) return enabled;
+  return ref.watch(
+    roomMapProvider(session).select((rooms) {
+      final RoomSummary? room = rooms.value?[id];
+      return room != null &&
+          !room.isBridgeBot &&
+          !room.localBridge &&
+          room.bridgeAccount == null &&
+          networkOf(room.network) == Network.matrix;
+    }),
+  );
+}
+
 class MatrixAdapter implements NetworkAdapter {
   new(this.session, this.prefs);
   final LoomSession session;
@@ -44,12 +68,7 @@ class MatrixAdapter implements NetworkAdapter {
       );
   @override
   Stream<IList<Event>> timeline(Ref ref, String id) {
-    // Room changes are drawn only for who asked for them (#241); a chat
-    // can inherit the choice from its account or the app.
-    final bool roomChanges = ref.watch(
-      controlProvider(session)
-          .select((p) => p.value(roomChangesKey, false, scope: roomScope(id))),
-    );
+    final bool roomChanges = showRoomChanges(ref, session, id);
     final events = RoomEvents(session.userId(), id, roomChanges: roomChanges);
     return session
         .timeline(roomId: id)
