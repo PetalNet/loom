@@ -153,6 +153,7 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                         }
                     }
                     "disable", "signOut" -> {
+                        if (call.method == "signOut") ScheduledWake.signOut(app)
                         needsNetworkRecovery = false
                         val cleared = save(app, preference(app).stop(signOut = call.method == "signOut"))
                         stopDelivery().whenComplete { _, _ ->

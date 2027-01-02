@@ -22,6 +22,7 @@ import "../../../components/pick_photo.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/room_drafts.dart";
+import "../../composer/application/scheduled.dart";
 import "../../conversation/application/offline.dart";
 import "../../inbox/data/room_list.dart" show roomCacheKey;
 import "../../media/application/media.dart" show ownAvatarProvider;
@@ -369,7 +370,10 @@ class _Devices extends ConsumerState<AccountDevices> {
         _remoteDone = true;
       } on Object {
         _signingOut = false;
-        if (_session is LiveSession) recoverMatrixDelivery(_live);
+        if (_session is LiveSession) {
+          recoverMatrixDelivery(_live);
+          if (mounted && pushSupported) ref.invalidate(scheduledProvider(_live));
+        }
         _info = "The server hasn’t confirmed sign-out. Check your connection and retry.";
         return;
       }

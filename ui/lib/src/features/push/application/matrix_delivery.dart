@@ -55,7 +55,7 @@ String matrixDeliveryScope(String user, String device) =>
 
 String? _supportDirPath;
 
-Future<({String scope, String user})?> _identity() async {
+Future<({String scope, String user})?> matrixDeliveryIdentity() async {
   final String dir = _supportDirPath ??=
       (await getApplicationSupportDirectory()).path;
   final ({String device, String user})? login = await readSavedIdentity(
@@ -124,7 +124,7 @@ Future<bool> enableMatrixDelivery(
   bool Function()? current,
 }) async {
   if (!pushSupported || _signingOut[session] == true) return false;
-  final ({String scope, String user})? id = await _identity();
+  final ({String scope, String user})? id = await matrixDeliveryIdentity();
   if (id == null || id.user != session.userId()) return false;
   final String? device = session.restoringDeviceId;
   if (device != null && id.scope != matrixDeliveryScope(id.user, device)) {
@@ -202,7 +202,7 @@ Future<void> runMatrixDelivery(
   });
   try {
     final String? scope = await _delivery.invokeMethod<String>("ready");
-    final ({String scope, String user})? id = await _identity();
+    final ({String scope, String user})? id = await matrixDeliveryIdentity();
     if (id == null || id.scope != scope) {
       await report("signedOut");
       return;
@@ -213,7 +213,7 @@ Future<void> runMatrixDelivery(
     if (closed) return;
     if (session == null ||
         session.userId() != id.user ||
-        (await _identity())?.scope != scope) {
+        (await matrixDeliveryIdentity())?.scope != scope) {
       await report("signedOut");
       return;
     }
@@ -224,7 +224,7 @@ Future<void> runMatrixDelivery(
         if (closed) return false;
         try {
           return await _delivery.invokeMethod<bool>("foreground") == false &&
-              (await _identity())?.scope == scope &&
+              (await matrixDeliveryIdentity())?.scope == scope &&
               !closed;
         } on Object {
           return false;

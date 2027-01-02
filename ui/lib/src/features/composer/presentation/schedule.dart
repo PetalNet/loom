@@ -1,12 +1,14 @@
 import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, StringProperty;
+import "package:flutter_local_notifications/flutter_local_notifications.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/confirm_dialog.dart";
 import "../../../components/pick_one.dart";
+import "../../push/application/push.dart" show pushSupported;
 import "../../session/domain/session.dart";
 import "../application/scheduled.dart";
 
@@ -45,15 +47,66 @@ Future<DateTime?> scheduleTime(
     if (retry && c.mounted) return await scheduleTime(c, name, network, body);
     return null;
   }
+  AndroidFlutterLocalNotificationsPlugin? plugin;
+  var exact = false;
+  var notices = false;
+  if (pushSupported) {
+    try {
+      plugin = FlutterLocalNotificationsPlugin()
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      exact = await plugin?.canScheduleExactNotifications() ?? false;
+      notices = await plugin?.areNotificationsEnabled() ?? false;
+    } on Object {
+      // There is no Android notification host in the offline preview.
+      plugin = null;
+    }
+  }
+  final android = plugin;
+  if (!c.mounted) return null;
   final bool yes = await c.confirm(
     title: "Schedule for $name?",
     action: "Schedule",
     destructive: false,
     icon: Symbols.schedule_send_rounded,
     network: network,
-    subject: Text(body, maxLines: 3, overflow: TextOverflow.ellipsis),
+    subject: StatefulBuilder(
+      builder: (context, update) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(body, maxLines: 3, overflow: TextOverflow.ellipsis),
+          if (android != null && !exact)
+            TextButton(
+              onPressed: () async {
+                try {
+                  final bool granted =
+                      await android.requestExactAlarmsPermission() ?? false;
+                  if (context.mounted) update(() => exact = granted);
+                } on Object {
+                  // Leave the permission action available.
+                }
+              },
+              child: const Text("Allow exact alarms"),
+            ),
+          if (android != null && !notices)
+            TextButton(
+              onPressed: () async {
+                try {
+                  final bool granted =
+                      await android.requestNotificationsPermission() ?? false;
+                  if (context.mounted) update(() => notices = granted);
+                } on Object {
+                  // Leave the permission action available.
+                }
+              },
+              child: const Text("Allow failure alerts"),
+            ),
+        ],
+      ),
+    ),
     note:
-        "${_when(c, at)}\nKeep Loom running on this device. If it misses the time by a minute, the message waits for review. Offline delivery can be delayed.",
+        "${_when(c, at)}\n${android != null ? "Android wakes Loom for this message. Without exact alarms it may run late." : "Keep Loom running on this device."} If it misses the time by a minute, the message waits for review. Offline delivery can be delayed.",
   );
   return yes ? at : null;
 }
