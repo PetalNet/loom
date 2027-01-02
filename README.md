@@ -7,7 +7,19 @@ one inbox.
 [Web demo](https://petalnet.github.io/loom/)
 
 **Loom is a work in progress.** Expect bugs, and storage formats that change
-without warning. The web version is unstable. Desktop and iOS are planned.
+without warning. The [web preview](https://petalnet.github.io/loom/) can
+[fall behind in an open chat](https://github.com/PetalNet/loom/issues/492).
+If the inbox shows a newer message, reopen the page. Desktop and iOS are planned.
+
+## Inside Loom
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/inbox-dark.png"><img src="docs/media/inbox-light.png" width="32%" alt="Chats across networks and a sign-in code in the inbox"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/combined-chat-dark.png"><img src="docs/media/combined-chat-light.png" width="32%" alt="One conversation with a choice of Google Chat or Discord"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/encryption-sheet-dark.png"><img src="docs/media/encryption-sheet-light.png" width="32%" alt="Who can read a message through a Google Chat bridge"></picture>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/wide-dark.png"><img src="docs/media/wide-light.png" width="100%" alt="Inbox and conversation side by side in the wide layout"></picture>
+
+These screenshots use fictional contacts and messages from the demo.
 
 ## Features
 
@@ -22,21 +34,21 @@ without warning. The web version is unstable. Desktop and iOS are planned.
   read it: verified end-to-end, encrypted to your own devices or bridge,
   readable by a hosted bridge or the network, or not encrypted. Tap it for the
   chain of parties in between and the plain facts about that network
-- Replies, edits, reactions, drafts, voice messages
-- [Matrix agent integration](docs/agent-protocol.md) for run status and decisions
+- Room invitations, replies, edits, reactions, drafts and voice messages
+- [Matrix agent integration](docs/agent-protocol.md) for run status and decisions.
+  The Agents tab stays hidden until you mark a chat or add an agent rule
 - Sign-in codes shown as digits you tap to copy, with old ones tucked into
   their own view instead of deleted
 - Cached inbox that opens before sync finishes
 - Android notifications without Google services, using
   [UnifiedPush](https://unifiedpush.org/) and a background connection
 - iMessage on arm64 Android (experimental). Needs a Mac and a copy of
-  OpenBubbles, see [the setup notes](tool/openbubbles_private/README.md).
-  Unofficial and not supported by Apple, which could block your account or Mac
-  from iMessage
+  OpenBubbles 1.15.0 (build 20002229). See [the setup notes](tool/openbubbles_private/README.md).
+  Live messaging supports direct chats. Apple does not support this integration
+  and could block your account or Mac from iMessage
 
 Not implemented yet:
 
-- Accepting invites
 - Joining, leaving or exploring spaces (the spaces you are in appear on the Channels tab; see [docs/channels.md](docs/channels.md))
 - Calls
 - Blocking people
@@ -90,9 +102,13 @@ release builds and the repo layout.
 
 ## AI use
 
-Most of the code was written by AI agents: mainly Amp, some Claude and Codex.
-Commits usually credit the agent. Keep that in mind before trusting Loom with
-your messages.
+Amp, Claude and Codex wrote most of Loom. Loom uses
+[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) for Matrix
+sync and encryption. [CI](.github/workflows/ci.yml) runs Flutter and Rust
+tests. For signed Android builds it publishes rebuild instructions and checks
+that copying the release signature onto the original build reproduces the
+published bytes. That check uses one build. It does not independently rebuild
+each release or establish that the code is secure.
 
 ## Credits
 
