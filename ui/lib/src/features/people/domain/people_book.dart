@@ -157,7 +157,7 @@ class PeopleBook {
           latest: Event(
             id: r.id,
             roomId: r.id,
-            body: switch ((r.lastMessage, r.localBridge)) {
+            body: switch ((r.lastMessage, r.onOtherDevice)) {
               _ when r.invite => invitedTo(r),
               (final String text?, _) => plain(text),
               (null, true) => onAnotherDevice(r.network),

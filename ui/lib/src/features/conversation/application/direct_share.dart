@@ -32,7 +32,7 @@ IList<ShareChat> recentShareChats(
           room.invite ||
           room.isSpace ||
           room.readOnly ||
-          room.localBridge ||
+          room.onOtherDevice ||
           room.isBridgeBot ||
           (flags[id]?.archived ?? room.archived) ||
           (flags[id]?.low ?? room.lowPriority) ||

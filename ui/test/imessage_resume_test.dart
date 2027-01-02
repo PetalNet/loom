@@ -8,6 +8,57 @@ import "package:loom_ui_shell/src/features/openbubbles/application/alerts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 
 void main() {
+  for (final running in [true, false]) {
+    testWidgets(
+      "hidden iMessage polling hands off only to an active service ($running)",
+      (t) async {
+        const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+        const bridge = MethodChannel("dev.petalnet.loom/local_imessage");
+        final TestDefaultBinaryMessenger messenger =
+            t.binding.defaultBinaryMessenger;
+        final network = OpenBubblesNetwork();
+        var polls = 0;
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        addTearDown(() {
+          network.dispose();
+          t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+          messenger
+            ..setMockMethodCallHandler(alerts, null)
+            ..setMockMethodCallHandler(bridge, null);
+        });
+        messenger
+          ..setMockMethodCallHandler(
+            alerts,
+            (_) async => {"background": running},
+          )
+          ..setMockMethodCallHandler(bridge, (call) async {
+            if (call.method == "backgroundRunning") return running;
+            final command = jsonDecode(call.arguments! as String) as Wire;
+            if (command["type"] == "poll") polls++;
+            return jsonEncode({
+              "connected": true,
+              "historyScope": "test",
+              "backgroundRunning": running,
+            });
+          });
+        await network.request("restore");
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        for (var i = 0; i < 5; i++) {
+          await t.pump(const Duration(seconds: 2));
+        }
+        check(polls).equals(running ? 0 : 5);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await network.resumeBackground();
+        await t.pump(const Duration(seconds: 2));
+        check(polls).equals(running ? 2 : 6);
+      },
+    );
+  }
+
   testWidgets(
     "registration starts delivery without alert permission, pausing preserves the switch",
     (t) async {

@@ -180,7 +180,7 @@ base class MatrixChatAdapter extends ChatAdapter {
   @override
   bool canPoll(RoomSummary? room) =>
       // Nothing sent to an on-device bridge's room arrives (#146).
-      room != null && room.polls && !room.localBridge;
+      room != null && room.polls && !room.onOtherDevice;
   @override
   Future<void> poll(String room, PollDraft poll) =>
       messages.sendPoll(roomId: room, poll: poll);

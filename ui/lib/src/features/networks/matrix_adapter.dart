@@ -17,7 +17,7 @@ bool showRoomChanges(Ref ref, LoomSession session, String id) {
       final RoomSummary? room = rooms.value?[id];
       return room != null &&
           !room.isBridgeBot &&
-          !room.localBridge &&
+          !room.onOtherDevice &&
           room.bridgeAccount == null &&
           networkOf(room.network) == Network.matrix;
     }),
