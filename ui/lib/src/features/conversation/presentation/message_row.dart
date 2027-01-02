@@ -266,12 +266,24 @@ class _MessageRow extends ConsumerWidget {
         below.retry != null ||
         taps.isNotEmpty ||
         e.thread != null;
-    final BorderRadius corners = bubbleCornersFor(
-      c,
-      own: own,
-      first: isFirstBubble,
-      last: isLastBubble,
-    );
+    final bool agent =
+        !own &&
+        e.sender != null &&
+        ref.watch(
+          addressBookProvider(session)
+              .select((book) => book.isAgentUser(e.sender!)),
+        );
+    // Only media sent by the agent uses the same bare layout as its prose.
+    final bool agentPhoto =
+        agent && head.share == null && !isSticker(head) && isPicture(head);
+    final BorderRadius corners = agentPhoto
+        ? BorderRadius.circular(12)
+        : bubbleCornersFor(
+            c,
+            own: own,
+            first: isFirstBubble,
+            last: isLastBubble,
+          );
     // The quote is left out only when a line joins this row to the one right
     // above: the original, or another reply to it.
     final ReplyQuote? quote = r.line.into == null ? head.reply : null;
@@ -295,13 +307,6 @@ class _MessageRow extends ConsumerWidget {
     final bool selecting = ref.watch(
       messageSelectionProvider.select((s) => s.isNotEmpty),
     );
-    final bool agent =
-        !own &&
-        e.sender != null &&
-        ref.watch(
-          addressBookProvider(session)
-              .select((book) => book.isAgentUser(e.sender!)),
-        );
     final bool editorial =
         agent &&
         !emoji &&
@@ -497,13 +502,18 @@ class _MessageRow extends ConsumerWidget {
                                   first: isFirstBubble,
                                   last: isLastBubble,
                                   tile:
+                                      agentPhoto ||
                                       editorial ||
                                       isTile(e) && !captioned ||
                                       emoji && e.delivery != Delivery.failed,
                                   // Rounded corners would cut into the glyphs,
                                   // and into a story's line; a share's card
                                   // rounds itself.
-                                  clip: !editorial && !emoji && e.share == null,
+                                  clip:
+                                      !agentPhoto &&
+                                      !editorial &&
+                                      !emoji &&
+                                      e.share == null,
                                   flush:
                                       links.isNotEmpty ||
                                       isAttachment(e) ||
@@ -513,7 +523,7 @@ class _MessageRow extends ConsumerWidget {
                                   child: turn(
                                     MessageContent(
                                       head,
-                                      editorial: editorial,
+                                      editorial: editorial || agentPhoto,
                                       maxWidth: width,
                                       links: links,
                                       corners: corners,
@@ -528,7 +538,7 @@ class _MessageRow extends ConsumerWidget {
                                               photos: stack.unlockView,
                                               // A captioned bubble rounds what is
                                               // in it.
-                                              corners: captioned
+                                              corners: captioned && !agentPhoto
                                                   ? BorderRadius.zero
                                                   : corners,
                                               arrival: anchors.joins[key],

@@ -48,7 +48,7 @@ import "poll_card.dart";
 bool isTile(Event e) =>
     e.share != null ||
     e.delivery != Delivery.failed &&
-        (isSticker(e) || _isPicture(e) && _caption(e) == null);
+        (isSticker(e) || isPicture(e) && _caption(e) == null);
 
 /// A text of only emoji, drawn large and without a bubble. One that failed
 /// to send stays large in the error outline.
@@ -62,7 +62,7 @@ bool isEmojiOnly(Event e) =>
     (e.html == null || onlyEmoji.hasMatch(parseFragment(e.html).text ?? ""));
 
 /// A photo or video with something to show for it.
-bool _isPicture(Event e) => isViewable(e) && MediaView.isTile(e.media!);
+bool isPicture(Event e) => isViewable(e) && MediaView.isTile(e.media!);
 
 String? _caption(Event e) => switch (e.media?.caption) {
   final String cap? when cap.trim().isNotEmpty => cap,
@@ -176,12 +176,21 @@ class MessageContent extends ConsumerWidget {
         key: ValueKey((e.roomId, e.id, "caption")),
       ),
     );
+    Widget photoCaption(String cap) => editorial
+        ? caption(cap)
+        : Padding(padding: bubblePadding, child: caption(cap));
+    Widget framePhoto(Widget child) =>
+        editorial ? ClipRRect(borderRadius: corners, child: child) : child;
     // The bubble is as wide as the photo, which is never cropped to suit the
     // caption.
     Widget over(Widget photo, Widget text) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
-      children: [photo, attachmentDivider(ink), text],
+      children: [
+        photo,
+        if (editorial) const SizedBox(height: 6) else attachmentDivider(ink),
+        text,
+      ],
     );
     // Asks before it joins anything (#260).
     Future<void> openRoom(RoomLink link) async {
@@ -270,11 +279,11 @@ class MessageContent extends ConsumerWidget {
                 // Off the photos, so the pointer means none of them.
                 MouseRegion(
                   onEnter: (_) => stack.aim?.clear(),
-                  child: Padding(padding: bubblePadding, child: caption(cap)),
+                  child: photoCaption(cap),
                 ),
               ),
             )
-        else if (media != null && _isPicture(e))
+        else if (media != null && isPicture(e))
           if (cap == null)
             MediaView(media: media, corners: corners, onOpen: () => open(media))
           else
@@ -285,15 +294,17 @@ class MessageContent extends ConsumerWidget {
               builder: (_, tile, text) => SizedBox(
                 width: tile.width,
                 child: over(
-                  MediaView(
-                    media: media,
-                    cell: tile,
-                    onOpen: () => open(media),
+                  framePhoto(
+                    MediaView(
+                      media: media,
+                      cell: tile,
+                      onOpen: () => open(media),
+                    ),
                   ),
                   text!,
                 ),
               ),
-              child: Padding(padding: bubblePadding, child: caption(cap)),
+              child: photoCaption(cap),
             )
         else if (media != null)
           ConstrainedBox(
