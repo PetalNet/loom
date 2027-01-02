@@ -42,11 +42,15 @@ void main() {
             });
           });
         await network.request("restore");
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
         for (var i = 0; i < 5; i++) {
           await t.pump(const Duration(seconds: 2));
         }
         check(polls).equals(running ? 0 : 5);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
         t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         await network.resumeBackground();
         await t.pump(const Duration(seconds: 2));
