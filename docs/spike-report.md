@@ -49,7 +49,7 @@ registers a Matrix HTTP pusher with that endpoint as its push key and a
 UnifiedPush Matrix gateway as its gateway URL. Gateway discovery was
 confirmed; end-to-end delivery requires a physical-device test.
 
-**Settings → Notifications → Background alerts** controls Android delivery.
+**Settings → Connectivity** controls Android delivery.
 **Automatic** keeps a direct Matrix connection until a recent alert confirms
 push works for this device and login. **Always connected** keeps that connection
 alongside push. **Push only** turns off direct Matrix sync and needs a working

@@ -86,7 +86,7 @@ Widget _settingsList(List<Widget> children) => SafeArea(
   child: Align(
     alignment: Alignment.topCenter,
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 660),
+      constraints: const BoxConstraints(maxWidth: 720),
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: children,

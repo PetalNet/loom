@@ -51,7 +51,7 @@ void main() {
     check(prefs.local("typing", roomScope("future"))).isNull();
     await applyRouteSettings(prefs, ["a"], {"typing": null});
     check(inherited(prefs, "typing", roomScope("a")).label)
-        .equals("Follows Settings › Privacy");
+        .equals("Follows Settings › Privacy & security");
     check(prefs.value("typing", false, scope: roomScope("a"))).isTrue();
   });
 

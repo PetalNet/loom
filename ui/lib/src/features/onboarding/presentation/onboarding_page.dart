@@ -611,7 +611,7 @@ class DeliveryChoices extends HookConsumerWidget {
     final MatrixDeliveryStatus? status = state.data;
     if (status == null) {
       return Text(
-        state.hasError ? "Check Background alerts in Settings." : "Direct connections are paused. Push alerts can still arrive. To change this, open Settings → Notifications → Background alerts.",
+        state.hasError ? "Check Connectivity in Settings." : "Direct connections are paused. Push alerts can still arrive. To change this, open Settings → Connectivity.",
       );
     }
     Future<void> pick(DeliveryMode mode) async {

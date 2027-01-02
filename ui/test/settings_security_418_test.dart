@@ -1,6 +1,7 @@
 import "dart:async";
 
 import "package:checks/checks.dart";
+import "package:flutter/services.dart";
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -104,6 +105,71 @@ Finder _listed(String title) => find.byWidgetPredicate(
 Finder _row(String title) => find.widgetWithText(SettingsRow, title);
 
 void main() {
+  for (final width in [390.0, 1150.0]) {
+    testWidgets("search opens the requested setting at $width", (t) async {
+      await _settings(t, width: width);
+      for (final (term, label) in [
+        ("typing", "Share typing activity"),
+        ("join events", "Show room events"),
+        ("local test", "Send local test"),
+        ("what's new", "What’s new"),
+      ]) {
+        await t.enterText(find.byType(TextField).first, term);
+        await t.pump(const Duration(milliseconds: 500));
+        check(_listed(label)).findsOne();
+        await _tap(t, _listed(label));
+        check(_row(label)).findsOne();
+        if (width < 500) {
+          await t.pageBack();
+          await t.pumpAndSettle();
+        } else {
+          check(t.widget<ListTile>(_listed(label)).selected).isTrue();
+        }
+        check(
+          t.widget<TextField>(find.byType(TextField).first).controller?.text,
+        ).equals(term);
+      }
+    });
+  }
+
+  testWidgets("mobile fallback only changes when explicitly toggled", (
+    t,
+  ) async {
+    const channel = MethodChannel("dev.petalnet.loom/network");
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    final writes = <bool>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      check(call.method).equals("mobileFallback");
+      if (call.arguments case final bool value) writes.add(value);
+      return writes.lastOrNull ?? false;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _settings(t);
+    for (final term in [
+      "wifi",
+      "Wi-Fi",
+      "mobile data",
+      "cellular",
+      "fallback",
+    ]) {
+      await t.enterText(find.byType(TextField).first, term);
+      await t.pumpAndSettle();
+      check(_listed("Account")).findsNothing();
+      check(_listed("Use mobile data if Wi-Fi fails")).findsOne();
+    }
+    await _tap(t, _listed("Use mobile data if Wi-Fi fails"));
+    final Finder label = find.text("Use mobile data if Wi-Fi fails");
+    await t.ensureVisible(label);
+    check(writes).isEmpty();
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true]);
+    await t.tap(label);
+    await t.pumpAndSettle();
+    check(writes).deepEquals([true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets("Security and verification say in plain words that keys are not "
       "backed up yet", (t) async {
     await _settings(
@@ -111,7 +177,7 @@ void main() {
       session: _Session()
         ..upload = const KeyUpload(state: KeyUploadState.unfinished, left: 3),
     );
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     const keys = "3 message keys aren’t backed up yet";
     check(find.text("$keys · Recovery is set up")).findsOne();
     await _tap(t, _row("This device isn’t verified"));
@@ -124,14 +190,14 @@ void main() {
     testWidgets("Security holds verification, backup, recovery and devices, "
         "and Back from each returns to it, at $width wide", (t) async {
       await _settings(t, width: width);
-      await _tap(t, _listed("Security"));
-      check(find.widgetWithText(AppBar, "Security")).findsOne();
+      await _tap(t, _listed("Privacy & security"));
+      check(find.widgetWithText(AppBar, "Privacy & security")).findsOne();
       check(find.text("Key backup is up to date · Recovery is set up"))
           .findsOne();
       check(find.text("2 signed in")).findsOne();
       for (final (String row, Type page) in [
         ("This device isn’t verified", VerificationPage),
-        ("Devices", AccountSessions),
+        ("Signed-in devices", AccountSessions),
       ]) {
         for (final system in [true, false]) {
           await _tap(t, _row(row));
@@ -152,17 +218,19 @@ void main() {
   testWidgets("without an account service, Security has no Devices", (t) async {
     await _settings(t, service: false);
     check(find.text("This device isn’t verified")).findsOne();
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     check(_row("This device isn’t verified")).findsOne();
-    check(find.text("Devices")).findsNothing();
+    check(find.text("Signed-in devices")).findsNothing();
   });
 
   testWidgets("the Settings list says that this device isn't verified, and "
       "stops once it is", (t) async {
     final session = _Session();
     await _settings(t, session: session);
-    Finder says(String detail) =>
-        find.descendant(of: _listed("Security"), matching: find.text(detail));
+    Finder says(String detail) => find.descendant(
+      of: _listed("Privacy & security"),
+      matching: find.text(detail),
+    );
     check(says("This device isn’t verified")).findsOne();
 
     // From a search straight to the verification page.
@@ -172,11 +240,11 @@ void main() {
     session.verified = true;
     await t.pageBack();
     await t.pumpAndSettle();
-    check(says("Verification, recovery and devices")).findsOne();
+    check(says("Verification, Ghost Mode and receipts")).findsOne();
 
     // The page asks again as it opens, and the row says the same.
     session.verified = false;
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     check(_row("This device isn’t verified")).findsOne();
     await t.pageBack();
     await t.pumpAndSettle();
@@ -188,7 +256,7 @@ void main() {
   ) async {
     await _settings(t, session: _Session()..broken = true);
     check(find.text("Couldn’t check this device")).findsOne();
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     check(_row("Device verification")).findsOne();
     check(find.text("Couldn’t check. Open to verify or restore.")).findsOne();
   });
@@ -224,10 +292,10 @@ void main() {
   testWidgets("the Settings list keeps its order and its groups", (t) async {
     await _settings(t);
     const order = [
-      ["Account & devices", "Chat accounts", "Bridges"],
+      ["Account", "Networks & bridges"],
       ["Chats", "Notifications", "Appearance"],
-      ["Privacy", "Security"],
-      ["About"],
+      ["Privacy & security", "Connectivity"],
+      ["About Loom"],
     ];
     check(groups(t)).deepEquals(order);
     // Nothing to look for is not a search.
@@ -235,6 +303,8 @@ void main() {
     await t.pumpAndSettle();
     check(groups(t)).deepEquals(order);
     // What a search finds is one group, with one start and one end.
+    // Mount both rounded ends even for a one-letter query with many row hits.
+    t.view.physicalSize = const Size(390, 5200);
     for (final words in ["a", "privacy", "devices", "swipe"]) {
       await t.enterText(find.byType(TextField).first, words);
       await t.pumpAndSettle();
@@ -245,20 +315,20 @@ void main() {
   testWidgets("every page of its own can be found by its name", (t) async {
     await _settings(t);
     for (final page in [
-      "Account & devices",
-      "Chat accounts",
-      "Bridges",
+      "Account",
+      "Networks & bridges",
+      "Bridge bots",
       "Chats",
       "Notifications",
-      "Background alerts",
+      "Connectivity",
       "Appearance",
-      "Privacy",
+      "Privacy & security",
       "Ignored people",
-      "Security",
+      "Privacy & security",
       "Device verification",
       "Swipe actions",
       "Reactions",
-      "About",
+      "About Loom",
     ]) {
       await t.enterText(find.byType(TextField).first, page);
       await t.pumpAndSettle();
@@ -281,7 +351,7 @@ void main() {
     await _settings(t, session: session);
     // The list was told that it is verified; the page's own check fails.
     session.broken = true;
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     check(find.text("Couldn’t check. Open to verify or restore.")).findsOne();
     check(green(t, _row("Device verification"))).isFalse();
 
@@ -304,7 +374,7 @@ void main() {
     final session = _Session()..verified = true;
     await _settings(t, session: session);
     session.slow = Completer<void>();
-    await t.tap(_listed("Security"));
+    await t.tap(_listed("Privacy & security"));
     // From the page's first frame on.
     for (var i = 0; i < 40; i++) {
       await t.pump(const Duration(milliseconds: 20));
@@ -326,7 +396,7 @@ void main() {
     Color? fill() => t
         .widget<CircleAvatar>(
           find.descendant(
-            of: _listed("Security"),
+            of: _listed("Privacy & security"),
             matching: find.byType(CircleAvatar),
           ),
         )
@@ -336,7 +406,7 @@ void main() {
         .errorContainer;
     check(fill()).equals(warning);
     session.broken = true;
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     await t.pageBack();
     await t.pumpAndSettle();
     check(find.text("Couldn’t check this device")).findsOne();
@@ -348,9 +418,9 @@ void main() {
   ) async {
     final asked = <Completer<List<AccountRow>>>[];
     await _settings(t, account: _Service()..asked = asked);
-    await _tap(t, _listed("Security"));
+    await _tap(t, _listed("Privacy & security"));
     // The page's own request is still out as the devices page asks too.
-    await t.tap(_row("Devices"));
+    await t.tap(_row("Signed-in devices"));
     await t.pump();
     await t.pump(const Duration(seconds: 1));
     asked[1].complete(_Service.both);
@@ -371,15 +441,15 @@ void main() {
   ) async {
     await _settings(t);
     for (final (String words, String page) in [
-      ("security", "Security"),
-      ("encryption", "Security"),
-      ("verification", "Security"),
+      ("security", "Privacy & security"),
+      ("encryption", "Privacy & security"),
+      ("verification", "Privacy & security"),
       ("verification", "Device verification"),
-      ("recovery", "Security"),
-      ("devices", "Security"),
-      ("sessions", "Security"),
-      ("advanced", "About"),
-      ("sign out", "Account & devices"),
+      ("recovery", "Privacy & security"),
+      ("devices", "Privacy & security"),
+      ("sessions", "Privacy & security"),
+      ("advanced", "About Loom"),
+      ("sign out", "Account"),
     ]) {
       await t.enterText(find.byType(TextField).first, words);
       await t.pumpAndSettle();
@@ -389,7 +459,7 @@ void main() {
     for (final moved in ["security", "recovery", "sessions", "revoke"]) {
       await t.enterText(find.byType(TextField).first, moved);
       await t.pumpAndSettle();
-      check(because: moved, _listed("Account & devices")).findsNothing();
+      check(because: moved, _listed("Account")).findsNothing();
     }
   });
 }

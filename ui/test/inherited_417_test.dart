@@ -61,7 +61,7 @@ void main() {
 
       // Nothing set: both follow the Settings page that holds the value.
       check(inherited(p, "typing", account)).equals((
-        label: "Follows Settings › Privacy",
+        label: "Follows Settings › Privacy & security",
         own: false,
         reset: "Use the app setting",
       ));
@@ -118,7 +118,7 @@ void main() {
     check(
       find.descendant(
         of: typing,
-        matching: find.text("Follows Settings › Privacy"),
+        matching: find.text("Follows Settings › Privacy & security"),
       ),
     ).findsOne();
 

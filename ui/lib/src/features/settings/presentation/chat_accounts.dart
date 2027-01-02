@@ -38,10 +38,11 @@ import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
-import "../../session/data/live_session.dart";
+
 import "../../session/domain/session.dart";
 import "../application/control.dart";
 import "../application/preferences.dart";
+import "bridge_manager.dart";
 import "chat_preferences.dart";
 import "inherited.dart";
 
@@ -166,14 +167,22 @@ class ChatAccounts extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(title: const Text("Chat accounts")),
+      appBar: AppBar(title: const Text("Networks & bridges")),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
           children: [
-            SettingsGroup(null, [
+            SettingsGroup("Your accounts", [
               for (final entry in accounts.entries)
                 accountRow(entry.key, entry.value),
+            ]),
+            SettingsGroup("Bridges", [
+              SettingsRow(
+                "Bridge bots",
+                detail: "Connect or manage a bridged service",
+                leading: const Icon(Symbols.conversion_path_rounded),
+                onTap: () => c.openPage<void>(const BridgeManager()),
+              ),
             ]),
             if (history.isNotEmpty)
               SettingsGroup(null, [
@@ -924,15 +933,6 @@ class _AccountPage extends HookConsumerWidget {
     final OpenBubblesNetwork local = useListenable(
       ref.watch(openBubblesProvider),
     );
-    final AsyncSnapshot<String?> engine = useFuture(
-      useMemoized(
-        () => apple
-            ? const MethodChannel("dev.petalnet.loom/engine_file")
-                  .invokeMethod<String>("status")
-            : Future<String?>.value(),
-        [apple],
-      ),
-    );
     final AsyncValue<Map<String, RoomSummary>> chats = ref.watch(
       roomMapProvider(session),
     );
@@ -1106,42 +1106,7 @@ class _AccountPage extends HookConsumerWidget {
                 ],
               ),
             ),
-            if (apple)
-              SettingsGroup("Local bridge", [
-                SettingsRow(
-                  "OpenBubbles settings",
-                  detail: "Import the engine, connect or read a backup",
-                  leading: const Icon(Symbols.smartphone_rounded),
-                  onTap: () => c.openPage<void>(const LocalIMessagePage()),
-                ),
-                SettingsRow(
-                  "Engine · ARM64 1.15.0",
-                  detail: engine.hasError
-                      ? "Unavailable"
-                      : engine.data ?? "Checking…",
-                ),
-                SettingsRow(
-                  "Addresses",
-                  detail:
-                      local.error ??
-                      (local.state.isEmpty
-                          ? local.busy
-                                ? "Checking…"
-                                : "Not connected"
-                          : local.handles.isEmpty
-                          ? "No addresses available"
-                          : local.handles.join(" · ")),
-                ),
-                SettingsRow(
-                  "Saved history",
-                  detail: local.historyFailed
-                      ? "Couldn’t open history"
-                      : "${_count(count)} · ${local.backup == null ? "No backup open" : "Backup available"}",
-                ),
-              ]),
-            if (pushSupported && apple) const IMessageDelivery(),
-            if (pushSupported && matrix && session is LiveSession)
-              const MatrixDeliveryControls(),
+            if (apple) const LocalIMessageSections(),
             SettingsGroup("Messaging", [
               if (bridged)
                 SettingsRow(

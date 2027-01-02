@@ -15,8 +15,7 @@ import "package:shared_preferences/shared_preferences.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/confirm_dialog.dart";
-import "../../../components/loom_dialog.dart";
-import "../../../components/network_mark.dart";
+
 import "../../../components/photo.dart";
 import "../../../components/pick_photo.dart";
 import "../../../components/settings_rows.dart";
@@ -30,14 +29,12 @@ import "../../media/data/link_preview_cache.dart" show isLinkPreviewKey;
 import "../../media/data/media_drafts.dart";
 import "../../networks/registry.dart" show networkRegistryProvider;
 import "../../openbubbles/application/network.dart";
-import "../../openbubbles/presentation/local_page.dart";
 import "../../people/application/address_book.dart";
 import "../../push/application/matrix_delivery.dart";
 import "../../push/application/push.dart";
 import "../../session/application/account.dart";
 import "../../session/application/sync.dart";
 import "../../session/data/live_session.dart";
-import "../../session/data/mobile_data.dart";
 import "../../session/data/purge.dart"
     if (dart.library.js_interop) "../../session/data/purge_web.dart";
 import "../../session/domain/session.dart";
@@ -153,8 +150,8 @@ String _appleSync(OpenBubblesNetwork local) =>
         : "Finish setting up");
 
 /// The account page: who you are and the accounts your chats come through.
-/// What syncs sits behind the header's sync indicator, and what protects the
-/// account is on the Security page (#418).
+/// Sync details appear below the profile. What protects the
+/// account is on the Privacy & security page (#418).
 class AccountDevices extends ConsumerStatefulWidget {
   const new({this.service, super.key});
 
@@ -413,16 +410,11 @@ class _Devices extends ConsumerState<AccountDevices> {
     finishLogout();
   });
 
-  Future<void> syncDetails() {
-    Widget details(BuildContext _) => _SyncDetails(live: _service != null);
-    return context.canHover
-        ? showLoomDialog<void>(context: context, builder: details)
-        : showModalBottomSheet<void>(
-            context: context,
-            isScrollControlled: true,
-            showDragHandle: true,
-            builder: details,
-          );
+  final GlobalKey<State<StatefulWidget>> _syncKey = GlobalKey();
+  Future<void> syncDetails() async {
+    if (_syncKey.currentContext case final c?) {
+      await Scrollable.ensureVisible(c, duration: c.motion, alignment: .2);
+    }
   }
 
   Widget syncIndicator(_Sync state) {
@@ -694,7 +686,7 @@ class _Devices extends ConsumerState<AccountDevices> {
     return PopScope(
       canPop: !_signingOut && !_remoteDone,
       child: Scaffold(
-        appBar: AppBar(title: const Text("Account & devices")),
+        appBar: AppBar(title: const Text("Account")),
         body: SafeArea(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),
@@ -721,32 +713,7 @@ class _Devices extends ConsumerState<AccountDevices> {
                   ),
                 ),
               if (!_remoteDone) ...[
-                SettingsGroup("Connected through", [
-                  SettingsRow(
-                    "Matrix",
-                    leading: const Mark(Network.matrix, size: 36),
-                    detail: [
-                      ?server,
-                      _matrixSync(sync, connection),
-                    ].join(" · "),
-                  ),
-                  if (apple)
-                    ListenableBuilder(
-                      listenable: ref.watch(openBubblesProvider),
-                      builder: (context, _) => SettingsRow(
-                        "iMessage",
-                        leading: const Mark(Network.imessage, size: 36),
-                        detail:
-                            "On this phone · ${_appleSync(ref.read(openBubblesProvider))}",
-                        onTap: () =>
-                            context.openPage<void>(const LocalIMessagePage()),
-                      ),
-                    ),
-                ]),
-                if (real &&
-                    !kIsWeb &&
-                    defaultTargetPlatform == TargetPlatform.android)
-                  const SettingsGroup("Connection", [_MobileDataSwitch()]),
+                _SyncDetails(key: _syncKey, live: real, server: server),
               ],
             ],
           ),
@@ -793,7 +760,8 @@ class _Recoverable extends ConsumerWidget {
 /// What the sync indicator opens: each thing that syncs, with its own state.
 /// Contacts can be nudged from here, or unlocked with the recovery key.
 class _SyncDetails extends ConsumerStatefulWidget {
-  const new({required this.live});
+  const new({required this.live, required this.server, super.key});
+  final String? server;
 
   /// False in the offline preview, which has no contacts to sync.
   final bool live;
@@ -804,7 +772,9 @@ class _SyncDetails extends ConsumerStatefulWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(DiagnosticsProperty<bool>("live", live));
+    properties
+      ..add(DiagnosticsProperty<bool>("live", live))
+      ..add(DiagnosticsProperty<String?>("server", server));
   }
 }
 
@@ -856,94 +826,43 @@ class _SyncDetailsState extends ConsumerState<_SyncDetails> {
   @override
   Widget build(BuildContext context) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final ThemeData theme = Theme.of(context);
     final AsyncValue<String> sync = ref.watch(syncStatusProvider(session));
     final NetworkConnection connection = _matrixConnection(ref, session);
     final AddressBook? contacts = widget.live
         ? ref.watch(addressBookProvider(session))
         : null;
     final bool apple = ref.watch(localIMessageProvider);
-    return SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.only(bottom: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              header: true,
-              child: Text("Sync", style: theme.textTheme.titleLarge),
-            ),
-            SettingsGroup(null, [
-              SettingsRow("Messages", detail: _matrixSync(sync, connection)),
-              if (contacts != null) ...[
-                SettingsRow(
-                  "Contacts",
-                  detail: _busy ? "Working…" : contacts.status,
-                  onTap: _busy ? null : () => _contacts(contacts),
-                ),
-                if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
-                  SettingsRow(
-                    "Import phone contacts",
-                    detail: "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
-                    onTap: _busy ? null : () => _import(contacts),
-                  ),
-              ],
-              if (apple)
-                ListenableBuilder(
-                  listenable: ref.watch(openBubblesProvider),
-                  builder: (context, _) => SettingsRow(
-                    "iMessage",
-                    detail: _appleSync(ref.read(openBubblesProvider)),
-                  ),
-                ),
-            ]),
-            if (_info case final String message)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                child: Text(message, textAlign: TextAlign.center),
-              ),
-          ],
-        ),
+    return SettingsGroup("Sync & contacts", [
+      SettingsRow(
+        "Messages",
+        detail: [?widget.server, _matrixSync(sync, connection)].join(" · "),
       ),
-    );
+      if (contacts != null) ...[
+        SettingsRow(
+          "Contacts",
+          detail: _busy ? "Working…" : contacts.status,
+          onTap: _busy ? null : () => _contacts(contacts),
+        ),
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+          SettingsRow(
+            "Import phone contacts",
+            detail: "Copy names, photos, numbers and emails into Loom. Changes in Loom stay separate from your phone book.",
+            onTap: _busy ? null : () => _import(contacts),
+          ),
+      ],
+      if (apple)
+        ListenableBuilder(
+          listenable: ref.watch(openBubblesProvider),
+          builder: (context, _) => SettingsRow(
+            "iMessage",
+            detail: _appleSync(ref.read(openBubblesProvider)),
+          ),
+        ),
+      if (_info case final String message)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+          child: Text(message, textAlign: TextAlign.center),
+        ),
+    ]);
   }
-}
-
-class _MobileDataSwitch extends StatefulWidget {
-  const new();
-
-  @override
-  State<_MobileDataSwitch> createState() => _MobileDataSwitchState();
-}
-
-class _MobileDataSwitchState extends State<_MobileDataSwitch> {
-  bool? _enabled;
-  bool _busy = true;
-  bool _failed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_update());
-  }
-
-  Future<void> _update([bool? enabled]) async {
-    if (!_busy) setState(() => _busy = true);
-    final bool? value = await mobileFallback(enabled);
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _failed = value == null;
-      _enabled = value ?? _enabled;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => SettingsRow(
-    "Use mobile data if Wi-Fi fails",
-    detail: _failed ? "Couldn’t check this setting. Try again." : "If Wi-Fi can’t reach Matrix, Loom can use mobile data, including for media. Data charges may apply.",
-    failed: _failed,
-    value: _enabled ?? false,
-    onChanged: _busy ? null : _update,
-  );
 }

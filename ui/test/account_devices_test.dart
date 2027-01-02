@@ -1,4 +1,5 @@
 import "dart:async";
+
 import "dart:convert";
 import "dart:io";
 
@@ -20,6 +21,7 @@ import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/openbubbles/data/store.dart";
+import "package:loom_ui_shell/src/features/openbubbles/presentation/local_page.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -296,7 +298,11 @@ _phone(
         transcriptsProvider.overrideWithValue(null),
         openBubblesProvider.overrideWithValue(imessage ?? phone),
       ],
-      child: MaterialApp(home: AccountDevices(service: account)),
+      child: MaterialApp(
+        home: imessage == null
+            ? AccountDevices(service: account)
+            : const LocalIMessagePage(),
+      ),
     ),
   );
   await t.pump();
@@ -362,31 +368,6 @@ Future<_Account?> _open(
 
 @Dependencies([Composer])
 void main() {
-  testWidgets("mobile fallback only changes when explicitly toggled", (
-    t,
-  ) async {
-    const channel = MethodChannel("dev.petalnet.loom/network");
-    final TestDefaultBinaryMessenger messenger =
-        t.binding.defaultBinaryMessenger;
-    final writes = <bool>[];
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      check(call.method).equals("mobileFallback");
-      if (call.arguments case final bool value) writes.add(value);
-      return writes.lastOrNull ?? false;
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await _open(t);
-    final Finder label = find.text("Use mobile data if Wi-Fi fails");
-    await t.ensureVisible(label);
-    check(writes).isEmpty();
-    await t.tap(label);
-    await t.pumpAndSettle();
-    check(writes).deepEquals([true]);
-    await t.tap(label);
-    await t.pumpAndSettle();
-    check(writes).deepEquals([true, false]);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
   test("the sign-out confirmation is one full log out", () {
     final String plain = signOutNote(apple: false);
     check(plain).contains("signed out of everything in Loom on this device");
@@ -479,7 +460,7 @@ void main() {
   });
 
   testWidgets("the header shows the profile, with sign out beside it and no "
-      "rows for name, photo, contacts or sessions", (t) async {
+      "rows for name, photo or sessions", (t) async {
     await _open(t);
     check(find.text("Wren Okafor").evaluate()).length.equals(1);
     check(find.byTooltip("Change profile photo").evaluate()).isNotEmpty();
@@ -490,7 +471,6 @@ void main() {
       "Display name",
       "Change profile photo",
       "Sync now",
-      "Import phone contacts",
       "Sessions",
       "Revoke",
       "Desk laptop",
@@ -499,7 +479,7 @@ void main() {
       check(find.text(gone).evaluate()).isEmpty();
     }
     // One entry for each account chats come through, with its own status.
-    check(find.widgetWithText(SettingsRow, "Matrix").evaluate()).length
+    check(find.widgetWithText(SettingsRow, "Messages").evaluate()).length
         .equals(1);
     check(find.text("https://matrix.example.org · Synced").evaluate())
         .isNotEmpty();
@@ -507,12 +487,12 @@ void main() {
 
   testWidgets("the name is edited in place", (t) async {
     final _Account account = (await _open(t))!;
-    final double below = t.getTopLeft(find.text("Synced")).dy;
+    final double below = t.getTopLeft(find.text("Synced").first).dy;
     await t.tap(find.text("Wren Okafor"));
     await t.pumpAndSettle();
     check(find.byType(AlertDialog).evaluate()).isEmpty();
     // Opening the editor moves nothing under it.
-    check(t.getTopLeft(find.text("Synced")).dy).equals(below);
+    check(t.getTopLeft(find.text("Synced").first).dy).equals(below);
     await t.enterText(find.byType(TextField), "Wren O.");
     await t.tap(find.byTooltip("Save name"));
     await t.pumpAndSettle();
@@ -576,10 +556,10 @@ void main() {
 
   testWidgets("one sync indicator opens the detail for each thing", (t) async {
     await _open(t);
-    check(find.text("Synced").evaluate()).length.equals(1);
-    await t.tap(find.text("Synced"));
+    check(find.text("Synced").first.evaluate()).length.equals(1);
+    await t.tap(find.text("Synced").first);
     await t.pumpAndSettle();
-    check(find.text("Sync").evaluate()).length.equals(1);
+    check(find.text("Sync & contacts").evaluate()).length.equals(1);
     check(find.widgetWithText(SettingsRow, "Messages").evaluate()).isNotEmpty();
     check(find.widgetWithText(SettingsRow, "Contacts").evaluate()).isNotEmpty();
   });
@@ -594,9 +574,9 @@ void main() {
       ..status = "Synced"
       ..notifyListeners();
     await t.pumpAndSettle();
-    await t.tap(find.text("Synced"));
+    await t.tap(find.text("Synced").first);
     await t.pumpAndSettle();
-    final Finder sheet = find.byType(BottomSheet);
+    final Finder sheet = find.byType(SettingsGroup);
     for (final row in ["Messages", "Contacts", "iMessage"]) {
       check(find.descendant(of: sheet, matching: find.text(row)).hitTestable())
           .findsOne();
@@ -1149,7 +1129,7 @@ void main() {
       imessage: network,
     );
     final Set<String> kept = store.getKeys();
-    await t.tap(find.text("iMessage"));
+
     await t.pump();
     await t.pump(Durations.extralong4);
     await t.pump(Durations.extralong4);
@@ -1205,12 +1185,8 @@ void main() {
     check(store.getKeys()).deepEquals(kept);
     check(record.existsSync()).isTrue();
 
-    await t.pageBack();
-    await t.pump();
-    await t.pump(Durations.extralong4);
-    check(find.text("On this phone · Not connected").evaluate()).length
-        .equals(1);
-    check(find.text("Needs attention").evaluate()).isEmpty();
+    check(network.connected).isFalse();
+    check(saved).isFalse();
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -1245,11 +1221,19 @@ void main() {
       await t.pump(Durations.long4);
     }
 
-    String shown() => [
-      "Synced",
-      "Syncing…",
-      "Needs attention",
-    ].where((l) => find.text(l).evaluate().isNotEmpty).single;
+    String shown() => ["Synced", "Syncing…", "Needs attention"]
+        .where(
+          (l) => find
+              .descendant(
+                of: find.byWidgetPredicate(
+                  (w) => w is Semantics && w.properties.label == "Sync details",
+                ),
+                matching: find.text(l),
+              )
+              .evaluate()
+              .isNotEmpty,
+        )
+        .single;
 
     // Fetching the profile and devices for this page is not syncing.
     await contacts(pending: false);
@@ -1296,7 +1280,7 @@ void main() {
       await t.pump(const Duration(seconds: 1));
       check(find.text("https://matrix.example.org · $row").evaluate()).length
           .equals(1);
-      check(find.text(indicator).evaluate()).length.equals(1);
+      check(find.text(indicator).first.evaluate()).length.equals(1);
     }
 
     await shows("synced", "Synced", "Synced");
@@ -1312,13 +1296,10 @@ void main() {
       find
           .descendant(
             of: find.widgetWithText(SettingsRow, "Messages"),
-            matching: find.text("Offline"),
+            matching: find.text("https://matrix.example.org · Offline"),
           )
           .evaluate(),
     ).length.equals(1);
-    await t.binding.handlePopRoute();
-    await t.pumpAndSettle();
-
     await shows("synced", "Synced", "Synced");
     // A session the server ended will not come back by itself.
     await shows(signedOut, "Stopped · sign out and back in", "Needs attention");
@@ -1337,7 +1318,7 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("3 signed in").evaluate()).length.equals(1);
-    await t.tap(find.text("Devices"));
+    await t.tap(find.text("Signed-in devices"));
     await t.pumpAndSettle();
     check(find.byType(AccountSessions).evaluate()).length.equals(1);
     // One row per device and no buttons under them.

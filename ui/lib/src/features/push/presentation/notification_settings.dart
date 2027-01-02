@@ -26,8 +26,13 @@ import "../../people/application/address_book.dart";
 import "../../session/application/account.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
+import "../../settings/application/account_service.dart";
 import "../../settings/application/control.dart";
 import "../../settings/presentation/inherited.dart";
+import "../../settings/presentation/mobile_data_switch.dart";
+import "../../transcripts/application/transcripts.dart";
+import "../../transcripts/presentation/voice_note_settings.dart"
+    show describeTiming;
 import "../application/matrix_delivery.dart";
 import "../application/push.dart";
 import "../application/web_notifications.dart";
@@ -98,8 +103,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
         child: ListView(
           padding: const EdgeInsets.only(bottom: 24),
           children: [
-            if (pushSupported && scope == null)
-              SettingsGroup(null, [_backgroundDeliveryRow(context)]),
+            if (pushSupported && scope == null) const _AndroidNotifications(),
             if (!apple)
               SettingsGroup(scope == null ? "On this device" : "Alerts", [
                 SettingsRow(
@@ -141,7 +145,7 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
             ]),
             if (scope != null) followNote(scope),
             if (kIsWeb)
-              SettingsGroup("Browser delivery", [
+              SettingsGroup("Browser alerts", [
                 SettingsRow(
                   "Browser permission",
                   detail: switch (browser) {
@@ -174,14 +178,12 @@ class _NotificationSettingsState extends ConsumerState<NotificationSettings> {
                       _refresh();
                     },
                   ),
-              ]),
-            if (kIsWeb && browser != null && !apple)
-              SettingsGroup("Presentation", [
-                SettingsRow(
-                  "Send local test",
-                  detail: "Checks this device’s display only. Remote delivery is separate.",
-                  onTap: _test,
-                ),
+                if (browser != null && !apple)
+                  SettingsRow(
+                    "Send local test",
+                    detail: "Checks this device’s display only. Remote delivery is separate.",
+                    onTap: _test,
+                  ),
                 if (_result case final result?) SettingsRow(result),
               ]),
             // The account's own rules come last, apart from everything
@@ -278,12 +280,79 @@ class _QuietChatsState extends ConsumerState<_QuietChats> {
   }
 }
 
-SettingsRow _backgroundDeliveryRow(BuildContext context) => SettingsRow(
-  "Background alerts",
-  detail: "Alert modes, Android permissions and battery",
-  leading: const Icon(Symbols.sync_rounded),
-  onTap: () => context.openPage<void>(const BackgroundDeliveryPage()),
-);
+class _AndroidNotifications extends StatefulWidget {
+  const new();
+  @override
+  State<_AndroidNotifications> createState() => _AndroidNotificationsState();
+}
+
+class _AndroidNotificationsState extends State<_AndroidNotifications>
+    with WidgetsBindingObserver {
+  static const _system = MethodChannel("dev.petalnet.loom/alerts");
+  Map<String, bool?> _status = {};
+  String? _result;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_refresh());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final Map<String, bool?> status =
+          await _system.invokeMapMethod<String, bool?>("status") ?? {};
+      if (mounted) setState(() => _status = status);
+    } on Object {
+      if (mounted) setState(() => _status = {});
+    }
+  }
+
+  Future<void> _open(String page) async {
+    try {
+      if (await _system.invokeMethod<bool>(page) ?? false) return;
+    } on Object {
+      // OEM settings activities vary.
+    }
+    if (mounted) {
+      setState(() => _result = "Open Android Settings → Apps → Loom");
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsGroup("Android", [
+    SettingsRow(
+      "Notification permission",
+      detail: switch (_status["permission"]) {
+        true => "Allowed",
+        false => "Blocked",
+        null => "Unknown",
+      },
+      onTap: () => _open("notifications"),
+    ),
+    SettingsRow(
+      "Messages channel",
+      detail: switch (_status["channel"]) {
+        true => "Enabled",
+        false => "Blocked",
+        null => "Unknown or not created yet",
+      },
+      onTap: () => _open("notifications"),
+    ),
+    if (_result case final result?) SettingsRow(result),
+  ]);
+}
 
 class BackgroundDeliveryPage extends ConsumerStatefulWidget {
   const new({super.key});
@@ -300,6 +369,17 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
   int _revision = 0;
   bool _loading = true;
   bool? _enabled;
+  bool? _diagnostics;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _diagnostics ??= const {
+      "Last voice note timing",
+      "Refresh status",
+      "Send local test",
+    }.contains(SettingsHighlight.targetOf(context));
+  }
+
   bool _saving = false;
   String? _result;
 
@@ -389,12 +469,15 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text("Background alerts")),
+    appBar: AppBar(title: const Text("Connectivity")),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
-          SettingsGroup(null, [
+          if (ref.watch(accountProvider).value case final LoomSession login)
+            if (ref.watch(accountServiceProvider(login)) != null)
+              const SettingsGroup("Network", [MobileDataSwitch()]),
+          SettingsGroup("Background connections", [
             SettingsRow(
               "Allow direct connections",
               detail: switch (_enabled) {
@@ -407,28 +490,13 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
             ),
             if (_saving) const LinearProgressIndicator(),
           ]),
+          if (ref.watch(accountProvider).value is LiveSession)
+            MatrixDeliveryControls(key: ValueKey(_enabled)),
           if (_enabled == true &&
-              ref.watch(accountProvider).value is LiveSession)
-            const MatrixDeliveryControls(),
-          SettingsGroup("Android", [
-            SettingsRow(
-              "Notification permission",
-              detail: switch (_status["permission"]) {
-                true => "Allowed",
-                false => "Blocked",
-                null => "Unknown",
-              },
-              onTap: () => _open("notifications"),
-            ),
-            SettingsRow(
-              "Messages channel",
-              detail: switch (_status["channel"]) {
-                true => "Enabled",
-                false => "Blocked",
-                null => "Unknown or not created yet",
-              },
-              onTap: () => _open("notifications"),
-            ),
+              ref.watch(localIMessageProvider) &&
+              ref.watch(accountProvider).value != null)
+            const IMessageDelivery(backgroundOnly: true),
+          SettingsGroup("Android battery", [
             SettingsRow(
               "Background activity",
               detail: switch (_status["restricted"]) {
@@ -448,13 +516,31 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
               onTap: () => _open("battery"),
             ),
           ]),
-          SettingsGroup("Diagnostics", [
-            SettingsRow("Refresh status", onTap: _saving ? null : _refresh),
+          SettingsGroup(null, [
             SettingsRow(
-              "Send local test",
-              detail: "Checks this device’s display only. Remote delivery is separate.",
-              onTap: _test,
+              "Diagnostics",
+              trailing: Icon(
+                _diagnostics == true
+                    ? Symbols.expand_less_rounded
+                    : Symbols.expand_more_rounded,
+              ),
+              onTap: () => setState(() => _diagnostics = _diagnostics != true),
             ),
+            for (final row in <Widget>[
+              SettingsRow("Refresh status", onTap: _saving ? null : _refresh),
+              SettingsRow(
+                "Send local test",
+                detail:
+                    "Checks alerts on this phone without sending a message.",
+                onTap: _test,
+              ),
+              if (ref.watch(transcriptsProvider)?.timing case final timing?)
+                SettingsRow(
+                  "Last voice note timing",
+                  detail: describeTiming(timing),
+                ),
+            ])
+              SettingsReveal(show: _diagnostics == true, child: row),
             if (_result case final result?) SettingsRow(result),
           ]),
         ],
@@ -474,15 +560,12 @@ Future<bool?> _readGate() async {
 SettingsRow _gateLink(
   BuildContext context,
   bool? enabled,
-  Future<void> Function() reload, {
-  bool matrix = false,
-}) => SettingsRow(
+  Future<void> Function() reload,
+) => SettingsRow(
   "Background alerts",
   leading: const Icon(Symbols.sync_rounded),
   detail: enabled == false
-      ? matrix
-            ? "Paused for all accounts. Registered push alerts can still arrive."
-            : "Paused for all accounts on this device"
+      ? "Paused for all accounts on this device"
       : "Check this device’s connection settings",
   onTap: () async {
     await context.openPage<void>(const BackgroundDeliveryPage());
@@ -506,6 +589,25 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
   MatrixDeliveryStatus? _matrix;
   bool _savingMatrix = false;
   bool _details = false;
+  String? _lastTarget;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final String? target = SettingsHighlight.targetOf(context);
+    if (target != _lastTarget &&
+        const {
+          "Push details",
+          "UnifiedPush registration",
+          "Last remote push received",
+          "Retry registration",
+          "Refresh delivery status",
+        }.contains(target)) {
+      _details = true;
+    }
+    _lastTarget = target;
+  }
+
   bool _confirmed = false;
   Timer? _matrixCheck;
 
@@ -618,9 +720,13 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
         ? null
         : DeliveryMode.of(status);
     return SettingsGroup("Matrix alerts", [
-      if (_enabled != true)
-        _gateLink(context, _enabled, _refresh, matrix: true)
-      else if (status == null)
+      if (_enabled == false)
+        const SettingsRow(
+          "Direct connections are paused",
+          detail:
+              "Your saved choice resumes when you allow direct connections.",
+        ),
+      if (status == null)
         SettingsRow(
           "Check connection",
           detail: "Status unavailable. Tap to retry.",
@@ -636,31 +742,32 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
             trailing: mode == selected
                 ? const Icon(Symbols.check_rounded)
                 : null,
-            onTap: _savingMatrix || mode == selected
+            onTap: _enabled != true || _savingMatrix || mode == selected
                 ? null
                 : () => _setMatrix(
                     mode != DeliveryMode.push,
                     battery: mode == DeliveryMode.auto,
                   ),
           ),
-        SettingsRow(
-          switch (status) {
-            _ when status.ready && !status.pinned =>
-              "Connected directly until push works",
-            _ when status.ready => "Connected directly",
-            _ when status.running => "Connecting to Matrix…",
-            _ when status.enabled => "Connection paused",
-            _ when !_confirmed => "Push hasn’t been confirmed recently",
-            _ => "Using push alerts",
-          },
-          leading: const Icon(Symbols.info_rounded),
-          detail: status.enabled && !status.running
-              ? "Tap to reconnect."
-              : null,
-          onTap: status.enabled && !status.running && !_savingMatrix
-              ? () => _setMatrix(true, battery: !status.pinned)
-              : null,
-        ),
+        if (_enabled == true)
+          SettingsRow(
+            switch (status) {
+              _ when status.ready && !status.pinned =>
+                "Connected directly until push works",
+              _ when status.ready => "Connected directly",
+              _ when status.running => "Connecting to Matrix…",
+              _ when status.enabled => "Connection paused",
+              _ when !_confirmed => "Push hasn’t been confirmed recently",
+              _ => "Using push alerts",
+            },
+            leading: const Icon(Symbols.info_rounded),
+            detail: status.enabled && !status.running
+                ? "Tap to reconnect."
+                : null,
+            onTap: status.enabled && !status.running && !_savingMatrix
+                ? () => _setMatrix(true, battery: !status.pinned)
+                : null,
+          ),
       ],
       SettingsRow(
         "Push details",
@@ -669,21 +776,17 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
         ),
         onTap: () => setState(() => _details = !_details),
       ),
-      SettingsReveal(
-        show: _details,
-        child: Column(
-          children: [
-            SettingsRow("UnifiedPush registration", detail: _registration),
-            SettingsRow("Last remote push received", detail: _received),
-            SettingsRow(
-              "Retry registration",
-              detail: "Requires a distributor such as ntfy",
-              onTap: _register,
-            ),
-            SettingsRow("Refresh delivery status", onTap: _refresh),
-          ],
+      for (final row in <Widget>[
+        SettingsRow("UnifiedPush registration", detail: _registration),
+        SettingsRow("Last remote push received", detail: _received),
+        SettingsRow(
+          "Retry registration",
+          detail: "Requires a distributor such as ntfy",
+          onTap: _register,
         ),
-      ),
+        SettingsRow("Refresh delivery status", onTap: _refresh),
+      ])
+        SettingsReveal(show: _details, child: row),
       if (_result case final result?) SettingsRow(result),
     ]);
   }
@@ -691,7 +794,19 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
 
 /// Local delivery has its own connection and no UnifiedPush endpoint.
 class IMessageDelivery extends ConsumerStatefulWidget {
-  const new({super.key});
+  const new({super.key, this.backgroundOnly = false});
+  final bool backgroundOnly;
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties.add(
+      FlagProperty(
+        "backgroundOnly",
+        value: backgroundOnly,
+        ifTrue: "backgroundOnly",
+      ),
+    );
+  }
 
   @override
   ConsumerState<IMessageDelivery> createState() => _IMessageDeliveryState();
@@ -801,28 +916,30 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
     final Inherited? alertsFrom = controls == null
         ? null
         : inherited(controls, "notifications", localApple);
-    return SettingsGroup("Delivery and alerts", [
-      if (_enabled != true)
-        _gateLink(context, _enabled, _refresh)
-      else
-        SettingsRow(
-          "Receive in background",
-          leading: const Icon(Symbols.sync_rounded),
-          detail: current == null
-              ? "Checking Android service…"
-              : _running
-              ? "Running on this device"
-              : background
-              ? "Paused · Reconnect iMessage to resume"
-              : active
-              ? "Off · Messages sync while Loom is open"
-              : "Starts automatically when you connect iMessage",
-          value: background,
-          onChanged: !ready || (!active && !background)
-              ? null
-              : (on) => _save(() => changeIMessageBackground(on)),
-        ),
-      if (controls != null) ...[
+    return SettingsGroup(widget.backgroundOnly ? "iMessage" : "Alerts", [
+      if (widget.backgroundOnly) ...[
+        if (_enabled != true)
+          _gateLink(context, _enabled, _refresh)
+        else
+          SettingsRow(
+            "Receive in background",
+            leading: const Icon(Symbols.sync_rounded),
+            detail: current == null
+                ? "Checking Android service…"
+                : _running
+                ? "Running on this device"
+                : background
+                ? "Paused · Reconnect iMessage to resume"
+                : active
+                ? "Off · Messages sync while Loom is open"
+                : "Starts automatically when you connect iMessage",
+            value: background,
+            onChanged: !ready || (!active && !background)
+                ? null
+                : (on) => _save(() => changeIMessageBackground(on)),
+          ),
+      ],
+      if (!widget.backgroundOnly && controls != null) ...[
         SettingsRow(
           "iMessage alerts",
           leading: const Icon(Symbols.notifications_rounded),
@@ -833,7 +950,7 @@ class _IMessageDeliveryState extends ConsumerState<IMessageDelivery>
         ),
         followRow(alertsFrom, _saving ? null : () => _save(() => alerts(null))),
       ],
-      if (session != null)
+      if (!widget.backgroundOnly && session != null)
         SettingsRow(
           "iMessage previews",
           detail: NoticePreview.parse(

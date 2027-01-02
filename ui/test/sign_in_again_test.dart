@@ -85,7 +85,7 @@ void main() {
     await t.pumpAndSettle();
     check(find.text("Sign in again?").evaluate()).isEmpty();
     check(find.text("Chats").evaluate()).isNotEmpty();
-    check(find.text("Account & devices").evaluate()).isEmpty();
+    check(find.text("Account").evaluate()).isEmpty();
     // Asked once each time sync stops, not on every look at the status.
     await report("running");
     await report(staleKeys);
@@ -94,7 +94,7 @@ void main() {
     // stopped and asks again itself.
     await t.tap(find.text("Continue"));
     await t.pumpAndSettle();
-    check(find.text("Account & devices").evaluate()).isNotEmpty();
+    check(find.text("Account").evaluate()).isNotEmpty();
     check(find.textContaining("Stopped · sign out and back in").evaluate())
         .isNotEmpty();
     check(find.text("Sign out of Loom?").evaluate()).isEmpty();
