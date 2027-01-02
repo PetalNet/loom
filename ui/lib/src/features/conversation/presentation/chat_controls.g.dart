@@ -61,4 +61,4 @@ final class ChatControlsProvider
   }
 }
 
-String _$chatControlsHash() => r'c20a404327057f1e3c9f96548aa4497514a3d68a';
+String _$chatControlsHash() => r'0760f793b8f4aafed096d7e3376298fcd792966c';
