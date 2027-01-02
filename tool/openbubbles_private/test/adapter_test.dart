@@ -84,6 +84,17 @@ void main() {
     expect(result["errorCode"], "background_disabled");
     expect(opened, isFalse);
   });
+  test("an unreadable login marker cannot be replaced on reconnect", () async {
+    final directory = await Directory.systemTemp.createTemp("loom-scope-");
+    addTearDown(() => directory.delete(recursive: true));
+    final scope = HistoryScope(directory.path);
+    final marker = File("${directory.path}/loom-history-scope");
+    await marker.writeAsString("partial");
+    expect(await scope.registered(newLogin: false), isNull);
+    expect(await scope.registered(newLogin: true), isNull);
+    expect(await marker.readAsString(), "partial");
+  });
+
   test("reset clears staging before replacing the account scope", () async {
     final directory = await Directory.systemTemp.createTemp("loom-staging-");
     addTearDown(() => directory.delete(recursive: true));

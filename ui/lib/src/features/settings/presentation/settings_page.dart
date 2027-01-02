@@ -42,6 +42,8 @@ import "network_merges_page.dart";
 import "security_page.dart";
 import "theme_picker.dart";
 
+export "../../openbubbles/presentation/local_page.dart"
+    show DirectPage, LocalIMessagePage;
 export "bridge_down_page.dart";
 
 typedef _Category = ({

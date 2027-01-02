@@ -16,6 +16,7 @@ import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/thread_track.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/view_switcher.dart";
 import "package:loom_ui_shell/src/features/networks/down_networks.dart";
+import "package:loom_ui_shell/src/features/openbubbles/application/network.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
@@ -37,6 +38,7 @@ void main() {
 
   Future<void> open(
     WidgetTester t, {
+    OpenBubblesNetwork? apple,
     bool still = false,
     double width = 412,
     bool tied = true,
@@ -58,7 +60,8 @@ void main() {
       ProviderScope(
         overrides: [
           deviceSettingsProvider.overrideWithValue(settings),
-          ...previewOverrides(loom),
+          ...previewOverrides(loom, localApple: apple != null),
+          if (apple != null) ...[openBubblesProvider.overrideWithValue(apple)],
         ],
         child: const LoomApp(),
       ),
@@ -404,6 +407,23 @@ void main() {
     expect(thread(t).saying!.text, "hi");
     expect(thread(t).drawn, hasLength(1));
   });
+
+  testWidgets(
+    "failed iMessage registration ties the bridge knot until recovery",
+    (t) async {
+      final apple = OpenBubblesNetwork()
+        ..state = {"stage": "registered", "errorCode": "registration_failed"};
+      addTearDown(apple.dispose);
+      await open(t, apple: apple);
+      await t.pump(DownNetworks.every);
+      await t.pumpAndSettle();
+      expect(find.bySemanticsLabel("iMessage not connected"), findsOneWidget);
+      apple.state = {"stage": "registered", "connected": true};
+      await t.pump(DownNetworks.soon);
+      await t.pumpAndSettle();
+      expect(find.bySemanticsLabel("iMessage not connected"), findsNothing);
+    },
+  );
 
   testWidgets("a network that is down ties a knot until it is back", (t) async {
     loom.downBridges = const [

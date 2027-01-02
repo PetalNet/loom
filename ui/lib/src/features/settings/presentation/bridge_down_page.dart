@@ -16,6 +16,7 @@ import "../../../components/settings_rows.dart";
 import "../../../shared/shown_id.dart";
 import "../../conversation/presentation/open_chat.dart";
 import "../../networks/down_networks.dart";
+import "../../openbubbles/application/network.dart";
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
 import "../application/bridge_bots.dart";
@@ -62,10 +63,12 @@ class BridgeDownPage extends HookConsumerWidget {
       };
     }, [session]);
     final BridgeBotList? bots = watchBridgeBots(ref, session).value;
-    final bool apple = ref.watch(
-      downNetworksProvider(session)
-          .select((n) => n?.contains(Network.imessage) ?? false),
-    );
+    final bool apple =
+        ref.watch(localIMessageProvider) &&
+        ref.watch(
+          downNetworksProvider(session)
+              .select((n) => n?.contains(Network.imessage) ?? false),
+        );
     final IList<BridgeDown>? down = found.value;
     final Set<Network> still = {
       for (final b in down ?? const IListConst<BridgeDown>([]))
@@ -99,11 +102,11 @@ class BridgeDownPage extends HookConsumerWidget {
               SettingsGroup("iMessage", [
                 SettingsRow(
                   "iMessage lost its connection",
-                  detail: "It runs on this phone. Open its settings",
+                  detail: ref.read(openBubblesProvider).renewing
+                      ? "Retrying registration on this phone"
+                      : "Open iMessage settings to reconnect",
                   leading: const Icon(Symbols.link_off_rounded),
-                  onTap: () => unawaited(
-                    c.openPage<void>(settingsPage(initialPage: "networks")),
-                  ),
+                  onTap: () => unawaited(c.openPage<void>(localApplePage())),
                 ),
               ]),
             if (down != null && down.isEmpty && !apple && seen.value.isEmpty)

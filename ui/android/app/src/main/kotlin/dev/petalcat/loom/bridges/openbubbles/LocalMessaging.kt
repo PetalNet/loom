@@ -108,11 +108,9 @@ internal class LocalMessaging private constructor(private val app: Context) {
     // No commands from the former worker are retained here. Only this
     // explicitly read-only reconnect and local polling are ever synthesized.
     private fun recover(broker: OpenBubblesBroker) {
-        if (restoring || broker.online || owner !== broker || active !== this) return
-        if (attempts >= 3 || !enabled(app)) {
-            stop(broker)
-            return
-        }
+        if (restoring || broker.online || broker.renewing || owner !== broker || active !== this) return
+        if (!enabled(app)) return stop(broker)
+        if (attempts >= 3) return failed(broker)
         val request = broker.restoreBackground() ?: return
         restoring = true
         attempts++
@@ -121,12 +119,16 @@ internal class LocalMessaging private constructor(private val app: Context) {
             if (owner !== broker || active !== this) return@whenComplete
             if (error != null) return@whenComplete
             val reply = runCatching { JSONObject(value) }.getOrNull()
-            if (reply == null || !enabled(app) ||
+            if (!enabled(app) || reply?.optString("errorCode") == "background_disabled") {
+                stop(broker)
+                return@whenComplete
+            }
+            if (reply == null ||
                 reply.optString("errorCode") in setOf("background_not_registered",
-                    "background_disabled", "hardware_restore_failed") ||
+                    "registration_failed", "hardware_restore_failed") ||
                 reply.optString("stage") in setOf("needs_login", "verification", "terms", "needs_hardware") ||
                 !reply.isNull("challengeId")) {
-                stop(broker)
+                failed(broker)
                 return@whenComplete
             }
             broker.saveBackground(value)
@@ -145,11 +147,23 @@ internal class LocalMessaging private constructor(private val app: Context) {
                 // A brief connected callback must not create a crash loop.
                 if (++stable >= 4) attempts = 0
                 broker.persistIfIdle()
+            } else if (broker.renewing) {
+                stable = 0
+                broker.persistIfIdle()
             } else {
                 stable = 0
                 recover(broker)
             }
             if (active === this@LocalMessaging) main.postDelayed(this, TICK)
+        }
+    }
+
+    private fun failed(broker: OpenBubblesBroker) {
+        stop(broker)
+        // Explicit stops stay quiet. A failed restoration must remain visible
+        // after the service releases its foreground notification.
+        if (enabled(app)) runCatching {
+            notice(broker, "iMessage disconnected. Open Loom to reconnect.")
         }
     }
 
@@ -167,8 +181,7 @@ internal class LocalMessaging private constructor(private val app: Context) {
     // Apart from the sync notification and its channel, which the user is
     // invited to hide. The channel appears with the first problem.
     @Suppress("DEPRECATION")
-    private fun notice(broker: OpenBubblesBroker) {
-        val problem = broker.backgroundProblem()
+    private fun notice(broker: OpenBubblesBroker, problem: String? = broker.backgroundProblem()) {
         lastProblem = problem
         if (problem == null) {
             // Also one left behind by a process that died.

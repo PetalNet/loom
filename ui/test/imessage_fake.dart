@@ -28,6 +28,7 @@ RoomSummary appleRoom(
   DateTime? time,
   int unread = 0,
   bool muted = false,
+  bool readOnly = false,
 }) => RoomSummary(
   id: id ?? localRoomId(route, scope ?? login),
   name: name.isEmpty ? appleHandleLabel(route.peer) : name,
@@ -51,6 +52,7 @@ RoomSummary appleRoom(
   favourite: false,
   lowPriority: false,
   muted: muted,
+  readOnly: readOnly,
   archived: false,
   faces: const [],
   reactions: true,

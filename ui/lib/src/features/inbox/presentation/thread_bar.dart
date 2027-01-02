@@ -464,13 +464,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
   }
 
   /// Where a network that is down can be put right.
-  void _mend(IList<Network> knots) => unawaited(
-    context.openPage<void>(
-      knots.every((n) => n == Network.imessage)
-          ? settingsPage(initialPage: "networks")
-          : bridgeDownPage(),
-    ),
-  );
+  void _mend() => unawaited(context.openPage<void>(bridgeDownPage()));
 
   @override
   Widget build(BuildContext c) {
@@ -659,7 +653,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
       label: "${knots.map((n) => n.label).join(" and ")} not connected",
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: () => _mend(knots),
+        onTap: _mend,
       ),
     );
   }

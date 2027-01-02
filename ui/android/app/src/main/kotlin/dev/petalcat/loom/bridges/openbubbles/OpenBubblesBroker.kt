@@ -60,6 +60,8 @@ class OpenBubblesBroker(context: Context) {
     init { check(!isWorkerProcess(this.context)) { "worker_cannot_own_core" } }
 
     private var connected = false
+    private var registrationPending = false
+    internal val renewing get() = registrationPending && ready && !failed && !stopping
     private var storageError = false
     internal val online get() = connected && ready && !failed && !stopping
     internal fun restoreBackground(): CompletableFuture<String>? {
@@ -92,8 +94,9 @@ class OpenBubblesBroker(context: Context) {
     internal fun backgroundProblem(): String? =
         if (storageError) "Couldn’t save messages. Open Loom to check." else null
 
-    fun observed(online: Boolean, unavailable: Boolean) {
+    fun observed(online: Boolean, unavailable: Boolean, renewing: Boolean = false) {
         if (!ready || failed || stopping) return
+        registrationPending = renewing
         connected = online
         storageError = unavailable
         LocalMessaging.refresh(this)
@@ -367,6 +370,7 @@ class OpenBubblesBroker(context: Context) {
     private fun resetTransport(keepService: Boolean = false) {
         if (!keepService) LocalMessaging.stop(this)
         connected = false
+        registrationPending = false
         storageError = false
         ready = false
         death?.let { try { peer?.binder?.unlinkToDeath(it, 0) } catch (_: Exception) { } }

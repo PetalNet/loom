@@ -152,6 +152,51 @@ void main() {
     check(connect).findsNothing();
   });
 
+  testWidgets("re-register asks the live login once without fresh sign-in", (
+    t,
+  ) async {
+    const alerts = MethodChannel("dev.petalnet.loom/imessage_alerts");
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      alerts,
+      (_) async => {"background": false},
+    );
+    addTearDown(
+      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        alerts,
+        null,
+      ),
+    );
+    final calls = <Wire>[];
+    final String scope = "a" * 32;
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      final action = jsonDecode(call.arguments as String) as Wire;
+      calls.add(action);
+      return jsonEncode({
+        "stage": "registered",
+        "connected": true,
+        "handles": ["mailto:me@example.org"],
+        "historyScope": scope,
+      });
+    });
+    await open(t, (_) async => "ready");
+    await t.tap(connect);
+    await t.pump();
+    await t.pump();
+    final Finder button = find.text("Re-register iMessage");
+    await t.ensureVisible(button);
+    await t.tap(button);
+    await t.pump();
+    await t.pump();
+    check(calls.where((action) => action["type"] != "poll").toList())
+        .deepEquals([
+          {"type": "restore"},
+          {"type": "reregister", "login": scope},
+        ]);
+    check(find.text("Connected on this phone")).findsOne();
+  });
+
   testWidgets(
     "engine import and verification never start the worker until setup",
     (t) async {

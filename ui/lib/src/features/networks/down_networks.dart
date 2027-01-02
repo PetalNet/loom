@@ -64,7 +64,10 @@ class DownNetworks extends _$DownNetworks {
       }
       if (ref.read(localIMessageProvider)) {
         final OpenBubblesNetwork apple = ref.read(openBubblesProvider);
-        if (apple.stage == "registered" && !apple.connected) {
+        if (apple.needsAttention) {
+          lost.add(Network.imessage);
+        } else if (apple.renewing ||
+            apple.stage == "registered" && !apple.connected) {
           away.add(Network.imessage);
         }
       }

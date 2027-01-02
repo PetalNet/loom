@@ -23,6 +23,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:riverpod_annotation/experimental/scope.dart";
 
+import "../../../app/screens.dart" show continueApplePage, localApplePage;
 import "../../../app/theme.dart";
 import "../../../components/avatar.dart";
 import "../../../components/confirm_dialog.dart";
@@ -44,6 +45,8 @@ import "../../media/presentation/review.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/matrix_chat.dart";
 import "../../networks/registry.dart";
+import "../../openbubbles/application/contacts.dart" show isLocalRoom;
+import "../../openbubbles/application/network.dart";
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../session/application/account.dart";
@@ -168,6 +171,15 @@ class ComposerBar extends HookConsumerWidget {
       return null;
     }, [controls, state.attaching, popovers]);
     if (ref.watch(chatRoomsProvider.select((r) => r.readOnly))) {
+      if (route.network == Network.imessage && isLocalRoom(route.roomId)) {
+        final Control prefs = ref.watch(controlProvider(session));
+        if (prefs.peerAddress(route.roomId) case final peer?) {
+          return _PreviousLogin(
+            peer: peer,
+            own: prefs.ownAddress(route.roomId),
+          );
+        }
+      }
       return const ListTile(
         leading: Icon(Symbols.lock_rounded),
         title: Text("Read-only history"),
@@ -1815,6 +1827,79 @@ class _TrackersRemoved extends ConsumerWidget {
                 ),
         );
       },
+    );
+  }
+}
+
+/// Never reassign an old room or replay its failed sends. Review the current
+/// sending identity and destination before opening a separate live chat.
+class _PreviousLogin extends HookConsumerWidget {
+  const new({required this.peer, required this.own});
+  final String peer;
+  final String? own;
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(FlagProperty("hasPeer", value: peer.isNotEmpty, ifTrue: "yes"))
+      ..add(FlagProperty("hasSender", value: own != null, ifTrue: "yes"));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final OpenBubblesNetwork network = useListenable(
+      ref.watch(openBubblesProvider),
+    );
+    final List<String> senders = network.handles
+        .where((h) => h.toLowerCase() != peer.toLowerCase())
+        .toList();
+    final bool available =
+        network.connected && senders.isNotEmpty && network.historyScope != null;
+    return SafeArea(
+      top: false,
+      child: ListTile(
+        leading: const Icon(Symbols.lock_rounded),
+        title: Text(
+          available
+              ? "History from a previous iMessage login"
+              : "iMessage is disconnected",
+        ),
+        subtitle: Text(
+          available ? "Continue chat" : "Open iMessage settings",
+          style: TextStyle(color: Theme.of(context).colorScheme.primary),
+        ),
+        onTap: () async {
+          if (!available) {
+            await context.openPage<void>(localApplePage());
+            return;
+          }
+          final String? scope = network.historyScope;
+          final String? sender = senders.contains(own)
+              ? own
+              : senders.length == 1
+              ? senders.single
+              : await showDialog<String>(
+                  context: context,
+                  builder: (c) => SimpleDialog(
+                    title: const Text("Send from"),
+                    children: [
+                      for (final handle in senders)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(c, handle),
+                          child: Text(appleHandleLabel(handle)),
+                        ),
+                    ],
+                  ),
+                );
+          if (sender != null &&
+              context.mounted &&
+              network.connected &&
+              network.historyScope == scope &&
+              network.handles.contains(sender)) {
+            await context.openPage<void>(continueApplePage(sender, peer));
+          }
+        },
+      ),
     );
   }
 }
