@@ -129,12 +129,8 @@ extension LoomContext on BuildContext {
     ];
   }
 
-  /// A computer, with a pointer that hovers and a keyboard, at any window
-  /// size: not a phone or tablet (on the web, defaultTargetPlatform is the
-  /// browser's OS).
-  bool get canHover =>
-      defaultTargetPlatform != TargetPlatform.android &&
-      defaultTargetPlatform != TargetPlatform.iOS;
+  /// See [onComputer].
+  bool get canHover => onComputer;
 
   /// What a press, and the press that opens a menu, are called here.
   String get tap => canHover ? "Click" : "Tap";
@@ -238,6 +234,13 @@ Color nameHue(String id) {
   return _nameHues[hash % _nameHues.length];
 }
 
+/// A computer, with a pointer that hovers and a keyboard, at any window
+/// size: not a phone or tablet (on the web, defaultTargetPlatform is the
+/// browser's OS).
+bool get onComputer =>
+    defaultTargetPlatform != TargetPlatform.android &&
+    defaultTargetPlatform != TargetPlatform.iOS;
+
 /// The Material theme of the locked mocks (Parker 12-02 20:06 and 00:56: M3
 /// roles, not hand-picked colours). Dark is the mocks' tonal scheme from the
 /// Loom blue seed; light is the same seed's M3 light scheme.
@@ -301,6 +304,8 @@ ThemeData theme({
     // content colour through their styles). Ink clips to each element's
     // own shape; hover never splashes.
     hoverColor: scheme.onSurface.withValues(alpha: .08),
+    // Ripples answer a finger. On a computer a press only fills the element.
+    splashFactory: onComputer ? NoSplash.splashFactory : null,
     listTileTheme: ListTileThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
     ),
