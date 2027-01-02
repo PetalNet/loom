@@ -33,8 +33,46 @@ void main() {
       Stream.fromIterable(statuses),
     ).toList();
     check(observed).deepEquals(statuses);
-    check(events).deepEquals(["syncFailed", "syncRecovered", "syncStopped"]);
+    check(
+      events,
+    ).deepEquals(["syncStarted", "syncFailed", "syncRecovered", "syncStopped"]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    "a stalled sync requests fallback, recovery and sign-out cancel it",
+    (t) async {
+      const channel = MethodChannel("dev.petalnet.loom/network");
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
+      final events = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        events.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final statuses = StreamController<String>();
+      final StreamSubscription<String> sub = watchMobileData(statuses.stream)
+          .listen((_) {});
+      statuses.add("running");
+      await t.pump();
+      await t.pump(const Duration(seconds: 45));
+      check(events).deepEquals(["syncStarted"]);
+      statuses.add("synced");
+      await t.pump();
+      await t.pump(const Duration(seconds: 59));
+      check(events).deepEquals(["syncStarted", "syncRecovered"]);
+      await t.pump(const Duration(seconds: 1));
+      check(events.last).equals("syncFailed");
+      statuses.add(signedOut);
+      await t.pump();
+      await t.pump(const Duration(minutes: 2));
+      check(events.last).equals("syncStopped");
+      unawaited(sub.cancel());
+      unawaited(statuses.close());
+      await t.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets(
     "native network errors stay with their owner; lost listeners use bounded backoff",
