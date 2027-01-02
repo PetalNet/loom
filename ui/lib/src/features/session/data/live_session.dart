@@ -1537,8 +1537,14 @@ class LiveSession
 }
 
 /// [list] after an edit from the core, which sends only the span that changed.
-List<T> _edited<T>(List<T> list, int start, int remove, List<T> insert) => [
-  ...list.take(start),
-  ...insert,
-  ...list.skip(start + remove),
-];
+List<T> _edited<T>(List<T> list, int start, int remove, List<T> insert) {
+  // take and skip silently truncate an out-of-range span. Once a delta is
+  // missing the indices are meaningless until the next full snapshot.
+  if (start < 0 ||
+      remove < 0 ||
+      start > list.length ||
+      remove > list.length - start) {
+    throw const FormatException("Edit is outside the current snapshot");
+  }
+  return [...list.take(start), ...insert, ...list.skip(start + remove)];
+}

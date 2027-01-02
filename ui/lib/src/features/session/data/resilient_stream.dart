@@ -112,9 +112,14 @@ Stream<List<T>> resilientEditedStream<T, E>({
       current = opened.stream.listen(
         (edit) {
           if (closed || attempt != generation) return;
+          try {
+            items = apply(items, edit);
+          } on FormatException catch (error, stack) {
+            handleError(attempt, error, stack);
+            return;
+          }
           delaySeconds = 1;
           consecutiveErrors = 0;
-          items = apply(items, edit);
           output.add(items);
         },
         onError: (Object error, StackTrace stack) =>
