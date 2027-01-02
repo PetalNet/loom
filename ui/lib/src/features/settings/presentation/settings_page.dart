@@ -20,6 +20,7 @@ import "../../conversation/domain/room_events.dart"
     show matrixOnlyKey, roomChangesKey;
 import "../../ghost/ghost_ui.dart";
 import "../../networks/registry.dart" show DeriveAsync, unifiedRoomsProvider;
+import "../../onboarding/presentation/onboarding_page.dart";
 import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
@@ -207,7 +208,7 @@ class SettingsPage extends HookConsumerWidget {
         detail: buildLabel,
         icon: Symbols.info_rounded,
         aliases:
-            "advanced version build licenses open source"
+            "advanced version build licenses open source updates what’s new onboarding"
             "${reporter.available ? " error reports crash bugs" : ""}",
       ),
       if (needle.isNotEmpty) ...[
@@ -676,6 +677,11 @@ class SettingsPage extends HookConsumerWidget {
       _ => section("About", [
         SettingsGroup(null, [
           SettingsRow("Version", detail: buildLabel),
+          SettingsRow(
+            "What’s new",
+            detail: "Review updates and new setup choices",
+            onTap: () => showUpdates(c, updatesFor(session)),
+          ),
           SettingsRow(
             "Open-source licenses",
             detail: "Flutter packages, Rust crates and fonts in Loom",

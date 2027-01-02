@@ -49,18 +49,54 @@ class FirstRun extends Notifier<bool> {
     state = true;
   }
 
+  String get _position => "onboarding.step.$user";
+  String get _seen => "onboarding.seen.$user";
+
+  String? savedStep() => _store?.getString(_position);
+
+  void resumeAt(String id) => _write(_store?.setString(_position, id));
+
+  List<UpdateNote> unseen(Iterable<UpdateNote> notes) {
+    final SharedPreferences? store = _store;
+    if (store == null || state) return [];
+    final List<String> seen = store.getStringList(_seen) ?? [];
+    return notes.where((n) => !seen.contains(n.name)).toList();
+  }
+
+  void acknowledge(Iterable<UpdateNote> notes) {
+    final SharedPreferences? store = _store;
+    if (store == null) return;
+    final Set<String> ids = {
+      ...?store.getStringList(_seen),
+      for (final note in notes) note.name,
+    };
+    _write(store.setStringList(_seen, ids.toList()));
+  }
+
   /// Finished or skipped.
   void end() {
+    acknowledge(UpdateNote.values);
+    _write(_store?.remove(_position));
     _save(_done);
     state = false;
   }
 
-  void _save(String value) => unawaited(
-    _store
-        ?.setString(_key, value)
-        .then<void>(
-          (_) {},
-          onError: (Object e) => debugPrint("Could not save onboarding: $e"),
-        ),
+  void _save(String value) => _write(_store?.setString(_key, value));
+
+  void _write(Future<bool>? write) => unawaited(
+    write?.then<void>(
+      (_) {},
+      onError: (Object e) => debugPrint("Could not save onboarding: $e"),
+    ),
   );
+}
+
+// Append stable identifiers for user-facing changes. A routine build or
+// rollback must never replay a setup step this account already saw.
+enum UpdateNote {
+  delivery("Choose Battery or Paranoid for background alerts."),
+  agents("The agent picker now shows names and Matrix IDs.");
+
+  new(this.summary);
+  final String summary;
 }

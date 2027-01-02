@@ -4,6 +4,8 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
 import "package:loom_ui_shell/src/components/unfold.dart";
+import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart"
+    show UpdateNotice;
 import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/onboarding/application/first_run.dart";
 import "package:loom_ui_shell/src/features/onboarding/presentation/onboarding_page.dart";
@@ -71,6 +73,35 @@ void main() {
   }
 
   testWidgets(
+    "update opens just the new choices and stays dismissed after restart",
+    (t) async {
+      Future<void> inbox() async {
+        await t.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: theme(night: true),
+              home: Scaffold(body: ListView(children: const [UpdateNotice()])),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+      }
+
+      await inbox();
+      await tap(t, "Loom updated");
+      check(shows("What’s new in Loom")).isTrue();
+      check(shows(UpdateNote.agents.summary)).isTrue();
+      check(shows("Combined or split?")).isFalse();
+      await tap(t, "Done");
+      await t.pumpWidget(const SizedBox());
+      container.invalidate(firstRunProvider);
+      await inbox();
+      check(shows("Loom updated")).isFalse();
+    },
+  );
+
+  testWidgets(
     "setup offers Battery and Paranoid only when background delivery is enabled",
     (t) async {
       const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
@@ -100,6 +131,49 @@ void main() {
         check(shows("Background delivery is paused on this device."))
             .equals(!enabled);
       }
+    },
+  );
+
+  testWidgets(
+    "closing setup remembers the page and backing up changes the checkpoint",
+    (t) async {
+      begin();
+      await open(t);
+      await tap(t, "Next");
+      await t.pumpWidget(const SizedBox());
+      container.invalidate(firstRunProvider);
+      await open(t);
+      check(shows("Swipe your inbox")).isTrue();
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+      container.invalidate(firstRunProvider);
+      await open(t);
+      check(shows("Combined or split?")).isTrue();
+      await tap(t, "Skip");
+      check(
+        container
+            .read(firstRunProvider(session.userId()).notifier)
+            .unseen(UpdateNote.values),
+      ).isEmpty();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    "existing accounts see only unseen features, independently across upgrades",
+    (t) async {
+      const List<UpdateNote> notes = UpdateNote.values;
+      container.read(firstRunProvider("a").notifier).acknowledge([
+        UpdateNote.agents,
+      ]);
+      container.invalidate(firstRunProvider);
+      final FirstRun renewed = container.read(firstRunProvider("a").notifier);
+      check(renewed.unseen(notes)).deepEquals([UpdateNote.delivery]);
+      check(container.read(firstRunProvider("b").notifier).unseen(notes))
+          .deepEquals(notes);
+      renewed.acknowledge([UpdateNote.delivery]);
+      check(renewed.unseen(notes)).isEmpty();
     },
   );
 

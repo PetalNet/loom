@@ -544,6 +544,8 @@ class _InboxList extends HookConsumerWidget {
               ] else ...[
                 SliverToBoxAdapter(child: _ListHeader(onView: onView)),
                 const SliverToBoxAdapter(child: NewVersionBar()),
+                if (ref.watch(currentSessionProvider) case final LiveSession live)
+                  SliverToBoxAdapter(child: UpdateNotice(key: ValueKey(live.userId()))),
                 if (filter.chats)
                   const SliverToBoxAdapter(child: _MovedNotice()),
               ],
@@ -1537,5 +1539,93 @@ class _Pressed extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties.add(ObjectFlagProperty<VoidCallback>.has("onPressed", onPressed));
+  }
+}
+
+class UpdateNotice extends HookConsumerWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
+
+    final FirstRun progress = ref.watch(
+      firstRunProvider(session.userId()).notifier,
+    );
+    final List<UpdateNote> notes = useMemoized(
+      () => progress.unseen(updatesFor(session)),
+      [progress, session],
+    );
+    final ValueNotifier<bool> closed = useState(false);
+    final GlobalKey line = useMemoized(GlobalKey.new);
+    final ScrollPosition? scroll = Scrollable.maybeOf(c)?.position;
+    final AppLifecycleState? activity = useAppLifecycleState();
+    final bool visible =
+        !closed.value &&
+        notes.isNotEmpty &&
+        (activity == null ||
+            activity == AppLifecycleState.resumed ||
+            activity == AppLifecycleState.inactive) &&
+        (ModalRoute.isCurrentOf(c) ?? true) &&
+        TickerMode.valuesOf(c).enabled;
+    final VoidCallback dismiss = useCallback(() {
+      progress.acknowledge(notes);
+      closed.value = true;
+    }, [progress, notes]);
+
+    final bool accessible = MediaQuery.accessibleNavigationOf(c);
+    useEffect(() {
+      if (!visible || accessible) return null;
+      Timer? timer;
+      var disposed = false;
+      void look() {
+        if (disposed) return;
+        if (!_inView(line.currentContext, scroll)) {
+          timer?.cancel();
+          timer = null;
+        } else {
+          timer ??= Timer(const Duration(seconds: 12), dismiss);
+        }
+      }
+
+      void moved() =>
+          WidgetsBinding.instance.addPostFrameCallback((_) => look());
+      scroll?.addListener(moved);
+      moved();
+      return () {
+        disposed = true;
+        timer?.cancel();
+        scroll?.removeListener(moved);
+      };
+    }, [visible, accessible, scroll, dismiss]);
+    if (notes.isEmpty || closed.value) return const SizedBox.shrink();
+    final ColorScheme colors = Theme.of(c).colorScheme;
+    return Padding(
+      key: line,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Material(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(24),
+        child: Row(
+          children: [
+            Expanded(
+              child: ListTile(
+                title: const Text("Loom updated"),
+                subtitle: Text(notes.first.summary),
+                onTap: () {
+                  dismiss();
+                  unawaited(showUpdates(c, notes));
+                },
+              ),
+            ),
+            IconButton(
+              tooltip: "Dismiss update",
+              onPressed: dismiss,
+              icon: const Icon(Symbols.close_rounded),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

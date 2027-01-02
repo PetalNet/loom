@@ -13,6 +13,7 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
+import "../../../components/loom_dialog.dart";
 import "../../../components/setup_page.dart";
 import "../../push/application/matrix_delivery.dart";
 import "../../push/application/push.dart";
@@ -39,6 +40,7 @@ class OnboardingGate extends ConsumerWidget {
       duration: c.motion,
       child: ref.watch(firstRunProvider(user))
           ? OnboardingPage(
+              key: ValueKey(user),
               onDone: ref.read(firstRunProvider(user).notifier).end,
             )
           : child,
@@ -70,8 +72,19 @@ class OnboardingPage extends HookConsumerWidget {
       if (pushSupported && session is LiveSession) _Step.delivery,
       _Step.look,
     ];
-    final ValueNotifier<int> at = useState(0);
-    final _Step step = steps[at.value];
+    final FirstRun progress = ref.watch(
+      firstRunProvider(session.userId()).notifier,
+    );
+    final ValueNotifier<String?> position = useState(progress.savedStep());
+    final int index = steps.indexWhere((s) => s.name == position.value);
+    final at = index < 0 ? 0 : index;
+    final _Step step = steps[at];
+    void move(int offset) {
+      final String id = steps[at + offset].name;
+      progress.resumeAt(id);
+      position.value = id;
+    }
+
     final ColorScheme colors = Theme.of(c).colorScheme;
     final ThemeMode mode = prefs.system
         ? ThemeMode.system
@@ -210,15 +223,15 @@ class OnboardingPage extends HookConsumerWidget {
           Stack(alignment: Alignment.topCenter, children: [...before, ?now]),
       child: KeyedSubtree(key: ValueKey(step), child: choices),
     );
-    final VoidCallback go = step == steps.last ? onDone : () => at.value++;
+    final VoidCallback go = step == steps.last ? onDone : () => move(1);
     final goLabel = step == steps.last ? "Open inbox" : "Next";
     // The room at each end of the top row, the same so the dots are centered.
     final double side = beside ? 240 : 72;
 
     return PopScope(
-      canPop: at.value == 0,
+      canPop: at == 0,
       onPopInvokedWithResult: (left, _) {
-        if (!left) at.value--;
+        if (!left) move(-1);
       },
       child: Scaffold(
         body: SafeArea(
@@ -233,17 +246,15 @@ class OnboardingPage extends HookConsumerWidget {
                       children: [
                         SizedBox(
                           width: side,
-                          child: at.value == 0
+                          child: at == 0
                               ? null
                               : Align(
                                   alignment: AlignmentDirectional.centerStart,
-                                  child: BackButton(
-                                    onPressed: () => at.value--,
-                                  ),
+                                  child: BackButton(onPressed: () => move(-1)),
                                 ),
                         ),
                         Expanded(
-                          child: _Progress(at: at.value, of: steps.length),
+                          child: _Progress(at: at, of: steps.length),
                         ),
                         SizedBox(
                           width: side,
@@ -648,4 +659,40 @@ class DeliveryChoices extends HookConsumerWidget {
       ],
     );
   }
+}
+
+List<UpdateNote> updatesFor(LoomSession session) => [
+  if (pushSupported && session is LiveSession) UpdateNote.delivery,
+  UpdateNote.agents,
+];
+
+Future<void> showUpdates(BuildContext context, List<UpdateNote> notes) async {
+  await showLoomDialog<void>(
+    context: context,
+    builder: (c) => SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const LoomDialogHeader(title: "What’s new in Loom"),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                for (final note in notes) ...[
+                  Text(note.summary),
+                  if (note == UpdateNote.delivery) const DeliveryChoices(),
+                ],
+                FilledButton(
+                  onPressed: () => Navigator.pop(c),
+                  child: const Text("Done"),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
