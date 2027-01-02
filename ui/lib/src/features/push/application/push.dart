@@ -541,16 +541,20 @@ Future<bool> recentRemotePush() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     await reloadPrefs(prefs);
-    final int? stamp = remotePushStamp(prefs);
-    if (stamp == null ||
-        prefs.getString("push.registration") != "Accepted by Matrix") {
-      return false;
-    }
-    final int age = clock.now().millisecondsSinceEpoch - stamp;
-    return age >= 0 && age < const Duration(days: 7).inMilliseconds;
+    return hasRecentRemotePush(prefs);
   } on Object {
     return false;
   }
+}
+
+bool hasRecentRemotePush(SharedPreferences prefs) {
+  final int? stamp = remotePushStamp(prefs);
+  if (stamp == null ||
+      prefs.getString("push.registration") != "Accepted by Matrix") {
+    return false;
+  }
+  final int age = clock.now().millisecondsSinceEpoch - stamp;
+  return age >= 0 && age < const Duration(days: 7).inMilliseconds;
 }
 
 const _seenKey = "push.seen";

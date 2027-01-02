@@ -535,7 +535,7 @@ class _Connection extends HookConsumerWidget {
                       await pauseIMessageBackground();
                     } on Object {
                       if (c.mounted) {
-                        problem.value = "Couldn’t confirm background delivery is off. Check Background delivery.";
+                        problem.value = "Couldn’t confirm background delivery is off. Check Background alerts.";
                       }
                     }
                     await stopped;

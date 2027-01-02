@@ -32,6 +32,7 @@ import "../application/matrix_delivery.dart";
 import "../application/push.dart";
 import "../application/web_notifications.dart";
 import "../data/web_notify.dart";
+import "delivery_mode.dart";
 
 class NotificationSettings extends ConsumerStatefulWidget {
   const new({this.scope, super.key});
@@ -278,8 +279,8 @@ class _QuietChatsState extends ConsumerState<_QuietChats> {
 }
 
 SettingsRow _backgroundDeliveryRow(BuildContext context) => SettingsRow(
-  "Background delivery",
-  detail: "Connections, permissions and battery",
+  "Background alerts",
+  detail: "Alert modes, Android permissions and battery",
   leading: const Icon(Symbols.sync_rounded),
   onTap: () => context.openPage<void>(const BackgroundDeliveryPage()),
 );
@@ -388,24 +389,27 @@ class _BackgroundDeliveryState extends ConsumerState<BackgroundDeliveryPage>
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text("Background delivery")),
+    appBar: AppBar(title: const Text("Background alerts")),
     body: SafeArea(
       child: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           SettingsGroup(null, [
             SettingsRow(
-              "Keep accounts connected",
+              "Allow direct connections",
               detail: switch (_enabled) {
                 null => _loading ? "Checking this device…" : "Can’t confirm the current setting. Refresh to check again.",
-                true => "Keep syncing after you leave Loom. This uses battery and may show ongoing notifications.",
-                false => "Direct connections are paused. Push alerts can still arrive. Your account preferences are saved.",
+                true => "Let Matrix and iMessage stay connected when you leave Loom. Each has its own settings.",
+                false => "Direct connections are paused for Matrix and iMessage. Push alerts can still arrive.",
               },
               value: _enabled,
               onChanged: _saving || _enabled == null ? null : _change,
             ),
             if (_saving) const LinearProgressIndicator(),
           ]),
+          if (_enabled == true &&
+              ref.watch(accountProvider).value is LiveSession)
+            const MatrixDeliveryControls(),
           SettingsGroup("Android", [
             SettingsRow(
               "Notification permission",
@@ -473,7 +477,7 @@ SettingsRow _gateLink(
   Future<void> Function() reload, {
   bool matrix = false,
 }) => SettingsRow(
-  "Background delivery",
+  "Background alerts",
   leading: const Icon(Symbols.sync_rounded),
   detail: enabled == false
       ? matrix
@@ -501,10 +505,11 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
   String? _result;
   MatrixDeliveryStatus? _matrix;
   bool _savingMatrix = false;
+  bool _details = false;
+  bool _confirmed = false;
   Timer? _matrixCheck;
 
   Future<void> _setMatrix(bool enabled, {bool battery = false}) async {
-    final session = ref.read(currentSessionProvider) as LiveSession;
     if (_savingMatrix) return;
     setState(() {
       _savingMatrix = true;
@@ -512,7 +517,10 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     });
     try {
       if (enabled) {
-        if (!await enableMatrixDelivery(session, battery: battery)) {
+        if (!await enableMatrixDelivery(
+          ref.read(currentSessionProvider) as LiveSession,
+          battery: battery,
+        )) {
           throw StateError("Cannot start");
         }
       } else {
@@ -553,6 +561,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     MatrixDeliveryStatus? matrix;
     var registration = "Unknown";
     var received = "Unknown";
+    var confirmed = false;
     try {
       matrix = await matrixDeliveryStatus();
     } on Object {
@@ -561,6 +570,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await reloadPrefs(prefs);
+      confirmed = hasRecentRemotePush(prefs);
       registration = prefs.getString("push.registration") ?? "Unknown";
       if (remotePushStamp(prefs) case final stamp?) {
         received = DateTime.fromMillisecondsSinceEpoch(stamp)
@@ -583,6 +593,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
       }
       _registration = registration;
       _received = received;
+      _confirmed = confirmed;
       _enabled = enabled;
     });
   }
@@ -601,72 +612,81 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
   }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => SettingsGroup("Matrix delivery · All Matrix networks", [
-    if (_enabled != true)
-      _gateLink(context, _enabled, _refresh, matrix: true)
-    else ...[
-      SettingsRow(
-        "Battery",
-        leading: Icon(
-          _matrix?.pinned == false && _matrix?.disabled == false
-              ? Symbols.radio_button_checked_rounded
-              : Symbols.radio_button_unchecked_rounded,
+  Widget build(BuildContext context) {
+    final MatrixDeliveryStatus? status = _matrix;
+    final DeliveryMode? selected = status == null
+        ? null
+        : DeliveryMode.of(status);
+    return SettingsGroup("Matrix alerts", [
+      if (_enabled != true)
+        _gateLink(context, _enabled, _refresh, matrix: true)
+      else if (status == null)
+        SettingsRow(
+          "Check connection",
+          detail: "Status unavailable. Tap to retry.",
+          onTap: _refresh,
+        )
+      else ...[
+        for (final mode in DeliveryMode.values)
+          SettingsRow(
+            mode.title,
+            detail: mode.detail,
+            selected: mode == selected,
+            chevron: false,
+            trailing: mode == selected
+                ? const Icon(Symbols.check_rounded)
+                : null,
+            onTap: _savingMatrix || mode == selected
+                ? null
+                : () => _setMatrix(
+                    mode != DeliveryMode.push,
+                    battery: mode == DeliveryMode.auto,
+                  ),
+          ),
+        SettingsRow(
+          switch (status) {
+            _ when status.ready && !status.pinned =>
+              "Connected directly until push works",
+            _ when status.ready => "Connected directly",
+            _ when status.running => "Connecting to Matrix…",
+            _ when status.enabled => "Connection paused",
+            _ when !_confirmed => "Push hasn’t been confirmed recently",
+            _ => "Using push alerts",
+          },
+          leading: const Icon(Symbols.info_rounded),
+          detail: status.enabled && !status.running
+              ? "Tap to reconnect."
+              : null,
+          onTap: status.enabled && !status.running && !_savingMatrix
+              ? () => _setMatrix(true, battery: !status.pinned)
+              : null,
         ),
-        detail: "Use UnifiedPush after it delivers an alert. Keep Matrix connected if push is unavailable or unconfirmed.",
-        onTap: _matrix == null || _savingMatrix
-            ? null
-            : () => _setMatrix(true, battery: true),
-      ),
+      ],
       SettingsRow(
-        "Paranoid",
-        leading: Icon(
-          _matrix?.pinned == true
-              ? Symbols.radio_button_checked_rounded
-              : Symbols.radio_button_unchecked_rounded,
+        "Push details",
+        trailing: Icon(
+          _details ? Symbols.expand_less_rounded : Symbols.expand_more_rounded,
         ),
-        detail:
-            "Always keep Matrix connected alongside push. Uses more battery.",
-        onTap: _matrix == null || _savingMatrix ? null : () => _setMatrix(true),
+        onTap: () => setState(() => _details = !_details),
       ),
-    ],
-
-    if (_enabled == true)
-      SettingsRow(
-        "Keep Matrix connected",
-        leading: const Icon(Symbols.sync_rounded),
-        detail: switch (_matrix) {
-          null => "Checking Android service…",
-          (ready: true, running: _, enabled: _, pinned: _, disabled: _) =>
-            "Connected · Shared by every Matrix network",
-          (running: true, ready: _, enabled: _, pinned: _, disabled: _) =>
-            "Waiting for Matrix sync",
-          (enabled: true, running: _, ready: _, pinned: _, disabled: _) =>
-            "Paused · Reconnect to resume direct delivery.",
-          _ => "Off · Registered push alerts can still arrive.",
-        },
-        value: _matrix?.enabled,
-        onChanged: _matrix == null || _savingMatrix ? null : _setMatrix,
+      SettingsReveal(
+        show: _details,
+        child: Column(
+          children: [
+            SettingsRow("UnifiedPush registration", detail: _registration),
+            SettingsRow("Last remote push received", detail: _received),
+            SettingsRow(
+              "Retry registration",
+              detail: "Requires a distributor such as ntfy",
+              onTap: _register,
+            ),
+            SettingsRow("Refresh delivery status", onTap: _refresh),
+          ],
+        ),
       ),
-    if (_enabled == true &&
-        _matrix?.enabled == true &&
-        _matrix?.running == false)
-      SettingsRow(
-        "Reconnect Matrix",
-        onTap: _savingMatrix ? null : () => _setMatrix(true),
-      ),
-    SettingsRow("UnifiedPush registration", detail: _registration),
-    SettingsRow(
-      "Retry registration",
-      detail: "Requires a distributor such as ntfy",
-      onTap: _register,
-    ),
-    SettingsRow("Last remote push received", detail: _received),
-
-    SettingsRow("Refresh delivery status", onTap: _refresh),
-    if (_result case final result?) SettingsRow(result),
-  ]);
+      if (_result case final result?) SettingsRow(result),
+    ]);
+  }
 }
 
 /// Local delivery has its own connection and no UnifiedPush endpoint.

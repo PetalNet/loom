@@ -103,7 +103,7 @@ void main() {
     check(find.text("Secret room unknown").evaluate()).isEmpty();
   });
 
-  testWidgets("Search opens Background delivery on Android", (t) async {
+  testWidgets("Search opens Background alerts on Android", (t) async {
     const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
     const system = MethodChannel("dev.petalnet.loom/alerts");
     final TestDefaultBinaryMessenger messenger =
@@ -123,9 +123,9 @@ void main() {
     });
     await _settings(t);
     // One way in by browsing, on Notifications (#418), and it is searchable.
-    check(find.text("Background delivery").evaluate()).isEmpty();
+    check(find.text("Background alerts").evaluate()).isEmpty();
     await _tap(t, "Notifications");
-    check(find.text("Background delivery").evaluate()).length.equals(1);
+    check(find.text("Background alerts").evaluate()).length.equals(1);
     await t.pageBack();
     await t.pumpAndSettle();
     for (final words in ["background", "battery"]) {
@@ -133,15 +133,15 @@ void main() {
       await t.pumpAndSettle();
       check(
         because: words,
-        find.text("Background delivery").evaluate(),
+        find.text("Background alerts").evaluate(),
       ).length.equals(1);
     }
-    await _tap(t, "Background delivery");
+    await _tap(t, "Background alerts");
     check(find.text("Notification permission").evaluate()).length.equals(1);
     check(
       t
           .widget<SettingsRow>(
-            find.widgetWithText(SettingsRow, "Keep accounts connected"),
+            find.widgetWithText(SettingsRow, "Allow direct connections"),
           )
           .value,
     ).equals(true);

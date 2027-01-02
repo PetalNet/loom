@@ -57,7 +57,7 @@ void main() {
     await t.scrollUntilVisible(find.text("iMessage previews"), 175);
     expect(find.text("Receive in background"), findsOneWidget);
     expect(find.text("iMessage alerts"), findsOneWidget);
-    expect(find.text("Keep accounts connected"), findsNothing);
+    expect(find.text("Allow direct connections"), findsNothing);
     expect(find.text("Keep Matrix connected"), findsNothing);
   });
 }
