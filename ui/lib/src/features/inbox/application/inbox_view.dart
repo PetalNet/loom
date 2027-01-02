@@ -232,11 +232,11 @@ InboxView inboxView(Ref ref) {
   final String tab = filter.tab.toLowerCase();
   final List<ThreadRow> matches = [
     for (final r in data)
-      if (listed(r) &&
-          !elsewhere(r) &&
+      if (!elsewhere(r) &&
           (searching ||
               filter.chats && filter.view.everyKind ||
               r.contact.kind.name == tab) &&
+          listed(r) &&
           (query.isEmpty ||
               named(r) ||
               flatText(previewOf(r.latest.body)).toLowerCase().contains(query)))
@@ -252,8 +252,9 @@ InboxView inboxView(Ref ref) {
       ? ref.watch(inboxRowsProvider(session)).value ?? data
       : data;
   final Map<String, ThreadRow> full = {
-    for (final row in complete)
-      for (final route in row.contact.routes) route.roomId: row,
+    if (!identical(complete, data))
+      for (final row in complete)
+        for (final route in row.contact.routes) route.roomId: row,
   };
   InboxEntry entry(ThreadRow r) =>
       InboxEntry(row: r, full: full[r.latest.roomId] ?? r);
@@ -400,6 +401,3 @@ typedef InboxRowSpec = ({
   /// It is listed under its server's own heading.
   bool grouped,
 });
-
-@Riverpod(dependencies: [])
-InboxRowSpec inboxRow(Ref ref) => throw UnimplementedError();

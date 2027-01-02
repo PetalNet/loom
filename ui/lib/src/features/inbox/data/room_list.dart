@@ -48,7 +48,7 @@ class RoomList extends _$RoomList {
         storage,
         key: roomCacheKey(session.userId()),
         options: offlineCache,
-        encode: (rooms) => jsonEncode([for (final r in rooms) _room(r)]),
+        encode: RoomCacheEncoder().encode,
         decode: (raw) => [
           for (final m in jsonDecode(raw) as List)
             _roomFrom(m as Map<String, Object?>),
@@ -68,6 +68,23 @@ class RoomList extends _$RoomList {
     }, fireImmediately: true);
     built = true;
     return session.rooms().map((r) => r.lock);
+  }
+}
+
+/// The live stream splices changed snapshots into the list. Keep the JSON
+/// of each unchanged snapshot by identity, never by room ID. Reordering
+/// still changes the array, and losing the snapshot releases its entry.
+/// Each subscription gets its own encoder, including after a login change.
+final class RoomCacheEncoder {
+  final _encoded = Expando<String>();
+
+  String encode(Iterable<RoomSummary> rooms) {
+    final out = StringBuffer("[");
+    for (final room in rooms) {
+      if (out.length > 1) out.write(",");
+      out.write(_encoded[room] ??= jsonEncode(_room(room)));
+    }
+    return (out..write("]")).toString();
   }
 }
 

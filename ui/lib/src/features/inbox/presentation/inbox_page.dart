@@ -1436,6 +1436,19 @@ class _Toolbar extends StatelessWidget {
         // tabs.
         final bool labelled =
             limits.maxWidth >= 159 + (agents ? 41 : 0) + chips.reduce(math.max);
+        // A spring changes at most two slots per frame. Keep the other
+        // tooltips, ink responses and unread subscriptions intact. Rebuild
+        // this small cache with the layout, theme or callbacks.
+        final idle = <int, Widget>{};
+        final selected = <int, Widget>{};
+        Widget slot(int i, double amount, bool active) {
+          Widget build() =>
+              _slot(cs, label, i, amount, selected: active, labelled: labelled);
+          if (amount == 0) return idle[i] ??= build();
+          if (amount == 1) return selected[i] ??= build();
+          return build();
+        }
+
         return SizedBox(
           height: 52,
           child: Row(
@@ -1560,14 +1573,7 @@ class _Toolbar extends StatelessWidget {
                                     width: widths[i],
                                     top: 0,
                                     bottom: 0,
-                                    child: _slot(
-                                      cs,
-                                      label,
-                                      i,
-                                      on[i],
-                                      selected: at.round() == i,
-                                      labelled: labelled,
-                                    ),
+                                    child: slot(i, on[i], at.round() == i),
                                   ),
                               ],
                             ),

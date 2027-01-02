@@ -214,19 +214,23 @@ class _ChannelsView extends HookConsumerWidget {
       await actions.markRead([for (final r in of) view.entries[r.contact.id]!]);
     }
 
-    Widget card(List<Widget> children) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: _gutter),
-      child: Material(
-        color: Theme.of(c).colorScheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(22),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: children,
-        ),
-      ),
-    );
+    Widget card(List<Widget> children, {bool top = true, bool bottom = true}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _gutter),
+          child: Material(
+            color: Theme.of(c).colorScheme.surfaceContainer,
+            borderRadius: BorderRadius.vertical(
+              top: top ? const Radius.circular(22) : Radius.zero,
+              bottom: bottom ? const Radius.circular(22) : Radius.zero,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: children,
+            ),
+          ),
+        );
     @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
     List<Widget> channels(_Group g, Iterable<ThreadRow> of) => [
       for (final r in of)
@@ -239,6 +243,47 @@ class _ChannelsView extends HookConsumerWidget {
           grouped: g.server,
         )),
     ];
+
+    // Short cards fold as one. A single large server can have hundreds
+    // of channels. Let the existing sliver mount those rows on demand
+    // instead of laying them all out when its header first appears.
+    const smallCard = 8;
+    final activeByKey = <String, ThreadRow>{
+      for (final r in active) "active ${r.contact.id}": r,
+    };
+    final blocks = <String, (int, int?)>{
+      if (at < 0)
+        for (final i in listed) ...{
+          "server ${groups[i].id}": (i, null),
+          if (!folds[i] && groups[i].rows.length > smallCard)
+            for (final (j, row) in groups[i].rows.indexed)
+              "channel ${row.contact.id}": (i, j),
+        },
+    };
+
+    @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
+    Widget selectedChannels(_Group group, {required bool muted}) {
+      final List<ThreadRow> rows = group.rows
+          .where((r) => r.muted == muted)
+          .toList();
+      return SliverList.builder(
+        itemCount: rows.length,
+        itemBuilder: (_, index) {
+          final first = index == 0;
+          final last = index == rows.length - 1;
+          final Widget tile = card(
+            [
+              if (first) const SizedBox(height: 6),
+              ...channels(group, [rows[index]]),
+              if (last) const SizedBox(height: 6),
+            ],
+            top: first,
+            bottom: last,
+          );
+          return muted ? Opacity(opacity: .56, child: tile) : tile;
+        },
+      );
+    }
 
     return SliverMainAxisGroup(
       slivers: [
@@ -312,37 +357,16 @@ class _ChannelsView extends HookConsumerWidget {
                   ),
                 ),
                 if (groups[at].rows.any((r) => !r.muted))
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: card([
-                        const SizedBox(height: 6),
-                        ...channels(
-                          groups[at],
-                          groups[at].rows.where((r) => !r.muted),
-                        ),
-                        const SizedBox(height: 6),
-                      ]),
-                    ),
+                  SliverPadding(
+                    padding: const EdgeInsets.only(top: 8),
+                    sliver: selectedChannels(groups[at], muted: false),
                   ),
                 // Muted channels wait at the bottom, dimmed.
                 if (groups[at].rows.any((r) => r.muted)) ...[
                   const SliverToBoxAdapter(
                     child: Section("Muted", inset: _gutter + 12),
                   ),
-                  SliverToBoxAdapter(
-                    child: Opacity(
-                      opacity: .56,
-                      child: card([
-                        const SizedBox(height: 6),
-                        ...channels(
-                          groups[at],
-                          groups[at].rows.where((r) => r.muted),
-                        ),
-                        const SizedBox(height: 6),
-                      ]),
-                    ),
-                  ),
+                  selectedChannels(groups[at], muted: true),
                 ],
                 // Its chats that are still in Chats, or were moved back: to
                 // open from here or to send over together.
@@ -430,9 +454,9 @@ class _ChannelsView extends HookConsumerWidget {
                   scope: view.rooms.hasValue,
                   ids: [
                     if (active.isNotEmpty) "Active now",
-                    for (final r in active) "active ${r.contact.id}",
+                    ...activeByKey.keys,
                     if (listed.isNotEmpty) "Servers & communities",
-                    for (final i in listed) "server ${groups[i].id}",
+                    ...blocks.keys,
                   ],
                   empty: const EmptyState(
                     Symbols.tag_rounded,
@@ -440,10 +464,7 @@ class _ChannelsView extends HookConsumerWidget {
                     "Pick a space above to see its chats and move them here.",
                   ),
                   row: (key) {
-                    if (active
-                            .where((r) => "active ${r.contact.id}" == key)
-                            .firstOrNull
-                        case final r?) {
+                    if (activeByKey[key] case final r?) {
                       return Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: _gutter,
@@ -458,89 +479,101 @@ class _ChannelsView extends HookConsumerWidget {
                         )),
                       );
                     }
-                    final int i = groups.indexWhere(
-                      (g) => "server ${g.id}" == key,
-                    );
-                    if (i < 0) return Section(key, inset: _gutter + 12);
+                    final (int, int?)? block = blocks[key];
+                    if (block == null) return Section(key, inset: _gutter + 12);
+                    final (int i, int? channel) = block;
                     final _Group g = groups[i];
                     final bool folded = folds[i];
-                    final Widget body = card([
-                      Builder(
-                        builder: (head) => TouchHold(
-                          onHold: !unread(g.rows)
-                              ? null
-                              : () => unawaited(menu(head, null, g.rows)),
-                          child: Semantics(
-                            button: true,
-                            expanded: !folded,
-                            child: InkWell(
-                              onTap: () => unawaited(
-                                ref
-                                    .read(controlProvider(session))
-                                    .set("channels.fold/${g.id}", !folded),
-                              ),
-                              onSecondaryTapDown: !unread(g.rows)
+                    final bool small = g.rows.length <= smallCard;
+                    final bool bottom =
+                        small || folded || channel == g.rows.length - 1;
+                    final Widget body = card(
+                      [
+                        if (channel != null) ...[
+                          ...channels(g, [g.rows[channel]]),
+                          if (bottom) const SizedBox(height: 6),
+                        ] else ...[
+                          Builder(
+                            builder: (head) => TouchHold(
+                              onHold: !unread(g.rows)
                                   ? null
-                                  : (_) => skipBrowserMenu(),
-                              onSecondaryTapUp: !unread(g.rows)
-                                  ? null
-                                  : (d) => unawaited(
-                                      menu(head, d.globalPosition, g.rows),
+                                  : () => unawaited(menu(head, null, g.rows)),
+                              child: Semantics(
+                                button: true,
+                                expanded: !folded,
+                                child: InkWell(
+                                  onTap: () => unawaited(
+                                    ref
+                                        .read(controlProvider(session))
+                                        .set("channels.fold/${g.id}", !folded),
+                                  ),
+                                  onSecondaryTapDown: !unread(g.rows)
+                                      ? null
+                                      : (_) => skipBrowserMenu(),
+                                  onSecondaryTapUp: !unread(g.rows)
+                                      ? null
+                                      : (d) => unawaited(
+                                          menu(head, d.globalPosition, g.rows),
+                                        ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      12,
+                                      10,
+                                      16,
+                                      10,
                                     ),
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  12,
-                                  10,
-                                  16,
-                                  10,
-                                ),
-                                child: Row(
-                                  spacing: 8,
-                                  children: [
-                                    Expanded(
-                                      child: _GroupTitle(
-                                        name: g.name,
-                                        picture: g.picture,
-                                        network: g.server
-                                            ? g.route.network
-                                            : null,
-                                        detail: _detail(g, labels[i]),
-                                      ),
+                                    child: Row(
+                                      spacing: 8,
+                                      children: [
+                                        Expanded(
+                                          child: _GroupTitle(
+                                            name: g.name,
+                                            picture: g.picture,
+                                            network: g.server
+                                                ? g.route.network
+                                                : null,
+                                            detail: _detail(g, labels[i]),
+                                          ),
+                                        ),
+                                        if (g.unread > 0) _Count(g.unread),
+                                        AnimatedRotation(
+                                          turns: folded ? 0 : .5,
+                                          duration: c.motion,
+                                          curve: Unfold.curve,
+                                          child: Icon(
+                                            Symbols.expand_more_rounded,
+                                            size: 22,
+                                            color: c.muted,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    if (g.unread > 0) _Count(g.unread),
-                                    AnimatedRotation(
-                                      turns: folded ? 0 : .5,
-                                      duration: c.motion,
-                                      curve: Unfold.curve,
-                                      child: Icon(
-                                        Symbols.expand_more_rounded,
-                                        size: 22,
-                                        color: c.muted,
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
-                      // The channels stay while the card closes over them (#390).
-                      Unfold(
-                        open: !folded,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ...channels(g, g.rows),
-                            const SizedBox(height: 6),
-                          ],
-                        ),
-                      ),
-                    ]);
+                          // The channels stay while the card closes over them (#390).
+                          if (small)
+                            Unfold(
+                              open: !folded,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ...channels(g, g.rows),
+                                  const SizedBox(height: 6),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ],
+                      top: channel == null,
+                      bottom: bottom,
+                    );
                     return Padding(
                       key: ValueKey(key),
-                      padding: const EdgeInsets.only(bottom: 8),
+                      padding: EdgeInsets.only(bottom: bottom ? 8 : 0),
                       child: g.quiet
                           ? Opacity(opacity: .56, child: body)
                           : body,

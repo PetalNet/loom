@@ -152,7 +152,7 @@ final class InboxViewProvider
   }
 }
 
-String _$inboxViewHash() => r'6995742f9048a149c0e0d9e8e4860fe8acf694f2';
+String _$inboxViewHash() => r'ab8c116da954c6d53ab0344e7b5fef2d6e79ba01';
 
 /// The chats ticked by their photos (#423), by contact ID. Only rows on screen
 /// count: a search, folder or account filter that hides a ticked chat also
@@ -229,44 +229,3 @@ abstract class _$InboxPicks extends $Notifier<ISet<String>> {
     return element.handleCreate(ref, build);
   }
 }
-
-@ProviderFor(inboxRow)
-final inboxRowProvider = InboxRowProvider._();
-
-final class InboxRowProvider
-    extends $FunctionalProvider<InboxRowSpec, InboxRowSpec, InboxRowSpec>
-    with $Provider<InboxRowSpec> {
-  InboxRowProvider._()
-    : super(
-        from: null,
-        argument: null,
-        retry: null,
-        name: r'inboxRowProvider',
-        isAutoDispose: true,
-        dependencies: <ProviderOrFamily>[],
-        $allTransitiveDependencies: <ProviderOrFamily>[],
-      );
-
-  @override
-  String debugGetCreateSourceHash() => _$inboxRowHash();
-
-  @$internal
-  @override
-  $ProviderElement<InboxRowSpec> $createElement($ProviderPointer pointer) =>
-      $ProviderElement(pointer);
-
-  @override
-  InboxRowSpec create(Ref ref) {
-    return inboxRow(ref);
-  }
-
-  /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(InboxRowSpec value) {
-    return $ProviderOverride(
-      origin: this,
-      providerOverride: $SyncValueProvider<InboxRowSpec>(value),
-    );
-  }
-}
-
-String _$inboxRowHash() => r'5048b4bcada38eeaa67bd3dd3b78e0cf579c4c25';

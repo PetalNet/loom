@@ -53,7 +53,7 @@ final class RoomListProvider
   }
 }
 
-String _$roomListHash() => r'3f0b45d944dee4478b03dd7baa1ac403933701d2';
+String _$roomListHash() => r'1b9250edd2ba3bbc0044a4dfcc6705d7e60051df';
 
 /// The room list, cached on the device so the inbox paints before sync.
 
