@@ -35,6 +35,25 @@ void main() {
   const event = r"$one";
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    "only a delivered distributor event proves this login and route",
+    () async {
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString("push.endpoint", "one");
+      await prefs.setString("push.registration", "Accepted by Matrix");
+      await commitPush(event, 0, () async {});
+      expect(remotePushStamp(prefs), isNull);
+      await recordRemotePush(r"$missing", 0);
+      expect(await recentRemotePush(), isFalse);
+      await recordRemotePush(event, 0);
+      expect(await recentRemotePush(), isTrue);
+      await prefs.setString("push.endpoint", "other");
+      expect(await recentRemotePush(), isFalse);
+      await prefs.setString("push.endpoint", "one");
+      await prefs.setInt("alerts.generation", 1);
+      expect(await recentRemotePush(), isFalse);
+    },
+  );
   test("concurrent live and distributor delivery post once", () async {
     final Directory dir = await Directory.systemTemp.createTemp("loom-push");
     addTearDown(() => dir.delete(recursive: true));
@@ -194,7 +213,10 @@ void main() {
     "push resolution timeout stays above Rust's 15s catch-up deadline and retries on timeout",
     (t) async {
       // Aligned with Rust PUSH_DEADLINE (15s) + 5s headroom.
-      expect(pushResolveTimeout, greaterThanOrEqualTo(const Duration(seconds: 20)));
+      expect(
+        pushResolveTimeout,
+        greaterThanOrEqualTo(const Duration(seconds: 20)),
+      );
 
       // A 15s catch-up finishes within the default timeout without timing out
       // prematurely (unlike the old 10s limit).

@@ -503,7 +503,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
   bool _savingMatrix = false;
   Timer? _matrixCheck;
 
-  Future<void> _setMatrix(bool enabled) async {
+  Future<void> _setMatrix(bool enabled, {bool battery = false}) async {
     final session = ref.read(currentSessionProvider) as LiveSession;
     if (_savingMatrix) return;
     setState(() {
@@ -512,7 +512,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
     });
     try {
       if (enabled) {
-        if (!await enableMatrixDelivery(session)) {
+        if (!await enableMatrixDelivery(session, battery: battery)) {
           throw StateError("Cannot start");
         }
       } else {
@@ -562,7 +562,7 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
       final SharedPreferences prefs = await SharedPreferences.getInstance();
       await reloadPrefs(prefs);
       registration = prefs.getString("push.registration") ?? "Unknown";
-      if (prefs.getInt("push.received") case final stamp?) {
+      if (remotePushStamp(prefs) case final stamp?) {
         received = DateTime.fromMillisecondsSinceEpoch(stamp)
             .toString()
             .split(".")
@@ -601,46 +601,72 @@ class _MatrixControls extends ConsumerState<MatrixDeliveryControls>
   }
 
   @override
-  Widget build(BuildContext context) => SettingsGroup(
-    "Matrix delivery · All Matrix networks",
-    [
-      if (_enabled != true)
-        _gateLink(context, _enabled, _refresh, matrix: true)
-      else
-        SettingsRow(
-          "Keep Matrix connected",
-          leading: const Icon(Symbols.sync_rounded),
-          detail: switch (_matrix) {
-            null => "Checking Android service…",
-            (ready: true, running: _, enabled: _) =>
-              "Connected · Shared by every Matrix network",
-            (running: true, ready: _, enabled: _) => "Waiting for Matrix sync",
-            (enabled: true, running: _, ready: _) =>
-              "Paused · Reconnect to resume direct delivery.",
-            _ => "Off · Registered push alerts can still arrive.",
-          },
-          value: _matrix?.enabled,
-          onChanged: _matrix == null || _savingMatrix ? null : _setMatrix,
-        ),
-      if (_enabled == true &&
-          _matrix?.enabled == true &&
-          _matrix?.running == false)
-        SettingsRow(
-          "Reconnect Matrix",
-          onTap: _savingMatrix ? null : () => _setMatrix(true),
-        ),
-      SettingsRow("UnifiedPush registration", detail: _registration),
+  Widget build(
+    BuildContext context,
+  ) => SettingsGroup("Matrix delivery · All Matrix networks", [
+    if (_enabled != true)
+      _gateLink(context, _enabled, _refresh, matrix: true)
+    else ...[
       SettingsRow(
-        "Retry registration",
-        detail: "Requires a distributor such as ntfy",
-        onTap: _register,
+        "Battery",
+        leading: Icon(
+          _matrix?.pinned == false && _matrix?.disabled == false
+              ? Symbols.radio_button_checked_rounded
+              : Symbols.radio_button_unchecked_rounded,
+        ),
+        detail: "Use UnifiedPush after it delivers an alert. Keep Matrix connected if push is unavailable or unconfirmed.",
+        onTap: _matrix == null || _savingMatrix
+            ? null
+            : () => _setMatrix(true, battery: true),
       ),
-      SettingsRow("Last remote push received", detail: _received),
-
-      SettingsRow("Refresh delivery status", onTap: _refresh),
-      if (_result case final result?) SettingsRow(result),
+      SettingsRow(
+        "Paranoid",
+        leading: Icon(
+          _matrix?.pinned == true
+              ? Symbols.radio_button_checked_rounded
+              : Symbols.radio_button_unchecked_rounded,
+        ),
+        detail:
+            "Always keep Matrix connected alongside push. Uses more battery.",
+        onTap: _matrix == null || _savingMatrix ? null : () => _setMatrix(true),
+      ),
     ],
-  );
+
+    if (_enabled == true)
+      SettingsRow(
+        "Keep Matrix connected",
+        leading: const Icon(Symbols.sync_rounded),
+        detail: switch (_matrix) {
+          null => "Checking Android service…",
+          (ready: true, running: _, enabled: _, pinned: _, disabled: _) =>
+            "Connected · Shared by every Matrix network",
+          (running: true, ready: _, enabled: _, pinned: _, disabled: _) =>
+            "Waiting for Matrix sync",
+          (enabled: true, running: _, ready: _, pinned: _, disabled: _) =>
+            "Paused · Reconnect to resume direct delivery.",
+          _ => "Off · Registered push alerts can still arrive.",
+        },
+        value: _matrix?.enabled,
+        onChanged: _matrix == null || _savingMatrix ? null : _setMatrix,
+      ),
+    if (_enabled == true &&
+        _matrix?.enabled == true &&
+        _matrix?.running == false)
+      SettingsRow(
+        "Reconnect Matrix",
+        onTap: _savingMatrix ? null : () => _setMatrix(true),
+      ),
+    SettingsRow("UnifiedPush registration", detail: _registration),
+    SettingsRow(
+      "Retry registration",
+      detail: "Requires a distributor such as ntfy",
+      onTap: _register,
+    ),
+    SettingsRow("Last remote push received", detail: _received),
+
+    SettingsRow("Refresh delivery status", onTap: _refresh),
+    if (_result case final result?) SettingsRow(result),
+  ]);
 }
 
 /// Local delivery has its own connection and no UnifiedPush endpoint.

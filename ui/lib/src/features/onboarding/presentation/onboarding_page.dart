@@ -14,7 +14,10 @@ import "package:material_ui/material_ui.dart";
 
 import "../../../app/theme.dart";
 import "../../../components/setup_page.dart";
+import "../../push/application/matrix_delivery.dart";
+import "../../push/application/push.dart";
 import "../../session/application/account.dart";
+import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../settings/application/control.dart";
 import "../../settings/application/preferences.dart";
@@ -43,7 +46,7 @@ class OnboardingGate extends ConsumerWidget {
   }
 }
 
-enum _Step { networks, swipes, look }
+enum _Step { networks, swipes, delivery, look }
 
 /// The choices worth making before the inbox opens (#446), each beside a
 /// sample chat that changes as it is made. They are the ones in Settings,
@@ -64,6 +67,7 @@ class OnboardingPage extends HookConsumerWidget {
     final List<_Step> steps = [
       _Step.networks,
       if (!c.canHover) _Step.swipes,
+      if (pushSupported && session is LiveSession) _Step.delivery,
       _Step.look,
     ];
     final ValueNotifier<int> at = useState(0);
@@ -142,6 +146,17 @@ class OnboardingPage extends HookConsumerWidget {
                 onPick: (choice) => control.set("swipe.$side", choice.name),
               ),
             ),
+        ],
+      ),
+      _Step.delivery => const Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SetupHeading(
+            title: "Background alerts",
+            line: "Choose how this device gets Matrix alerts. iMessage keeps its own connection.",
+          ),
+          SizedBox(height: 20),
+          DeliveryChoices(),
         ],
       ),
       _Step.look => Column(
@@ -559,5 +574,78 @@ class _Progress extends StatelessWidget {
     properties
       ..add(IntProperty("at", at))
       ..add(IntProperty("of", of));
+  }
+}
+
+class DeliveryChoices extends HookConsumerWidget {
+  const new({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final ValueNotifier<int> revision = useState(0);
+    final ValueNotifier<bool> saving = useState(false);
+    final ValueNotifier<bool> failed = useState(false);
+    final AsyncSnapshot<MatrixDeliveryStatus?> state = useFuture(
+      useMemoized(
+        () async => await backgroundDeliveryEnabled()
+            ? await matrixDeliveryStatus()
+            : null,
+        [revision.value],
+      ),
+    );
+    if (state.connectionState != ConnectionState.done) {
+      return const LinearProgressIndicator();
+    }
+    final MatrixDeliveryStatus? status = state.data;
+    if (status == null) {
+      return Text(
+        state.hasError
+            ? "Check background delivery in Settings."
+            : "Background delivery is paused on this device.",
+      );
+    }
+    Future<void> pick({required bool battery}) async {
+      if (saving.value) return;
+      saving.value = true;
+      var ok = false;
+      try {
+        ok = await enableMatrixDelivery(
+          ref.read(currentSessionProvider) as LiveSession,
+          battery: battery,
+        );
+      } on Object {
+        // Never imply a connection started if Android rejected it.
+      }
+      if (context.mounted) {
+        failed.value = !ok;
+        saving.value = false;
+        revision.value++;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Choice(
+          title: "Battery",
+          detail: "Use UnifiedPush once an alert arrives through it. Until then, keep Matrix connected.",
+          chosen: !status.disabled && !status.pinned,
+          onTap: () => pick(battery: true),
+        ),
+        const SizedBox(height: 8),
+        _Choice(
+          title: "Paranoid",
+          detail: "Keep Matrix connected even with push. Uses more battery.",
+          chosen: status.pinned,
+          onTap: () => pick(battery: false),
+        ),
+        if (status.disabled)
+          const Text(
+            "Direct delivery is off. Choose a mode to turn it back on.",
+          ),
+        if (failed.value)
+          const Text("Couldn’t start delivery. Check Settings."),
+      ],
+    );
   }
 }
