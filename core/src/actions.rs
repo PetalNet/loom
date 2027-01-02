@@ -1607,8 +1607,13 @@ async fn named_share(
 ) -> PushResult {
     if let PushResult::Message { body, .. } = &mut result
         && let Some(network) = crate::share_network(room).await
-        && let Some(label) = crate::shares::label_of(raw, network)
+        && let Ok(event) = raw.deserialize_as::<serde_json::Value>()
+        && let Some(share) = crate::shares::read_event(&event, network)
     {
+        let label = match share.kind {
+            crate::shares::ShareKind::Reel => "Sent a Reel",
+            other => other.label(),
+        };
         *body = Some(label.to_owned());
     }
     result

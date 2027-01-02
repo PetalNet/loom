@@ -512,7 +512,7 @@ mod room_tests {
     }
 
     #[tokio::test]
-    async fn a_notification_says_reel() {
+    async fn a_notification_says_sent_a_reel() {
         let server = MatrixMockServer::new().await;
         let loom = home(&server, false).await;
         server
@@ -531,7 +531,7 @@ mod room_tests {
         let PushResult::Message { body, .. } = got else {
             panic!("no notification");
         };
-        assert_eq!(body.as_deref(), Some("Reel"));
+        assert_eq!(body.as_deref(), Some("Sent a Reel"));
         loom.stop().await;
     }
 }
