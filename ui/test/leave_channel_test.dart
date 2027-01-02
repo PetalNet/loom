@@ -4,7 +4,7 @@ import "package:checks/checks.dart";
 import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide testWidgets;
 import "package:go_router/go_router.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart" show LoomApp;
@@ -28,6 +28,7 @@ import "package:riverpod_annotation/experimental/scope.dart";
 import "package:shared_preferences/shared_preferences.dart";
 
 import "chat_scope.dart";
+import "fixed_clock.dart" show testWidgets;
 
 /// #466: on a phone, a drag towards the end of the line slides a channel away
 /// and shows the inbox under it. A chat never does this, and its own swipes
