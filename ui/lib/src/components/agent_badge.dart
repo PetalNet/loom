@@ -6,11 +6,49 @@ import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../app/theme.dart";
-import "corner_badge.dart";
+import "network_mark.dart";
 
-/// [child], an agent's face [size] across, with the small badge that says so
-/// (#439) at its lower start corner; the networks' marks have the other one.
-/// The badge grows in and out, and takes no room.
+/// The same mark for a network fan and for a standalone sender face.
+class AgentMark extends StatelessWidget {
+  const new({required this.size, required this.ring, super.key});
+  final double size;
+  final double ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    return MarkWrap(
+      size: size,
+      ring: ring,
+      child: Semantics(
+        label: "Agent",
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(markRadius(size)),
+            color: cs.primaryContainer,
+          ),
+          child: Icon(
+            Symbols.asterisk_rounded,
+            size: size * .78,
+            color: cs.onPrimaryContainer,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  void debugFillProperties(DiagnosticPropertiesBuilder properties) {
+    super.debugFillProperties(properties);
+    properties
+      ..add(DoubleProperty("size", size))
+      ..add(DoubleProperty("ring", ring));
+  }
+}
+
+/// A standalone sender face with no network marks.
 class AgentBadged extends StatelessWidget {
   const new({
     required this.agent,
@@ -24,7 +62,6 @@ class AgentBadged extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
-    final ColorScheme cs = Theme.of(c).colorScheme;
     final double badge = math.max(12, size * .34);
     return Stack(
       clipBehavior: Clip.none,
@@ -33,26 +70,14 @@ class AgentBadged extends StatelessWidget {
       children: [
         child,
         PositionedDirectional(
-          start: -2,
-          bottom: -2,
+          end: 0,
+          bottom: 0,
           child: AnimatedSwitcher(
             duration: c.motion,
             transitionBuilder: (mark, shown) =>
                 ScaleTransition(scale: shown, child: mark),
             child: agent
-                ? Semantics(
-                    label: "Agent",
-                    child: CornerBadge(
-                      size: badge,
-                      color: cs.tertiaryContainer,
-                      child: Icon(
-                        Symbols.asterisk_rounded,
-                        size: badge * .66,
-                        fill: 1,
-                        color: cs.onTertiaryContainer,
-                      ),
-                    ),
-                  )
+                ? AgentMark(size: badge, ring: 0)
                 : const SizedBox.shrink(),
           ),
         ),

@@ -3,7 +3,8 @@ import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
-import "package:loom_ui_shell/src/components/agent_badge.dart";
+import "package:loom_ui_shell/src/components/avatar.dart";
+import "package:loom_ui_shell/src/components/network_mark.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/agent_turn.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/sender_face.dart";
@@ -657,13 +658,30 @@ void main() {
     check(find.text(name)).findsOne();
     check(badge()).findsOne();
 
+    final Finder face = find.ancestor(
+      of: badge(),
+      matching: find.byType(Avatar),
+    );
+    final Finder marks = find.descendant(
+      of: face,
+      matching: find.byType(MarkWrap),
+    );
+    check(marks).findsExactly(2);
+    final Rect agent = t.getRect(badge());
+    final Rect network = t.getRect(
+      find.descendant(of: face, matching: find.byType(Mark)),
+    );
+    check(agent.center.dy).equals(network.center.dy);
+    check(agent.center.dx).isLessThan(network.center.dx);
+    check(agent.width).equals(network.width);
+
     // Unmarking the last agent takes the tab away, and Chats is back.
     await hold(t, find.text(name));
     await pick(t, "Unmark as agent");
     check(find.byTooltip("Agents")).findsNothing();
     check(find.text(name)).findsOne();
     check(badge()).findsNothing();
-    check(find.byType(AgentBadged)).findsAtLeast(1);
+    check(find.byType(Avatar)).findsAtLeast(1);
   });
 
   testWidgets("an agent's chat moves to Chats and back", (t) async {

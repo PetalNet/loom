@@ -41,7 +41,7 @@ Widget _missionContent(
     child: Row(
       spacing: 12,
       children: [
-        pickable(Avatar(contact, size: 42, badges: false), 42, live: live),
+        pickable(Avatar(contact, size: 42), 42, live: live),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
