@@ -79,6 +79,12 @@ pub(crate) async fn lone_member(room: &Room, roster: &Roster, portal: bool) -> O
     if portal || roster.count(room).await?.active() != 2 {
         return None;
     }
+    stored_peer(room, roster).await
+}
+
+// A hint for checking a possible existing room against the server. Never
+// use a partial roster by itself to grant a bot access or classify a DM.
+async fn stored_peer(room: &Room, roster: &Roster) -> Option<String> {
     let me = room.own_user_id().as_str();
     let mut others = Vec::new();
     let mut own = false;
@@ -269,7 +275,15 @@ impl LoomClient {
             let listed = room.direct_targets().iter().any(|t| *t == user);
             let roster = Roster::default();
             // Cheap first: most rooms are not with this bot.
-            if !listed && lone_member(&room, &roster, false).await.as_deref() != Some(user.as_str())
+            if room.is_space() || crate::local_bridge(room.room_id()).is_some() {
+                continue;
+            }
+            // A join can arrive before the server clears its invite count.
+            // A matching peer is only a lead: private_with checks the full
+            // current server state and membership before reusing the room.
+            if !listed
+                && (room.joined_members_count() > 2
+                    || stored_peer(&room, &roster).await.as_deref() != Some(user.as_str()))
             {
                 continue;
             }
@@ -738,6 +752,42 @@ mod tests {
         ] {
             assert!(down(&nothing).is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn bot_retry_after_create_does_not_make_another_room() {
+        let server = MatrixMockServer::new().await;
+        let (_, loom) = account(
+            &server,
+            vec![],
+            &[member("@third:loom.test", "join")],
+            vec![],
+        )
+        .await;
+        let created = creates(&server).await;
+        // No membership confirmation or m.direct update yet.
+        for _ in 0..2 {
+            assert!(loom.bot_chat(BOT).await.is_err());
+        }
+        assert_eq!(created.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn bot_with_stale_invite_summary_reuses_the_joined_room() {
+        let server = MatrixMockServer::new().await;
+        let bot = "@sh-blueskybot:beeper.local";
+        let state = [member(bot, "join"), encryption()];
+        let (client, loom) = account(&server, state.to_vec(), &state[..1], vec![]).await;
+        server.mock_sync().respond_with_code_and_json(200, json!({
+            "next_batch": "two",
+            "rooms": {"join": {ROOM: {"summary": {"m.joined_member_count": 2, "m.invited_member_count": 1}}}}
+        })).with_priority(1).mount().await;
+        client.sync_once(Default::default()).await.unwrap();
+        let created = creates(&server).await;
+        // A partial roster still must not authorize commands locally.
+        assert_eq!(lone(&client).await, None);
+        assert_eq!(loom.bot_chat(bot).await.unwrap(), ROOM);
+        assert!(created.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -18,7 +18,7 @@ import "package:material_ui/material_ui.dart";
 class _Logins extends MockLoom {
   @override
   Stream<List<RoomSummary>> rooms() => Stream.value([
-    for (final id in ["work", "personal", "unknown"])
+    for (final id in ["work", "personal", "unknown", "local1", "local2"])
       RoomSummary(
         id: "!$id:server",
         name: "Secret room $id",
@@ -30,7 +30,10 @@ class _Logins extends MockLoom {
         lastRead: false,
         encrypted: true,
         network: id == "unknown" ? "snapchat" : "discord",
-        bridgeAccount: id == "unknown" ? null : '["bridge","$id"]',
+        localBridge: id.startsWith("local"),
+        bridgeAccount: id == "unknown" || id.startsWith("local")
+            ? null
+            : '["bridge","$id"]',
         dmIdentifiers: const [],
         isDirect: true,
         markedUnread: false,
@@ -83,6 +86,19 @@ Future<void> _tap(WidgetTester tester, String text) async {
 }
 
 void main() {
+  testWidgets("local bridge history stays separate from missing logins", (
+    t,
+  ) async {
+    await _settings(t);
+    await _tap(t, "Chat accounts");
+    check(find.text("2 chats · On other devices").evaluate()).isNotEmpty();
+    check(find.text("2 chats · Choose an account").evaluate()).isEmpty();
+    await _tap(t, "Local bridge history");
+    check(find.text("Secret room local1").evaluate()).isNotEmpty();
+    check(find.text("Secret room local2").evaluate()).isNotEmpty();
+    check(find.text("Secret room unknown").evaluate()).isEmpty();
+  });
+
   testWidgets("Search opens Background delivery on Android", (t) async {
     const channel = MethodChannel("dev.petalnet.loom/matrix_delivery");
     const system = MethodChannel("dev.petalnet.loom/alerts");

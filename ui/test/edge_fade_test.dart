@@ -181,6 +181,60 @@ void main() {
     isAll(flat);
   });
 
+  testWidgets("moving history changes pixels inside the glass", (t) async {
+    final session = MockLoom();
+    final Contact person = session.book.contacts.firstWhere(
+      (p) => p.id == "milo",
+    );
+    final String room = person.routes.single.roomId;
+    for (var i = 0; i < 15; i++) {
+      session.receive(
+        room,
+        "This is a long message behind the glass $i",
+        DateTime.utc(2030).add(Duration(minutes: i)),
+      );
+    }
+    final GlobalKey boundary = GlobalKey();
+    await show(
+      t,
+      session,
+      RepaintBoundary(
+        key: boundary,
+        child: Conversation(person: person, initialRoom: room),
+      ),
+    );
+    final Rect bar = t.getRect(find.byType(BarGlass));
+    final ScrollController scroll = t
+        .widget<CustomScrollView>(
+          find.byWidgetPredicate((w) => w is CustomScrollView && w.reverse),
+        )
+        .controller!;
+    Future<List<int>> strip() async => (await t.runAsync(() async {
+      final ui.Image image =
+          await (boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary)
+              .toImage();
+      final ByteData data = (await image.toByteData())!;
+      final List<int> pixels = [
+        for (var x = bar.left.ceil() + 40; x < bar.right - 40; x++)
+          data.getUint32(4 * ((bar.top.ceil() + 14) * image.width + x)),
+      ];
+      image.dispose();
+      return pixels;
+    }))!;
+    final List<int> before = await strip();
+    scroll.jumpTo(44);
+    await t.pumpAndSettle();
+    check(scroll.offset).equals(44);
+    final List<int> after = await strip();
+    check(
+      [
+        for (var i = 0; i < before.length; i++)
+          if (before[i] != after[i]) i,
+      ].length,
+    ).isGreaterThan(20);
+  });
+
   // #392: the fade starts where messages meet the message bar and ends
   // partway down it; it used to finish at the bar's edge and leave a line.
   for (final id in ["milo", "ines"]) {

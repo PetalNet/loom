@@ -5,6 +5,7 @@ import "package:flutter/foundation.dart"
         DiagnosticPropertiesBuilder,
         DiagnosticsProperty,
         DoubleProperty,
+        FlagProperty,
         IterableProperty,
         ObjectFlagProperty;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -113,6 +114,7 @@ class MessageContent extends ConsumerWidget {
     required this.corners,
     required this.onMenu,
     required this.maxWidth,
+    this.editorial = false,
     this.stack,
     super.key,
   });
@@ -122,6 +124,7 @@ class MessageContent extends ConsumerWidget {
 
   /// The message, or the first photo of [stack], which has its caption.
   final Event event;
+  final bool editorial;
   final List<MessageLink> links;
 
   /// The photos sent as this one message, in place of its own.
@@ -339,6 +342,7 @@ class MessageContent extends ConsumerWidget {
       links: links,
       ink: own ? scheme.onPrimaryContainer : scheme.onSurface,
       text: content,
+      inset: !editorial,
     );
   }
 
@@ -346,6 +350,7 @@ class MessageContent extends ConsumerWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(FlagProperty("editorial", value: editorial, ifTrue: "editorial"))
       ..add(DiagnosticsProperty<Event>("event", event))
       ..add(IterableProperty<MessageLink>("links", links))
       ..add(DiagnosticsProperty<BorderRadius>("corners", corners))

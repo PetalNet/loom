@@ -295,18 +295,20 @@ class _MessageRow extends ConsumerWidget {
     final bool selecting = ref.watch(
       messageSelectionProvider.select((s) => s.isNotEmpty),
     );
-    final bool editorial =
+    final bool agent =
         !own &&
-        !emoji &&
-        e.media == null &&
-        e.share == null &&
-        e.poll == null &&
-        (e.kind == "text" || e.kind == "notice") &&
         e.sender != null &&
         ref.watch(
           addressBookProvider(session)
               .select((book) => book.isAgentUser(e.sender!)),
         );
+    final bool editorial =
+        agent &&
+        !emoji &&
+        e.media == null &&
+        e.share == null &&
+        e.poll == null &&
+        (e.kind == "text" || e.kind == "notice");
     final double width = editorial
         ? (TimelinePane.widthOf(c) - 32).clamp(160.0, 840.0)
         : bubbleMax(c, TimelinePane.widthOf(c));
@@ -404,7 +406,8 @@ class _MessageRow extends ConsumerWidget {
                   start: anchors.quotes[key] ??= GlobalKey(),
                 ),
               // A 1:1 header already says who it is.
-              if (face && firstInRun) SenderName(e),
+              if (face && firstInRun)
+                if (agent) agentByline(e, faceKey) else SenderName(e),
               // A lit bubble's highlight gets room of its own, or it would run
               // over the bubbles 2 dp away.
               TickedLine(
@@ -422,7 +425,7 @@ class _MessageRow extends ConsumerWidget {
                     own: own,
                     face: face,
                     faceKey: faceKey,
-                    shown: !joinsNext,
+                    shown: !agent && !joinsNext,
                     e: e,
                     child: SwipeToReply(
                       own: own,
@@ -510,6 +513,7 @@ class _MessageRow extends ConsumerWidget {
                                   child: turn(
                                     MessageContent(
                                       head,
+                                      editorial: editorial,
                                       maxWidth: width,
                                       links: links,
                                       corners: corners,
