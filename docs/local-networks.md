@@ -17,6 +17,9 @@ engine ──news──▶ connector ──▶ events ──▶ encrypted store 
        ◀──ask──  connector ◀── outbox ◀── room requests   ◀── SDK ◀──
 ```
 
+See [Sharing a phone’s local connectors](local-bridge-sharing.md) for the
+proposed companion-device transport and its rollout gates.
+
 ## The parts
 
 | Where | What it does |
