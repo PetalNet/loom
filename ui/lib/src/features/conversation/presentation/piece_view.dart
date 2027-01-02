@@ -71,7 +71,11 @@ class PieceView extends HookConsumerWidget {
         );
       }
       if (artifact(event) case final tag?) {
-        return Card.outlined(
+        return Card.filled(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -93,9 +97,10 @@ class PieceView extends HookConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 fallback,
-                ExpansionTile(
+                ListTile(
+                  leading: const Icon(Symbols.info_rounded),
                   title: const Text("Widget unavailable"),
-                  children: [Text(issue)],
+                  subtitle: Text(issue),
                 ),
               ],
             );
@@ -230,7 +235,11 @@ class PieceView extends HookConsumerWidget {
                 busy.value ||
                 sent.value != null ||
                 messages is! AgentMessages;
-            return Card.outlined(
+            return Card.filled(
+              color: Theme.of(context).colorScheme.surfaceContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: Column(

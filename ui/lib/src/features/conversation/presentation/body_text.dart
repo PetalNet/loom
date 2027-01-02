@@ -229,6 +229,66 @@ String _label(Match m) {
       : label;
 }
 
+/// Retain link recognizers in prose. Code stays literal, including links and bullets.
+List<BodyBlock> _agentBlocks(
+  String text,
+  TextStyle style,
+  Color link,
+  TapGestureRecognizer Function(Uri) recognizerFor,
+) {
+  TextSpan plain(String value) =>
+      bodySpan(value, style, link: link, recognizerFor: recognizerFor);
+  final inline = RegExp(r"`([^`\n]+)`");
+  final bullet = RegExp(r"^\s*[-*]\s+");
+  final blocks = <BodyBlock>[];
+  var fenced = false;
+  var gap = 0;
+  final TextStyle code = style.copyWith(
+    fontFamily: monoFamily,
+    fontSize: (style.fontSize ?? 14) * .92,
+    backgroundColor: link.withValues(alpha: .10),
+  );
+  for (final String line in text.split("\n")) {
+    if (line.trimLeft().startsWith("```")) {
+      fenced = !fenced;
+      continue;
+    }
+    if (line.isEmpty) {
+      gap++;
+      continue;
+    }
+    final Match? marker = fenced ? null : bullet.firstMatch(line);
+    final String content = line.substring(marker?.end ?? 0);
+    final spans = <InlineSpan>[];
+    var start = 0;
+    if (!fenced) {
+      for (final RegExpMatch m in inline.allMatches(content)) {
+        if (start < m.start) {
+          spans.add(plain(content.substring(start, m.start)));
+        }
+        spans.add(TextSpan(text: m[1], style: code));
+        start = m.end;
+      }
+    }
+    if (start < content.length) {
+      spans.add(
+        fenced
+            ? TextSpan(text: content, style: code)
+            : plain(content.substring(start)),
+      );
+    }
+    blocks.add(
+      BodyBlock(
+        TextSpan(style: style, children: spans),
+        gap: gap,
+        frames: [if (marker != null) ListItemFrame("•", style, chars: 1)],
+      ),
+    );
+    gap = 0;
+  }
+  return blocks.isEmpty ? [BodyBlock(plain(text))] : blocks;
+}
+
 /// Interactive version for a mounted message. Recognizers live as long as
 /// their text, including across theme changes, and never belong to previews.
 ///
@@ -238,6 +298,7 @@ List<BodyBlock> useLinkedBody(
   String text,
   TextStyle style, {
   required Color link,
+  bool editorial = false,
   String? html,
   String? me,
   Typer? Function(String userId)? mentioned,
@@ -283,6 +344,13 @@ List<BodyBlock> useLinkedBody(
           };
       }
 
+      if (editorial &&
+          (html == null || html.isEmpty) &&
+          text.length <= 32768 &&
+          (text.contains("`") ||
+              RegExp(r"^\s*[-*]\s+", multiLine: true).hasMatch(text))) {
+        return _agentBlocks(text, style, link, recognizerFor);
+      }
       return (html == null
               ? null
               : htmlBlocks(
@@ -303,7 +371,18 @@ List<BodyBlock> useLinkedBody(
           ];
     },
     // ignore_keys: onRoomRef
-    [text, style, link, html, revealed.value, me, mentioned, fill, taps],
+    [
+      text,
+      style,
+      link,
+      html,
+      editorial,
+      revealed.value,
+      me,
+      mentioned,
+      fill,
+      taps,
+    ],
   );
 }
 

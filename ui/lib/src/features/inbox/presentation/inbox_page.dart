@@ -868,7 +868,6 @@ class _InboxRow extends HookWidget {
           unread,
           time,
           pickable,
-          ticked || hovered.value,
           hero,
           hovered.value && actions.isNotEmpty,
         );
