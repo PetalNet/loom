@@ -146,6 +146,7 @@ ChatControls chatControls(Ref ref) {
   final controls = ChatControls(
     ComposerText(
       pill: (m) => MentionPill(
+        userId: m.userId,
         label: m.label,
         avatar: m.avatar,
         room: m.userId == roomMention,

@@ -468,6 +468,7 @@ class MessageDialogs extends _$MessageDialogs {
                     dimension: 32,
                     child: FittedBox(
                       child: SenderFace(
+                        userId: e.sender,
                         name: eventSenderLabel(e),
                         avatar: e.senderAvatar,
                       ),

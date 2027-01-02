@@ -26,6 +26,46 @@ double _scale(WidgetTester t, Finder of) {
 }
 
 void main() {
+  testWidgets(
+    "initials keep the account colour through a rename and theme change",
+    (t) async {
+      Future<Color> fill(String id, String name, {bool night = false}) async {
+        final p = Contact(
+          id: id,
+          name: name,
+          kind: Kind.chats,
+          routes: const [],
+        );
+        await t.pumpWidget(ProviderScope(child: _app(Avatar(p), night: night)));
+        final Finder tile = find.ancestor(
+          of: find.text(name[0]),
+          matching: find.byType(ColoredBox),
+        );
+        return t.widget<ColoredBox>(tile.first).color;
+      }
+
+      check(await fill("@eli:example.org", "Eli"))
+          .equals(const Color(0xffc58af9));
+      check(await fill("@eli:example.org", "Lee", night: true))
+          .equals(const Color(0xffc58af9));
+      check(await fill("@parker:example.org", "Lee"))
+          .equals(const Color(0xfffdd663));
+    },
+  );
+
+  testWidgets("a small channel tile uses two initials without a photo", (
+    t,
+  ) async {
+    const p = Contact(
+      id: "!room:x",
+      name: "Loom Engineering",
+      kind: Kind.channels,
+      routes: [],
+    );
+    await t.pumpWidget(ProviderScope(child: _app(const Avatar(p, size: 36))));
+    check(find.text("LE").evaluate()).length.equals(1);
+  });
+
   Future<String?> badge(WidgetTester t, {required bool night}) async {
     await t.pumpWidget(_app(const Mark(Network.matrix), night: night));
     // MaterialApp animates between themes.

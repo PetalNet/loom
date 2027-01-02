@@ -148,7 +148,12 @@ class _ReactionPillsState extends ConsumerState<ReactionPills> {
               : (info?.name.isNotEmpty ?? false
                     ? info!.name
                     : formatSenderId(id));
-          return SenderFace(name: display, avatar: info?.avatar, size: size);
+          return SenderFace(
+            userId: id,
+            name: display,
+            avatar: info?.avatar,
+            size: size,
+          );
         },
       ),
     );

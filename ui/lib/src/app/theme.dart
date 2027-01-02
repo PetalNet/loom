@@ -223,16 +223,17 @@ const _nameHues = [
   Color(0xffe1a6f7), // orchid
 ];
 
+// Android Contacts' LetterTileDrawable uses the absolute Java String hash
+// modulo the palette length. Keep the signed 32-bit wrap on web and native.
 Color nameHue(String id) {
-  // FNV-1a 32-bit spreads bridge IDs with shared suffixes (e.g. :beeper.local)
-  // evenly across the palette.
-  var hash = 0x811c9dc5;
-  for (final int u in id.codeUnits) {
-    hash ^= u;
-    hash = (hash * 0x01000193) & 0xffffffff;
+  var hash = 0;
+  for (final int unit in id.codeUnits) {
+    hash = (31 * hash + unit).toSigned(32);
   }
-  return _nameHues[hash % _nameHues.length];
+  return _nameHues[hash.abs() % _nameHues.length];
 }
+
+const initialInk = Color(0xff111318);
 
 /// A computer, with a pointer that hovers and a keyboard, at any window
 /// size: not a phone or tablet (on the web, defaultTargetPlatform is the

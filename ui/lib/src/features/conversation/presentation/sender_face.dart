@@ -36,7 +36,11 @@ Widget _face(Event e, Key? faceKey) => SizedBox(
   key: faceKey,
   child: _agentFace(
     e.sender,
-    SenderFace(name: eventSenderLabel(e), avatar: e.senderAvatar),
+    SenderFace(
+      userId: e.sender,
+      name: eventSenderLabel(e),
+      avatar: e.senderAvatar,
+    ),
   ),
 );
 
@@ -103,7 +107,14 @@ class SenderName extends StatelessWidget {
 
 /// A 28 dp face: their Matrix avatar when they have one, else an initial.
 class SenderFace extends StatelessWidget {
-  const new({required this.name, this.avatar, this.size = 28, super.key});
+  const new({
+    required this.name,
+    this.userId,
+    this.avatar,
+    this.size = 28,
+    super.key,
+  });
+  final String? userId;
   final String name;
   final String? avatar;
   final double size;
@@ -115,7 +126,7 @@ class SenderFace extends StatelessWidget {
       child: MatrixPhoto(
         source: avatar,
         size: size,
-        fallback: Face(name, size: size),
+        fallback: Face(name, userId: userId, size: size),
       ),
     ),
   );
@@ -125,6 +136,7 @@ class SenderFace extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("name", name))
+      ..add(StringProperty("userId", userId))
       ..add(StringProperty("avatar", avatar))
       ..add(DoubleProperty("size", size));
   }

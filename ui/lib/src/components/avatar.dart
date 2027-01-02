@@ -132,10 +132,11 @@ class Avatar extends ConsumerWidget {
     // first. A member that only calls itself a bridge bot keeps its own.
     final (
       :bool bot,
+      :String? identity,
       :String? avatar,
       faces: IList<Typer>? twoFaces,
     ) = session == null || photo != null || savedPhoto != null
-        ? (bot: false, avatar: null, faces: null)
+        ? (bot: false, identity: null, avatar: null, faces: null)
         : ref.watch(
             roomMapProvider(session).select((rooms) {
               // Nothing an unanswered invite names is fetched (#242).
@@ -144,6 +145,11 @@ class Avatar extends ConsumerWidget {
                   .nonNulls
                   .where((r) => !r.invite);
               return (
+                // Use the same ID as sender faces and notifications. A
+                // linked contact keeps one colour across route changes.
+                identity: linked.length == 1
+                    ? linked.first.partner ?? linked.first.id
+                    : null,
                 bot:
                     linked.isNotEmpty &&
                     linked.every(
@@ -207,6 +213,7 @@ class Avatar extends ConsumerWidget {
     }
 
     final squared = p.kind == Kind.channels;
+    final Widget fallback = _initial(p, size, icon, identity ?? p.id);
     final tile = Container(
       width: size,
       height: size,
@@ -223,7 +230,7 @@ class Avatar extends ConsumerWidget {
               width: size,
               height: size,
               fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => _initial(p, size, icon),
+              errorBuilder: (_, _, _) => fallback,
             )
           : bot
           ? Image.asset(
@@ -238,7 +245,7 @@ class Avatar extends ConsumerWidget {
               source: source,
               size: size,
               shownAt: shownAt,
-              fallback: _initial(p, size, icon),
+              fallback: fallback,
             )
           : photo != null
           ? Image.asset(
@@ -247,7 +254,7 @@ class Avatar extends ConsumerWidget {
               height: size,
               fit: BoxFit.cover,
             )
-          : _initial(p, size, icon),
+          : fallback,
     );
     final Widget drawn = SizedBox(
       width: size,
@@ -391,12 +398,11 @@ class _FaceStack extends ConsumerWidget {
     final Profiles profiles = ref.watch(profilesProvider(session));
     final double face = size * .64;
     final ring = size >= 56 ? 2.0 : 1.5;
-    final ColorScheme s = Theme.of(c).colorScheme;
     Widget one(Typer t) => ClipOval(
       child: Container(
         width: face,
         height: face,
-        color: s.surfaceContainerHighest,
+        color: nameHue(t.userId),
         alignment: Alignment.center,
         child: MatrixPhoto(
           source: t.avatar,
@@ -405,7 +411,11 @@ class _FaceStack extends ConsumerWidget {
             t.name.trim().isEmpty
                 ? "?"
                 : t.name.trim().characters.first.toUpperCase(),
-            style: type(face * .42, FontWeight.w500).copyWith(height: 1),
+            style: type(
+              face * .42,
+              FontWeight.w500,
+              initialInk,
+            ).copyWith(height: 1),
           ),
         ),
       ),
@@ -460,22 +470,47 @@ String? initials(String name, int count) =>
 
 /// The avatar's initial (or an icon) when there is no photo.
 ///
-/// Small avatars take one letter so it stays clear of the badge.
-Widget _initial(Contact p, double size, IconData? icon) =>
-    p.kind != Kind.channels && initials(p.name, 1) != null
-    ? Text(
-        initials(p.name, size >= 56 ? 2 : 1)!,
-        textAlign: TextAlign.center,
-        style: type(size * (size >= 56 ? .4 : .36), FontWeight.w500).copyWith(
-          height: 1,
-          leadingDistribution: TextLeadingDistribution.even,
+/// Channels keep two letters even at row size. Leave the bottom corner
+/// clear for their network badge.
+Widget _initial(Contact p, double size, IconData? icon, String id) {
+  final channel = p.kind == Kind.channels;
+  final String? letters = initials(p.name, channel || size >= 56 ? 2 : 1);
+  if (letters == null) {
+    return Icon(
+      p.kind == Kind.chats
+          ? Symbols.person_rounded
+          : channel
+          ? Symbols.tag_rounded
+          : icon ?? Symbols.asterisk_rounded,
+      size: size * (size >= 56 ? .48 : .44),
+    );
+  }
+  return ColoredBox(
+    color: nameHue(id),
+    child: Align(
+      alignment: channel ? const Alignment(0, -.12) : Alignment.center,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          letters,
+          maxLines: 1,
+          textAlign: TextAlign.center,
+          style:
+              type(
+                size *
+                    (channel
+                        ? .34
+                        : size >= 56
+                        ? .4
+                        : .36),
+                FontWeight.w500,
+                initialInk,
+              ).copyWith(
+                height: 1,
+                leadingDistribution: TextLeadingDistribution.even,
+              ),
         ),
-      )
-    : Icon(
-        p.kind == Kind.chats
-            ? Symbols.person_rounded
-            : p.kind == Kind.channels
-            ? Symbols.radio_rounded
-            : icon ?? Symbols.asterisk_rounded,
-        size: size * (size >= 56 ? .48 : .44),
-      );
+      ),
+    ),
+  );
+}

@@ -949,6 +949,7 @@ class _QuotePill extends ConsumerWidget {
               child: SizedBox(
                 key: start,
                 child: SenderFace(
+                  userId: quote.sender ?? original?.sender,
                   name: name ?? "",
                   avatar: original?.senderAvatar,
                   size: 18,

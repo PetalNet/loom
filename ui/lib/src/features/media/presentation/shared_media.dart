@@ -90,7 +90,7 @@ class SharedMediaPage extends ConsumerWidget {
               child: MatrixPhoto(
                 source: e.senderAvatar,
                 size: 32,
-                fallback: Face(name(e), size: 32),
+                fallback: Face(name(e), userId: e.sender, size: 32),
               ),
             )
           : Avatar(person, size: 32, badges: false),
