@@ -481,3 +481,50 @@ Subject to [#472](https://github.com/PetalNet/loom/issues/472), the client would
 ```
 
 Agents should inspect `agent_capabilities` before generating Tier 1/Tier 2 UI so they never waste tokens emitting widgets for a room or user that has them disabled (and fall back cleanly to plain Markdown when absent).
+
+## Usage reports
+
+Attach `dev.petalnet.loom.quota` beside a valid agent status in an encrypted
+room. Include it in the effective `m.new_content` on every edit that should
+keep the report. It shares the 49,152-byte extension limit. Only send account
+information to rooms whose members are authorized to see it. Never include
+credentials, email addresses, or raw provider account IDs.
+
+```json
+{
+  "msgtype": "m.notice",
+  "body": "Primary has reached its five-hour limit.",
+  "org.fluxchat.agent": {"v":1,"state":"waiting","run":"$request"},
+  "dev.petalnet.loom.quota": {
+    "v": 1, "provider": "anthropic", "pool_id": "cl_e4a504c81618d29e",
+    "label": "Claude Primary", "status": "exhausted",
+    "checked_at": 1798874400000,
+    "windows": [
+      {"id":"5h","label":"Five hours","remaining_pct":0,
+       "resets_at":1798879800000,"window_sec":18000}
+    ],
+    "actions": [
+      {"kind":"switch_pool","key":"switch:backup","label":"Switch to Backup",
+       "target_pool_id":"cl_f2d8e021427ab410","target_remaining_pct":94}
+    ]
+  }
+}
+```
+
+Use the same opaque pool ID for agents sharing an account. The newest
+reading supplies the balances. Status is `ok`, `warning`, `exhausted` or
+`unknown`. Times are Unix milliseconds except for `window_sec`. A report
+from before a reset cannot establish the new balance. Omit unknown data.
+For actual spend use `credits` with `unit: "usd"`, numeric `spend` and
+`cap` (explicit null means uncapped), optional `estimate` and `period_label`.
+For a credit bucket use `unit: "credits"` and `remaining`. Optional `session`
+includes `model`, `variant`, `cost_usd`, `cwd` and `context` with `used_tokens`,
+`max_tokens`, `instructions_tokens` and `conversation_tokens`.
+
+Offer an action only when the backend can execute it. For low or exhausted quota, the
+switch control sends the advertised key as an encrypted annotation on
+the original status event. Check the reacting user, room, current event,
+current pool and outstanding choice again on the host. Expire superseded
+choices and reject replays. Resolve the key from the configured allowlist.
+Do not interpret a reaction as a shell command. Publish a fresh report on
+success. Receipt of the reaction alone does not confirm an account switch.

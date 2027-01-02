@@ -1,16 +1,21 @@
+import "dart:async";
 import "dart:math" as math;
 
 import "package:flutter/foundation.dart"
     show DiagnosticPropertiesBuilder, DiagnosticsProperty, ObjectFlagProperty;
 import "package:flutter_hooks/flutter_hooks.dart";
+import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 
 import "../../../components/unfold.dart";
+import "../../../shared/clock.dart";
 import "../../../shared/shown_id.dart";
 import "../../../shared/untrusted_text.dart";
 import "../domain/agent_parts.dart";
+import "../domain/agent_quota.dart";
 import "../domain/agent_run.dart";
+import "agent_usage.dart";
 
 typedef AnswerAgent = Future<bool> Function(AgentRun, String);
 
@@ -21,10 +26,12 @@ class AgentDock extends HookWidget {
     required this.run,
     required this.onChoice,
     this.onReject,
+    this.quota,
     this.childRuns,
     super.key,
   });
   final AgentRun run;
+  final AgentQuota? quota;
   final AnswerAgent? onChoice;
   final AnswerAgent? onReject;
   final Widget? childRuns;
@@ -37,6 +44,17 @@ class AgentDock extends HookWidget {
     final ValueNotifier<bool> sending = useState(false);
     final ValueNotifier<AgentChoice?> picked = useState<AgentChoice?>(null);
     final ValueNotifier<bool> failed = useState(false);
+    final ValueNotifier<String?> pending = useState<String?>(null);
+    final ValueNotifier<String?> switchError = useState<String?>(null);
+    useEffect(() {
+      if (pending.value == null) return null;
+      final timer = Timer(const Duration(seconds: 30), () {
+        pending.value = null;
+        switchError.value =
+            "Switch not confirmed. Check usage before retrying.";
+      });
+      return timer.cancel;
+    }, [pending.value]);
     final waiting = run.state == RunState.waiting;
     final AgentPermission? permission = waiting
         ? AgentPermission.read(run.event)
@@ -63,7 +81,11 @@ class AgentDock extends HookWidget {
     final List<AgentTask> tasks = AgentParts(run.event).tasks;
     final int finished = tasks.where((t) => t.state == "completed").length;
     final bool canExpand =
-        tasks.isNotEmpty || !waiting || run.step != null || details.isNotEmpty;
+        quota != null ||
+        tasks.isNotEmpty ||
+        !waiting ||
+        run.step != null ||
+        details.isNotEmpty;
     Future<void> choose(AgentChoice choice) async {
       if (sending.value ||
           picked.value != null ||
@@ -278,6 +300,28 @@ class AgentDock extends HookWidget {
                   ),
                 ),
                 ?childRuns,
+                if (quota case final q?)
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final int now = ref
+                          .watch(nowProvider(Tick.minute))
+                          .millisecondsSinceEpoch;
+                      if (!expanded.value &&
+                          (q.status != "exhausted" || q.stale(now))) {
+                        return const SizedBox.shrink();
+                      }
+                      return usageDock(
+                        context,
+                        q,
+                        expanded: expanded.value,
+                        send: onChoice == null
+                            ? null
+                            : (key) => onChoice!(run, key),
+                        pending: pending,
+                        failure: switchError,
+                      );
+                    },
+                  ),
                 if (waiting)
                   Text(
                     sender,
@@ -450,6 +494,7 @@ class AgentDock extends HookWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(DiagnosticsProperty<AgentQuota>("quota", quota))
       ..add(DiagnosticsProperty<AgentRun>("run", run))
       ..add(ObjectFlagProperty<AnswerAgent?>.has("onChoice", onChoice))
       ..add(ObjectFlagProperty<AnswerAgent?>.has("onReject", onReject));

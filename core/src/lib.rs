@@ -5736,8 +5736,13 @@ fn entry(
             "text" | "notice" | "file" | "image" | "video" | "audio"
         ) {
             let edit = ev.latest_edit_json();
-            edit.or_else(|| ev.original_json())
-                .and_then(|raw| agent::extensions(raw.json().get(), edit.is_some()))
+            edit.or_else(|| ev.original_json()).and_then(|raw| {
+                agent::extensions(
+                    raw.json().get(),
+                    edit.is_some(),
+                    ev.encryption_info().is_some(),
+                )
+            })
         } else {
             None
         },

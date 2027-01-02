@@ -2,6 +2,7 @@ import "dart:async";
 import "dart:convert";
 import "dart:math" as math;
 
+import "package:clock/clock.dart";
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
 import "package:flutter/foundation.dart"
     show
@@ -65,7 +66,9 @@ import "../application/message_actions.dart";
 import "../application/quoted.dart";
 import "../application/timeline.dart";
 import "../domain/agent_parts.dart";
+import "../domain/agent_quota.dart";
 import "../domain/agent_run.dart";
+
 import "../domain/sender_label.dart";
 import "agent_dock.dart";
 import "body_text.dart";
@@ -327,6 +330,15 @@ class ComposerBar extends HookConsumerWidget {
             book.isAgentUser,
           )
         : null;
+    final AgentQuota? quota =
+        run != null &&
+            ref.watch(
+              roomMapProvider(session).select(
+                (rooms) => rooms.value?[run.event.roomId]?.encrypted == true,
+              ),
+            )
+        ? AgentQuota.parse(agentField(run.event, "quota"))
+        : null;
     final AgentParts? parts = run == null ? null : AgentParts(run.event);
     final bool questions =
         run != null &&
@@ -569,12 +581,27 @@ class ComposerBar extends HookConsumerWidget {
           .read(events)
           .where((e) => e.roomId == target.roomId && e.id == target.id)
           .firstOrNull;
+      final bool isSwitch =
+          quota != null &&
+          quota.warn(clock.now().millisecondsSinceEpoch) &&
+          quota.actions.any((a) => a.key == key);
+      if (isSwitch &&
+          (ref
+                      .read(roomMapProvider(session))
+                      .value?[target.roomId]
+                      ?.encrypted !=
+                  true ||
+              quota.actions.any(
+                (a) => target.myReactions.containsKey(a.key),
+              ))) {
+        return false;
+      }
       if (now == null ||
           now != target ||
           !actions.reacts(now) ||
           !ref.read(addressBookProvider(session)).isAgentUser(now.sender!) ||
           ref.read(chatRouteProvider).roomId != now.roomId ||
-          !prompt.choices.any((choice) => choice.key == key) ||
+          (!isSwitch && !prompt.choices.any((choice) => choice.key == key)) ||
           prompt.choices.any(
             (choice) => now.myReactions.containsKey(choice.key),
           )) {
@@ -624,6 +651,7 @@ class ComposerBar extends HookConsumerWidget {
                     ),
                   )
                 : AgentDock(
+                    quota: quota,
                     key: ValueKey((
                       run.event.roomId,
                       run.event.id,

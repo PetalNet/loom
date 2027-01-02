@@ -30,6 +30,24 @@ pub(crate) fn envelope(json: &str, edited: bool) -> Option<String> {
     (raw.len() <= 8192 && raw.starts_with('{')).then(|| raw.to_owned())
 }
 
+/// The room list carries only the current pool reading alongside the run.
+/// Never trust an internal field supplied inside the status by the sender.
+fn inbox_claim(json: &str, edited: bool, encrypted: bool) -> Option<String> {
+    let claim = envelope(json, edited)?;
+    let mut data: serde_json::Value = serde_json::from_str(&claim).ok()?;
+    let map = data.as_object_mut()?;
+    map.remove("_loom_pool");
+    if encrypted
+        && json.contains("dev.petalnet.loom.quota")
+        && let Some(parts) = extensions(json, edited, encrypted)
+        && let Ok(mut fields) = serde_json::from_str::<serde_json::Value>(&parts)
+        && let Some(pool) = fields.get_mut("dev.petalnet.loom.quota")
+    {
+        map.insert("_loom_pool".to_owned(), pool.take());
+    }
+    serde_json::to_string(&data).ok()
+}
+
 /// A recent effective message from a possible agent. Only the contact book
 /// knows about explicit opt-outs, so keep the extension opaque here.
 #[derive(Clone, Debug, PartialEq)]
@@ -85,7 +103,7 @@ pub(crate) async fn updates(
                     edit.new_content.msgtype,
                     MessageType::Text(_) | MessageType::Notice(_)
                 )
-                .then(|| envelope(raw, true))
+                .then(|| inbox_claim(raw, true, e.encryption_info().is_some()))
                 .flatten();
                 if edits.get(&key).is_none_or(|(last, _)| ts > *last) {
                     edits.insert(key, (ts, claim));
@@ -100,7 +118,7 @@ pub(crate) async fn updates(
             }
             let (ts, claim) = edits
                 .remove(&(m.sender.clone(), m.event_id.clone()))
-                .unwrap_or_else(|| (ts, envelope(raw, false)));
+                .unwrap_or_else(|| (ts, inbox_claim(raw, false, e.encryption_info().is_some())));
             found.push(AgentUpdate {
                 sender: m.sender.to_string(),
                 event_id: m.event_id.to_string(),
@@ -117,7 +135,7 @@ pub(crate) async fn updates(
 
 /// Carry only the named application payloads. Never expose the entire
 /// decrypted event (or arbitrary relations) to a widget.
-pub(crate) fn extensions(json: &str, edited: bool) -> Option<String> {
+pub(crate) fn extensions(json: &str, edited: bool, encrypted: bool) -> Option<String> {
     if !json.contains("dev.petalnet.loom.") {
         return None;
     }
@@ -133,7 +151,11 @@ pub(crate) fn extensions(json: &str, edited: bool) -> Option<String> {
         "dev.petalnet.loom.ui_event",
         "dev.petalnet.loom.artifact",
         "dev.petalnet.loom.prompt",
+        "dev.petalnet.loom.quota",
     ] {
+        if name == "dev.petalnet.loom.quota" && !encrypted {
+            continue;
+        }
         if let Some(value) = content.get_mut(name).filter(|v| v.is_object()) {
             fields.insert(name.to_owned(), value.take());
         }
@@ -263,10 +285,25 @@ mod tests {
     }
 
     #[test]
+    fn usage_requires_an_encrypted_effective_status() {
+        let raw = r#"{"content":{"m.agent":{"v":1,"_loom_pool":{"forged":true}},"dev.petalnet.loom.quota":{"v":1},"m.new_content":{"m.agent":{"v":1}}}}"#;
+        assert_eq!(super::inbox_claim(raw, false, false).unwrap(), r#"{"v":1}"#);
+        assert!(
+            !super::inbox_claim(raw, true, true)
+                .unwrap()
+                .contains("_loom_pool")
+        );
+        assert!(super::extensions(raw, false, false).is_none());
+        let pool = super::inbox_claim(raw, false, true).unwrap();
+        assert!(pool.contains("_loom_pool"));
+        assert!(!pool.contains("forged"));
+    }
+
+    #[test]
     fn extensions_are_scoped_and_cannot_overwrite_matrix_fields() {
         let event = r#"{"content":{"dev.petalnet.loom.run":{"v":1},"m.new_content":{"dev.petalnet.loom.prompt":{"v":1},"private":"hidden"}}}"#;
         assert_eq!(
-            super::extensions(event, true).as_deref(),
+            super::extensions(event, true, false).as_deref(),
             Some(r#"{"dev.petalnet.loom.prompt":{"v":1}}"#)
         );
         let mut content = serde_json::json!({"msgtype":"m.text","body":"Follow up"});
