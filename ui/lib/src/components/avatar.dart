@@ -98,9 +98,10 @@ class Avatar extends ConsumerWidget {
           r,
     ];
     // Past three networks, two marks and a +N chip keep the photo visible.
-    final int extra = nets.length > 3 ? nets.length - 2 : 0;
+    final slots = p.agent ? 2 : 3;
+    final int extra = nets.length > slots ? nets.length - (slots - 1) : 0;
     final List<Endpoint> shown = nets
-        .take(extra > 0 ? 2 : 3)
+        .take(extra > 0 ? slots - 1 : slots)
         .toList()
         .reversed
         .toList();
@@ -287,9 +288,12 @@ class Avatar extends ConsumerWidget {
                 child: MarkBump(
                   count: unread,
                   child: SizedBox(
-                    width: nets.isEmpty
+                    width: nets.isEmpty && !p.agent
                         ? 0
-                        : mark + 2 * ring + (shown.length - 1) * step + chip,
+                        : mark +
+                              2 * ring +
+                              (shown.length - 1 + (p.agent ? 1 : 0)) * step +
+                              chip,
                     height: mark + 2 * ring,
                     child: Stack(
                       // The shadow reaches past the marks' own box.
@@ -336,6 +340,15 @@ class Avatar extends ConsumerWidget {
                               ),
                             ),
                           ),
+                        if (p.agent)
+                          Positioned(
+                            key: const ValueKey("agent"),
+                            right: shown.length * step,
+                            top: 0,
+                            child: MarkAppear(
+                              child: AgentMark(size: mark, ring: ring),
+                            ),
+                          ),
                         // A mark the chat gains grows in while the ones
                         // before it slide over to make room, in one move.
                         for (final (i, n) in shown.indexed)
@@ -364,7 +377,7 @@ class Avatar extends ConsumerWidget {
         ],
       ),
     );
-    return AgentBadged(agent: p.agent, size: size, child: drawn);
+    return drawn;
   }
 
   @override
