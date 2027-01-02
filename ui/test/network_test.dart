@@ -288,7 +288,8 @@ void main() {
       unread: BigInt.zero,
       previewSettled: true,
       encrypted: true,
-      network: "matrix",
+      network: tel == null ? "matrix" : "signal",
+      bridgeAccount: tel == null ? null : '["signal","own"]',
       dmIdentifiers: [?tel],
       isDirect: true,
       markedUnread: false,
@@ -304,10 +305,10 @@ void main() {
     );
     final List<RoomSummary> rooms = [
       room("!homelab:matrix.example.org", 4),
-      room("!emre-sms:beeper.local", 6, tel: "tel:+15550100"),
+      room("!emre-old:beeper.local", 6, tel: "tel:+15550100"),
       room("!a:beeper.com", 0),
       room("!new:beeper.local", null),
-      room("!emre-gv:ba_1.local-gvoice.localhost", 2, tel: "tel:+15550100"),
+      room("!emre-new:beeper.local", 2, tel: "tel:+15550100"),
       room("!b:beeper.local", 8),
     ];
     final List<ThreadRow> rows = inboxOf("@me:x", rooms);
@@ -318,7 +319,7 @@ void main() {
     check(sorted.map((r) => r.contact.routes.map((x) => x.roomId).toSet()))
         .deepEquals([
           {"!a:beeper.com"},
-          {"!emre-sms:beeper.local", "!emre-gv:ba_1.local-gvoice.localhost"},
+          {"!emre-old:beeper.local", "!emre-new:beeper.local"},
           {"!homelab:matrix.example.org"},
           {"!b:beeper.local"},
           {"!new:beeper.local"},
