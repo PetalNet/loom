@@ -166,13 +166,9 @@ class _MessageRow extends ConsumerWidget {
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession session = ref.watch(currentSessionProvider);
-    final (String personId, bool channel, bool agentChat) = ref.watch(
+    final (String personId, bool channel) = ref.watch(
       currentChatProvider.select(
-        (c) => (
-          c.person.id,
-          c.person.kind == Kind.channels,
-          c.person.agent || c.person.kind == Kind.agents,
-        ),
+        (c) => (c.person.id, c.person.kind == Kind.channels),
       ),
     );
     // A new registry can change what every adapter allows (link previews,
@@ -277,14 +273,9 @@ class _MessageRow extends ConsumerWidget {
           addressBookProvider(session)
               .select((book) => book.isAgentUser(e.sender!)),
         );
-    // The image owns its corners. Captions in an agent conversation
-    // sit below the tile, outside the prompt's coloured surface.
+    // Only media sent by the agent uses the same bare layout as its prose.
     final bool agentPhoto =
-        (agent || own && agentChat) &&
-        head.delivery != Delivery.failed &&
-        head.share == null &&
-        !isSticker(head) &&
-        isPicture(head);
+        agent && head.share == null && !isSticker(head) && isPicture(head);
     final BorderRadius corners = agentPhoto
         ? BorderRadius.circular(12)
         : bubbleCornersFor(

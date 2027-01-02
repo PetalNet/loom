@@ -148,8 +148,6 @@ class MessageContent extends ConsumerWidget {
         MessageText(onTap: () => dialogs.tap(e), onMenu: onMenu, child: text);
     final Color ink = e.delivery == Delivery.failed
         ? scheme.error
-        : editorial && own
-        ? scheme.onSurface
         : own
         ? scheme.onPrimaryContainer
         : receivedInk(c);
@@ -174,7 +172,7 @@ class MessageContent extends ConsumerWidget {
     Widget caption(String cap) => selectable(
       ExpandableBody(
         [BodyBlock(TextSpan(text: cap, style: bodyStyle))],
-        actionColor: own && !editorial ? ink : scheme.primary,
+        actionColor: own ? ink : scheme.primary,
         key: ValueKey((e.roomId, e.id, "caption")),
       ),
     );
