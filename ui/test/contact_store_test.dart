@@ -8,6 +8,8 @@ import "package:loom_ui_shell/src/features/people/domain/people_book.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
 import "package:loom_ui_shell/src/features/session/domain/session.dart";
 
+import "imessage_fake.dart" show appleRoom, lena, robin;
+
 class _FakeCloud {
   String? data;
   String? readError;
@@ -78,6 +80,9 @@ RoomSummary _room(
   bool favourite = false,
   bool channel = false,
   bool onDevice = false,
+  String network = "matrix",
+  String? account,
+  String? peer,
 }) => RoomSummary(
   faces: const [],
   reactions: true,
@@ -87,9 +92,11 @@ RoomSummary _room(
   previewSettled: true,
   lastRead: false,
   encrypted: true,
-  network: onDevice ? "gvoice" : "matrix",
+  network: onDevice ? "gvoice" : network,
+  bridgeAccount: account,
+  dmUser: peer,
   localBridge: onDevice,
-  dmIdentifiers: [if (!onDevice) handle],
+  dmIdentifiers: [if (!onDevice && handle.isNotEmpty) handle],
   isDirect: !channel,
   markedUnread: false,
   invite: false,
@@ -103,6 +110,91 @@ RoomSummary _room(
 );
 
 void main() {
+  test("iMessage re-registration groups only the same pair and prefers the writable route", () {
+    final book = AddressBook(MockLoom(), null, noLinks);
+    addTearDown(book.dispose);
+    final RoomSummary old = appleRoom(robin, scope: "b" * 32, readOnly: true);
+    final RoomSummary live = appleRoom(robin);
+    final RoomSummary work = appleRoom((
+      sender: "tel:+14155550198",
+      peer: robin.peer,
+    ));
+    final RoomSummary other = appleRoom(lena);
+    book.update([old, work, other, live]);
+    check(
+      book.cards.map((p) => p.routes.map((r) => r.roomId).toList()).toList(),
+    ).deepEquals([
+      [live.id, old.id],
+      [work.id],
+      [other.id],
+    ]);
+  });
+
+  test(
+    "a bridge login and exact peer are both required for automatic chat links",
+    () {
+      final book = AddressBook(MockLoom(), null, noLinks);
+      addTearDown(book.dispose);
+      RoomSummary chat(
+        String id, {
+        String? account = '["sh-gmessages","home"]',
+        String network = "gmessages",
+        String handle = "tel:+14155550123",
+        String? peer,
+      }) => _room(
+        id,
+        "Same",
+        handle,
+        network: network,
+        account: account,
+        peer: peer,
+      );
+      book.update([
+        chat("home"),
+        chat("work", account: '["sh-gmessages","work"]'),
+        chat("again"),
+        chat("other", handle: "tel:+14155550125"),
+        chat("unknown", account: null),
+        chat("matrix1", network: "matrix", account: null),
+        chat("matrix2", network: "matrix", account: null),
+        chat("ghost1", handle: "", peer: "@peer:beeper.local"),
+        chat("ghost2", handle: "", peer: "@peer:beeper.local"),
+      ]);
+      check(
+        book.cards.map((p) => p.routes.map((r) => r.roomId).toList()).toList(),
+      ).deepEquals([
+        ["home", "again"],
+        ["work"],
+        ["other"],
+        ["unknown"],
+        ["matrix1"],
+        ["matrix2"],
+        ["ghost1", "ghost2"],
+      ]);
+    },
+  );
+
+  test("an automatic pairing follows a corrected login while a manual link survives", () async {
+    final book = AddressBook(MockLoom(), null, noLinks);
+    addTearDown(book.dispose);
+    RoomSummary chat(String id, String login) => _room(
+      id,
+      "Sam",
+      "mailto:sam@example.org",
+      network: "googlechat",
+      account: '["googlechat","$login"]',
+    );
+    final RoomSummary first = chat("one", "work");
+    final RoomSummary other = chat("two", "home");
+    book.update([first, chat("two", "work")]);
+    check(book.cards).length.equals(1);
+    book.update([first, other]);
+    check(book.cards).length.equals(2);
+    await book.link(book.cards.first, book.cards.last);
+    book.update([other, first]);
+    check(book.cards).length.equals(1);
+  });
+
   test("one import, including when a previously populated list is cleared", () {
     final first = ContactStore()..importPins(["a", "b", "a"]);
     check(first.pins).deepEquals(["a", "b"]);
@@ -339,12 +431,23 @@ void main() {
         "!old",
         "Maya",
         "mailto:maya@example.org",
+        network: "imessage",
+        account: '["imessage","home"]',
       );
       book.update([first]);
       final String id = book.cards.single.id;
       await book.pin(id, true);
       book.store.put("name/$id", "Maya H");
-      book.update([_room("!new", "Other", "mailto:MAYA@example.org"), first]);
+      book.update([
+        _room(
+          "!new",
+          "Other",
+          "mailto:MAYA@example.org",
+          network: "imessage",
+          account: '["imessage","home"]',
+        ),
+        first,
+      ]);
       check(book.cards.single.id).equals(id);
       check(book.cards.single.name).equals("Maya H");
       check(book.pinIds.single).equals(id);

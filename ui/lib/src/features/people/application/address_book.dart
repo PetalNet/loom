@@ -831,19 +831,6 @@ class AddressBook extends ChangeNotifier {
       }
     }
     final direct = <String>{};
-    // Match a previously observed source before considering a new chat.
-    // Never give a new, more recent room ownership of an existing pin.
-    for (final String source in store.ids("profile")) {
-      final String owner = store.root(source);
-      if (store.get("apart/$source") == true ||
-          store.get("saved/$owner") == false) {
-        continue;
-      }
-      if (!store.saved(owner) && !store.pinned(owner)) continue;
-      for (final String key in store.handles(source).map(mergeKey).nonNulls) {
-        if (!byHandle.containsKey(key)) byHandle[key] = {owner};
-      }
-    }
     final int known = local.length;
     for (final RoomSummary r in rooms) {
       // An invite is nobody yet (#242): it is no saved person's room, and
@@ -901,6 +888,45 @@ class AddressBook extends ChangeNotifier {
         if (store.root(source) case final main when main != source)
           store.get("account/$source"): main,
     };
+    final Map<String, _Endpoints?> pairs = {
+      for (final RoomSummary room in rooms)
+        if (sources[room.id] case final String source) source: _endpoints(room),
+    };
+    // Only undo links this matcher made and nobody subsequently changed.
+    // Never store the sender or recipient in the sync record.
+    for (final String source in pairs.keys) {
+      final Object? other = store.get("pairedWith/$source");
+      if (other is String &&
+          pairs.containsKey(other) &&
+          store.get("pairedAt/$source") == store.stamp("parent/$source") &&
+          (pairs[source] == null || pairs[source] != pairs[other])) {
+        store
+          ..put("parent/$source", null)
+          ..put("pairedWith/$source", null);
+      }
+    }
+    // A saved phone contact can supply a name to a first chat, but it
+    // must never join two logins just because they share a destination.
+    final occupied = <String>{};
+    // Prefer an existing pin or saved name to a newer duplicate.
+    final byPair = <_Endpoints, String>{};
+    for (final RoomSummary room in rooms) {
+      final String? source = sources[room.id];
+      if (source == null) continue;
+      final String owner = store.root(source);
+      occupied.add(owner);
+      if (store.get("apart/$source") == true ||
+          store.get("saved/$owner") == false) {
+        continue;
+      }
+      final _Endpoints? pair = pairs[source];
+      if (pair == null) continue;
+      if (store.pinned(owner) ||
+          !byPair.containsKey(pair) ||
+          store.saved(owner) && !store.pinned(store.root(byPair[pair]!))) {
+        byPair[pair] = source;
+      }
+    }
     for (final RoomSummary r in rooms.where((r) => r.isDirect && !r.invite)) {
       final String id = sources[r.id]!;
       final String? owner = byAccount[r.dmUser];
@@ -912,20 +938,27 @@ class AddressBook extends ChangeNotifier {
         store.link(owner, id);
       }
       if (store.get("apart/$id") == true ||
-          store.has("parent/$id") ||
+          store.get("parent/$id") != null ||
           store.get("saved/$id") == false) {
         continue;
       }
-      final List<String> keys = r.dmIdentifiers.map(mergeKey).nonNulls.toList();
-      final Set<String> candidates = {
-        for (final key in keys) ...?byHandle[key],
-      };
-      if (candidates.length > 1) continue;
-      if (candidates.length == 1 && candidates.first != id) {
-        store.link(candidates.first, id);
+      final _Endpoints? pair = pairs[id];
+      final String? match = byPair[pair];
+      if (match != null && store.root(match) != id) {
+        store
+          ..link(match, id)
+          ..put("pairedWith/$id", match)
+          ..put("pairedAt/$id", store.stamp("parent/$id"));
+        continue;
       }
-      for (final key in keys) {
-        (byHandle[key] ??= {}).add(store.root(id));
+      final Set<String> candidates = {
+        for (final key in r.dmIdentifiers.map(mergeKey).nonNulls)
+          ...?byHandle[key],
+      };
+      final String? contact = candidates.singleOrNull;
+      if (contact != null && !occupied.contains(contact)) {
+        store.link(contact, id);
+        occupied.add(contact);
       }
     }
     _carryChoices();
@@ -1023,7 +1056,10 @@ class AddressBook extends ChangeNotifier {
           agent: agent,
           kind: _kindOf(id, group, agent: agent),
           routes: [
-            for (final r in group)
+            for (final r in [
+              ...group.where((r) => !r.readOnly),
+              ...group.where((r) => r.readOnly),
+            ])
               Endpoint(
                 roomId: r.id,
                 network: networkOf(r.network),
@@ -1079,8 +1115,8 @@ class AddressBook extends ChangeNotifier {
     _lastJoinsSynced = joinsSynced;
     _lastStateVersion = _stateVersion;
     _mergedRoutes = [
-      for (final Contact c in cards)
-        if (c.routes.length > 1) [for (final Endpoint e in c.routes) e.roomId],
+      for (final group in groups.values)
+        if (group.length > 1) [for (final room in group) room.id],
     ];
     if (store.revision != before) {
       _changed();
@@ -1756,6 +1792,40 @@ class AddressBook extends ChangeNotifier {
   }
 }
 
+/// The bridge attests to the sending login. A display name, a network
+/// alone or a login assigned locally in Settings cannot identify a route.
+typedef _Endpoints = ({String network, String account, String peer});
+
+_Endpoints? _endpoints(RoomSummary room) {
+  final String? account = room.bridgeAccount;
+  if (!room.isDirect ||
+      room.invite ||
+      room.isBridgeBot ||
+      room.localBridge ||
+      room.network == "matrix" ||
+      account == null) {
+    return null;
+  }
+  try {
+    if (jsonDecode(account) case [final String bridge, final String login]
+        when bridge.isNotEmpty && login.isNotEmpty) {
+      final Set<String> handles = room.dmIdentifiers
+          .map(mergeKey)
+          .nonNulls
+          .toSet();
+      // Multiple addresses aren't evidence of which one was used.
+      if (handles.length > 1) return null;
+      final String? peer = handles.singleOrNull ?? room.dmUser;
+      if (peer != null && peer.isNotEmpty) {
+        return (network: room.network, account: account, peer: peer);
+      }
+    }
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
 /// The structural subset of [RoomSummary] that [AddressBook.update] depends on,
 /// excluding dynamic per-message fields (`lastMessage`, `lastTs`, `unread`,
 /// `lastRead`, `lastSender`, `markedUnread`, etc.).
@@ -1780,6 +1850,7 @@ final class _RoomStructure {
       favourite = r.favourite,
       pinOrder = r.pinOrder,
       localBridge = r.localBridge,
+      readOnly = r.readOnly,
       dmIdentifiers = List<String>.unmodifiable(r.dmIdentifiers),
       agentMembers = r.agentMembers == null
           ? null
@@ -1804,6 +1875,7 @@ final class _RoomStructure {
   final bool favourite;
   final double? pinOrder;
   final bool localBridge;
+  final bool readOnly;
   final List<String> dmIdentifiers;
   final List<String>? agentMembers;
 
@@ -1827,6 +1899,7 @@ final class _RoomStructure {
       favourite == r.favourite &&
       pinOrder == r.pinOrder &&
       localBridge == r.localBridge &&
+      readOnly == r.readOnly &&
       listEquals(dmIdentifiers, r.dmIdentifiers) &&
       listEquals(agentMembers, r.agentMembers);
 }

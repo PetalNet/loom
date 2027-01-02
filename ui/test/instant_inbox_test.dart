@@ -7,6 +7,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
+import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/session/data/live_session.dart";
 import "package:loom_ui_shell/src/features/session/data/saved_identity.dart";
@@ -187,6 +188,16 @@ void main() {
           .listen(
             inboxRowsProvider(session, account: "account:discord:work"),
             (_, _) {},
+          );
+      await container.pump();
+      // Cross-account chats are distinct until the user combines them.
+      final IList<ThreadRow> separate = all.read().requireValue;
+      check(separate).length.equals(2);
+      await container
+          .read(addressBookProvider(session))
+          .link(
+            separate.singleWhere((r) => r.latest.roomId == "!personal").contact,
+            separate.singleWhere((r) => r.latest.roomId == "!work").contact,
           );
       await container.pump();
       check(all.read().requireValue.single.unread).equals(9);
