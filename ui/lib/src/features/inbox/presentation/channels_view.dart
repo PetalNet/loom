@@ -597,7 +597,7 @@ class _ServerMark extends StatelessWidget {
             style: type(
               size * .34,
               FontWeight.w600,
-              initialInk,
+              Color.lerp(initialInk, cs.onSecondaryContainer, selected)!,
             ).copyWith(height: 1),
           )
         : Icon(
@@ -624,13 +624,13 @@ class _ServerMark extends StatelessWidget {
             alignment: Alignment.center,
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              color: letters != null
-                  ? nameHue("${network!.name}/$name")
-                  : Color.lerp(
-                      cs.surfaceContainerHigh,
-                      cs.secondaryContainer,
-                      selected,
-                    ),
+              color: Color.lerp(
+                letters != null
+                    ? nameHue("${network!.name}/$name")
+                    : cs.surfaceContainerHigh,
+                cs.secondaryContainer,
+                selected,
+              ),
               borderRadius: BorderRadius.circular(channelRadius(size)),
               border: ring,
             ),
