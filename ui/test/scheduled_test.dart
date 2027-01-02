@@ -1,3 +1,5 @@
+import "dart:async";
+
 import "package:checks/checks.dart";
 import "package:flutter_test/flutter_test.dart" show addTearDown, find;
 import "package:hooks_riverpod/hooks_riverpod.dart";
@@ -16,6 +18,7 @@ class _Device extends MockLoom implements PieceStorage {
   String? saved;
   bool refuse = false;
   bool uncertain = false;
+  Completer<void>? stalled;
   final sent = <(String, String)>[];
   @override
   Future<String?> pieceState(String fingerprint, {String? update}) async {
@@ -27,7 +30,33 @@ class _Device extends MockLoom implements PieceStorage {
   Future<void> sendText({required String roomId, required String body}) async {
     sent.add((roomId, body));
     if (uncertain) throw StateError("Disconnected");
+    await stalled?.future;
   }
+}
+
+class _Host implements ScheduleHost {
+  DateTime? next;
+  DateTime? issue;
+  bool revokeAfterClaim = false;
+  int checks = 0;
+  late Future<void> Function() trigger;
+  @override
+  Future<bool> attach(Future<void> Function() wake) async {
+    trigger = wake;
+    return true;
+  }
+
+  @override
+  Future<bool> authorized() async => !revokeAfterClaim || ++checks == 1;
+
+  @override
+  Future<void> arm(DateTime? at, {required DateTime? issue}) async {
+    next = at;
+    this.issue = issue;
+  }
+
+  @override
+  void detach() {}
 }
 
 void main() {
@@ -165,4 +194,109 @@ void main() {
     await t.pump(const Duration(minutes: 10));
     check(device.sent).isEmpty();
   });
+  testWidgets(
+    "a cold Android wake claims once and advances to the next deadline",
+    (t) async {
+      final device = _Device();
+      final ScheduledMessages first = await open(device);
+      final ScheduledText later = (
+        room: "!next:x",
+        body: "Two",
+        at: start.add(const Duration(hours: 1)),
+        claimed: false,
+      );
+      await first.change(add: message);
+      await first.change(add: later);
+      first.dispose();
+      await t.pump(const Duration(minutes: 10));
+      final host = _Host();
+      final queue = ScheduledMessages(
+        device,
+        current: () => true,
+        host: host,
+        background: true,
+      );
+      addTearDown(queue.dispose);
+      await queue.load();
+      await Future.wait([host.trigger(), host.trigger()]);
+      check(device.sent).deepEquals([("!work:x", "Check the build")]);
+      check(host.next).equals(later.at);
+      check(host.issue).isNull();
+      await queue.change(remove: later);
+      check(host.next).isNull();
+    },
+  );
+  testWidgets(
+    "a missed device wake reports the deadline and leaves the draft",
+    (t) async {
+      final device = _Device();
+      final host = _Host();
+      final queue = ScheduledMessages(
+        device,
+        current: () => true,
+        host: host,
+        background: true,
+      );
+      addTearDown(queue.dispose);
+      await queue.load();
+      await queue.change(add: message);
+      await t.pump(const Duration(minutes: 12));
+      await host.trigger();
+      check(device.sent).isEmpty();
+      check(host.issue).equals(message.at);
+      check(queue.inRoom(message.room).single).equals(message);
+      await queue.change(remove: message);
+      check(host.issue).isNull();
+    },
+  );
+  testWidgets("an uncertain scheduled send immediately asks for review", (
+    t,
+  ) async {
+    final device = _Device()..uncertain = true;
+    final host = _Host();
+    final queue = ScheduledMessages(device, current: () => true, host: host);
+    addTearDown(queue.dispose);
+    await queue.load();
+    await queue.change(add: message);
+    await t.pump(const Duration(minutes: 10));
+    check(host.issue).equals(message.at);
+    check(host.next).isNull();
+    check(queue.inRoom(message.room).single.claimed).isTrue();
+    await host.trigger();
+    check(device.sent).length.equals(1);
+  });
+  testWidgets("a different Android login after a claim cannot send", (t) async {
+    final device = _Device();
+    final host = _Host()..revokeAfterClaim = true;
+    final queue = ScheduledMessages(device, current: () => true, host: host);
+    addTearDown(queue.dispose);
+    await queue.load();
+    await queue.change(add: message);
+    await t.pump(const Duration(minutes: 10));
+    check(device.sent).isEmpty();
+    check(queue.inRoom(message.room).single.claimed).isTrue();
+  });
+  testWidgets(
+    "a stalled handoff reports uncertainty and still arms the next send",
+    (t) async {
+      final device = _Device()..stalled = Completer<void>();
+      final host = _Host();
+      final queue = ScheduledMessages(device, current: () => true, host: host);
+      addTearDown(queue.dispose);
+      await queue.load();
+      await queue.change(add: message);
+      final DateTime later = start.add(const Duration(hours: 1));
+      await queue.change(
+        add: (room: "!other:x", body: "Later", at: later, claimed: false),
+      );
+      await t.pump(const Duration(minutes: 10));
+      await t.pump(const Duration(seconds: 5));
+      check(host.issue).equals(message.at);
+      check(host.next).equals(later);
+      device.stalled!.complete();
+      await t.pump();
+      check(queue.inRoom(message.room).single.claimed).isTrue();
+      check(device.sent).length.equals(1);
+    },
+  );
 }

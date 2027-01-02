@@ -148,6 +148,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         MatrixDelivery.register(this, flutterEngine)
+        ScheduledWake.register(applicationContext, flutterEngine)
         NetworkMonitor.attach(applicationContext, flutterEngine)
         localIMessage.register(flutterEngine)
         engines.register(flutterEngine.dartExecutor.binaryMessenger)
@@ -261,6 +262,7 @@ class MainActivity : FlutterActivity() {
         screen = null
         contacts.detach()
         engines.detach()
+        ScheduledWake.detach(flutterEngine)
         MatrixDelivery.detach(flutterEngine)
         NetworkMonitor.detach(flutterEngine)
         localIMessage.detach()

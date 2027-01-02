@@ -16,6 +16,7 @@ import "src/app/cursors.dart";
 import "src/app/splash.dart";
 import "src/app/wallpaper.dart";
 import "src/features/composer/application/room_drafts.dart";
+import "src/features/composer/application/scheduled.dart";
 import "src/features/openbubbles/application/contacts.dart";
 import "src/features/openbubbles/application/network.dart";
 import "src/features/openbubbles/worker_stub.dart"
@@ -71,6 +72,10 @@ Future<void> main(List<String> args) async {
   // Error reports are off unless this device turned them on (#96). Read
   // before the background starts below, which return early.
   await reports.followStoredChoice();
+  if (args.contains("--loom-scheduled") && pushSupported) {
+    await runScheduledWake();
+    return;
+  }
   if (args.contains("--loom-matrix-delivery") && pushSupported) {
     await runMatrixDelivery(_notificationAction);
     return;
