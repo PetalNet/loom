@@ -1,11 +1,14 @@
 # Local OpenBubbles worker
 
 Loom includes source bindings and a private worker process. The APK does not
-ship the OpenBubbles binary. On Android arm64, use Settings → Chat accounts →
+ship the OpenBubbles binary. On Android arm64, use Settings → Networks & bridges →
 iMessage to import the original arm64 library from your own compatible
 OpenBubbles 1.15.0 installation (version code 20002229). The picker accepts
-the raw library, optionally named OpenBubbles-1.15.0-arm64.loomengine. An
-APK, chat export or Mac registration key is a different file.
+a local APK, a split bundle (.apks, .xapk or .zip) with one level of APKs,
+or the raw library, optionally named OpenBubbles-1.15.0-arm64.loomengine.
+Select the arm64 split or the complete bundle if the base APK lacks native
+libraries. Loom streams the file locally and saves only the verified engine.
+A chat export or Mac registration key belongs in a different step.
 
 EngineFile.kt checks 36,744,984 bytes and SHA-256
 `d8e7fc7f7a56d93634b7fe827ae7f2a8be3a39dd29d4a200a81cb7d959c110da`
@@ -50,7 +53,7 @@ signing out.
 ## Android delivery
 
 A registered local account receives in the background by default. Manage
-it in **Settings → Chat accounts → iMessage**. The device-wide switch under
+it in **Settings → Networks & bridges → iMessage**. The device-wide switch under
 **Background delivery** can pause all persistent connections without changing
 the iMessage preference. iMessage and Matrix share one Android foreground
 service and its ongoing “Loom is syncing” notification. Either works without

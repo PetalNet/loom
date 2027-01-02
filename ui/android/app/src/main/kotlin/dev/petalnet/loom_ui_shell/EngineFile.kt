@@ -75,7 +75,7 @@ internal object EngineFile {
         try {
             FileOutputStream(tmp).use { out ->
                 Os.fchmod(out.fd, OsConstants.S_IRUSR)
-                verify(input, out)
+                EngineArchive.read(input) { verify(it, out) }
                 out.fd.sync()
             }
             verifySaved(tmp)
@@ -150,6 +150,8 @@ internal class EnginePicker(private val activity: Activity) {
                     EngineFile.install(context, it)
                 }
                 reply.success(true)
+            } catch (e: ImportProblem) {
+                reply.error(e.code, null, null)
             } catch (_: IllegalArgumentException) {
                 reply.error("wrong_engine", null, null)
             } catch (_: Exception) {

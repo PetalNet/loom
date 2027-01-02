@@ -1133,7 +1133,7 @@ void main() {
     await t.pump();
     await t.pump(Durations.extralong4);
     await t.pump(Durations.extralong4);
-    check(find.text("Import OpenBubbles engine").evaluate()).isNotEmpty();
+    check(find.text("Import OpenBubbles 1.15.0").evaluate()).isNotEmpty();
     final Finder row = find.text("Sign out of iMessage");
     await t.scrollUntilVisible(
       row,
