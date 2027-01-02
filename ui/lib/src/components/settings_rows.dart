@@ -267,6 +267,9 @@ class SettingsHighlight extends StatefulWidget {
   /// How long the tint stays, the fade at its end included.
   static const shown = Duration(milliseconds: 3000);
 
+  static String? targetOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_HighlightScope>()?.target;
+
   @override
   State<SettingsHighlight> createState() => _SettingsHighlightState();
 

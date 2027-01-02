@@ -355,7 +355,8 @@ void main() {
     testWidgets("names an account by its bridge", (t) async {
       await _pump(t, _Session(rooms), const ChatAccounts());
       check(find.text("Google Messages · +1 555 0142")).findsOne();
-      check(find.textContaining("Bridge")).findsNothing();
+      check(find.text("Bridge")).findsNothing();
+      check(find.text("Bridge bots")).findsOne();
       await t.tap(find.text("Pager · juno.vale"));
       await t.pumpAndSettle();
       // The page's title, then the login, then what it cannot carry.

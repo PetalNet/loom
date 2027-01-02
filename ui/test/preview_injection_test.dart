@@ -54,8 +54,8 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("Preview sign-in").evaluate()).isEmpty();
-    check(find.text("Profile, sync and signing out").evaluate()).isNotEmpty();
-    await t.tap(find.text("Account & devices"));
+    check(find.text("Profile, sync and contacts").evaluate()).isNotEmpty();
+    await t.tap(find.text("Account"));
     await t.pumpAndSettle();
     check(find.byType(AccountDevices).evaluate()).isNotEmpty();
   });

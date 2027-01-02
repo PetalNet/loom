@@ -94,7 +94,7 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Chat accounts");
+    await _tap(t, "Networks & bridges");
     check(find.text("2 chats · On other devices").evaluate()).isNotEmpty();
     check(find.text("2 chats · Choose an account").evaluate()).isEmpty();
     await _tap(t, "Local bridge history");
@@ -123,9 +123,18 @@ void main() {
     });
     await _settings(t);
     // One way in by browsing, on Notifications (#418), and it is searchable.
-    check(find.text("Background alerts").evaluate()).isEmpty();
+    check(
+      find
+          .byWidgetPredicate(
+            (w) =>
+                w is ListTile &&
+                w.title is Text &&
+                (w.title! as Text).data == "Connectivity",
+          )
+          .evaluate(),
+    ).length.equals(1);
     await _tap(t, "Notifications");
-    check(find.text("Background alerts").evaluate()).length.equals(1);
+    check(find.text("Notification permission").evaluate()).length.equals(1);
     await t.pageBack();
     await t.pumpAndSettle();
     for (final words in ["background", "battery"]) {
@@ -133,11 +142,26 @@ void main() {
       await t.pumpAndSettle();
       check(
         because: words,
-        find.text("Background alerts").evaluate(),
+        find
+            .byWidgetPredicate(
+              (w) =>
+                  w is ListTile &&
+                  w.title is Text &&
+                  (w.title! as Text).data == "Connectivity",
+            )
+            .evaluate(),
       ).length.equals(1);
     }
-    await _tap(t, "Background alerts");
-    check(find.text("Notification permission").evaluate()).length.equals(1);
+    await t.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is ListTile &&
+            w.title is Text &&
+            (w.title! as Text).data == "Connectivity",
+      ),
+    );
+    await t.pumpAndSettle();
+    check(find.text("Notification permission").evaluate()).isEmpty();
     check(
       t
           .widget<SettingsRow>(
@@ -171,12 +195,12 @@ void main() {
     (t) async {
       await _settings(t);
       for (final MapEntry<String, String> entry in {
-        "invisible": "Privacy",
-        "read receipts": "Privacy",
+        "invisible": "Privacy & security",
+        "read receipts": "Privacy & security",
         "Tapback": "Reactions",
-        "show room events": "Appearance",
-        "show chat changes": "Appearance",
-        "Snapchat": "Chat accounts",
+        "show room events": "Chats",
+        "show chat changes": "Chats",
+        "Snapchat": "Networks & bridges",
         "swipe": "Swipe actions",
         "Secret preview": "No matching settings",
         "Secret room": "No matching settings",
@@ -193,7 +217,7 @@ void main() {
     (t) async {
       await _settings(t, width: 1150);
       await _tap(t, "Appearance");
-      check(find.text("Dark appearance").evaluate()).isNotEmpty();
+      check(find.text("Theme mode").evaluate()).isNotEmpty();
       check(find.text("Settings").evaluate()).isNotEmpty();
       check(
         t
@@ -214,7 +238,7 @@ void main() {
       check(find.text("Swipe left").evaluate()).isNotEmpty();
       await t.pageBack();
       await t.pumpAndSettle();
-      check(find.text("Show chat changes").evaluate()).isNotEmpty();
+      check(find.text("Show room events").evaluate()).isNotEmpty();
       await t.pageBack();
       await t.pumpAndSettle();
       check(find.text("Settings").evaluate()).isNotEmpty();
@@ -225,7 +249,7 @@ void main() {
     "Separate account cards keep bridge identity and unresolved rooms",
     (t) async {
       await _settings(t);
-      await _tap(t, "Chat accounts");
+      await _tap(t, "Networks & bridges");
       check(find.text("Discord · work").evaluate()).isNotEmpty();
       check(find.text("Discord · personal").evaluate()).isNotEmpty();
       // Every entry on the page is the one shared tile (#416).
@@ -297,31 +321,31 @@ void main() {
     },
   );
 
-  testWidgets("Back follows Account icons to Appearance", (t) async {
+  testWidgets("Back follows Bridge bots to Networks & bridges", (t) async {
     await _settings(t);
-    await _tap(t, "Appearance");
-    await _tap(t, "Account icons");
+    await _tap(t, "Networks & bridges");
+    await _tap(t, "Bridge bots");
     await t.pageBack();
     await t.pumpAndSettle();
-    check(find.text("Dark appearance").evaluate()).isNotEmpty();
+    check(find.text("Bridge bots").evaluate()).isNotEmpty();
   });
   // #449: a link from one settings page into another.
   testWidgets("Back from a linked page returns to the page the link was on", (
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Appearance");
-    await _tap(t, "Combine networks");
-    check(find.text("Show chat changes").evaluate()).isNotEmpty();
+    await _tap(t, "Chats");
+    await _tap(t, "Swipe actions");
+    check(find.text("Swipe left").evaluate()).isNotEmpty();
     await t.tap(find.byTooltip("Back"));
     // Part-way through, Appearance is what sits behind, never the Settings menu.
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
     check(find.text("Search settings").evaluate()).isEmpty();
     await t.pumpAndSettle();
-    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
-    check(find.text("Show chat changes").evaluate()).isEmpty();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Swipe left").evaluate()).isEmpty();
     await t.pageBack();
     await t.pumpAndSettle();
     check(find.text("Search settings").evaluate()).isNotEmpty();
@@ -331,15 +355,15 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Appearance");
-    await _tap(t, "Combine networks");
+    await _tap(t, "Chats");
+    await _tap(t, "Swipe actions");
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
-    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
     await t.binding.handlePopRoute();
     await t.pumpAndSettle();
     check(find.text("Search settings").evaluate()).isNotEmpty();
-    check(find.text("Haptic feedback").evaluate()).isEmpty();
+    check(find.text("Combine networks").evaluate()).isEmpty();
   });
 
   // A page a settings page opens itself, such as one chat account.
@@ -366,15 +390,15 @@ void main() {
         ),
       );
       await _tap(t, "Open settings");
-      await _tap(t, "Chat accounts");
-      final Finder accounts = find.widgetWithText(AppBar, "Chat accounts");
+      await _tap(t, "Networks & bridges");
+      final Finder accounts = find.widgetWithText(AppBar, "Networks & bridges");
       check(accounts.evaluate()).isNotEmpty();
       await t.tap(find.byType(SettingsRow).first);
       await t.pumpAndSettle();
       check(accounts.evaluate()).isEmpty();
       await t.binding.handlePopRoute();
       await t.pumpAndSettle();
-      // One step: back on Chat accounts, still in Settings.
+      // One step: back on Networks & bridges, still in Settings.
       check(accounts.evaluate()).isNotEmpty();
       check(find.text("Open settings").evaluate()).isEmpty();
       await t.binding.handlePopRoute();
@@ -394,37 +418,36 @@ void main() {
     t,
   ) async {
     await _settings(t);
-    await _tap(t, "Appearance");
-    await _reveal(t, "Combine networks");
-    await t.tap(find.text("Combine networks"));
+    await _tap(t, "Chats");
+    await t.tap(find.text("Swipe actions"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
-    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
-    check(find.text("Show chat changes").evaluate()).isNotEmpty();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Swipe left").evaluate()).isNotEmpty();
     await t.pumpAndSettle();
-    check(find.text("Haptic feedback").evaluate()).isEmpty();
+    check(find.text("Combine networks").evaluate()).isEmpty();
   });
 
   testWidgets("On a wide window a linked page has a way back", (t) async {
     await _settings(t, width: 1100);
     // Pages picked from the list have nothing to go back to.
     check(find.byTooltip("Back").evaluate()).isEmpty();
-    await _tap(t, "Appearance");
+    await _tap(t, "Chats");
     check(find.byTooltip("Back").evaluate()).isEmpty();
-    await _tap(t, "Combine networks");
-    check(find.text("Show chat changes").evaluate()).isNotEmpty();
+    await _tap(t, "Swipe actions");
+    check(find.text("Swipe left").evaluate()).isNotEmpty();
     check(find.byTooltip("Back").evaluate()).length.equals(1);
     await t.tap(find.byTooltip("Back"));
     await t.pumpAndSettle();
-    check(find.text("Haptic feedback").evaluate()).isNotEmpty();
-    check(find.text("Show chat changes").evaluate()).isEmpty();
+    check(find.text("Combine networks").evaluate()).isNotEmpty();
+    check(find.text("Swipe left").evaluate()).isEmpty();
     check(find.byTooltip("Back").evaluate()).isEmpty();
     // Picking from the list starts over: no trail left behind.
     await _tap(t, "Chats");
     await _tap(t, "Swipe actions");
     check(find.byTooltip("Back").evaluate()).length.equals(1);
     await _tap(t, "Appearance");
-    check(find.text("Dark appearance").evaluate()).isNotEmpty();
+    check(find.text("Theme mode").evaluate()).isNotEmpty();
     check(find.byTooltip("Back").evaluate()).isEmpty();
   });
 
@@ -450,9 +473,9 @@ void main() {
     );
     await _tap(t, "Open settings");
     check(find.byTooltip("Back").evaluate()).length.equals(1);
-    await _tap(t, "Appearance");
-    await _tap(t, "Combine networks");
-    for (final shown in ["Haptic feedback", "Search settings"]) {
+    await _tap(t, "Chats");
+    await _tap(t, "Swipe actions");
+    for (final shown in ["Combine networks", "Search settings"]) {
       await t.pageBack();
       await t.pumpAndSettle();
       check(find.text(shown).evaluate()).isNotEmpty();
@@ -467,7 +490,7 @@ void main() {
     await _settings(t);
     await t.enterText(find.byType(TextField).first, "invisible");
     await t.pumpAndSettle();
-    await _tap(t, "Privacy");
+    await _tap(t, "Privacy & security");
     await t.pageBack();
     await t.pumpAndSettle();
     check(t.widget<TextField>(find.byType(TextField).first).controller?.text)
@@ -488,16 +511,21 @@ void main() {
 
   testWidgets("Privacy opens the Ghost Mode timers", (t) async {
     await _settings(t);
-    await _tap(t, "Privacy");
-    await _tap(t, "Timer and ghosted chats");
+    await _tap(t, "Privacy & security");
+    await _reveal(t, "1h");
     for (final label in ["15m", "1h", "Tomorrow", "∞"]) {
       check(find.text(label).evaluate()).length.equals(1);
     }
-    check(find.text("Turn off").evaluate()).isEmpty();
+    bool active() => t
+        .widget<SettingsRow>(
+          find.widgetWithText(SettingsRow, "Ghost Mode everywhere"),
+        )
+        .value!;
+    check(active()).isFalse();
     await _tap(t, "1h");
-    check(find.text("Ghost Mode is on everywhere").evaluate()).length.equals(1);
-    await _tap(t, "Turn off");
-    check(find.text("Ghost Mode is on everywhere").evaluate()).isEmpty();
+    check(active()).isTrue();
+    await _tap(t, "Ghost Mode everywhere");
+    check(active()).isFalse();
   });
 
   testWidgets(
@@ -517,7 +545,7 @@ void main() {
       await t.pageBack();
       await t.pumpAndSettle();
       check(find.text("Advanced & about").evaluate()).isEmpty();
-      await _tap(t, "About");
+      await _tap(t, "About Loom");
       check(find.text("Version").evaluate()).isNotEmpty();
       check(find.text("Open-source licenses").evaluate()).isNotEmpty();
       check(find.text("Matrix sync").evaluate()).isEmpty();
@@ -526,7 +554,7 @@ void main() {
 
   testWidgets("Settings pages have no On this device heading", (t) async {
     await _settings(t);
-    for (final page in ["Chats", "Privacy", "Appearance"]) {
+    for (final page in ["Chats", "Privacy & security", "Appearance"]) {
       await _tap(t, page);
       check(find.byType(SettingsGroup).evaluate()).isNotEmpty();
       check(find.text("On this device").evaluate()).isEmpty();
@@ -538,72 +566,61 @@ void main() {
   testWidgets("Appearance can follow the system theme", (t) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    final Finder dark = find.widgetWithText(SettingsRow, "Dark appearance");
-    check(dark.evaluate()).isNotEmpty();
-    await _tap(t, "Use system setting");
     final ProviderContainer scope = ProviderScope.containerOf(
       t.element(find.byType(SettingsPage)),
     );
+    await _tap(t, "System");
     check(scope.read(preferencesProvider).system).isTrue();
-    check(scope.read(preferencesProvider).night).isTrue();
-    // Nothing to choose while the system decides, so the row is gone, not
-    // greyed out.
-    check(dark.evaluate()).isEmpty();
-    // System theme, haptics and room events remain available.
-    check(find.byType(Switch).evaluate().length).equals(3);
     await t.pageBack();
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(
-      find.textContaining("System · "),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
     check(find.textContaining("System · ").evaluate()).isNotEmpty();
   });
 
-  testWidgets("Dark appearance slides shut with the rows below it", (t) async {
+  testWidgets(
+    "explicit theme choices leave automatic mode without moving haptics",
+    (t) async {
+      await _settings(t);
+      await _tap(t, "Appearance");
+      final ProviderContainer scope = ProviderScope.containerOf(
+        t.element(find.byType(SettingsPage)),
+      );
+      final Finder haptics = find.widgetWithText(
+        SettingsRow,
+        "Haptic feedback",
+      );
+      final double top = t.getTopLeft(haptics).dy;
+      for (final label in ["System", "Light", "Dark"]) {
+        await _tap(t, label);
+        check(scope.read(preferencesProvider).system).equals(label == "System");
+        if (label != "System") {
+          check(scope.read(preferencesProvider).night).equals(label == "Dark");
+        }
+        check(t.getTopLeft(haptics).dy).equals(top);
+      }
+    },
+  );
+
+  testWidgets("Appearance contains themes without links to other categories", (
+    t,
+  ) async {
     await _settings(t);
     await _tap(t, "Appearance");
-    final Finder dark = find.widgetWithText(SettingsRow, "Dark appearance");
-    final Finder haptics = find.widgetWithText(SettingsRow, "Haptic feedback");
-    final double open = t.getTopLeft(haptics).dy;
-    final double height = t.getSize(dark).height;
-    await t.tap(find.text("Use system setting"));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 100));
-    // Part way: still there, and the next row has moved up by less than the
-    // whole row.
-    check(dark.evaluate()).isNotEmpty();
-    check(t.getTopLeft(haptics).dy).isLessThan(open);
-    check(t.getTopLeft(haptics).dy).isGreaterThan(open - height - 2);
-    await t.pumpAndSettle();
-    check(dark.evaluate()).isEmpty();
-    check(t.getTopLeft(haptics).dy).equals(open - height - 2);
-    await _tap(t, "Use system setting");
-    check(dark.evaluate()).isNotEmpty();
-    check(t.getTopLeft(haptics).dy).equals(open);
+    for (final label in [
+      "Account icons",
+      "Combine networks",
+      "Notification previews",
+      "Show room events",
+    ]) {
+      check(find.text(label).evaluate()).isEmpty();
+    }
+    check(find.text("Theme mode").evaluate()).isNotEmpty();
   });
 
-  testWidgets("Appearance links to the other settings that change how Loom "
-      "looks, and Back returns to it", (t) async {
-    await _settings(t);
-    await _tap(t, "Appearance");
-    check(find.widgetWithText(SettingsRow, "Account icons").evaluate())
-        .isNotEmpty();
-    check(find.text("Chats · Combined").evaluate()).isNotEmpty();
-    check(find.text("Notifications · Full previews").evaluate()).isNotEmpty();
-    for (final (link, page) in [
-      ("Combine networks", "Chats"),
-      ("Notification previews", "Notifications"),
-      ("Account icons", "Chat accounts"),
-    ]) {
-      await _tap(t, link);
-      check(find.widgetWithText(AppBar, page).evaluate()).isNotEmpty();
-      await t.pageBack();
-      await t.pumpAndSettle();
-      check(find.widgetWithText(AppBar, "Appearance").evaluate()).isNotEmpty();
-    }
-  });
+  Future<void> searchFor(WidgetTester t, String label) async {
+    await t.enterText(find.byType(TextField).first, label.toLowerCase());
+    await t.pumpAndSettle();
+    await _reveal(t, label);
+  }
 
   // #421: a link to a setting points that setting out.
   Color surface(WidgetTester t, String row) => t
@@ -621,8 +638,7 @@ void main() {
     await _settings(t);
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
-    await _tap(t, "Appearance");
-    await _reveal(t, "Notification previews");
+    await searchFor(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     // It arrives tinted with the page: no fade in after the slide.
@@ -641,7 +657,7 @@ void main() {
     // Following the link again points it out again.
     await t.pageBack();
     await t.pumpAndSettle();
-    await _reveal(t, "Notification previews");
+    await searchFor(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
@@ -656,7 +672,7 @@ void main() {
     // Its row starts under the fold on a phone this size.
     await t.drag(find.byType(Scrollable).first, const Offset(0, -80));
     await t.pumpAndSettle();
-    await t.tap(find.text("Privacy"));
+    await t.tap(find.text("Privacy & security"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
     check(surface(t, "Private Matrix receipts"))
@@ -664,15 +680,14 @@ void main() {
     await t.pumpAndSettle();
   });
 
-  testWidgets("The links on Appearance tint what they are about", (t) async {
+  testWidgets("Search results tint what they are about", (t) async {
     await _settings(t);
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
-    await _tap(t, "Appearance");
-    await _reveal(t, "Combine networks");
+    await searchFor(t, "Combine networks");
     await t.tap(find.text("Combine networks"));
     await t.pump();
-    // Once the page is in: the link row on Appearance has the same title.
+    // Once the page is in: the search result has the same title.
     await t.pump(const Duration(milliseconds: 700));
     check(surface(t, "Combine networks")).equals(colors.secondaryContainer);
     check(surface(t, "Swipe actions")).equals(colors.surfaceContainer);
@@ -680,10 +695,10 @@ void main() {
     await t.pageBack();
     await t.pumpAndSettle();
     // A link about a choice between rows tints the whole group together.
-    await _reveal(t, "Notification previews");
+    await searchFor(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
-    // Once the page is in: the link row on Appearance has the same title.
+    // Once the page is in: the search result has the same title.
     await t.pump(const Duration(milliseconds: 700));
     for (final row in ["Full", "Sender only", "Private"]) {
       check(
@@ -704,8 +719,7 @@ void main() {
     await _settings(t);
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
-    await _tap(t, "Appearance");
-    await _reveal(t, "Notification previews");
+    await searchFor(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 2900));

@@ -40,64 +40,72 @@ class LocalIMessagePage extends HookConsumerWidget {
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
-    final OpenBubblesNetwork network = useListenable(
-      ref.watch(openBubblesProvider),
-    );
     return Scaffold(
       appBar: AppBar(title: const Text("iMessage"), centerTitle: true),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.only(bottom: 32),
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(28, 12, 28, 4),
-              child: Row(
-                spacing: 14,
-                children: [
-                  _badge,
-                  Expanded(
-                    child: Text(
-                      "OpenBubbles chats stay on this phone, separate from Matrix and Beeper.",
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (localAndroid) const _EngineSetup(),
-            if (localAndroid)
-              SettingsGroup("Messages in iCloud", [
-                SettingsRow(
-                  "Recover history",
-                  detail: network.connected && network.historyScope != null
-                      ? "Preview and import from a trusted Apple session"
-                      : "Connect iMessage on this phone first",
-                  leading: const Icon(Symbols.cloud_download_rounded),
-                  onTap: !network.connected || network.historyScope == null
-                      ? null
-                      : () => c.openPage<void>(const CloudHistoryPage()),
-                ),
-              ]),
-            if (network.historyFailed)
-              SettingsGroup("Saved history", [
-                SettingsRow(
-                  "Couldn’t open saved chats",
-                  detail: "Unlock this device and tap to retry.",
-                  onTap: network.loadHistory,
-                ),
-              ])
-            else
-              const BackupSection(),
-            if (localAndroid) const IMessageDelivery(),
-            if (ref.watch(localIMessageProvider)) const _SignOut(),
-          ],
+          children: const [LocalIMessageSections()],
         ),
       ),
     );
   }
 }
 
-/// Checking the local file and importing it never start the Apple worker.
-/// Only the setup button in [_Connection] requests a connection.
+class LocalIMessageSections extends HookConsumerWidget {
+  const new({super.key});
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final OpenBubblesNetwork network = useListenable(
+      ref.watch(openBubblesProvider),
+    );
+    return Column(
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(28, 12, 28, 4),
+          child: Row(
+            spacing: 14,
+            children: [
+              _badge,
+              Expanded(
+                child: Text(
+                  "OpenBubbles chats stay on this phone, separate from Matrix and Beeper.",
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (localAndroid) const _EngineSetup(),
+        if (localAndroid)
+          SettingsGroup("Messages in iCloud", [
+            SettingsRow(
+              "Recover history",
+              detail: network.connected && network.historyScope != null
+                  ? "Preview and import from a trusted Apple session"
+                  : "Connect iMessage on this phone first",
+              leading: const Icon(Symbols.cloud_download_rounded),
+              onTap: !network.connected || network.historyScope == null
+                  ? null
+                  : () => c.openPage<void>(const CloudHistoryPage()),
+            ),
+          ]),
+        if (network.historyFailed)
+          SettingsGroup("Saved history", [
+            SettingsRow(
+              "Couldn’t open saved chats",
+              detail: "Unlock this device and tap to retry.",
+              onTap: network.loadHistory,
+            ),
+          ])
+        else
+          const BackupSection(),
+        if (localAndroid) const IMessageDelivery(),
+        if (ref.watch(localIMessageProvider)) const _SignOut(),
+      ],
+    );
+  }
+}
+
 class _EngineSetup extends StatefulWidget {
   const new();
 

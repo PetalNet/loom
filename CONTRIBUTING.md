@@ -287,3 +287,19 @@ Flutter layer is a thin client over the core. Highlights:
 [`docs/spike-report.md`](docs/spike-report.md) records the original
 evaluation of this stack.
 
+
+### Where settings belong
+
+Give each control one home and index its label and common synonyms in Settings search.
+
+- **Account** covers who I am and what syncs with my identity.
+- **Networks & bridges** covers the messaging services connected to Loom and their account overrides.
+- **Chats** covers how conversations and inbox interactions work.
+- **Notifications** covers which events alert me and what appears on my lock screen.
+- **Appearance** covers how Loom looks and feels.
+- **Privacy & security** covers who can access my account or see my activity, including verification and signed-in devices.
+- **Connectivity** covers how this Android device stays connected and uses data or battery.
+
+Keep build details, release notes, licenses and error reporting in the **About Loom** footer.
+Avoid static links between categories. A live status banner may link to the control
+in another category that is actively blocking the current action.

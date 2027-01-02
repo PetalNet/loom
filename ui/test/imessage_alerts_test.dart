@@ -98,7 +98,7 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      check(find.text("Background alerts").evaluate()).length.equals(1);
+      check(find.text("Connectivity").evaluate()).length.equals(1);
       check(find.text("Receive in background").evaluate()).isEmpty();
       check(find.text("Keep Matrix connected").evaluate()).isEmpty();
       await t.tap(find.text("Allow direct connections"));
@@ -135,7 +135,9 @@ void main() {
           openBubblesProvider.overrideWithValue(network),
           accountProvider.overrideWithBuild((_, _) => null),
         ],
-        child: const MaterialApp(home: Scaffold(body: IMessageDelivery())),
+        child: const MaterialApp(
+          home: Scaffold(body: IMessageDelivery(backgroundOnly: true)),
+        ),
       ),
     );
     await t.pumpAndSettle();

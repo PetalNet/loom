@@ -14,8 +14,8 @@ const String quickKey = "reaction.quick";
 /// account or chat can override.
 const Map<String, String> _home = {
   combinedKey: "Chats",
-  "typing": "Privacy",
-  "privateReceipts": "Privacy",
+  "typing": "Privacy & security",
+  "privateReceipts": "Privacy & security",
   "notifications": "Notifications",
   "notificationPreview": "Notifications",
   "reaction.favorite": "Reactions",

@@ -14,7 +14,7 @@ import "../domain/session.dart";
 /// [staleKeys] (#333), or on [signedOut] (#255).
 ///
 /// Loom never clears a device's keys on its own. This only asks, once each
-/// time sync stops, and the answer opens Account & devices: the one place
+/// time sync stops, and the answer opens Account: the one place
 /// that signs out, with its own review of what leaving discards. Declining
 /// leaves everything as it is, and that page keeps saying why sync stopped.
 class SignInAgainPrompt extends ConsumerWidget {
@@ -46,7 +46,7 @@ class SignInAgainPrompt extends ConsumerWidget {
           "Signing out removes this device's encryption keys, unsent "
           "messages and drafts that only this device still has. Encrypted messages whose keys are not in your "
           "key backup or on another device can't be read again.\n\n"
-          "Nothing is removed yet: Continue opens Account & devices, where "
+          "Nothing is removed yet: Continue opens Account, where "
           "you sign out.",
     );
     if (!review || !context.mounted) return;

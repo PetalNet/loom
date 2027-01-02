@@ -85,66 +85,53 @@ class _SecurityState extends ConsumerState<SecurityPage> {
     );
     final E2eeStatus? trust = _asking ? null : status.latest;
     final bool? verified = trust?.deviceVerified;
-    return Scaffold(
-      appBar: AppBar(title: const Text("Security")),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            SettingsGroup(null, [
-              SettingsRow(
-                verified == null
-                    ? "Device verification"
-                    : verified
-                    ? "This device is verified"
-                    : "This device isn’t verified",
-                leading: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: verified ?? false
-                      ? colors.primaryContainer
-                      : colors.errorContainer,
-                  foregroundColor: verified ?? false
-                      ? colors.onPrimaryContainer
-                      : colors.onErrorContainer,
-                  child: Icon(
-                    verified ?? false
-                        ? Symbols.verified_user_rounded
-                        : Symbols.gpp_maybe_rounded,
-                    size: 20,
-                  ),
-                ),
-                detail: _asking || status.isLoading
-                    ? "Checking…"
-                    : trust == null
-                    ? "Couldn’t check. Open to verify or restore."
-                    : trust.words(
-                        ref.watch(keyUploadProvider(_session)).latest,
-                      ),
-                onTap: () => _open(const VerificationPage()),
-              ),
-              if (_service case final service?)
-                SettingsRow(
-                  "Devices",
-                  leading: CircleAvatar(
-                    radius: 18,
-                    backgroundColor: colors.secondaryContainer,
-                    foregroundColor: colors.onSecondaryContainer,
-                    child: const Icon(Symbols.devices_rounded, size: 20),
-                  ),
-                  detail: switch (_devices?.length) {
-                    null when _devicesFailed => "Couldn’t load",
-                    null => "Checking…",
-                    1 => "Only this device is signed in",
-                    final int n => "$n signed in",
-                  },
-                  onTap: () => _open(
-                    AccountSessions(service: service, initial: _devices),
-                  ),
-                ),
-            ]),
-          ],
+    return SettingsGroup("Encryption", [
+      SettingsRow(
+        verified == null
+            ? "Device verification"
+            : verified
+            ? "This device is verified"
+            : "This device isn’t verified",
+        leading: CircleAvatar(
+          radius: 18,
+          backgroundColor: verified ?? false
+              ? colors.primaryContainer
+              : colors.errorContainer,
+          foregroundColor: verified ?? false
+              ? colors.onPrimaryContainer
+              : colors.onErrorContainer,
+          child: Icon(
+            verified ?? false
+                ? Symbols.verified_user_rounded
+                : Symbols.gpp_maybe_rounded,
+            size: 20,
+          ),
         ),
+        detail: _asking || status.isLoading
+            ? "Checking…"
+            : trust == null
+            ? "Couldn’t check. Open to verify or restore."
+            : trust.words(ref.watch(keyUploadProvider(_session)).latest),
+        onTap: () => _open(const VerificationPage()),
       ),
-    );
+      if (_service case final service?)
+        SettingsRow(
+          "Signed-in devices",
+          leading: CircleAvatar(
+            radius: 18,
+            backgroundColor: colors.secondaryContainer,
+            foregroundColor: colors.onSecondaryContainer,
+            child: const Icon(Symbols.devices_rounded, size: 20),
+          ),
+          detail: switch (_devices?.length) {
+            null when _devicesFailed => "Couldn’t load",
+            null => "Checking…",
+            1 => "Only this device is signed in",
+            final int n => "$n signed in",
+          },
+          onTap: () =>
+              _open(AccountSessions(service: service, initial: _devices)),
+        ),
+    ]);
   }
 }

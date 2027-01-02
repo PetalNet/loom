@@ -1,6 +1,10 @@
 import "package:clock/clock.dart";
 import "package:flutter/foundation.dart"
-    show DiagnosticPropertiesBuilder, StringProperty;
+    show
+        DiagnosticPropertiesBuilder,
+        StringProperty,
+        defaultTargetPlatform,
+        kIsWeb;
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:material_symbols_icons/symbols.dart";
@@ -25,6 +29,7 @@ import "../../people/application/ignored.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
+import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
 import "../../transcripts/application/transcripts.dart";
 import "../../transcripts/presentation/voice_note_settings.dart";
@@ -68,7 +73,8 @@ class SettingsPage extends HookConsumerWidget {
     // page into another adds to it, so Back returns to the page the link was
     // on (#449).
     final ValueNotifier<List<String>> trail = useState<List<String>>([
-      ?initialPage,
+      if (initialPage case final String page)
+        if (page == "security") "privacy" else page,
     ]);
     // What the last link followed came for, to be pointed out on the page
     // it opened (#421).
@@ -112,6 +118,10 @@ class SettingsPage extends HookConsumerWidget {
     // The last answer there was: a check that fails doesn't take it back.
     final unverified = e2ee.value?.deviceVerified == false;
     final hasDevices = ref.watch(accountServiceProvider(session)) != null;
+    final bool touch =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
     final bool cellular = hasDevices && pushSupported;
     final transcripts = ref.watch(transcriptsProvider) != null;
     final Set<String> services = {
@@ -130,26 +140,18 @@ class SettingsPage extends HookConsumerWidget {
     final items = <_Category>[
       (
         id: "account",
-        title: "Account & devices",
-        detail: "Profile, sync and signing out",
+        title: "Account",
+        detail: "Profile, sync and contacts",
         icon: Symbols.manage_accounts_rounded,
         aliases: "profile avatar photo name edit rename logout sign out matrix imessage sync contacts import",
       ),
       (
         id: "networks",
-        title: "Chat accounts",
-        detail: "Networks, names and icons",
+        title: "Networks & bridges",
+        detail: "Chat accounts, iMessage and bridge bots",
         icon: Symbols.hub_rounded,
         aliases:
             "networks bridges accounts reconnect openbubbles imessage engine backup history push ntfy unifiedpush delivery retry registration ${services.join(" ")}",
-      ),
-      (
-        id: "bridges",
-        title: "Bridges",
-        detail: "mautrix bot manager",
-        icon: Symbols.conversion_path_rounded,
-        aliases:
-            "bridge bots bot mautrix manager log in login logout qr code link device commands ${services.join(" ")}",
       ),
       (
         id: "chats",
@@ -158,7 +160,7 @@ class SettingsPage extends HookConsumerWidget {
             ? "Quick actions and reactions"
             : "Swipes and reactions",
         icon: Symbols.forum_rounded,
-        aliases: "combined combine networks network groups merge merged texting group split conversation gestures double tap verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
+        aliases: "show room events show chat changes matrix chats only joined left invited renamed name changes topic membership room changes combined combine networks network groups merge merged texting group split conversation gestures double tap verification sign-in login codes otp 2fa copy clipboard agents agent bots rules",
       ),
       (
         id: "notifications",
@@ -182,41 +184,32 @@ class SettingsPage extends HookConsumerWidget {
                 : "Light"} · $activeThemeLabel",
         icon: Symbols.palette_rounded,
         aliases:
-            "show room events show chat changes matrix chats only joined left invited renamed name changes topic membership room changes theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
+            "theme themes custom preset presets openbubbles monochrome oled petal matcha paper bubble bubbles background colors editor import export json dark light system haptic feedback vibration${hasWallpaper ? " wallpaper dynamic color material you palette" : ""}",
       ),
-      if (cellular)
-        (
-          id: "data",
-          title: "Data & battery",
-          detail: "Wi-Fi, mobile data and background alerts",
-          icon: Symbols.signal_cellular_alt_rounded,
-          aliases: "internet connection network usage",
-        ),
       (
         id: "privacy",
-        title: "Privacy",
-        detail: ghostAny ? "Ghost Mode active" : "Ghost Mode and receipts",
-        icon: Symbols.lock_rounded,
-        aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked",
-      ),
-      (
-        id: "security",
-        title: "Security",
-        // Said here, so it is noticed without opening the page.
+        title: "Privacy & security",
         detail: e2ee.hasError
             ? "Couldn’t check this device"
             : unverified
             ? "This device isn’t verified"
-            : hasDevices
-            ? "Verification, recovery and devices"
-            : "Verification and recovery",
-        icon: Symbols.security_rounded,
-        aliases:
-            "encryption encrypted e2ee verification verify verified keys key backup recovery trust${hasDevices ? " devices sessions signed in sign out revoke" : ""}",
+            : ghostAny
+            ? "Ghost Mode active"
+            : "Verification, Ghost Mode and receipts",
+        icon: unverified ? Symbols.gpp_maybe_rounded : Symbols.shield_rounded,
+        aliases: "typing indicators share private read receipts invisible ghost ignore ignored block blocked encryption encrypted e2ee verification verify verified keys key backup recovery trust devices sessions signed in revoke",
       ),
+      if (pushSupported)
+        (
+          id: "data",
+          title: "Connectivity",
+          detail: "Mobile data, background alerts and battery",
+          icon: Symbols.cell_wifi_rounded,
+          aliases: "background delivery alerts push ntfy unifiedpush paranoid battery connection diagnostics sync keep connected",
+        ),
       (
         id: "advanced",
-        title: "About",
+        title: "About Loom",
         detail: buildLabel,
         icon: Symbols.info_rounded,
         aliases:
@@ -224,6 +217,15 @@ class SettingsPage extends HookConsumerWidget {
             "${reporter.available ? " error reports crash bugs" : ""}",
       ),
       if (needle.isNotEmpty) ...[
+        (
+          id: "bridges",
+          title: "Bridge bots",
+          detail: "Networks & bridges",
+          icon: Symbols.conversion_path_rounded,
+          aliases:
+              "bridge bots bot mautrix manager log in login logout qr code link device commands ${services.join(" ")}",
+        ),
+
         if (transcripts)
           (
             id: "transcripts",
@@ -231,14 +233,6 @@ class SettingsPage extends HookConsumerWidget {
             detail: "Chats",
             icon: Symbols.lyrics_rounded,
             aliases: "voice note transcript transcribe text speech model audio lyrics",
-          ),
-        if (pushSupported)
-          (
-            id: "delivery",
-            title: "Background alerts",
-            detail: "Notifications",
-            icon: Symbols.sync_rounded,
-            aliases: "background delivery push paranoid battery connections permission test diagnostics sync keep connected",
           ),
         (
           id: "swipes",
@@ -307,19 +301,91 @@ class SettingsPage extends HookConsumerWidget {
           "data",
           mobileDataTitle,
           "wifi wi-fi mobile data cellular fallback internet",
-          group: "Mobile data",
+          group: "Network",
         );
       }
       link("privacy", "Share typing activity", "typing indicators");
       link("privacy", "Private Matrix receipts", "read receipts seen");
       link("privacy", "Ghost Mode everywhere", "ghost invisible");
       link(
-        "appearance",
+        "chats",
         "Show room events",
         "show chat changes join events membership departures matrix chats only",
       );
-      link("appearance", "Haptic feedback", "vibration vibrate");
-      link("appearance", "Use system setting", "light dark automatic theme");
+      if (touch) link("appearance", "Haptic feedback", "vibration vibrate");
+      if (hasDevices) {
+        link(
+          "privacy",
+          "Signed-in devices",
+          "devices sessions revoke sign out",
+          group: "Encryption",
+        );
+        link(
+          "account",
+          "Contacts",
+          "sync unlock encrypted contacts",
+          group: "Sync & contacts",
+        );
+        if (cellular) {
+          link(
+            "account",
+            "Import phone contacts",
+            "address book import",
+            group: "Sync & contacts",
+          );
+        }
+      }
+      if (pushSupported) {
+        link(
+          "data",
+          "Allow direct connections",
+          "background alerts battery delivery sync",
+        );
+        link(
+          "data",
+          "Battery optimization",
+          "optimization restriction android power",
+        );
+        link(
+          "notifications",
+          "Notification permission",
+          "android allow blocked",
+        );
+        link("notifications", "Messages channel", "android notification sound");
+        link("data", "Background activity", "restricted android battery");
+        link("data", "Send local test", "notification diagnostics");
+        link("data", "Refresh status", "diagnostics");
+        if (ref.watch(transcriptsProvider)?.timing != null) {
+          link(
+            "data",
+            "Last voice note timing",
+            "performance speech diagnostics",
+          );
+        }
+        if (session is LiveSession) {
+          link("data", "UnifiedPush registration", "ntfy diagnostics");
+          link("data", "Last remote push received", "last alert");
+          link("data", "Retry registration", "ntfy push");
+          link(
+            "data",
+            "Matrix alerts",
+            "push only automatic always connected paranoid",
+          );
+          link(
+            "data",
+            "Push details",
+            "ntfy unifiedpush push retry registration diagnostics",
+          );
+        }
+      }
+      if (kIsWeb) {
+        link(
+          "notifications",
+          "Browser permission",
+          "web notifications browser alerts",
+        );
+      }
+      link("appearance", "Theme mode", "light dark automatic system");
       link("advanced", "What’s new", "updates setup onboarding");
       link("advanced", "Open-source licenses", "licences license");
       if (reporter.available) {
@@ -398,7 +464,17 @@ class SettingsPage extends HookConsumerWidget {
             ?.id ??
         shown.reversed.firstWhere(
           (id) => matches.any((i) => i.id == id),
-          orElse: () => "",
+          orElse: () => switch (shown.lastOrNull) {
+            "verification" || "ignored" => "privacy",
+            "bridges" => "networks",
+            "themes" => "appearance",
+            "agents" ||
+            "swipes" ||
+            "reactions" ||
+            "merges" ||
+            "transcripts" => "chats",
+            _ => "",
+          },
         );
     final ThemeData theme = Theme.of(c);
     final ColorScheme colors = theme.colorScheme;
@@ -409,12 +485,12 @@ class SettingsPage extends HookConsumerWidget {
         "account" ||
         "networks" ||
         "bridges" => (colors.primaryContainer, colors.onPrimaryContainer),
-        "security" when unverified => (
+        "privacy" when unverified => (
           colors.errorContainer,
           colors.onErrorContainer,
         ),
         "privacy" ||
-        "security" => (colors.tertiaryContainer, colors.onTertiaryContainer),
+        "data" => (colors.tertiaryContainer, colors.onTertiaryContainer),
         _ => (colors.secondaryContainer, colors.onSecondaryContainer),
       };
       return Padding(
@@ -428,7 +504,7 @@ class SettingsPage extends HookConsumerWidget {
               start: 16,
               end: 12,
             ),
-            minVerticalPadding: 12,
+            minVerticalPadding: item.id == "advanced" ? 6 : 12,
             horizontalTitleGap: 14,
             selected: selected,
             selectedColor: colors.onSecondaryContainer,
@@ -471,7 +547,7 @@ class SettingsPage extends HookConsumerWidget {
               ? BackButton(onPressed: () => Navigator.pop(c))
               : null,
           actions: const [
-            // Not a button: "Account & devices" is the first row below.
+            // Not a button: "Account" is the first row below.
             AccountPhoto(size: 34),
             SizedBox(width: 20),
           ],
@@ -536,21 +612,10 @@ class SettingsPage extends HookConsumerWidget {
     );
     Widget detail(String active) => switch (active) {
       "account" => const AccountDevices(),
-      "data" => section("Data & battery", [
-        if (cellular) const SettingsGroup("Mobile data", [MobileDataSwitch()]),
-        if (pushSupported)
-          SettingsGroup("Battery", [
-            SettingsRow(
-              "Background alerts",
-              detail: "Connections and Android battery settings",
-              onTap: () => open("delivery"),
-            ),
-          ]),
-      ]),
-      "security" => const SecurityPage(),
+      "data" => BackgroundDeliveryPage(key: ValueKey(lit.value?.row)),
       "networks" => const ChatAccounts(),
       "bridges" => const BridgeManager(),
-      "delivery" => const BackgroundDeliveryPage(),
+
       "notifications" => const NotificationSettings(),
       "verification" => const VerificationPage(),
       "ignored" => const IgnoredPeople(),
@@ -560,7 +625,7 @@ class SettingsPage extends HookConsumerWidget {
       "merges" => const NetworkMergesPage(),
       "transcripts" when transcripts => const VoiceNoteSettings(),
       "chats" => section("Chats", [
-        SettingsGroup(null, [
+        SettingsGroup("Timelines", [
           SettingsRow(
             "Combine networks",
             detail: controls.value("combined", true)
@@ -582,6 +647,8 @@ class SettingsPage extends HookConsumerWidget {
             },
             onTap: () => open("merges"),
           ),
+        ]),
+        SettingsGroup("Actions & reactions", [
           SettingsRow(
             swipeTitle(c),
             detail: c.canHover
@@ -608,117 +675,6 @@ class SettingsPage extends HookConsumerWidget {
         ]),
         SettingsGroup("In a chat", [
           SettingsRow(
-            "Show chat changes",
-            detail: "Appearance · Show room events",
-            onTap: () => open("appearance", row: "Show room events"),
-          ),
-        ]),
-        // A browser only lets a page copy from a tap, so the web has tap
-        // to copy alone and this row is left out there (#443).
-        if (canAutoCopyCodes)
-          SettingsGroup("Sign-in codes", [
-            SettingsRow(
-              "Copy codes as they arrive",
-              detail: autoCopyCodes
-                  ? "While Loom is open, a new code replaces what is on the clipboard. Only from chats where you have copied a code before."
-                  : "Off. ${c.tap} a code to copy it.",
-              value: autoCopyCodes,
-              onChanged: (on) =>
-                  ref.read(autoCopyCodesProvider.notifier).turn(on: on),
-            ),
-          ]),
-      ]),
-      "privacy" => section("Privacy", [
-        SettingsGroup(null, [
-          SettingsRow(
-            "Ghost Mode everywhere",
-            leading: const Icon(Symbols.visibility_off_rounded),
-            detail: ghostGlobal
-                ? switch (ghostRemaining(ghostUntil, clock.now())) {
-                    final String left? => "On · $left left",
-                    null => "On until turned off",
-                  }
-                : ghostChats > 0
-                ? "Off · $ghostChats ${ghostChats == 1 ? "chat" : "chats"} ghosted"
-                : "No read receipts, typing or online status",
-            value: ghostGlobal,
-            onChanged: (_) {
-              ref.read(preferencesProvider.notifier).tick();
-              ref.read(ghostProvider(session)).toggleGlobal().ignore();
-            },
-          ),
-          Builder(
-            builder: (at) => SettingsRow(
-              "Timer and ghosted chats",
-              detail: "Set an end time or turn it off for a chat",
-              onTap: () => showGhostPopover(at),
-            ),
-          ),
-          SettingsRow(
-            "Share typing activity",
-            detail: "Only on the selected route for a new message.",
-            value: typing,
-            onChanged: (v) =>
-                ref.read(typingPreferenceProvider.notifier).change(enabled: v),
-          ),
-          SettingsRow(
-            "Private Matrix receipts",
-            detail: "Clear your badge without a public Matrix receipt. Bridges may handle read status separately.",
-            value: controls.value("privateReceipts", false),
-            onChanged: (v) => controls.set("privateReceipts", v),
-          ),
-        ]),
-        SettingsGroup(null, [
-          SettingsRow(
-            "Ignored people",
-            detail: switch (ignored) {
-              AsyncValue(value: 0) => "No one on Matrix is ignored",
-              AsyncValue(value: 1) => "1 person on Matrix",
-              AsyncValue(value: final n?) => "$n people on Matrix",
-              AsyncError() => "Could not load the list",
-              _ => "Loading…",
-            },
-            onTap: () => open("ignored"),
-          ),
-        ]),
-      ]),
-      "appearance" => section("Appearance", [
-        SettingsGroup(null, [
-          SettingsRow(
-            "Use system setting",
-            detail: "Follow this device’s light or dark theme",
-            value: prefs.system,
-            onChanged: (v) =>
-                ref.read(preferencesProvider.notifier).followSystem(system: v),
-          ),
-          // Following the system leaves nothing to choose here, so the row
-          // goes away; the earlier choice is kept for when it comes back.
-          SettingsReveal(
-            show: !prefs.system,
-            child: SettingsRow(
-              "Dark appearance",
-              value: prefs.night,
-              onChanged: (v) =>
-                  ref.read(preferencesProvider.notifier).themeMode(night: v),
-            ),
-          ),
-          SettingsRow(
-            "Haptic feedback",
-            value: prefs.haptics,
-            onChanged: (v) async {
-              await ref.read(preferencesProvider.notifier).tactile(haptics: v);
-              if (c.mounted) ref.read(preferencesProvider.notifier).tick();
-            },
-          ),
-          SettingsRow(
-            "Theme",
-            detail: activeThemeLabel,
-            trailing: const ActiveThemeDots(),
-            onTap: () => open("themes"),
-          ),
-        ]),
-        SettingsGroup("In a chat", [
-          SettingsRow(
             "Show room events",
             detail: "Show joins, departures and room changes between messages. These never notify.",
             value: controls.value(roomChangesKey, false),
@@ -736,34 +692,156 @@ class SettingsPage extends HookConsumerWidget {
             ),
           ),
         ]),
-        // Only settings that change how Loom looks (#419).
-        SettingsGroup("Also changes how Loom looks", [
+        // A browser only lets a page copy from a tap, so the web has tap
+        // to copy alone and this row is left out there (#443).
+        if (canAutoCopyCodes)
+          SettingsGroup("Sign-in codes", [
+            SettingsRow(
+              "Copy codes as they arrive",
+              detail: autoCopyCodes
+                  ? "While Loom is open, a new code replaces what is on the clipboard. Only from chats where you have copied a code before."
+                  : "Off. ${c.tap} a code to copy it.",
+              value: autoCopyCodes,
+              onChanged: (on) =>
+                  ref.read(autoCopyCodesProvider.notifier).turn(on: on),
+            ),
+          ]),
+      ]),
+      "privacy" => section("Privacy & security", [
+        const SecurityPage(),
+        SettingsGroup("Ghost Mode", [
           SettingsRow(
-            "Account icons",
-            detail: "Choose a chat account to customize",
-            onTap: () => open("networks"),
+            "Ghost Mode everywhere",
+            leading: const Icon(Symbols.visibility_off_rounded),
+            detail: ghostGlobal
+                ? switch (ghostRemaining(ghostUntil, clock.now())) {
+                    final String left? => "On · $left left",
+                    null => "On until turned off",
+                  }
+                : ghostChats > 0
+                ? "Off · $ghostChats ${ghostChats == 1 ? "chat" : "chats"} ghosted"
+                : "No read receipts, typing or online status",
+            value: ghostGlobal,
+            onChanged: (_) {
+              ref.read(preferencesProvider.notifier).tick();
+              ref.read(ghostProvider(session)).toggleGlobal().ignore();
+            },
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                for (final (label, end) in ghostDurations(clock.now()))
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: label == "∞" && (ghostUntil ?? 0) >= ghostForever,
+                    onSelected: (_) => ref
+                        .read(ghostProvider(session))
+                        .setGlobal(end)
+                        .ignore(),
+                  ),
+              ],
+            ),
+          ),
+          const SettingsRow("Drafts still sync while you type."),
+          if (ghostChats > 1)
+            SettingsRow(
+              "Clear all ghosted chats",
+              onTap: () =>
+                  ref.read(ghostProvider(session)).clearChats().ignore(),
+            ),
+          for (final chat in ref.watch(ghostProvider(session)).activeChats)
+            SettingsRow(
+              ghostChatName(ref, chat),
+              trailing: IconButton(
+                tooltip: "Turn off Ghost Mode",
+                icon: const Icon(Symbols.close_rounded),
+                onPressed: () => ref
+                    .read(ghostProvider(session))
+                    .setChat(chat, null)
+                    .ignore(),
+              ),
+            ),
+        ]),
+        SettingsGroup("Activity & receipts", [
+          SettingsRow(
+            "Share typing activity",
+            detail: "Only on the selected route for a new message.",
+            value: typing,
+            onChanged: (v) =>
+                ref.read(typingPreferenceProvider.notifier).change(enabled: v),
           ),
           SettingsRow(
-            "Combine networks",
-            detail:
-                "Chats · ${controls.value("combined", true) ? "Combined" : "Split"}",
-            onTap: () => open("chats", row: "Combine networks"),
+            "Private Matrix receipts",
+            detail: "Clear your badge without a public Matrix receipt. Bridges may handle read status separately.",
+            value: controls.value("privateReceipts", false),
+            onChanged: (v) => controls.set("privateReceipts", v),
           ),
+        ]),
+        SettingsGroup("People", [
           SettingsRow(
-            "Notification previews",
-            detail:
-                "Notifications · ${switch (controls.value("notificationPreview", "full")) {
-                  "sender" => "Sender only",
-                  "private" => "Private",
-                  _ => "Full previews",
-                }}",
-            onTap: () => open("notifications", row: "Notification previews"),
+            "Ignored people",
+            detail: switch (ignored) {
+              AsyncValue(value: 0) => "No one on Matrix is ignored",
+              AsyncValue(value: 1) => "1 person on Matrix",
+              AsyncValue(value: final n?) => "$n people on Matrix",
+              AsyncError() => "Could not load the list",
+              _ => "Loading…",
+            },
+            onTap: () => open("ignored"),
           ),
         ]),
       ]),
-      "themes" => section("Themes", const [ThemeGallery()]),
-      // Sync status has one home, the indicator on Account & devices (#418).
-      _ => section("About", [
+      "appearance" || "themes" => section("Appearance", [
+        SettingsGroup("Theme mode", [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: SegmentedButton<ThemeMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: ThemeMode.system, label: Text("System")),
+                ButtonSegment(value: ThemeMode.light, label: Text("Light")),
+                ButtonSegment(value: ThemeMode.dark, label: Text("Dark")),
+              ],
+              selected: {
+                if (prefs.system)
+                  ThemeMode.system
+                else if (prefs.night)
+                  ThemeMode.dark
+                else
+                  ThemeMode.light,
+              },
+              onSelectionChanged: (picked) async {
+                final Preferences look = ref.read(preferencesProvider.notifier);
+                await look.followSystem(
+                  system: picked.single == ThemeMode.system,
+                );
+                if (picked.single != ThemeMode.system) {
+                  await look.themeMode(night: picked.single == ThemeMode.dark);
+                }
+              },
+            ),
+          ),
+        ]),
+        if (touch)
+          SettingsGroup("Touch", [
+            SettingsRow(
+              "Haptic feedback",
+              detail: "Vibrate on swipes, reactions and controls.",
+              value: prefs.haptics,
+              onChanged: (v) async {
+                await ref
+                    .read(preferencesProvider.notifier)
+                    .tactile(haptics: v);
+                if (c.mounted) ref.read(preferencesProvider.notifier).tick();
+              },
+            ),
+          ]),
+        const ThemeGallery(),
+      ]),
+      // Sync status has one home, the indicator on Account (#418).
+      _ => section("About Loom", [
         SettingsGroup(null, [
           SettingsRow("Version", detail: buildLabel),
           SettingsRow(

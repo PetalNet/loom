@@ -324,7 +324,9 @@ Finder _inForm(String text) => find.descendant(
 
 Future<void> _bridges(WidgetTester t, _Bridged session) async {
   await _settings(t, session);
-  await t.tap(find.text("Bridges"));
+  await t.enterText(find.byType(TextField).first, "Bridge bots");
+  await t.pumpAndSettle();
+  await t.tap(find.widgetWithText(ListTile, "Bridge bots"));
   await t.pumpAndSettle();
 }
 
@@ -730,7 +732,9 @@ void main() {
     t,
   ) async {
     await _settings(t, _Bridged());
-    await t.tap(find.text("Bridges"));
+    await t.enterText(find.byType(TextField).first, "Bridge bots");
+    await t.pumpAndSettle();
+    await t.tap(find.widgetWithText(ListTile, "Bridge bots"));
     await t.pumpAndSettle();
     // Named for the network and who runs it is not needed with one bridge.
     check(find.text("Signal bridge").evaluate()).length.equals(1);

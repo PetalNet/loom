@@ -114,8 +114,6 @@ class VoiceNoteSettings extends HookConsumerWidget {
             onTap: t.startDownload,
           ),
         },
-        if (t.timing case final timing?)
-          SettingsRow("Last voice note", detail: describeTiming(timing)),
       ]),
       const Padding(
         padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
