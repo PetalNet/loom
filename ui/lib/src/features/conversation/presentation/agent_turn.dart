@@ -109,10 +109,33 @@ class AgentTurn extends HookWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   for (final tool in tools)
-                    Text(
-                      [tool.name, tool.state, ?tool.detail].join(" · "),
-                      style: label,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          Icon(
+                            switch (tool.state) {
+                              "completed" => Symbols.check_circle_rounded,
+                              "error" => Symbols.error_rounded,
+                              "running" => Symbols.autorenew_rounded,
+                              _ => Symbols.schedule_rounded,
+                            },
+                            size: 16,
+                            color: tool.state == "error"
+                                ? colors.error
+                                : colors.onSurfaceVariant,
+                          ),
+                          Expanded(
+                            child: Text(
+                              [tool.name, tool.state, ?tool.detail].join(" · "),
+                              style: label,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+
                   child,
                 ],
               ),
@@ -126,6 +149,7 @@ class AgentTurn extends HookWidget {
                   tooltip: "Copy reply",
                   visualDensity: VisualDensity.compact,
                   iconSize: 16,
+                  color: colors.onSurfaceVariant,
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: event.body));
                   },
@@ -136,6 +160,7 @@ class AgentTurn extends HookWidget {
                     tooltip: "React to reply",
                     visualDensity: VisualDensity.compact,
                     iconSize: 16,
+                    color: colors.onSurfaceVariant,
                     onPressed: onReact,
                     icon: const Icon(Symbols.add_reaction_rounded),
                   ),
@@ -143,7 +168,11 @@ class AgentTurn extends HookWidget {
                   PopupMenuButton<bool>(
                     enabled: !pending.value,
                     tooltip: "Undo options",
-                    icon: const Icon(Symbols.undo_rounded, size: 16),
+                    icon: Icon(
+                      Symbols.undo_rounded,
+                      size: 16,
+                      color: colors.onSurfaceVariant,
+                    ),
                     itemBuilder: (_) => const [
                       PopupMenuItem(value: false, child: Text("Undo to here")),
                       PopupMenuItem(

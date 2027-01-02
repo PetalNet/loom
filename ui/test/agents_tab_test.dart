@@ -94,6 +94,48 @@ void main() {
     }
   });
 
+  testWidgets("agent replies lay out code and lists without clipping", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Channels");
+    await t.tap(find.text("Weekend walks").hitTestable().first);
+    await t.pumpAndSettle();
+    final String body = [
+      "Try `growth`",
+      for (var i = 0; i < 22; i++) "- Action $i",
+    ].join("\n");
+    session.receive(
+      "!weekenders-matrix:example.org",
+      body,
+      DateTime.utc(2027),
+      sender: _agent,
+    );
+    await t.pumpAndSettle();
+    final Finder turn = find.byType(AgentTurn);
+    check(find.descendant(of: turn, matching: find.text("Show more")))
+        .findsNothing();
+    check(
+      find.descendant(
+        of: turn,
+        matching: find.text("Action 21", findRichText: true),
+      ),
+    ).findsOne();
+    check(
+      find.descendant(
+        of: turn,
+        matching: find.textContaining("`growth`", findRichText: true),
+      ),
+    ).findsNothing();
+    check(
+      find.descendant(
+        of: turn,
+        matching: find.textContaining("growth", findRichText: true),
+      ),
+    ).findsAtLeast(1);
+  });
+
   testWidgets("child stop and staged undo use only their advertised targets", (
     t,
   ) async {
@@ -157,8 +199,8 @@ void main() {
     tag(2, "New plan", _agent);
     tag(3, "Untrusted", "@stranger:example.org");
     await t.pumpAndSettle();
-    await window(t, "Agent views");
-    await pick(t, "Gallery");
+    check(find.byTooltip("Agent views")).findsNothing();
+    await window(t, "Gallery");
     check(find.text("New plan")).findsOne();
     check(find.text("Old plan")).findsNothing();
     check(find.text("Untrusted")).findsNothing();
@@ -303,6 +345,8 @@ void main() {
       check(find.text("Grant access")).findsOne();
       check(find.text("npm test")).findsOne();
       check(find.text("Always")).findsNothing();
+      check(find.byTooltip("Allow options")).findsNothing();
+      await window(t, "Denial options");
       await pick(t, "Deny with note…");
       await t.enterText(find.byType(EditableText).last, "Use the local suite");
       await pick(t, "Send denial");
@@ -604,16 +648,14 @@ void main() {
     check(find.text("Garden helper")).findsOne();
   });
 
-  testWidgets("a marked contact needs no second agent mark in Agents", (
-    t,
-  ) async {
+  testWidgets("a marked contact gets exactly one badge in Agents", (t) async {
     await open(t, plain());
     await hold(t, find.text(name));
     await pick(t, "Mark as agent");
     check(find.text(name), because: "it left Chats").findsNothing();
     await window(t, "Agents");
     check(find.text(name)).findsOne();
-    check(badge()).findsNothing();
+    check(badge()).findsOne();
 
     // Unmarking the last agent takes the tab away, and Chats is back.
     await hold(t, find.text(name));

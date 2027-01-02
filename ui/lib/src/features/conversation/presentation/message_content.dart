@@ -205,25 +205,28 @@ class MessageContent extends ConsumerWidget {
         final MentionNames? names = (e.html ?? "").contains("matrix.to/#/")
             ? ref.watch(mentionNamesProvider((session, e.roomId)))
             : null;
+        final List<BodyBlock> blocks = useLinkedBody(
+          e.body,
+          bodyStyle,
+          editorial: editorial,
+          link: own ? ink : scheme.primary,
+          html: e.html,
+          me: session.userId(),
+          mentioned: names,
+          fill: e.delivery == Delivery.failed
+              ? null
+              : own
+              ? scheme.primaryContainer
+              : e.mentionsMe
+              ? mentionFill(scheme)
+              : scheme.surfaceContainerHigh,
+          onRoom: session is RoomJoiner
+              ? (link) => unawaited(openRoom(link))
+              : null,
+        );
+        if (editorial) return BodyBlocks(blocks);
         return ExpandableBody(
-          useLinkedBody(
-            e.body,
-            bodyStyle,
-            link: own ? ink : scheme.primary,
-            html: e.html,
-            me: session.userId(),
-            mentioned: names,
-            fill: e.delivery == Delivery.failed
-                ? null
-                : own
-                ? scheme.primaryContainer
-                : e.mentionsMe
-                ? mentionFill(scheme)
-                : scheme.surfaceContainerHigh,
-            onRoom: session is RoomJoiner
-                ? (link) => unawaited(openRoom(link))
-                : null,
-          ),
+          blocks,
           actionColor: own ? ink : scheme.primary,
           key: ValueKey((e.roomId, e.id)),
         );

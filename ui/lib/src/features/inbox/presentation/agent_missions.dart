@@ -21,7 +21,6 @@ Widget _missionContent(
   int unread,
   DateTime time,
   Widget Function(Widget, double, {required bool live}) pickable,
-  bool selecting,
   bool live,
   bool covered,
 ) {
@@ -29,26 +28,27 @@ Widget _missionContent(
   final ColorScheme cs = Theme.of(c).colorScheme;
   final waiting = run?.state == RunState.waiting;
   final working = run?.state == RunState.working;
-  final String title =
+  final String subtitle =
       (working
           ? run?.step
           : waiting
-          ? null
+          ? run?.label
           : run?.result) ??
-      preview;
-  final bool named = title.isEmpty || title == contact.name;
+      run?.label ??
+      preview.replaceAll("`", "").replaceAll(RegExp(r"\s+"), " ").trim();
   return Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
     child: Row(
       spacing: 12,
       children: [
+        pickable(Avatar(contact, size: 42, badges: false), 42, live: live),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Text(
-                named ? contact.name : title,
+                contact.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: type(
@@ -57,63 +57,40 @@ Widget _missionContent(
                   cs.onSurface,
                 ),
               ),
-              if (!named || run != null || selecting || !contact.agent) ...[
+              if (subtitle.isNotEmpty && subtitle != contact.name) ...[
                 const SizedBox(height: 3),
-                Row(
-                  spacing: 6,
-                  children: [
-                    if (selecting || !contact.agent)
-                      pickable(
-                        Icon(
-                          contact.agent
-                              ? Symbols.check_circle_outline_rounded
-                              : Symbols.forum_rounded,
-                          size: 16,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        16,
-                        live: live,
-                      ),
-                    if (!named)
-                      Flexible(
-                        child: Text(
-                          contact.name,
-                          style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    if (run != null)
-                      Flexible(
-                        child: Text(
-                          run.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type(
-                            12,
-                            FontWeight.w500,
-                            waiting || run.state == RunState.failed
-                                ? cs.error
-                                : cs.primary,
-                          ),
-                        ),
-                      ),
-                  ],
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(
+                    13,
+                    run == null ? FontWeight.w400 : FontWeight.w500,
+                    waiting || run?.state == RunState.failed
+                        ? cs.error
+                        : working
+                        ? cs.primary
+                        : cs.onSurfaceVariant,
+                  ),
                 ),
               ],
             ],
           ),
         ),
         if (!covered)
-          if (waiting || unread > 0)
+          if (waiting)
             Semantics(
-              label: waiting ? "Needs you" : "$unread unread",
-              child: Icon(
-                Symbols.circle_rounded,
-                size: 10,
-                color: waiting ? cs.error : cs.primary,
+              label: "Needs you",
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: cs.error,
+                ),
+                child: const SizedBox.square(dimension: 10),
               ),
             )
+          else if (unread > 0)
+            _Count(unread)
           else if (working)
             const RunDots()
           else
@@ -261,49 +238,57 @@ class _AgentMissions extends HookConsumerWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Badge(
-              isLabelVisible: count > 0,
-              label: Text("$count"),
-              child: IconButton.filledTonal(
-                tooltip: "Needs you",
-                isSelected: needs.value,
-                onPressed: () => needs.value = !needs.value,
-                style: IconButton.styleFrom(
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.horizontal(
-                      left: Radius.circular(24),
-                      right: Radius.circular(5),
+            Row(
+              spacing: 2,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (i, title, icon, selected, press)
+                    in <(int, String, IconData, bool, VoidCallback)>[
+                      (
+                        0,
+                        "Needs you",
+                        Symbols.filter_list_rounded,
+                        needs.value,
+                        () => needs.value = !needs.value,
+                      ),
+                      (
+                        1,
+                        grouped.value ? "Group by status" : "Group by agent",
+                        grouped.value
+                            ? Symbols.folder_open_rounded
+                            : Symbols.folder_rounded,
+                        grouped.value,
+                        () => grouped.value = !grouped.value,
+                      ),
+                      (
+                        2,
+                        "Gallery",
+                        Symbols.layers_rounded,
+                        false,
+                        () =>
+                            unawaited(c.openPage<void>(const _AgentGallery())),
+                      ),
+                    ])
+                  IconButton.filledTonal(
+                    tooltip: title,
+                    isSelected: selected,
+                    onPressed: press,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(44, 48),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadiusDirectional.horizontal(
+                          start: Radius.circular(i == 0 ? 24 : 5),
+                          end: Radius.circular(i == 2 ? 24 : 5),
+                        ),
+                      ),
+                    ),
+                    icon: Badge(
+                      isLabelVisible: i == 0 && count > 0,
+                      label: Text("$count"),
+                      child: Icon(icon, size: 20),
                     ),
                   ),
-                ),
-                icon: const Icon(Symbols.filter_list_rounded),
-              ),
-            ),
-            const SizedBox(width: 3),
-            IconButton.filledTonal(
-              tooltip: grouped.value ? "Group by status" : "Group by agent",
-              isSelected: grouped.value,
-              onPressed: () => grouped.value = !grouped.value,
-              style: IconButton.styleFrom(
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.horizontal(
-                    right: Radius.circular(24),
-                    left: Radius.circular(5),
-                  ),
-                ),
-              ),
-              icon: Icon(
-                grouped.value
-                    ? Symbols.folder_open_rounded
-                    : Symbols.folder_rounded,
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: "Agent views",
-              onSelected: (_) =>
-                  unawaited(c.openPage<void>(const _AgentGallery())),
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: "gallery", child: Text("Gallery")),
               ],
             ),
           ],

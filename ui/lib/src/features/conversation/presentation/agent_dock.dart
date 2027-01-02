@@ -140,6 +140,78 @@ class AgentDock extends HookWidget {
       sending.value = false;
     }
 
+    // Extra actions are available only with the matching advertised key.
+    final AgentChoice? always = permission?.patterns.isNotEmpty == true
+        ? run.choices.where((choice) => choice.key == "🔁").firstOrNull
+        : null;
+    final bool hasOnce = run.choices.any((choice) => choice.key == "✅");
+    Widget action(AgentChoice choice) {
+      final bool denial = permission != null && choice.key == "❌";
+      final bool note = denial && permission.feedback && onReject != null;
+      final bool save = choice.key == "✅" && always != null;
+      final Color fill = denial ? cs.errorContainer : cs.primaryContainer;
+      final Color ink = denial ? cs.onErrorContainer : cs.onPrimaryContainer;
+      final Widget button = FilledButton.tonal(
+        style: permission == null
+            ? null
+            : FilledButton.styleFrom(
+                backgroundColor: fill,
+                foregroundColor: ink,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadiusDirectional.horizontal(
+                    start: const Radius.circular(24),
+                    end: Radius.circular(note || save ? 4 : 24),
+                  ),
+                ),
+              ),
+        onPressed: sending.value ? null : () => choose(choice),
+        child: Text(choice.label),
+      );
+      if (!note && !save) return button;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          Flexible(child: button),
+          MenuAnchor(
+            menuChildren: [
+              if (note)
+                MenuItemButton(
+                  onPressed: sending.value ? null : reject,
+                  child: const Text("Deny with note…"),
+                ),
+              if (save)
+                MenuItemButton(
+                  onPressed: sending.value ? null : () => choose(always),
+                  child: Text(always.label),
+                ),
+            ],
+            builder: (_, controller, _) => IconButton.filledTonal(
+              tooltip: note ? "Denial options" : "Allow options",
+              style: IconButton.styleFrom(
+                backgroundColor: fill,
+                foregroundColor: ink,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadiusDirectional.horizontal(
+                    start: Radius.circular(4),
+                    end: Radius.circular(24),
+                  ),
+                ),
+              ),
+              onPressed: sending.value
+                  ? null
+                  : controller.isOpen
+                  ? controller.close
+                  : controller.open,
+              icon: const Icon(Symbols.expand_more_rounded, size: 18),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
       child: ConstrainedBox(
@@ -217,21 +289,48 @@ class AgentDock extends HookWidget {
                   open: expanded.value,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      [
-                        if (!waiting) sender,
-                        if (!waiting) run.label,
-                        if (waiting && run.step != null) run.step!,
-                        ...details,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 6,
+                      children: [
+                        for (final line in [
+                          if (!waiting) sender,
+                          if (!waiting) run.label,
+                          if (waiting && run.step != null) run.step!,
+                          ...details,
+                        ])
+                          Text(line, style: theme.textTheme.bodySmall),
                         for (final task in tasks)
-                          "${switch (task.state) {
-                            'completed' => 'Done',
-                            'cancelled' => 'Cancelled',
-                            'in_progress' => 'In progress',
-                            _ => 'Pending',
-                          }} · ${task.text}",
-                      ].join("\n"),
-                      style: theme.textTheme.bodySmall,
+                          Row(
+                            spacing: 8,
+                            children: [
+                              Icon(
+                                switch (task.state) {
+                                  "completed" => Symbols.check_circle_rounded,
+                                  "cancelled" => Symbols.cancel_rounded,
+                                  "in_progress" => Symbols.autorenew_rounded,
+                                  _ => Symbols.schedule_rounded,
+                                },
+                                size: 16,
+                                color: task.state == "in_progress"
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                                semanticLabel: switch (task.state) {
+                                  "completed" => "Done",
+                                  "cancelled" => "Cancelled",
+                                  "in_progress" => "In progress",
+                                  _ => "Pending",
+                                },
+                              ),
+                              Expanded(
+                                child: Text(
+                                  task.text,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -258,18 +357,51 @@ class AgentDock extends HookWidget {
                           color: cs.surfaceContainerHigh,
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Text(
-                          [
-                            ?permission.cwd,
-                            ?permission.command,
-                            if (permission.patterns.isNotEmpty)
-                              "Always applies to",
-                            ...permission.patterns,
-                          ].join("\n"),
-                          textDirection: TextDirection.ltr,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            fontFamily: "IBM Plex Mono",
-                          ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 4,
+                          children: [
+                            if (permission.cwd case final path?)
+                              Row(
+                                spacing: 6,
+                                children: [
+                                  Icon(
+                                    Symbols.folder_rounded,
+                                    size: 16,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      path,
+                                      textDirection: TextDirection.ltr,
+                                      style: theme.textTheme.labelSmall,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (permission.command case final command?)
+                              Text(
+                                command,
+                                textDirection: TextDirection.ltr,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontFamily: "IBM Plex Mono",
+                                ),
+                              ),
+                            if (permission.patterns.isNotEmpty) ...[
+                              Text(
+                                "Always applies to",
+                                style: theme.textTheme.labelMedium,
+                              ),
+                              for (final pattern in permission.patterns)
+                                Text(
+                                  pattern,
+                                  textDirection: TextDirection.ltr,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontFamily: "IBM Plex Mono",
+                                  ),
+                                ),
+                            ],
+                          ],
                         ),
                       ),
                   ],
@@ -294,20 +426,8 @@ class AgentDock extends HookWidget {
                         for (final choice in run.choices)
                           if (permission == null ||
                               choice.key != "🔁" ||
-                              permission.patterns.isNotEmpty)
-                            FilledButton.tonal(
-                              onPressed: sending.value
-                                  ? null
-                                  : () => choose(choice),
-                              child: Text(choice.label),
-                            ),
-                        if (permission?.feedback == true &&
-                            deny != null &&
-                            onReject != null)
-                          TextButton(
-                            onPressed: sending.value ? null : reject,
-                            child: const Text("Deny with note…"),
-                          ),
+                              (!hasOnce && always != null))
+                            action(choice),
                       ],
                     ),
                   if (failed.value)
