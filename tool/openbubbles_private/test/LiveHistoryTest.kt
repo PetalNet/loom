@@ -22,6 +22,16 @@ private class FakeSnapshots : LiveSnapshots {
 }
 
 fun main() {
+    val dead = JSONObject().put("stage", "registered").put("lifecycle", "offline")
+        .put("errorCode", "runtime_failed")
+    check(dead.retireForRecovery())
+    check(!dead.put("connected", true).retireForRecovery())
+    check(!dead.put("connected", false).put("lifecycle", "connecting").retireForRecovery())
+    check(!dead.put("lifecycle", "offline").put("challengeId", "sms").retireForRecovery())
+    dead.remove("challengeId")
+    check(!dead.put("errorCode", "registration_failed").retireForRecovery())
+    check(dead.put("errorCode", "native_owner_restart_required").retireForRecovery())
+    check(!dead.put("stage", "needs_login").retireForRecovery())
     val disk = FakeSnapshots()
     var history = LiveHistory(disk)
     for (phase in listOf("connecting", "recovering", "registering")) {

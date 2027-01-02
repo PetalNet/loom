@@ -21,6 +21,14 @@ internal fun JSONObject.renewingRegistration(): Boolean =
     !optBoolean("connected") && isNull("errorCode") &&
         optString("lifecycle") in setOf("registering", "recovering", "connecting")
 
+/** A background restore against a dead owner returns its sticky error. Only
+ * dispose an idle runtime, never a challenge or a recovering registration. */
+internal fun JSONObject.retireForRecovery(): Boolean =
+    !optBoolean("connected") && optString("lifecycle") == "offline" &&
+        isNull("challengeId") && optString("stage") !in
+            setOf("needs_login", "verification", "terms", "needs_hardware") &&
+        optString("errorCode") in setOf("runtime_failed", "native_owner_restart_required")
+
 private const val MAX_HISTORY_BYTES = 8 * 1024 * 1024
 
 /** Only the private worker supplies the opaque login generation. Never infer an
