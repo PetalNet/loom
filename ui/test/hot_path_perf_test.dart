@@ -325,26 +325,28 @@ void main() {
           "!sms:example.org",
           name: "Noor",
           network: "gvoice",
+          bridgeAccount: '["gvoice","own"]',
           dmIdentifiers: const ["tel:+15550199"],
         );
-        final RoomSummary signal = _room(
-          "!signal:example.org",
+        final RoomSummary duplicate = _room(
+          "!duplicate:example.org",
           name: "Noor",
-          network: "signal",
+          network: "gvoice",
+          bridgeAccount: '["gvoice","own"]',
           dmIdentifiers: const ["tel:+15550199"],
         );
-        book.update([sms, signal]);
+        book.update([sms, duplicate]);
         check(notifications).equals(1);
         check(
           book.cards.single.routes.map((r) => r.roomId).toList(),
-        ).deepEquals(["!sms:example.org", "!signal:example.org"]);
+        ).deepEquals(["!sms:example.org", "!duplicate:example.org"]);
 
-        // Signal gets a newer message and moves ahead of SMS -> must rebuild!
-        book.update([signal, sms]);
+        // The second room gets a newer message and moves ahead of SMS -> must rebuild!
+        book.update([duplicate, sms]);
         check(notifications).equals(2);
         check(
           book.cards.single.routes.map((r) => r.roomId).toList(),
-        ).deepEquals(["!signal:example.org", "!sms:example.org"]);
+        ).deepEquals(["!duplicate:example.org", "!sms:example.org"]);
       },
     );
   });

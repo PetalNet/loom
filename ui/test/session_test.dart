@@ -1235,7 +1235,7 @@ void main() {
       check(rows.map((r) => r.unread)).deepEquals([1, 1]);
     },
   );
-  test("bridged DMs merge on an exact phone or email, never a username", () {
+  test("bridged DMs merge on the same login and phone, never a username", () {
     RoomSummary dm(
       String id,
       String name,
@@ -1255,6 +1255,7 @@ void main() {
       previewSettled: true,
       encrypted: true,
       network: network,
+      bridgeAccount: '["gvoice","own"]',
       dmIdentifiers: ids,
       isDirect: direct,
       markedUnread: false,
@@ -1269,22 +1270,23 @@ void main() {
     );
     final List<ThreadRow> rows = inboxOf("@me:x", [
       dm("!voice:x", "Robin", 10, "gvoice", ["tel:+1 (314) 555-0100"]),
-      dm("!chat:x", "Robin Vale", 20, "googlechat", [
-        "mailto:Robin@Example.com",
+      dm("!chat:x", "Robin Vale", 20, "gvoice", [
         "tel:+13145550100",
         "instagram:robin",
       ]),
       dm("!ig:x", "Robin", 30, "instagramgo", ["instagram:robin"]),
-      dm("!group:x", "Robin's group", 5, "googlechat", [
+      dm("!group:x", "Robin's group", 5, "gvoice", [
         "tel:+13145550100",
       ], direct: false),
     ]);
     final ThreadRow merged = rows.singleWhere(
       (r) => r.contact.routes.length > 1,
     );
-    check(
-      merged.contact.routes.map((r) => (r.roomId, r.network)),
-    ).unorderedEquals([("!voice:x", Network.voice), ("!chat:x", Network.chat)]);
+    check(merged.contact.routes.map((r) => (r.roomId, r.network)))
+        .unorderedEquals([
+          ("!voice:x", Network.voice),
+          ("!chat:x", Network.voice),
+        ]);
     // The core ranked Voice first even though Chat's clock is later.
     check(merged.contact.name).equals("Robin");
     check(rows.first.latest.roomId).equals("!voice:x");
@@ -1299,7 +1301,7 @@ void main() {
           dm("!voice:x", "Robin", 10, "gvoice", [
             "tel:+13145550100",
           ], archived: voice),
-          dm("!chat:x", "Robin", 20, "googlechat", [
+          dm("!chat:x", "Robin", 20, "gvoice", [
             "tel:+13145550100",
           ], archived: chat),
         ]).single.folder;

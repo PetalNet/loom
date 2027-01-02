@@ -244,6 +244,11 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      // These routes were explicitly combined across services.
+      book
+        ..join(book.sources["!imsg"]!, book.sources["!gmsg"]!)
+        ..update(book.rooms);
+      await t.pumpAndSettle();
       await t.tap(find.text("Open profile"));
       await t.pumpAndSettle();
     }
@@ -441,6 +446,11 @@ void main() {
     );
     await t.pumpAndSettle();
 
+    // These routes were explicitly combined across services.
+    book
+      ..join(book.sources["!imsg"]!, book.sources["!gmsg"]!)
+      ..update(book.rooms);
+    await t.pumpAndSettle();
     final Finder pager = find.byKey(ContactMediaViewer.pagerKey);
     check(t.getCenter(pager).dx).equals(210);
     check(find.text("Edit photo")).findsNothing();

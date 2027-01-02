@@ -167,9 +167,9 @@ void main() {
         room(other),
         room("group", direct: false),
       ]).contacts;
-      check(people).length.equals(2);
-      check(people.first.routes.map((e) => e.roomId))
-          .deepEquals(["a", first, other]);
+      // A phone number alone no longer combines unrelated sending accounts.
+      check(people.map((p) => p.routes.single.roomId))
+          .deepEquals(["a", first, other, "group"]);
       check(people.last.routes.single.roomId).equals("group");
     },
   );

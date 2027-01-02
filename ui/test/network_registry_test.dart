@@ -123,6 +123,16 @@ void main() {
         .listen(inboxRowsProvider(s), (_, _) {});
     await container.read(roomListProvider(s).future);
     await container.pump();
+    // Cross-network conversations stay separate unless explicitly combined.
+    final IList<ThreadRow> separate = rows.read().requireValue;
+    check(separate).length.equals(3);
+    await container
+        .read(addressBookProvider(s))
+        .link(
+          separate.singleWhere((r) => r.latest.roomId == id).contact,
+          separate.singleWhere((r) => r.latest.roomId == _work.id).contact,
+        );
+    await container.pump();
     final ThreadRow merged = rows.read().requireValue.singleWhere(
       (r) => r.contact.routes.length == 2,
     );
