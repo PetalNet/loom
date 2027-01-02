@@ -217,7 +217,6 @@ class _MessageRow extends ConsumerWidget {
               .toList();
     final bool emoji = isEmojiOnly(e);
     final (String, String) key = (e.roomId, e.id);
-    final List<MessageLink> links = messageLinks(e, actions.chat(e.roomId));
     // An earlier photo of a stack: the stack's last row draws it (#399).
     if (r.folded) return SizedBox.shrink(key: anchors.rows[key]);
     final IList<Event>? stack = r.stack;
@@ -273,6 +272,10 @@ class _MessageRow extends ConsumerWidget {
           addressBookProvider(session)
               .select((book) => book.isAgentUser(e.sender!)),
         );
+    // Keep inline links tappable but skip preview lookups for agent replies.
+    final List<MessageLink> links = agent
+        ? const []
+        : messageLinks(e, actions.chat(e.roomId));
     // Only media sent by the agent uses the same bare layout as its prose.
     final bool agentPhoto =
         agent && head.share == null && !isSticker(head) && isPicture(head);

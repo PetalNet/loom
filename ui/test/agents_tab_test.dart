@@ -7,6 +7,7 @@ import "package:loom_ui_shell/src/components/agent_badge.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/agent_turn.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/sender_face.dart";
+import "package:loom_ui_shell/src/features/media/presentation/link_card.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -78,6 +79,7 @@ void main() {
     await t.pumpAndSettle();
     final Finder turns = find.byType(AgentTurn);
     check(turns.evaluate().length).equals(2);
+    check(find.byType(LinkCard).evaluate()).isEmpty();
     final Finder face = find.byType(SenderFace).last;
     final Finder byline = find
         .textContaining(RegExp("marquee", caseSensitive: false))

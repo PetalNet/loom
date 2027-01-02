@@ -83,7 +83,8 @@ class BridgeManager extends ConsumerWidget {
                         SettingsRow(
                           key: ValueKey(item.room.id),
                           item.room.name,
-                          detail: "Open chat · Bot access unverified",
+                          detail:
+                              "Open chat · Commands unavailable\n${shownId(item.room.id)}",
                           leading: const Icon(
                             Symbols.chat_bubble_outline_rounded,
                           ),
@@ -92,7 +93,7 @@ class BridgeManager extends ConsumerWidget {
                         ),
                     ]),
                   if (bots.unstarted.isNotEmpty)
-                    SettingsGroup("Without a bot chat", [
+                    SettingsGroup("Without a verified bot chat", [
                       for (final bot in bots.unstarted)
                         BridgeStartRow(key: ValueKey(bot.userId), bot),
                     ]),
@@ -106,7 +107,13 @@ class BridgeManager extends ConsumerWidget {
                   ]),
                   SettingsNote(
                     Symbols.info_rounded,
-                    bots.managed.isEmpty && bots.held.isEmpty
+                    bots.managed.isEmpty &&
+                            bots.held.isEmpty &&
+                            bots.other.isNotEmpty
+                        ? "Open an existing chat to read or reply. Commands need a verified private chat with a bot. If you trust a bridge, add its bot here using its Matrix ID."
+                        : bots.managed.isEmpty &&
+                              bots.held.isEmpty &&
+                              bots.unstarted.isEmpty
                         ? "No bridge bots yet. A bridge connects another "
                               "network to Matrix, and is set up by messaging "
                               "its Matrix bot. If you run a bridge or use "
@@ -174,6 +181,12 @@ class BridgeStartRow extends HookConsumerWidget {
     final ValueNotifier<bool> busy = useState(false);
     final ValueNotifier<String?> notice = useState<String?>(null);
     final Network network = networkOf(bot.network);
+    final bool possible =
+        watchBridgeBots(ref, session).value?.other.any((item) {
+          final Network service = networkOf(item.room.network);
+          return service == network || service.generic || network.generic;
+        }) ??
+        false;
     Future<void> start() async {
       if (busy.value) return;
       busy.value = true;
@@ -183,6 +196,16 @@ class BridgeStartRow extends HookConsumerWidget {
         listen: false,
       );
       try {
+        if (possible) {
+          final bool proceed = await c.confirm(
+            title: "Check existing chats first",
+            subject: _MatrixId(bot.userId),
+            action: "Continue",
+            destructive: false,
+            note: "A chat in Other bridge chats may already be the one you need. Continuing could create a duplicate.",
+          );
+          if (!proceed || !c.mounted) return;
+        }
         final String room = await session.bridgeBots.botChat(
           userId: bot.userId,
         );
@@ -209,6 +232,8 @@ class BridgeStartRow extends HookConsumerWidget {
           notice.value ??
           (busy.value
               ? "Starting the chat…"
+              : possible
+              ? "Check existing chats before starting one with ${shownId(bot.userId)}"
               : "Start bot chat with ${shownId(bot.userId)}"),
       leading: const Icon(Symbols.chat_add_on_rounded),
       onTap: () => unawaited(start()),

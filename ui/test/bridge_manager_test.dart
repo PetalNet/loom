@@ -735,6 +735,8 @@ void main() {
       final session = _Bridged()..member = null;
       await _bridges(t, session);
       check(find.text("Other bridge chats").evaluate()).length.equals(1);
+      check(find.textContaining(_bot).evaluate()).isNotEmpty();
+      check(find.textContaining("No bridge bots yet").evaluate()).isEmpty();
       check(find.text("Signal bridge bot").evaluate()).length.equals(1);
       check(find.text("mautrix bot manager").evaluate()).isEmpty();
       check(session.asked).isEmpty();
@@ -748,7 +750,9 @@ void main() {
   ) async {
     await _bridges(t, _Bridged(host: null));
     check(find.text("Signal bridge").evaluate()).isEmpty();
-    check(find.textContaining("No bridge bots yet").evaluate()).isNotEmpty();
+    check(
+      find.textContaining("Commands need a verified private chat").evaluate(),
+    ).isNotEmpty();
     // It says how to add one, and there is a way to.
     check(find.textContaining("add its bot here").evaluate()).isNotEmpty();
     check(find.text("Add a bridge bot").evaluate()).length.equals(1);
@@ -1278,6 +1282,21 @@ void main() {
   group("a bridge of this account's own without a bot chat", () {
     const own = OwnBridgeBot(userId: _botId, network: "signal", host: "self");
 
+    testWidgets("a possible existing chat warns before starting another", (
+      t,
+    ) async {
+      _tall(t);
+      final session = _Bridged(own: [own])..member = null;
+      await _bridges(t, session);
+      await t.tap(find.textContaining(_botId));
+      await t.pumpAndSettle();
+      check(session.asked).isEmpty();
+      check(find.text("Check existing chats first").evaluate()).length
+          .equals(1);
+      await t.tap(find.text("Cancel"));
+      await t.pumpAndSettle();
+      check(session.asked).isEmpty();
+    });
     testWidgets("gets one on a tap, and not before", (t) async {
       _tall(t);
       final session = _Bridged(own: [own], flagged: false, host: null)
