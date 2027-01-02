@@ -1,7 +1,8 @@
 import "dart:async";
 
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:flutter/widgets.dart" show AppLifecycleState, WidgetsBinding;
+import "package:flutter/widgets.dart"
+    show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
 import "../openbubbles/application/network.dart";
@@ -31,13 +32,43 @@ class DownNetworks extends _$DownNetworks {
 
   @override
   IList<Network>? build(LoomSession session) {
-    final timer = Timer.periodic(every, (_) => unawaited(_look()));
-    final again = Timer.periodic(soon, (_) {
-      if (stateOrNull?.isNotEmpty ?? false) unawaited(_look(counts: false));
-    });
+    Timer? timer;
+    Timer? again;
+    void pause() {
+      timer?.cancel();
+      again?.cancel();
+      timer = again = null;
+    }
+
+    void retry(IList<Network>? down) {
+      if (timer == null || down == null || down.isEmpty) {
+        again?.cancel();
+        again = null;
+      } else {
+        again ??= Timer.periodic(soon, (_) => unawaited(_look(counts: false)));
+      }
+    }
+
+    void resume() {
+      timer ??= Timer.periodic(every, (_) => unawaited(_look()));
+      retry(stateOrNull);
+    }
+
+    final lifecycle = AppLifecycleListener(
+      onHide: pause,
+      onResume: () {
+        resume();
+        unawaited(_look(counts: false));
+      },
+    );
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.hidden &&
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.paused) {
+      resume();
+    }
     ref
-      ..onDispose(timer.cancel)
-      ..onDispose(again.cancel)
+      ..onDispose(pause)
+      ..onDispose(lifecycle.dispose)
+      ..onDispose(listenSelf((_, next) => retry(next)))
       ..listen(syncStatusProvider(session), (_, status) {
         if (status.value == "synced" && stateOrNull == null) unawaited(_look());
       }, fireImmediately: true);

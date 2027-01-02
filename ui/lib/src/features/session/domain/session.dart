@@ -950,6 +950,13 @@ String? managedBot(RoomSummary r, {String? added, Set<String> own = const {}}) {
   return ownBridgeBot(r) || bot == added || own.contains(bot) ? bot : null;
 }
 
+/// Beeper's device-local bridge placeholders refer to a different client.
+/// Loom's native iMessage rooms have real timelines and sender identities
+/// here, even though their synthetic room IDs also end in localhost.
+extension BridgeLocation on RoomSummary {
+  bool get onOtherDevice => localBridge;
+}
+
 /// Who a chat is with, for combining chats into one person.
 extension ChatPartner on RoomSummary {
   /// Whether this is a chat with one person: a direct chat, or a Matrix room
@@ -1053,7 +1060,7 @@ Map<String, String> bridgeChatNames(Iterable<RoomSummary> rooms) {
 
 /// [r]'s name. The server has nobody but this account in an on-device
 /// bridge's room and no name for it, so it goes by its network (#146).
-String chatName(RoomSummary r) => r.localBridge && r.name.isEmpty
+String chatName(RoomSummary r) => r.onOtherDevice && r.name.isEmpty
     ? namelessChat(networkOf(r.network))
     : r.name;
 

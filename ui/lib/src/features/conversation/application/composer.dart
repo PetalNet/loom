@@ -257,7 +257,7 @@ class Composer extends _$Composer {
         roomMapProvider(_session).select(
           (rooms) => ISet({
             for (final r in rooms.value?.values ?? const <RoomSummary>[])
-              if (r.localBridge || r.readOnly) r.id,
+              if (r.onOtherDevice || r.readOnly) r.id,
           }),
         ),
         fireImmediately: true,

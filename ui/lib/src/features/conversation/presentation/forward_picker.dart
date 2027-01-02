@@ -134,7 +134,7 @@ class _ForwardPicker extends HookConsumerWidget {
                   when !room.invite &&
                       !room.isSpace &&
                       !room.readOnly &&
-                      !room.localBridge &&
+                      !room.onOtherDevice &&
                       !room.isBridgeBot &&
                       (!places || room.locations))
                 (

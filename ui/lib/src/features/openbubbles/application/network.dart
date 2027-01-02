@@ -137,6 +137,27 @@ class OpenBubblesNetwork extends ChangeNotifier {
     unawaited(resumeBackground());
   }
 
+  // The Android delivery service persists messages and marks the next
+  // UI poll for a full refresh. Hand off only a healthy connection that
+  // explicitly reports that service running. Registration keeps polling.
+  void _schedulePoll() {
+    _poll = Timer(const Duration(seconds: 2), () {
+      if (connected &&
+          state["backgroundRunning"] == true &&
+          localAndroid &&
+          switch (WidgetsBinding.instance.lifecycleState) {
+            AppLifecycleState.paused || AppLifecycleState.hidden => true,
+            _ => false,
+          }) {
+        _handedOff = true;
+        return;
+      }
+      unawaited(request("poll"));
+    });
+  }
+
+  bool _handedOff = false;
+
   // The worker may outlive the UI. Attach first, and restore only a
   // registered login with delivery enabled. Never replay an outbound request.
   Future<void> resumeBackground() async {
@@ -152,7 +173,12 @@ class OpenBubblesNetwork extends ChangeNotifier {
           !_stoppedByUser &&
           !busy &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
-      if (!allowed() || !await iMessageBackgroundEnabled() || !allowed()) {
+      if (!allowed()) return;
+      final bool enabled = await iMessageBackgroundEnabled();
+      if (!allowed()) return;
+      if (!enabled) {
+        // Delivery may have been switched off while the UI was away.
+        if (_handedOff && connected) await request("poll");
         return;
       }
       if (state["challengeId"] != null) return;
@@ -580,6 +606,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
     final poll = type == "poll";
     var publish = true;
     busy = true;
+    _handedOff = false;
     _polling = poll;
     _poll?.cancel();
     if (!poll) {
@@ -612,10 +639,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         // A temporary transport outage is not a different login.
         state = next;
         _chats?.heard(const {});
-        _poll = Timer(
-          const Duration(seconds: 2),
-          () => unawaited(request("poll")),
-        );
+        _schedulePoll();
         return next;
       }
       if (type == "clearHistory" && code == null) _chats?.cleared();
@@ -644,8 +668,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
           "invalid_send" => "Check the recipient and message.",
           "invalid_challenge" =>
             "Verification expired. Reconnect to try again.",
-          "history_scope_unavailable" =>
-            "Couldn’t read the saved iMessage login. Unlock this phone and reconnect.",
+          "history_scope_unavailable" => "Couldn’t read the saved iMessage login. Unlock this phone and reconnect.",
           "registration_failed" =>
             "iMessage registration failed. Reconnect with your saved login.",
           "reregister_failed" => "Couldn’t refresh iMessage registration. Check your connection and try again.",
@@ -679,10 +702,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       if (connected ||
           const ["registering", "recovering"].contains(state["lifecycle"]) ||
           stage == "registered" && code == null) {
-        _poll = Timer(
-          const Duration(seconds: 2),
-          () => unawaited(request("poll")),
-        );
+        _schedulePoll();
       }
 
       return next;

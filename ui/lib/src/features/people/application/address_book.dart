@@ -88,6 +88,21 @@ addressBookProvider = ChangeNotifierProvider.autoDispose
         ref.onDispose(AutoJoiner(book, invites).dispose);
       }
       book.start();
+      if (session is LiveSession &&
+          defaultTargetPlatform == TargetPlatform.android &&
+          !kIsWeb) {
+        final lifecycle = AppLifecycleListener(
+          onHide: book.pauseRefresh,
+          onShow: book.resumeRefresh,
+        );
+        ref.onDispose(lifecycle.dispose);
+        if (WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.paused ||
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.hidden) {
+          book.pauseRefresh();
+        }
+      }
       return book;
     });
 
@@ -566,7 +581,19 @@ class AddressBook extends ChangeNotifier {
       onError: (Object _) {},
     );
     scheduleMicrotask(() => unawaited(sync()));
-    _timer = Timer.periodic(
+    resumeRefresh();
+  }
+
+  // Only the safety poll sleeps. Edits, remote changes and reconnects
+  // continue to sync, including notification names.
+  void pauseRefresh() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void resumeRefresh() {
+    if (_closed || _remote == null) return;
+    _timer ??= Timer.periodic(
       const Duration(minutes: 2),
       (_) => unawaited(sync()),
     );
@@ -849,7 +876,7 @@ class AddressBook extends ChangeNotifier {
       if (!store.has("profile/$id") ||
           store.get("profile/$id") == "" ||
           // What such a room was once called for want of a name.
-          (r.localBridge &&
+          (r.onOtherDevice &&
               r.name.isEmpty &&
               store.get("profile/$id") == "Empty Room")) {
         store.put("profile/$id", r.name);
@@ -1801,7 +1828,7 @@ _Endpoints? _endpoints(RoomSummary room) {
   if (!room.isDirect ||
       room.invite ||
       room.isBridgeBot ||
-      room.localBridge ||
+      room.onOtherDevice ||
       room.network == "matrix" ||
       account == null) {
     return null;
@@ -1849,7 +1876,7 @@ final class _RoomStructure {
       memberCount = r.memberCount,
       favourite = r.favourite,
       pinOrder = r.pinOrder,
-      localBridge = r.localBridge,
+      onOtherDevice = r.onOtherDevice,
       readOnly = r.readOnly,
       dmIdentifiers = List<String>.unmodifiable(r.dmIdentifiers),
       agentMembers = r.agentMembers == null
@@ -1874,7 +1901,7 @@ final class _RoomStructure {
   final int? memberCount;
   final bool favourite;
   final double? pinOrder;
-  final bool localBridge;
+  final bool onOtherDevice;
   final bool readOnly;
   final List<String> dmIdentifiers;
   final List<String>? agentMembers;
@@ -1898,7 +1925,7 @@ final class _RoomStructure {
       memberCount == r.memberCount &&
       favourite == r.favourite &&
       pinOrder == r.pinOrder &&
-      localBridge == r.localBridge &&
+      onOtherDevice == r.onOtherDevice &&
       readOnly == r.readOnly &&
       listEquals(dmIdentifiers, r.dmIdentifiers) &&
       listEquals(agentMembers, r.agentMembers);

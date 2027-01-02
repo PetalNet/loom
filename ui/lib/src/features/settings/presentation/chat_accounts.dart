@@ -131,7 +131,7 @@ class ChatAccounts extends ConsumerWidget {
     final unresolved = <Network, List<RoomSummary>>{};
     for (final room in rooms) {
       if (p.account(room.id) == null) {
-        if (room.localBridge && !room.invite && !room.isSpace) {
+        if (room.onOtherDevice && !room.invite && !room.isSpace) {
           history.add(room);
           continue;
         }
@@ -223,7 +223,7 @@ class _LocalHistory extends ConsumerWidget {
       for (final room
           in ref.watch(roomMapProvider(session)).value?.values ??
               const <RoomSummary>[])
-        if (room.localBridge &&
+        if (room.onOtherDevice &&
             !room.invite &&
             !room.isSpace &&
             p.account(room.id) == null)
@@ -972,7 +972,7 @@ class _AccountPage extends HookConsumerWidget {
     final String original = originalAccount(p, scope, network);
     final matrix = network == Network.matrix;
     final bool bridged = !apple && !matrix;
-    final bool remote = rooms.any((r) => r.localBridge);
+    final bool remote = rooms.any((r) => r.onOtherDevice);
     final String? activity = last > 0
         ? DateFormat.yMMMd().add_jm().format(
             DateTime.fromMillisecondsSinceEpoch(last),

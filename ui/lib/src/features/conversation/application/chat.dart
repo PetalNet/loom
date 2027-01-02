@@ -178,7 +178,7 @@ ChatRooms chatRooms(Ref ref) {
     roomMapProvider(session).select(
       (all) => (
         local: switch (all.value?[room]) {
-          RoomSummary(localBridge: true, :final String network) => network,
+          final RoomSummary r when r.onOtherDevice => r.network,
           _ => null,
         },
         readOnly: all.value?[room]?.readOnly ?? false,

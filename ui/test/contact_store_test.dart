@@ -110,6 +110,33 @@ RoomSummary _room(
 );
 
 void main() {
+  testWidgets("hidden contacts pause safety reads but still receive changes", (
+    t,
+  ) async {
+    final cloud = _FakeCloud();
+    addTearDown(cloud.close);
+    final book = AddressBook(
+      MockLoom(),
+      null,
+      noLinks,
+      remote: cloud.connect(),
+    );
+    addTearDown(book.dispose);
+    book.start();
+    await t.pump();
+    check(cloud.reads).equals(1);
+    book.pauseRefresh();
+    await t.pump(const Duration(minutes: 10));
+    check(cloud.reads).equals(1);
+    cloud.notifyRemote();
+    await t.pump();
+    check(cloud.reads).equals(2);
+    book.resumeRefresh();
+    await t.pump(const Duration(minutes: 2));
+    check(cloud.reads).equals(3);
+    book.pauseRefresh();
+  });
+
   test("iMessage re-registration groups only the same pair and prefers the writable route", () {
     final book = AddressBook(MockLoom(), null, noLinks);
     addTearDown(book.dispose);
