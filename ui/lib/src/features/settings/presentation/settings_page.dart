@@ -223,10 +223,10 @@ class SettingsPage extends HookConsumerWidget {
         if (pushSupported)
           (
             id: "delivery",
-            title: "Background delivery",
+            title: "Background alerts",
             detail: "Notifications",
             icon: Symbols.sync_rounded,
-            aliases: "background battery connections permission test diagnostics sync keep connected",
+            aliases: "background delivery push paranoid battery connections permission test diagnostics sync keep connected",
           ),
         (
           id: "swipes",

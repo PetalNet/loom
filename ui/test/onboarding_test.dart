@@ -3,6 +3,7 @@ import "package:flutter/services.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/theme.dart";
+import "package:loom_ui_shell/src/components/settings_rows.dart";
 import "package:loom_ui_shell/src/components/unfold.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart"
     show UpdateNotice;
@@ -10,6 +11,7 @@ import "package:loom_ui_shell/src/features/inbox/presentation/swipe_row.dart";
 import "package:loom_ui_shell/src/features/onboarding/application/first_run.dart";
 import "package:loom_ui_shell/src/features/onboarding/presentation/onboarding_page.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
+import "package:loom_ui_shell/src/features/push/presentation/notification_settings.dart";
 import "package:loom_ui_shell/src/features/session/application/account.dart";
 import "package:loom_ui_shell/src/features/settings/application/control.dart";
 import "package:loom_ui_shell/src/features/settings/application/preferences.dart";
@@ -102,7 +104,58 @@ void main() {
   );
 
   testWidgets(
-    "setup offers Battery and Paranoid only when background delivery is enabled",
+    "Matrix has one mode choice and hides diagnostics until requested",
+    (t) async {
+      const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(gate, null));
+      var disabled = false;
+      messenger.setMockMethodCallHandler(gate, (call) async {
+        if (call.method == "globalEnabled") return true;
+        if (call.method == "disable") {
+          disabled = true;
+          return true;
+        }
+        return {
+          "enabled": !disabled,
+          "running": !disabled,
+          "ready": !disabled,
+          "disabled": disabled,
+        };
+      });
+      await t.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: theme(night: false),
+            home: const Scaffold(
+              body: SingleChildScrollView(child: MatrixDeliveryControls()),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      check(shows("Keep Matrix connected")).isFalse();
+      check(shows("UnifiedPush registration")).isFalse();
+      check(shows("Push only")).isTrue();
+      String selected() => t
+          .widgetList<SettingsRow>(find.byType(SettingsRow))
+          .singleWhere((row) => row.selected == true)
+          .title;
+      check(selected()).equals("Automatic");
+      await tap(t, "Push only");
+      check(disabled).isTrue();
+      check(selected()).equals("Push only");
+      check(shows("Push hasn’t been confirmed recently")).isTrue();
+      await tap(t, "Push details");
+      check(shows("UnifiedPush registration")).isTrue();
+      check(shows("Retry registration")).isTrue();
+    },
+  );
+
+  testWidgets(
+    "setup offers the three Matrix modes when direct connections are allowed",
     (t) async {
       const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
       final TestDefaultBinaryMessenger messenger =
@@ -126,10 +179,15 @@ void main() {
           ),
         );
         await t.pumpAndSettle();
-        check(shows("Battery")).equals(enabled);
-        check(shows("Paranoid")).equals(enabled);
-        check(shows("Background delivery is paused on this device."))
-            .equals(!enabled);
+        check(shows("Automatic")).equals(enabled);
+        check(shows("Push only")).equals(enabled);
+        check(shows("Always connected")).equals(enabled);
+        check(
+          find
+              .textContaining("Direct connections are paused")
+              .evaluate()
+              .isNotEmpty,
+        ).equals(!enabled);
       }
     },
   );

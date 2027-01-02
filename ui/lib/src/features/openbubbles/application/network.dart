@@ -691,7 +691,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
             await connectIMessageBackground(scope);
           } on Object {
             // A failed service start must not invalidate a live connection.
-            error ??= "Check iMessage in Background delivery.";
+            error ??= "Check iMessage in Background alerts.";
           }
           if (_closed || login != _login) return null;
         }

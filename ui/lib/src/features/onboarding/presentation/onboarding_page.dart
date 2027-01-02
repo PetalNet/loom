@@ -17,6 +17,7 @@ import "../../../components/loom_dialog.dart";
 import "../../../components/setup_page.dart";
 import "../../push/application/matrix_delivery.dart";
 import "../../push/application/push.dart";
+import "../../push/presentation/delivery_mode.dart";
 import "../../session/application/account.dart";
 import "../../session/data/live_session.dart";
 import "../../session/domain/session.dart";
@@ -166,7 +167,7 @@ class OnboardingPage extends HookConsumerWidget {
         children: [
           SetupHeading(
             title: "Background alerts",
-            line: "Choose how this device gets Matrix alerts. iMessage keeps its own connection.",
+            line: "How should this phone check for Matrix messages when you leave Loom?",
           ),
           SizedBox(height: 20),
           DeliveryChoices(),
@@ -610,20 +611,23 @@ class DeliveryChoices extends HookConsumerWidget {
     final MatrixDeliveryStatus? status = state.data;
     if (status == null) {
       return Text(
-        state.hasError
-            ? "Check background delivery in Settings."
-            : "Background delivery is paused on this device.",
+        state.hasError ? "Check Background alerts in Settings." : "Direct connections are paused. Push alerts can still arrive. To change this, open Settings → Notifications → Background alerts.",
       );
     }
-    Future<void> pick({required bool battery}) async {
+    Future<void> pick(DeliveryMode mode) async {
       if (saving.value) return;
       saving.value = true;
       var ok = false;
       try {
-        ok = await enableMatrixDelivery(
-          ref.read(currentSessionProvider) as LiveSession,
-          battery: battery,
-        );
+        if (mode == DeliveryMode.push) {
+          await stopMatrixDelivery();
+          ok = true;
+        } else {
+          ok = await enableMatrixDelivery(
+            ref.read(currentSessionProvider) as LiveSession,
+            battery: mode == DeliveryMode.auto,
+          );
+        }
       } on Object {
         // Never imply a connection started if Android rejected it.
       }
@@ -637,23 +641,20 @@ class DeliveryChoices extends HookConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Choice(
-          title: "Battery",
-          detail: "Use UnifiedPush once an alert arrives through it. Until then, keep Matrix connected.",
-          chosen: !status.disabled && !status.pinned,
-          onTap: () => pick(battery: true),
-        ),
-        const SizedBox(height: 8),
-        _Choice(
-          title: "Paranoid",
-          detail: "Keep Matrix connected even with push. Uses more battery.",
-          chosen: status.pinned,
-          onTap: () => pick(battery: false),
-        ),
-        if (status.disabled)
-          const Text(
-            "Direct delivery is off. Choose a mode to turn it back on.",
+        for (final mode in DeliveryMode.values)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: _Choice(
+              title: mode.title,
+              detail: mode.detail,
+              chosen: DeliveryMode.of(status) == mode,
+              onTap: () => pick(mode),
+            ),
           ),
+        Text(
+          "iMessage uses its own connection.",
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
         if (failed.value)
           const Text("Couldn’t start delivery. Check Settings."),
       ],
@@ -681,7 +682,9 @@ Future<void> showUpdates(BuildContext context, List<UpdateNote> notes) async {
               spacing: 16,
               children: [
                 for (final note in notes) ...[
-                  Text(note.summary),
+                  if (note != notes.first) const Divider(),
+                  Text(note.title, style: Theme.of(c).textTheme.titleMedium),
+                  Text(note.summary, style: Theme.of(c).textTheme.bodyMedium),
                   if (note == UpdateNote.delivery) const DeliveryChoices(),
                 ],
                 FilledButton(

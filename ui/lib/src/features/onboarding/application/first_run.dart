@@ -94,9 +94,10 @@ class FirstRun extends Notifier<bool> {
 // Append stable identifiers for user-facing changes. A routine build or
 // rollback must never replay a setup step this account already saw.
 enum UpdateNote {
-  delivery("Choose Battery or Paranoid for background alerts."),
-  agents("The agent picker now shows names and Matrix IDs.");
+  delivery("Background alerts", "Choose how this phone gets Matrix alerts."),
+  agents("Agents", "The agent picker now shows names and Matrix IDs.");
 
-  new(this.summary);
+  new(this.title, this.summary);
+  final String title;
   final String summary;
 }

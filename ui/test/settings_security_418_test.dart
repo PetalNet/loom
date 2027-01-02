@@ -250,7 +250,7 @@ void main() {
       "Bridges",
       "Chats",
       "Notifications",
-      "Background delivery",
+      "Background alerts",
       "Appearance",
       "Privacy",
       "Ignored people",

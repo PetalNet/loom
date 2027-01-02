@@ -98,10 +98,10 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
-      check(find.text("Background delivery").evaluate()).length.equals(1);
+      check(find.text("Background alerts").evaluate()).length.equals(1);
       check(find.text("Receive in background").evaluate()).isEmpty();
       check(find.text("Keep Matrix connected").evaluate()).isEmpty();
-      await t.tap(find.text("Keep accounts connected"));
+      await t.tap(find.text("Allow direct connections"));
       await t.pumpAndSettle();
       check(enabled).isFalse();
       check(running).isFalse();
@@ -140,9 +140,9 @@ void main() {
     );
     await t.pumpAndSettle();
     check(find.text("Receive in background").evaluate()).isEmpty();
-    await t.tap(find.text("Background delivery"));
+    await t.tap(find.text("Background alerts"));
     await t.pumpAndSettle();
-    check(find.text("Keep accounts connected").evaluate()).length.equals(1);
+    check(find.text("Allow direct connections").evaluate()).length.equals(1);
     check(prefs["background"]).equals(true);
     check(running).isFalse();
   });

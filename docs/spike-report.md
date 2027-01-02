@@ -49,12 +49,15 @@ registers a Matrix HTTP pusher with that endpoint as its push key and a
 UnifiedPush Matrix gateway as its gateway URL. Gateway discovery was
 confirmed; end-to-end delivery requires a physical-device test.
 
-With a signed-in Matrix account, Loom also runs direct sync as a foreground
-service alongside UnifiedPush. Both paths share one process-wide sync client,
-deduplication and notification policy. **Settings → Notifications →
-Background delivery** has a single **Keep accounts connected** switch that
-pauses persistent services across restarts while keeping each account's
-preferences.
+**Settings → Notifications → Background alerts** controls Android delivery.
+**Automatic** keeps a direct Matrix connection until a recent alert confirms
+push works for this device and login. **Always connected** keeps that connection
+alongside push. **Push only** turns off direct Matrix sync and needs a working
+push distributor. Both paths share the sync client and deduplicate alerts.
+
+**Allow direct connections** applies to both Matrix and local iMessage.
+Turning it off pauses both services while preserving the saved account choices.
+Push alerts can still arrive.
 
 A physical-device test should check that a single alert arrives with Loom in
 the background and both paths enabled; repeat with the distributor
