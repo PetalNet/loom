@@ -7,7 +7,7 @@ import "package:flutter/foundation.dart";
 import "package:flutter/gestures.dart" show PointerDeviceKind;
 import "package:flutter/rendering.dart" show RenderRepaintBoundary;
 import "package:flutter_checks/flutter_checks.dart";
-import "package:flutter_test/flutter_test.dart";
+import "package:flutter_test/flutter_test.dart" hide testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/moving_rows.dart";
@@ -21,6 +21,8 @@ import "package:loom_ui_shell/src/features/settings/presentation/chat_preference
 import "package:material_symbols_icons/symbols.dart";
 import "package:material_ui/material_ui.dart";
 import "package:shared_preferences/shared_preferences.dart";
+
+import "fixed_clock.dart" show testWidgets;
 
 /// Nothing in the inbox pops (#390): its rows, pins, chips and servers are
 /// followed frame by frame while they change.
