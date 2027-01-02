@@ -14,6 +14,7 @@ import "../../session/domain/session.dart";
 import "../../settings/application/preferences.dart";
 import "../application/chat.dart";
 import "../application/composer.dart";
+import "../application/derived.dart";
 import "../application/history.dart";
 import "../application/message_search.dart";
 import "../application/receipts.dart";
@@ -854,11 +855,14 @@ class ChatHistory extends _$ChatHistory {
   /// cannot just now (an edit, upload or recording holds the chat where it
   /// is), so nothing goes looking for the hit in a room it is not in.
   bool _showMatchRoom((String, String) key) {
-    final Endpoint? next = ref
-        .read(currentChatProvider)
-        .person
-        .routes
-        .where((r) => r.roomId == key.$1)
+    final Contact person = ref.read(currentChatProvider).person;
+    final String room =
+        ref.read(
+          previousLoginsProvider(ref.read(currentSessionProvider), person.id),
+        )[key.$1] ??
+        key.$1;
+    final Endpoint? next = person.routes
+        .where((r) => r.roomId == room)
         .firstOrNull;
     if (next == null) return false;
     ref.read(composerProvider.notifier).pickRoute(next);

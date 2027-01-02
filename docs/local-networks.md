@@ -63,10 +63,13 @@ history together with a new room when both Apple addresses match. The
 comparison keeps phone handles exact and ignores case in local Apple
 email handles. Other bridges keep their own opaque login identifiers.
 
-When opening that combined conversation from an old preview, Loom selects
-the one writable route with the same pair. There is no automatic transfer
-of drafts, queued messages or edits. A separate timeline, an imported
-archive, a search result and an ambiguous match keep their original room.
+When exactly one writable route has the same pair, Loom treats older logins
+as history on that route before applying Combine networks. This also works
+when other networks are split or linked by hand. The sender picker lists
+the live address once. Old previews and search hits open that timeline,
+keeping each message and failed send in its original room. Loom never
+transfers drafts, retries old sends or moves edits across logins. Imported
+archives and ambiguous matches keep their original rooms.
 
 ## Sending
 

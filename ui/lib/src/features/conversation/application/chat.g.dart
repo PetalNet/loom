@@ -291,7 +291,7 @@ final class ShownRoomsProvider
   }
 }
 
-String _$shownRoomsHash() => r'75bf6e54326976566a148d5faa33cf21837abdcd';
+String _$shownRoomsHash() => r'13c728865b5948cce68e4cdf86ceb2951ab075e4';
 
 /// Everything that depends on which messages are on screen (the rows, unread
 /// boundaries, paging and automatic receipts) follows this one list.
@@ -650,7 +650,7 @@ final class NetworkNamesProvider
   }
 }
 
-String _$networkNamesHash() => r'6efff0d4690ce6d48c34c180cd180ad5639a631b';
+String _$networkNamesHash() => r'138c0034dc3f0cfbe0c68010325fd6bd4a9270dc';
 
 /// Their latest message here.
 

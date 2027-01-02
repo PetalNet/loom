@@ -129,21 +129,119 @@ final class TimelineListFamily extends $Family
   String toString() => r'timelineListProvider';
 }
 
-/// D4 chip order: the network with the newest message first. Typing never
-/// reorders; only a message does.
+/// A previous local login contributes history but is no longer a sender.
+/// Resolve only within this contact, even when it was linked by hand.
+
+@ProviderFor(previousLogins)
+final previousLoginsProvider = PreviousLoginsFamily._();
+
+/// A previous local login contributes history but is no longer a sender.
+/// Resolve only within this contact, even when it was linked by hand.
+
+final class PreviousLoginsProvider
+    extends
+        $FunctionalProvider<
+          IMap<String, String>,
+          IMap<String, String>,
+          IMap<String, String>
+        >
+    with $Provider<IMap<String, String>> {
+  /// A previous local login contributes history but is no longer a sender.
+  /// Resolve only within this contact, even when it was linked by hand.
+  PreviousLoginsProvider._({
+    required PreviousLoginsFamily super.from,
+    required (LoomSession, String) super.argument,
+  }) : super(
+         retry: null,
+         name: r'previousLoginsProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$previousLoginsHash();
+
+  @override
+  String toString() {
+    return r'previousLoginsProvider'
+        ''
+        '$argument';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<IMap<String, String>> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  IMap<String, String> create(Ref ref) {
+    final argument = this.argument as (LoomSession, String);
+    return previousLogins(ref, argument.$1, argument.$2);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(IMap<String, String> value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<IMap<String, String>>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is PreviousLoginsProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$previousLoginsHash() => r'840e978af255630780e00262495501d2bec2fb84';
+
+/// A previous local login contributes history but is no longer a sender.
+/// Resolve only within this contact, even when it was linked by hand.
+
+final class PreviousLoginsFamily extends $Family
+    with
+        $FunctionalFamilyOverride<IMap<String, String>, (LoomSession, String)> {
+  PreviousLoginsFamily._()
+    : super(
+        retry: null,
+        name: r'previousLoginsProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// A previous local login contributes history but is no longer a sender.
+  /// Resolve only within this contact, even when it was linked by hand.
+
+  PreviousLoginsProvider call(LoomSession session, String personId) =>
+      PreviousLoginsProvider._(argument: (session, personId), from: this);
+
+  @override
+  String toString() => r'previousLoginsProvider';
+}
+
+/// Keep the contact's recency order, including news from prior logins.
+/// Partially loaded timelines and typing must never reorder the chips.
 
 @ProviderFor(chipOrder)
 final chipOrderProvider = ChipOrderFamily._();
 
-/// D4 chip order: the network with the newest message first. Typing never
-/// reorders; only a message does.
+/// Keep the contact's recency order, including news from prior logins.
+/// Partially loaded timelines and typing must never reorder the chips.
 
 final class ChipOrderProvider
     extends
         $FunctionalProvider<IList<Endpoint>, IList<Endpoint>, IList<Endpoint>>
     with $Provider<IList<Endpoint>> {
-  /// D4 chip order: the network with the newest message first. Typing never
-  /// reorders; only a message does.
+  /// Keep the contact's recency order, including news from prior logins.
+  /// Partially loaded timelines and typing must never reorder the chips.
   ChipOrderProvider._({
     required ChipOrderFamily super.from,
     required (LoomSession, String) super.argument,
@@ -195,10 +293,10 @@ final class ChipOrderProvider
   }
 }
 
-String _$chipOrderHash() => r'8177fdc31d006e11eb82b75d5322d67c682acb19';
+String _$chipOrderHash() => r'3d902ea9802b420ab8c2738de8daba8b1a40e36e';
 
-/// D4 chip order: the network with the newest message first. Typing never
-/// reorders; only a message does.
+/// Keep the contact's recency order, including news from prior logins.
+/// Partially loaded timelines and typing must never reorder the chips.
 
 final class ChipOrderFamily extends $Family
     with $FunctionalFamilyOverride<IList<Endpoint>, (LoomSession, String)> {
@@ -211,8 +309,8 @@ final class ChipOrderFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// D4 chip order: the network with the newest message first. Typing never
-  /// reorders; only a message does.
+  /// Keep the contact's recency order, including news from prior logins.
+  /// Partially loaded timelines and typing must never reorder the chips.
 
   ChipOrderProvider call(LoomSession session, String personId) =>
       ChipOrderProvider._(argument: (session, personId), from: this);

@@ -15,6 +15,8 @@ import "package:loom_ui_shell/src/features/composer/presentation/attach_panel.da
 import "package:loom_ui_shell/src/features/conversation/application/composer.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/message_parts.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/network_chips.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/send_label.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/timeline_divider.dart";
 import "package:loom_ui_shell/src/features/media/data/media_drafts.dart";
 import "package:loom_ui_shell/src/features/media/data/staged_drafts.dart";
@@ -202,6 +204,7 @@ class _Chat extends DeviceLoom {
   Future<void> open(
     WidgetTester t, {
     bool unified = false,
+    bool split = false,
     RoomSummary? archive,
     RoomSummary? replacement,
     bool restore = false,
@@ -225,14 +228,22 @@ class _Chat extends DeviceLoom {
       routes: [
         if (unified) ...original.routes,
         if (replacement != null)
-          Endpoint(roomId: replacement.id, network: Network.imessage, handle: robin.peer),
+          Endpoint(
+            roomId: replacement.id,
+            network: Network.imessage,
+            handle: robin.peer,
+          ),
         Endpoint(roomId: room, network: Network.imessage, handle: robin.peer),
       ],
     );
+    final Control? splitPrefs = split ? Control(userId(), null) : null;
+    await splitPrefs?.set("combined", false);
     await t.pumpWidget(
       ProviderScope(
         overrides: [
           ...previewOverrides(this),
+          if (splitPrefs != null)
+            controlProvider(this).overrideWith((_) => splitPrefs),
           networkRegistryProvider(this).overrideWith((ref) {
             final Control prefs = ref.read(controlProvider(this));
             return NetworkRegistry([
@@ -482,22 +493,70 @@ void main() {
     await t.pumpAndSettle();
   }
 
-  testWidgets("opening a merged chat at previous history uses the live sender", (t) async {
-    final chat = _Chat();
-    await chat.open(
-      t,
-      archive: appleRoom(robin, scope: "b" * 32, readOnly: true),
-      replacement: appleRoom(robin),
-    );
-    check(find.text("Theirs")).findsOne();
-    check(find.text("Continue chat")).findsNothing();
-    check(find.byType(EditableText)).findsOne();
-    await t.enterText(find.byType(EditableText), "Still here");
-    await t.pumpAndSettle();
-    await t.tap(find.byTooltip("Send message"));
-    await t.pumpAndSettle();
-    check(chat.calls.single["room"]).equals(_room);
-  });
+  testWidgets(
+    "opening a merged chat at previous history uses the live sender",
+    (t) async {
+      final chat = _Chat();
+      await chat.open(
+        t,
+        archive: appleRoom(robin, scope: "b" * 32, readOnly: true),
+        replacement: appleRoom(robin),
+      );
+      check(find.text("Theirs")).findsOne();
+      check(find.text("Continue chat")).findsNothing();
+      check(find.byType(EditableText)).findsOne();
+      await t.enterText(find.byType(EditableText), "Still here");
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(chat.calls.single["room"]).equals(_room);
+    },
+  );
+
+  testWidgets(
+    "split networks keep previous login messages under one live iMessage sender",
+    (t) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(390, 844);
+      addTearDown(t.view.reset);
+      final chat = _Chat();
+      chat.rows.add(
+        chat.row(
+          "old",
+          "Earlier failed send",
+          mine: true,
+          state: "failed_permanent",
+        ),
+      );
+      await chat.open(
+        t,
+        unified: true,
+        split: true,
+        archive: appleRoom(robin, scope: "b" * 32, readOnly: true),
+        replacement: appleRoom(robin),
+      );
+      final NetworkChips chips = t.widget(find.byType(NetworkChips));
+      check(
+        chips.routes.where((r) => r.network == Network.imessage).single.roomId,
+      ).equals(_room);
+      check(chips.routes.length).isGreaterThan(1);
+      check(chips.current.roomId).equals(_room);
+      final SendLabel picker = t.widget(find.byType(SendLabel));
+      check(
+        picker.routes.where((r) => r.network == Network.imessage).single.roomId,
+      ).equals(_room);
+      check(picker.names[_room]).equals("iMessage");
+      check(find.text("Earlier failed send")).findsOne();
+      check(find.text("Continue chat")).findsNothing();
+      check(chat.calls).isEmpty();
+      await t.enterText(find.byType(EditableText), "New message");
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip("Send message"));
+      await t.pumpAndSettle();
+      check(chat.calls.single["room"]).equals(_room);
+      check(chat.calls.single["text"]).equals("New message");
+    },
+  );
 
   testWidgets("an old login offers a reviewed new chat without sending", (
     t,

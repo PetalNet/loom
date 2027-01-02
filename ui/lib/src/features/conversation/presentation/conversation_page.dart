@@ -27,14 +27,12 @@ import "../../composer/data/attachment_input.dart"
     if (dart.library.js_interop) "../../composer/data/attachment_input_web.dart";
 import "../../inbox/application/inbox_rows.dart" show selectedChatProvider;
 import "../../networks/registry.dart";
-import "../../people/application/address_book.dart" show currentAppleRoute;
 import "../../people/application/people.dart" show contactsProvider;
 import "../../session/application/account.dart";
 import "../../session/domain/session.dart";
-import "../../settings/application/control.dart" show controlProvider;
-import "../../settings/application/sender_labels.dart" show combinedWith;
 import "../application/chat.dart";
 import "../application/composer.dart";
+import "../application/derived.dart";
 import "../application/message_actions.dart";
 import "../application/message_search.dart";
 import "../application/message_selection.dart";
@@ -102,18 +100,14 @@ class Conversation extends HookConsumerWidget {
     if (invite != null) opened.value = invite;
     final RoomSummary? first = opened.value;
     if (first == null) {
-      if (thread == null && matches.isEmpty && person.routes.length > 1) {
+      if (thread == null && person.routes.length > 1) {
         final String? live = ref.watch(
-          roomMapProvider(session).select(
-            (rooms) => currentAppleRoute(id, person.routes, rooms.value),
-          ),
+          previousLoginsProvider(
+            session,
+            person.id,
+          ).select((history) => history[id]),
         );
-        if (live != null &&
-            ref.watch(
-              controlProvider(session).select(
-                (prefs) => combinedWith(prefs, person.routes, id).contains(live),
-              ),
-            )) {
+        if (live != null && person.routes.any((r) => r.roomId == live)) {
           return _chat(person, live);
         }
       }
@@ -312,7 +306,11 @@ class ChatPage extends HookConsumerWidget {
     final ISet<String>? shown = ref.watch(shownRoomsProvider);
     // The networks float over the messages, unless the header has them.
     final bool floating =
-        thread == null && person.routes.length > 1 && !ChatNetworks.inHeader(c);
+        thread == null &&
+        !ChatNetworks.inHeader(c) &&
+        ref.watch(
+          chipOrderProvider(session, person.id).select((r) => r.length > 1),
+        );
     final EdgeInsets around = MediaQuery.viewPaddingOf(c);
     final double below = math.max(
       around.bottom,

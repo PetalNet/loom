@@ -179,6 +179,9 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
     }
 
     final bool direct = ref.watch(chatRoomsProvider.select((r) => r.direct));
+    final bool switchable = ref.watch(
+      chipOrderProvider(session, p.id).select((r) => r.length > 1),
+    );
     final double face = compact ? 36 : 44;
     final double badge = compact ? 18 : 20;
     return ValueListenableBuilder(
@@ -188,7 +191,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
         backgroundColor: headerSurface(c, behind),
         flexibleSpace: GhostHeaderTint(target: p.id, rooms: onScreen),
         actions: [
-          if (ChatNetworks.inHeader(c) && p.routes.length > 1)
+          if (ChatNetworks.inHeader(c) && switchable)
             ConstrainedBox(
               constraints: BoxConstraints(
                 // Beside the rail, the face, 80 dp of the name and the two
@@ -317,7 +320,7 @@ class ChatHeader extends ConsumerWidget implements PreferredSizeWidget {
                     ],
                   ),
                 ),
-                if (p.routes.length > 1)
+                if (switchable)
                   RoundedMenuItem.icon(
                     Symbols.call_merge_rounded,
                     "Combine networks",
