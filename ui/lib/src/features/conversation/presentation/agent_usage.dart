@@ -47,6 +47,11 @@ class UsagePage extends ConsumerWidget {
     final groups = <String, List<Widget>>{};
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
+    Color tint(double left) => left == 0
+        ? cs.error
+        : left <= 20
+        ? cs.tertiary
+        : cs.primary;
     for (final pool in pools) {
       final AgentQuota q = pool.quota;
       final String group = switch (q.provider) {
@@ -56,13 +61,6 @@ class UsagePage extends ConsumerWidget {
         "openrouter" => "OpenRouter",
         _ => "Other accounts",
       };
-      final Color tint = q.stale(now)
-          ? cs.onSurfaceVariant
-          : q.status == "exhausted"
-          ? cs.error
-          : q.warn(now)
-          ? cs.tertiary
-          : cs.primary;
       final AgentMap? credits = q.credits;
       final double? spend = quotaNumber(credits?["spend"]);
       final double? cap = quotaNumber(credits?["cap"]);
@@ -78,19 +76,29 @@ class UsagePage extends ConsumerWidget {
               if (q.windows.isEmpty && spend == null && balance == null)
                 const Text("No usage reported"),
               for (final w in q.windows) ...[
-                Text(w.label, style: theme.textTheme.labelLarge),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(w.label, style: theme.textTheme.labelLarge),
+                    ),
+                    if (w.left case final left? when !q.reset(w, now))
+                      Text(
+                        used
+                            ? "${(100 - left).round()}% used"
+                            : "${left.round()}% left",
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: tint(left),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                  ],
+                ),
                 if (q.reset(w, now))
                   Text(
                     "Window reset · awaiting next check",
                     style: TextStyle(color: cs.onSurfaceVariant),
                   )
                 else if (w.left case final left?) ...[
-                  Text(
-                    used
-                        ? "${(100 - left).round()}% used"
-                        : "${left.round()}% left",
-                    style: TextStyle(color: tint),
-                  ),
                   if (q.provider == "google_antigravity")
                     Align(
                       alignment: Alignment.centerLeft,
@@ -98,7 +106,7 @@ class UsagePage extends ConsumerWidget {
                         dimension: 32,
                         child: CircularProgressIndicator(
                           value: (used ? 100 - left : left) / 100,
-                          color: tint,
+                          color: tint(left),
                           backgroundColor: cs.surfaceContainerHighest,
                         ),
                       ),
@@ -109,11 +117,12 @@ class UsagePage extends ConsumerWidget {
                       children: [
                         LinearProgressIndicator(
                           value: (used ? 100 - left : left) / 100,
-                          color: tint,
+                          color: tint(left),
                           minHeight: 6,
                           borderRadius: BorderRadius.circular(4),
                         ),
                         if (w.seconds != null &&
+                            w.seconds! >= Duration.secondsPerDay &&
                             w.reset != null &&
                             w.reset! > now &&
                             w.reset! - now <= w.seconds! * 1000)
@@ -184,10 +193,24 @@ class UsagePage extends ConsumerWidget {
                   ),
                 ],
               ),
-              Ago(
-                DateTime.fromMillisecondsSinceEpoch(q.checked),
-                prefix: "Last checked ",
-                style: theme.textTheme.bodySmall,
+              Consumer(
+                builder: (context, ref, _) {
+                  final (String label, Tick? tick) = ago(
+                    DateTime.fromMillisecondsSinceEpoch(q.checked),
+                    clock.now(),
+                  );
+                  if (tick != null) ref.watch(nowProvider(tick));
+                  final suffix =
+                      tick == Tick.second ||
+                          tick == Tick.minute &&
+                              RegExp(r"^\d+m$").hasMatch(label)
+                      ? " ago"
+                      : "";
+                  return Text(
+                    "Last checked $label$suffix",
+                    style: theme.textTheme.bodySmall,
+                  );
+                },
               ),
             ],
           ),
@@ -316,8 +339,13 @@ Widget usageDock(
               ),
         if (failure.value case final message?) Text(message),
         Wrap(
+          alignment: WrapAlignment.end,
+          spacing: 6,
           children: [
             TextButton(
+              style: exhausted
+                  ? TextButton.styleFrom(foregroundColor: cs.onErrorContainer)
+                  : null,
               onPressed: () =>
                   unawaited(context.openPage<void>(const UsagePage())),
               child: const Text("View usage"),
@@ -325,6 +353,12 @@ Widget usageDock(
             if (q.warn(now) && send != null)
               for (final action in q.actions)
                 FilledButton.tonal(
+                  style: exhausted
+                      ? FilledButton.styleFrom(
+                          backgroundColor: cs.error,
+                          foregroundColor: cs.onError,
+                        )
+                      : null,
                   onPressed: pending.value != null
                       ? null
                       : () async {

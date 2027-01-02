@@ -63,7 +63,7 @@ void main() {
   );
 
   const quota =
-      '{"v":1,"provider":"anthropic","pool_id":"cl_a","label":"Claude Primary","checked_at":1798874400000,"status":"exhausted","windows":[{"label":"Five hours","remaining_pct":0,"resets_at":2100000000000}],"actions":[{"kind":"switch_pool","key":"switch:backup","target_pool_id":"cl_b","label":"Switch to Backup"}]}';
+      '{"v":1,"provider":"anthropic","pool_id":"cl_a","label":"Claude Primary","checked_at":1798874400000,"status":"exhausted","windows":[{"label":"Five hours","remaining_pct":0,"resets_at":2100000000000,"window_sec":18000},{"label":"Weekly","remaining_pct":64,"window_sec":604800}],"actions":[{"kind":"switch_pool","key":"switch:backup","target_pool_id":"cl_b","label":"Switch to Backup"}]}';
   test("quota shares pools across trusted senders and moves only the sender that switched", () async {
     final session = _Prompts();
     void report(String sender, int second, String pool) {
@@ -120,6 +120,14 @@ void main() {
       await window(t, "Usage");
       check(find.text("Claude Primary")).findsOne();
       check(find.text("0% left")).findsOne();
+      final ColorScheme scheme = Theme.of(t.element(find.text("Weekly")))
+          .colorScheme;
+      check(t.widget<Text>(find.text("64% left")).style?.color)
+          .equals(scheme.primary);
+      check(t.widget<Text>(find.text("0% left")).style?.color)
+          .equals(scheme.error);
+      check(t.getCenter(find.text("Weekly")).dy)
+          .isCloseTo(t.getCenter(find.text("64% left")).dy, 1);
       await t.pageBack();
       await t.pumpAndSettle();
       await pick(t, "Marquee");
