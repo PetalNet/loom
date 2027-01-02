@@ -83,6 +83,7 @@ class MentionMenu extends ConsumerWidget {
                             userId: p.userId,
                             size: 28,
                             child: SenderFace(
+                              userId: p.userId,
                               name: p.name,
                               avatar: p.avatar,
                               size: 28,

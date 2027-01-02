@@ -143,7 +143,12 @@ class TypingFaces extends StatelessWidget {
                 ),
                 child: Tooltip(
                   message: t.name,
-                  child: SenderFace(name: t.name, avatar: t.avatar, size: size),
+                  child: SenderFace(
+                    userId: t.userId,
+                    name: t.name,
+                    avatar: t.avatar,
+                    size: size,
+                  ),
                 ),
               ),
             ),

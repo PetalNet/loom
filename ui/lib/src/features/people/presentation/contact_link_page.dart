@@ -572,6 +572,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                                   ),
                                 for (final a in accountsFiltered)
                                   _PersonRow(
+                                    userId: a.userId,
                                     name: a.name,
                                     detail: shownId(a.userId),
                                     checked: !_unlinkedAccounts.contains(
@@ -628,6 +629,7 @@ class _ContactLinkPageState extends ConsumerState<ContactLinkPage> {
                               children: [
                                 for (final m in metFiltered.take(_maxPeople))
                                   _PersonRow(
+                                    userId: m.person.userId,
                                     name: m.person.name,
                                     avatar: m.person.avatar,
                                     network: networkOf(m.room.network),
@@ -830,6 +832,7 @@ class _PersonRow extends StatelessWidget {
   const new({
     required this.name,
     required this.detail,
+    required this.userId,
     required this.checked,
     required this.onToggle,
     this.avatar,
@@ -837,6 +840,8 @@ class _PersonRow extends StatelessWidget {
   });
 
   final String name;
+
+  final String userId;
 
   /// The room you share, or the user ID once linked.
   final String detail;
@@ -863,7 +868,7 @@ class _PersonRow extends StatelessWidget {
                 child: MatrixPhoto(
                   source: avatar,
                   size: 44,
-                  fallback: Face(name, size: 44),
+                  fallback: Face(name, userId: userId, size: 44),
                 ),
               ),
               Expanded(
@@ -906,6 +911,7 @@ class _PersonRow extends StatelessWidget {
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
     properties
+      ..add(StringProperty("userId", userId))
       ..add(StringProperty("name", name))
       ..add(StringProperty("detail", detail))
       ..add(StringProperty("avatar", avatar))

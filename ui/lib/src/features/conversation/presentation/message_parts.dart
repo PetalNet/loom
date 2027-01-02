@@ -1237,7 +1237,8 @@ class DeliveryLine extends StatelessWidget {
 /// A reader's initial in a circle. The core does not expose member avatars
 /// yet, so faces are initials.
 class Face extends StatelessWidget {
-  const new(this.name, {required this.size, super.key});
+  const new(this.name, {required this.size, this.userId, super.key});
+  final String? userId;
   final String name;
   final double size;
 
@@ -1246,6 +1247,7 @@ class Face extends StatelessWidget {
     super.debugFillProperties(properties);
     properties
       ..add(StringProperty("name", name))
+      ..add(StringProperty("userId", userId))
       ..add(DoubleProperty("size", size));
   }
 
@@ -1259,7 +1261,7 @@ class Face extends StatelessWidget {
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: scheme.tertiaryContainer,
+        color: nameHue(userId ?? name),
         shape: BoxShape.circle,
         border: Border.all(color: scheme.surface, width: size > 20 ? 0 : 1.5),
       ),
@@ -1268,7 +1270,7 @@ class Face extends StatelessWidget {
         style: TextStyle(
           fontSize: size * .5,
           height: 1,
-          color: scheme.onTertiaryContainer,
+          color: initialInk,
           fontWeight: FontWeight.w600,
         ),
       ),

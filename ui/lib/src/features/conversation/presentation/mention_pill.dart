@@ -44,6 +44,7 @@ TextStyle _nameStyle(double size, Color? ink) => type(
 class MentionPill extends StatelessWidget {
   const new({
     required this.label,
+    this.userId,
     this.avatar,
     this.room = false,
     this.me = false,
@@ -53,6 +54,7 @@ class MentionPill extends StatelessWidget {
     super.key,
   });
 
+  final String? userId;
   final String label;
   final String? avatar;
   final bool room;
@@ -154,7 +156,7 @@ class MentionPill extends StatelessWidget {
                       child: MatrixPhoto(
                         source: avatar,
                         size: face,
-                        fallback: Face(label, size: face),
+                        fallback: Face(label, userId: userId, size: face),
                       ),
                     ),
             ),
@@ -185,6 +187,7 @@ class MentionPill extends StatelessWidget {
     properties
       ..add(StringProperty("label", label))
       ..add(StringProperty("avatar", avatar))
+      ..add(StringProperty("userId", userId))
       ..add(FlagProperty("room", value: room, ifTrue: "room"))
       ..add(FlagProperty("me", value: me, ifTrue: "me"))
       ..add(DoubleProperty("line", line))
@@ -211,6 +214,7 @@ class MentionSpan extends WidgetSpan {
          alignment: PlaceholderAlignment.middle,
          child: MediaQuery.withNoTextScaling(
            child: MentionPill(
+             userId: userId,
              label: label,
              avatar: avatar,
              me: me,

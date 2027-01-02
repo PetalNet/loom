@@ -556,7 +556,7 @@ class _ChannelsView extends HookConsumerWidget {
   }
 }
 
-/// A server's square: its [picture], else its initials on a tonal fill, with
+/// A server's square: its [picture], else its initials on a stable colour, with
 /// its network's mark cut into the lower right like an avatar's. Without a
 /// [network] it stands for All or Communities.
 class _ServerMark extends StatelessWidget {
@@ -594,7 +594,11 @@ class _ServerMark extends StatelessWidget {
             letters,
             // The square is a fixed size, and the name is beside it.
             textScaler: TextScaler.noScaling,
-            style: type(size * .34, FontWeight.w600, ink).copyWith(height: 1),
+            style: type(
+              size * .34,
+              FontWeight.w600,
+              Color.lerp(initialInk, cs.onSecondaryContainer, selected),
+            ).copyWith(height: 1),
           )
         : Icon(
             name == "All"
@@ -621,7 +625,9 @@ class _ServerMark extends StatelessWidget {
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: Color.lerp(
-                cs.surfaceContainerHigh,
+                letters != null
+                    ? nameHue("${network!.name}/$name")
+                    : cs.surfaceContainerHigh,
                 cs.secondaryContainer,
                 selected,
               ),
