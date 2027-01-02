@@ -21,6 +21,7 @@ Widget _missionContent(
   int unread,
   DateTime time,
   Widget Function(Widget, double, {required bool live}) pickable,
+  bool selecting,
   bool live,
   bool covered,
 ) {
@@ -56,50 +57,50 @@ Widget _missionContent(
                   cs.onSurface,
                 ),
               ),
-              const SizedBox(height: 3),
-              Row(
-                spacing: 6,
-                children: [
-                  pickable(
-                    Semantics(
-                      label: contact.agent ? "Agent" : null,
-                      child: Icon(
-                        contact.agent
-                            ? Symbols.asterisk_rounded
-                            : Symbols.forum_rounded,
-                        size: 16,
-                        color: cs.onSurfaceVariant,
+              if (!named || run != null || selecting || !contact.agent) ...[
+                const SizedBox(height: 3),
+                Row(
+                  spacing: 6,
+                  children: [
+                    if (selecting || !contact.agent)
+                      pickable(
+                        Icon(
+                          contact.agent
+                              ? Symbols.check_circle_outline_rounded
+                              : Symbols.forum_rounded,
+                          size: 16,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        16,
+                        live: live,
                       ),
-                    ),
-                    16,
-                    live: live,
-                  ),
-                  if (!named)
-                    Flexible(
-                      child: Text(
-                        contact.name,
-                        style: type(13, FontWeight.w400, cs.onSurfaceVariant),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  if (run != null)
-                    Flexible(
-                      child: Text(
-                        run.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(
-                          12,
-                          FontWeight.w500,
-                          waiting || run.state == RunState.failed
-                              ? cs.error
-                              : cs.primary,
+                    if (!named)
+                      Flexible(
+                        child: Text(
+                          contact.name,
+                          style: type(13, FontWeight.w400, cs.onSurfaceVariant),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                    ),
-                ],
-              ),
+                    if (run != null)
+                      Flexible(
+                        child: Text(
+                          run.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type(
+                            12,
+                            FontWeight.w500,
+                            waiting || run.state == RunState.failed
+                                ? cs.error
+                                : cs.primary,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -162,13 +163,62 @@ class _AgentMissions extends HookConsumerWidget {
           row.contact.id;
       missions.add((id: id, owner: owner, run: run, row: row));
     }
-    final names = <String, String>{
-      for (final m in missions)
-        m.owner: m.owner.startsWith("@")
-            ? book.cardOf(m.owner)?.name ?? m.owner
-            : m.row.contact.name,
-    };
-    final String? chosen = names.containsKey(scope.value) ? scope.value : null;
+    // Resolve only when a label is visible. A room title can be a task
+    // name and is never the identity of a group member.
+    final owners = <String, _Mission>{for (final m in missions) m.owner: m};
+    final String? chosen = owners.containsKey(scope.value) ? scope.value : null;
+    Widget label(String id, {TextStyle? style}) {
+      final _Mission? m = owners[id];
+      if (m == null) return Text("All agents", style: style);
+      final String? room =
+          m.run?.event.roomId ??
+          m.row.contact.routes
+              .where(
+                (r) => rooms[r.roomId]?.agentMembers?.contains(id) ?? false,
+              )
+              .firstOrNull
+              ?.roomId;
+      return Consumer(
+        builder: (_, ref, _) {
+          final String? saved = ref.watch(
+            addressBookProvider(session)
+                .select((book) => book.cardOf(id)?.name),
+          );
+          final String? member =
+              (saved == null || saved.trim().isEmpty || saved == id) &&
+                  room != null &&
+                  id.startsWith("@")
+              ? ref.watch(mentionNamesProvider((session, room)))(id)?.name
+              : null;
+          final String name = !id.startsWith("@")
+              ? m.row.contact.name
+              : [saved, member, m.run?.event.senderName].nonNulls
+                        .where((n) => n.trim().isNotEmpty && n != id)
+                        .firstOrNull ??
+                    id;
+          return Text(
+            name,
+            style: style,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+        },
+      );
+    }
+
+    Future<void> choose() async {
+      final String? id = await pickOne(
+        c,
+        title: "Choose agent",
+        choices: ["", ...owners.keys],
+        current: chosen ?? "",
+        label: (id) => id,
+        titleFor: label,
+        detail: (id) => id.startsWith("@") ? id : null,
+      );
+      if (c.mounted && id != null) scope.value = id.isEmpty ? null : id;
+    }
+
     final Iterable<_Mission> shown = missions.where(
       (m) => chosen == null || chosen == m.owner,
     );
@@ -196,41 +246,15 @@ class _AgentMissions extends HookConsumerWidget {
             Expanded(
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: PopupMenuButton<String>(
-                  tooltip: "Choose agent",
-                  onSelected: (id) => scope.value = id.isEmpty ? null : id,
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(value: "", child: Text("All agents")),
-                    for (final entry in names.entries)
-                      PopupMenuItem(value: entry.key, child: Text(entry.value)),
-                  ],
-                  child: Material(
-                    color: cs.surfaceContainerHigh,
-                    shape: const StadiumBorder(),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: [
-                          Icon(
-                            Symbols.asterisk_rounded,
-                            size: 16,
-                            color: cs.primary,
-                          ),
-                          Flexible(
-                            child: Text(
-                              names[chosen] ?? "All agents",
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          const Icon(Symbols.expand_more_rounded, size: 16),
-                        ],
-                      ),
+                child: Tooltip(
+                  message: "Choose agent",
+                  child: TextButton.icon(
+                    onPressed: choose,
+                    iconAlignment: IconAlignment.end,
+                    icon: const Icon(Symbols.expand_more_rounded, size: 16),
+                    label: label(chosen ?? ""),
+                    style: TextButton.styleFrom(
+                      backgroundColor: cs.surfaceContainerHigh,
                     ),
                   ),
                 ),
@@ -330,12 +354,17 @@ class _AgentMissions extends HookConsumerWidget {
                     size: 18,
                   ),
                 Expanded(
-                  child: Text(
-                    grouped.value ? names[group]! : group,
-                    style: type(13, FontWeight.w500, cs.onSurfaceVariant),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  child: grouped.value
+                      ? label(
+                          group,
+                          style: type(13, FontWeight.w500, cs.onSurfaceVariant),
+                        )
+                      : Text(
+                          group,
+                          style: type(13, FontWeight.w500, cs.onSurfaceVariant),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                 ),
               ],
             ),

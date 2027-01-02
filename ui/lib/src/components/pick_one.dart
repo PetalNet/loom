@@ -87,6 +87,7 @@ Future<String?> pickOne(
   required List<String> choices,
   required String Function(String) label,
   required String? Function(String) detail,
+  Widget Function(String)? titleFor,
 }) => showLoomDialog<String>(
   context: context,
   builder: (c) => Column(
@@ -106,7 +107,7 @@ Future<String?> pickOne(
                   RadioListTile<String>(
                     value: choice,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                    title: Text(label(choice)),
+                    title: titleFor?.call(choice) ?? Text(label(choice)),
                     subtitle: switch (detail(choice)) {
                       final String d? => Text(d),
                       null => null,
