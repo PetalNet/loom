@@ -135,6 +135,22 @@ void main() {
       for (final (_, _, body) in _changes) body,
       "After",
     ]);
+    final String matrix = session.book.contacts
+        .firstWhere((p) => p.id == "theo")
+        .routes
+        .first
+        .roomId;
+    final ProviderSubscription<AsyncValue<IList<Event>>> native = container
+        .listen(timelineProvider(session, matrix), (_, _) {});
+    await prefs.set("roomChangesMatrixOnly", true);
+    check(await bodies()).deepEquals(["Before", "After"]);
+    check(native.read().requireValue.map((e) => e.body)).deepEquals([
+      "Before",
+      for (final (_, _, body) in _changes) body,
+      "After",
+    ]);
+    await prefs.set("roomChangesMatrixOnly", null);
+    check(await bodies()).contains("Sam left");
     await prefs.set(roomChangesKey, null);
     check(await bodies()).deepEquals(["Before", "After"]);
   });

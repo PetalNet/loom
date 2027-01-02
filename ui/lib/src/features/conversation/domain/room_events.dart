@@ -225,6 +225,7 @@ int? _uploadPercent(TimelineEntry entry) {
 /// The preference that shows room changes in a chat (#241), off unless the
 /// user turns it on.
 const roomChangesKey = "roomChanges";
+const matrixOnlyKey = "roomChangesMatrixOnly";
 
 /// Whether [kind] is a room change: someone joined, left or changed their
 /// name, or the chat's own name, topic, photo or rules changed.

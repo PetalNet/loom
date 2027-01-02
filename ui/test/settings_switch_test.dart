@@ -16,7 +16,7 @@ void main() {
   for (final (page, title, key, initial) in [
     ("chats", "Combine networks", "combined", true),
     // #241: room changes in a chat are off until asked for.
-    ("chats", "Show chat changes", "roomChanges", false),
+    ("appearance", "Show room events", "roomChanges", false),
     ("privacy", "Private Matrix receipts", "privateReceipts", false),
   ]) {
     testWidgets("$title has a working switch before it is ever changed", (
@@ -40,11 +40,27 @@ void main() {
       );
       check(toggle).findsOne();
       check(t.widget<Switch>(toggle).value).equals(initial);
+      await t.ensureVisible(toggle);
       await t.tap(toggle);
       await t.pumpAndSettle();
       check(t.widget<Switch>(toggle).value).equals(!initial);
       check(container.read(controlProvider(session)).value(key, initial))
           .equals(!initial);
+      if (key == "roomChanges") {
+        final Finder only = find.text("Matrix chats only");
+        await t.ensureVisible(only);
+        await t.tap(only);
+        await t.pumpAndSettle();
+        check(
+          container
+              .read(controlProvider(session))
+              .value("roomChangesMatrixOnly", false),
+        ).isTrue();
+        await t.ensureVisible(toggle);
+        await t.tap(toggle);
+        await t.pumpAndSettle();
+        check(only.hitTestable()).findsNothing();
+      }
     });
   }
 }

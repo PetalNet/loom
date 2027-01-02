@@ -63,7 +63,7 @@ Future<void> _settings(WidgetTester tester, {double width = 390}) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _tap(WidgetTester tester, String text) async {
+Future<void> _reveal(WidgetTester tester, String text) async {
   // The test font is wide enough to wrap the menu's details, which can put
   // its last rows below the fold.
   if (find.text(text).evaluate().isEmpty) {
@@ -81,6 +81,10 @@ Future<void> _tap(WidgetTester tester, String text) async {
     await tester.drag(find.byType(Scrollable).first, Offset(0, -under - 48));
     await tester.pumpAndSettle();
   }
+}
+
+Future<void> _tap(WidgetTester tester, String text) async {
+  await _reveal(tester, text);
   await tester.tap(find.text(text).first);
   await tester.pumpAndSettle();
 }
@@ -170,6 +174,8 @@ void main() {
         "invisible": "Privacy",
         "read receipts": "Privacy",
         "Tapback": "Reactions",
+        "show room events": "Appearance",
+        "show chat changes": "Appearance",
         "Snapchat": "Chat accounts",
         "swipe": "Swipe actions",
         "Secret preview": "No matching settings",
@@ -389,6 +395,7 @@ void main() {
   ) async {
     await _settings(t);
     await _tap(t, "Appearance");
+    await _reveal(t, "Combine networks");
     await t.tap(find.text("Combine networks"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
@@ -542,7 +549,8 @@ void main() {
     // Nothing to choose while the system decides, so the row is gone, not
     // greyed out.
     check(dark.evaluate()).isEmpty();
-    check(find.byType(Switch).evaluate().length).equals(2);
+    // System theme, haptics and room events remain available.
+    check(find.byType(Switch).evaluate().length).equals(3);
     await t.pageBack();
     await t.pumpAndSettle();
     await t.scrollUntilVisible(
@@ -614,6 +622,7 @@ void main() {
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
     await _tap(t, "Appearance");
+    await _reveal(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     // It arrives tinted with the page: no fade in after the slide.
@@ -632,6 +641,7 @@ void main() {
     // Following the link again points it out again.
     await t.pageBack();
     await t.pumpAndSettle();
+    await _reveal(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 60));
@@ -659,6 +669,7 @@ void main() {
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
     await _tap(t, "Appearance");
+    await _reveal(t, "Combine networks");
     await t.tap(find.text("Combine networks"));
     await t.pump();
     // Once the page is in: the link row on Appearance has the same title.
@@ -669,6 +680,7 @@ void main() {
     await t.pageBack();
     await t.pumpAndSettle();
     // A link about a choice between rows tints the whole group together.
+    await _reveal(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     // Once the page is in: the link row on Appearance has the same title.
@@ -693,6 +705,7 @@ void main() {
     final ColorScheme colors = Theme.of(t.element(find.byType(SettingsPage)))
         .colorScheme;
     await _tap(t, "Appearance");
+    await _reveal(t, "Notification previews");
     await t.tap(find.text("Notification previews"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 2900));
