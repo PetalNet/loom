@@ -319,7 +319,6 @@ class _GradientSlider extends StatelessWidget {
                 activeTrackColor: Colors.transparent,
                 inactiveTrackColor: Colors.transparent,
                 thumbColor: s.surface,
-                overlayColor: s.primary.withValues(alpha: .14),
                 thumbShape: const RoundSliderThumbShape(
                   enabledThumbRadius: 9,
                   elevation: 2,

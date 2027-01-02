@@ -300,10 +300,14 @@ ThemeData theme({
     fontFamily: textFamily,
     fontFamilyFallback: const [emojiFamily],
     scaffoldBackgroundColor: scheme.surface,
-    // M3 hover state layer: onSurface at 8% (filled buttons use their own
-    // content colour through their styles). Ink clips to each element's
-    // own shape; hover never splashes.
+    // M3's state layers: onSurface at 8% for hover, 10% for focus and press
+    // (buttons use their own content colour through their styles). Left out,
+    // the last three are Material 2's greys. Ink clips to each element's own
+    // shape; hover never splashes.
     hoverColor: scheme.onSurface.withValues(alpha: .08),
+    focusColor: scheme.onSurface.withValues(alpha: .1),
+    highlightColor: scheme.onSurface.withValues(alpha: .1),
+    splashColor: scheme.onSurface.withValues(alpha: .1),
     // Ripples answer a finger. On a computer a press only fills the element.
     splashFactory: onComputer ? NoSplash.splashFactory : null,
     listTileTheme: ListTileThemeData(
