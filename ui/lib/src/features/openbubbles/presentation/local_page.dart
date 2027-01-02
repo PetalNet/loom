@@ -173,9 +173,13 @@ class _EngineSetupState extends State<_EngineSetup> {
       if (!mounted) return;
       setState(() {
         _state = _Engine.missing;
-        _error = error is PlatformException && error.code == "wrong_engine"
-            ? "That file doesn’t match the required OpenBubbles engine. Choose the file named above."
-            : "Loom couldn’t import the engine. Check the file and try again.";
+        _error = switch (error is PlatformException ? error.code : null) {
+          "wrong_version" => "This library may be from a different version. Choose an unmodified OpenBubbles 1.15.0 APK (build 20002229).",
+          "missing_arm64_split" => "The arm64 library is missing. Choose the full split bundle or arm64 split APK for OpenBubbles 1.15.0 (build 20002229).",
+          "unsafe_archive" => "Loom couldn’t read that archive safely. Choose an unmodified APK, split bundle or engine file.",
+          "wrong_engine" => "That file doesn’t match the OpenBubbles 1.15.0 engine. Choose the original APK, split bundle or engine file.",
+          _ => "Android couldn’t read that file. Copy it to local storage on this phone and try again.",
+        };
       });
     }
   }
@@ -183,52 +187,65 @@ class _EngineSetupState extends State<_EngineSetup> {
   @override
   Widget build(BuildContext context) {
     if (_state == _Engine.ready) return const _Connection();
-    return SettingsGroup("Live messaging", [
-      switch (_state) {
-        _Engine.unsupported => const SettingsRow(
-          "Live messaging requires an ARM64 Android phone",
-          detail: "You can still read chat backups here.",
-        ),
-        _Engine.failed => SettingsRow(
-          "Couldn’t check the OpenBubbles engine",
-          detail: "Tap to retry.",
-          onTap: () {
-            setState(() => _state = _Engine.checking);
-            unawaited(_check());
-          },
-        ),
-        _Engine.missing => SettingsRow(
-          "Import OpenBubbles engine",
-          detail:
-              "Choose $_file on this phone. Loom verifies and saves it for future use. You can read backups without it.",
-          onTap: _pick,
-        ),
-        _ => SettingsRow(
-          _state == _Engine.importing
-              ? "Importing engine…"
-              : "Checking engine…",
-          leading: const SizedBox.square(
-            dimension: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
-        ),
-      },
-      if (_error case final message? when _state == _Engine.missing)
-        Semantics(
-          liveRegion: true,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              message,
-              style: type(
-                14,
-                FontWeight.w500,
-                Theme.of(context).colorScheme.error,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsGroup("Live messaging", [
+          switch (_state) {
+            _Engine.unsupported => const SettingsRow(
+              "Live messaging requires an ARM64 Android phone",
+              detail: "You can still read chat backups here.",
+            ),
+            _Engine.failed => SettingsRow(
+              "Couldn’t check the OpenBubbles engine",
+              detail: "Tap to retry.",
+              onTap: () {
+                setState(() => _state = _Engine.checking);
+                unawaited(_check());
+              },
+            ),
+            _Engine.missing => SettingsRow(
+              "Import OpenBubbles 1.15.0",
+              leading: const Icon(Symbols.upload_file_rounded),
+              detail:
+                  "Choose the APK (build 20002229), split bundle (.apks, .xapk or .zip), or $_file. Loom verifies the arm64 library on this phone. You can read backups without it.",
+              onTap: _pick,
+            ),
+            _ => SettingsRow(
+              _state == _Engine.importing
+                  ? "Extracting and verifying engine…"
+                  : "Checking OpenBubbles engine…",
+              detail: _state == _Engine.importing
+                  ? "Reading the arm64 library on this phone."
+                  : null,
+              leading: const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
-          ),
+          },
+          if (_error case final message? when _state == _Engine.missing)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  message,
+                  style: type(
+                    14,
+                    FontWeight.w500,
+                    Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+            ),
+        ]),
+        const SettingsNote(
+          Symbols.info_rounded,
+          "Loom isn’t affiliated with OpenBubbles or Apple. It only reads the local copy you choose and never downloads or includes OpenBubbles.",
         ),
-    ]);
+      ],
+    );
   }
 }
 

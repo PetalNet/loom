@@ -24,7 +24,7 @@ void main() {
   const picker = MethodChannel("dev.petalnet.loom/engine_file");
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
   final Finder connect = find.text("Set up or reconnect iMessage");
-  final Finder pick = find.text("Import OpenBubbles engine");
+  final Finder pick = find.text("Import OpenBubbles 1.15.0");
 
   testWidgets(
     "signed-out users cannot access local settings or start the engine",
@@ -89,6 +89,24 @@ void main() {
     check(connect).findsNothing();
     check(find.textContaining("ARM64")).findsOne();
   });
+  for (final (code, help) in [
+    ("wrong_version", "different version"),
+    ("missing_arm64_split", "full split bundle"),
+    ("unsafe_archive", "archive safely"),
+    ("engine_unavailable", "local storage"),
+  ]) {
+    testWidgets("archive picker explains $code and stays locked", (t) async {
+      await open(t, (call) async {
+        if (call.method == "status") return "missing";
+        throw PlatformException(code: code, message: "private path");
+      });
+      await t.tap(pick);
+      await t.pumpAndSettle();
+      check(find.textContaining(help)).findsOne();
+      check(find.textContaining("private path")).findsNothing();
+      check(connect).findsNothing();
+    });
+  }
 
   testWidgets("cancellation leaves setup locked without an error", (t) async {
     final calls = <String>[];
