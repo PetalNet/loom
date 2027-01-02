@@ -41,6 +41,7 @@ import "../../composer/data/pasted_image.dart";
 import "../../composer/presentation/attach_panel.dart";
 import "../../composer/presentation/emoji_panel.dart";
 import "../../composer/presentation/poll_form.dart";
+import "../../composer/presentation/schedule.dart";
 import "../../media/presentation/review.dart";
 import "../../networks/chat_adapter.dart";
 import "../../networks/matrix_chat.dart";
@@ -141,6 +142,16 @@ class ComposerBar extends HookConsumerWidget {
         if (c.mounted) await c.openPage<void>(const VoiceNoteSettings());
       } else if (c.mounted) {
         await composer.dictate(speech);
+      }
+    }
+
+    final bool scheduling =
+        !kIsWeb && thread == null && session is PieceStorage;
+    Future<void> schedule() async {
+      final String draft = text.draft.text;
+      final DateTime? at = await scheduleTime(c, p.name, route.network, draft);
+      if (c.mounted && at != null) {
+        await composer.schedule(route.roomId, draft, at);
       }
     }
 
@@ -576,6 +587,8 @@ class ComposerBar extends HookConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (scheduling)
+          ScheduleLine(session: session, route: route, name: p.name),
         if (state.error != null || command is MutationError)
           _ErrorLine(state.error),
         // A voice note is one item and the bar itself: no row for it
@@ -801,12 +814,28 @@ class ComposerBar extends HookConsumerWidget {
                           outgoing != null &&
                           parts != null &&
                           parts.delivery.isNotEmpty;
+                      final bool later =
+                          scheduling &&
+                          typed &&
+                          !busy &&
+                          !state.hasMedia &&
+                          state.editing == null &&
+                          state.reply == null &&
+                          !directed;
                       return HoldOption(
-                        label: directed ? "Delivery" : "Dictate",
-                        icon: directed
+                        label: later
+                            ? "Schedule send"
+                            : directed
+                            ? "Delivery"
+                            : "Dictate",
+                        icon: later
+                            ? Symbols.schedule_send_rounded
+                            : directed
                             ? Symbols.send_rounded
                             : Symbols.speech_to_text_rounded,
-                        onPick: directed
+                        onPick: later
+                            ? () => unawaited(schedule())
+                            : directed
                             ? () => unawaited(chooseDelivery())
                             : speech == null ||
                                   state.recording ||
