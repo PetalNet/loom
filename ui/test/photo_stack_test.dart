@@ -245,6 +245,7 @@ void main() {
     WidgetTester t,
     List<Event> events, {
     Size size = const Size(440, 800),
+    bool agent = false,
   }) async {
     await t.binding.setSurfaceSize(size);
     addTearDown(() => t.binding.setSurfaceSize(null));
@@ -263,7 +264,12 @@ void main() {
           ).overrideWith((ref) => AsyncData(ref.watch(_feed))),
         ],
         child: MaterialApp(
-          home: Conversation(person: person, initialRoom: room),
+          home: Conversation(
+            person: agent
+                ? person.copyWith(agent: true, kind: Kind.agents)
+                : person,
+            initialRoom: room,
+          ),
         ),
       ),
     );
@@ -396,6 +402,39 @@ void main() {
       await t.pumpWidget(const SizedBox());
     }
   });
+
+  testWidgets(
+    "agent photos stand alone, with captions below single images and stacks",
+    (t) async {
+      for (final stacked in [false, true]) {
+        await show(t, [
+          event("prompt", 0, photo: false, own: true),
+          event("one", 2, caption: "The pier", own: true),
+          if (stacked) event("two", 3, own: true),
+        ], agent: true);
+        final Finder caption = find.text("The pier", findRichText: true).first;
+        final Rect image = t.getRect(
+          find.byType(stacked ? PhotoStack : MediaView).first,
+        );
+        check(t.getRect(caption).top).isGreaterThan(image.bottom);
+        check(t.getRect(caption).left).isCloseTo(image.left, .01);
+        final Finder bubble = find
+            .ancestor(
+              of: caption,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Container &&
+                    w.decoration is BoxDecoration &&
+                    (w.decoration! as BoxDecoration).borderRadius != null,
+              ),
+            )
+            .first;
+        check((t.widget<Container>(bubble).decoration! as BoxDecoration).color)
+            .isNull();
+        await t.pumpWidget(const SizedBox());
+      }
+    },
+  );
 
   testWidgets("a caption sits under its photo, which keeps its own shape", (
     t,
@@ -944,12 +983,10 @@ void main() {
       ]);
       check(find.byType(PhotoStack).evaluate()).length.equals(1);
       check(cells.evaluate()).length.equals(2);
-      check(
-        find.text("Two park photos", findRichText: true).evaluate(),
-      ).length.equals(1);
-      check(
-        find.textContaining("[Attachment]", findRichText: true).evaluate(),
-      ).isEmpty();
+      check(find.text("Two park photos", findRichText: true).evaluate()).length
+          .equals(1);
+      check(find.textContaining("[Attachment]", findRichText: true).evaluate())
+          .isEmpty();
     },
   );
 }
