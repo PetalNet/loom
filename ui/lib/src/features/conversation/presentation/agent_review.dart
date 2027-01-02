@@ -154,7 +154,6 @@ class _Review extends HookWidget {
   @override
   Widget build(BuildContext c) {
     final ValueNotifier<bool> copied = useState(false);
-    final ColorScheme cs = Theme.of(c).colorScheme;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
@@ -201,37 +200,7 @@ class _Review extends HookWidget {
                   child: SelectionArea(
                     child: ListView.builder(
                       itemCount: lines.length,
-                      itemBuilder: (c, i) {
-                        final String text = lines[i];
-                        final Color color = text.startsWith("+")
-                            ? cs.primaryContainer
-                            : text.startsWith("-")
-                            ? cs.errorContainer
-                            : text.startsWith("@@")
-                            ? cs.surfaceContainerHigh
-                            : cs.surface;
-                        final Color ink = text.startsWith("+")
-                            ? cs.onPrimaryContainer
-                            : text.startsWith("-")
-                            ? cs.onErrorContainer
-                            : cs.onSurface;
-                        return Container(
-                          color: color,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 3,
-                          ),
-                          child: Text(
-                            text,
-                            textDirection: TextDirection.ltr,
-                            style: TextStyle(
-                              fontFamily: "IBM Plex Mono",
-                              fontSize: 13,
-                              color: ink,
-                            ),
-                          ),
-                        );
-                      },
+                      itemBuilder: (c, i) => diffLine(c, lines[i]),
                     ),
                   ),
                 ),
@@ -250,4 +219,29 @@ class _Review extends HookWidget {
       ..add(DiagnosticsProperty<AgentDiff>("diff", diff))
       ..add(DiagnosticsProperty<VoidCallback>("close", close));
   }
+}
+
+Widget diffLine(BuildContext c, String text) {
+  final ColorScheme cs = Theme.of(c).colorScheme;
+  final Color color = text.startsWith("+")
+      ? cs.primaryContainer
+      : text.startsWith("-")
+      ? cs.errorContainer
+      : text.startsWith("@@")
+      ? cs.surfaceContainerHigh
+      : cs.surface;
+  final Color ink = text.startsWith("+")
+      ? cs.onPrimaryContainer
+      : text.startsWith("-")
+      ? cs.onErrorContainer
+      : cs.onSurface;
+  return Container(
+    color: color,
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+    child: Text(
+      text,
+      textDirection: TextDirection.ltr,
+      style: TextStyle(fontFamily: "IBM Plex Mono", fontSize: 13, color: ink),
+    ),
+  );
 }

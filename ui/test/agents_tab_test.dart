@@ -285,6 +285,76 @@ void main() {
         .equals('{"v":1,"action":"revert_clear","event_id":"in-1"}');
   });
 
+  testWidgets("Gallery indexes enabled widgets and trusted file changes", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Agents");
+    final AddressBook book = ProviderScope.containerOf(
+      t.element(find.byType(LoomApp)),
+      listen: false,
+    ).read(addressBookProvider(session));
+    const table =
+        '{"dev.petalnet.loom.ui":{"v":1,"id":"report","piece":"table","title":"Weekly totals","rev":1,"data":{"columns":["Day","Count"],"rows":[["Monday",45]]}}}';
+    session
+      ..receive(
+        _room,
+        "Table fallback",
+        DateTime.utc(2026, 12, 31),
+        sender: _agent,
+        agentParts: table,
+      )
+      ..receive(
+        _room,
+        "File fallback",
+        DateTime.utc(2026, 12, 31, 1),
+        sender: _agent,
+        agentParts: r'{"dev.petalnet.loom.run":{"v":1,"diffs":[{"file":"library.dart","status":"modified","patch":"-old\n+new"}]}}',
+      );
+    await t.pumpAndSettle();
+    await window(t, "Gallery");
+    check(find.text("Weekly totals")).findsNothing();
+    check(find.text("library.dart")).findsOne();
+    await book.setPiecesEnabled(_room, on: true);
+    await t.pumpAndSettle();
+    await window(t, "Sort outputs");
+    await pick(t, "By kind");
+    await pick(t, "Tables");
+    check(find.text("library.dart")).findsNothing();
+    await pick(t, "Weekly totals");
+    check(find.text("Monday")).findsOne();
+    check(session.sent).isEmpty();
+  });
+
+  testWidgets("wide Gallery keeps results beside an inspected patch", (
+    t,
+  ) async {
+    final session = _Prompts();
+    await open(t, session);
+    t.view.physicalSize = const Size(1280, 800);
+    await t.pumpAndSettle();
+    await window(t, "Agents");
+    session.receive(
+      _room,
+      "File fallback",
+      DateTime.utc(2026, 12, 31),
+      sender: _agent,
+      agentParts: r'{"dev.petalnet.loom.run":{"v":1,"diffs":[{"file":"library.dart","status":"modified","patch":"@@ -1 +1 @@\n-old\n+new"}]}}',
+    );
+    await t.pumpAndSettle();
+    await window(t, "Gallery");
+    await pick(t, "library.dart");
+    check(t.getCenter(find.byTooltip("List view")).dy).isLessThan(120);
+    check(t.getCenter(find.text("library.dart").first).dx)
+        .isLessThan(t.getCenter(find.text("Jump to chat")).dx);
+    await pick(t, "Jump to chat");
+    // The inbox preview is still visible in the left pane.
+    check(t.getCenter(find.text("File fallback").last).dx).isGreaterThan(420);
+    check(find.text("Jump to chat")).findsNothing();
+    check(session.sent).isEmpty();
+  });
+
   testWidgets("Gallery follows trusted revisions and asks without sending", (
     t,
   ) async {
@@ -308,12 +378,15 @@ void main() {
     check(find.text("New plan")).findsOne();
     check(find.text("Old plan")).findsNothing();
     check(find.text("Untrusted")).findsNothing();
+    await pick(t, "New plan");
     await window(t, "Pin");
+    await window(t, "Close preview");
     await window(t, "List view");
     check(find.byTooltip("Unpin")).findsOne();
     await t.enterText(find.byType(EditableText).last, "unmatched");
     await t.pumpAndSettle();
     check(find.text("New plan")).findsNothing();
+    await pick(t, "Clear filters");
     await t.enterText(find.byType(EditableText).last, "new");
     await t.pumpAndSettle();
     await pick(t, "New plan");
