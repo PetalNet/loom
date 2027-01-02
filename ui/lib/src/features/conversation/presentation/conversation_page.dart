@@ -353,6 +353,8 @@ class ChatPage extends HookConsumerWidget {
                               // actions never draw over the header.
                               Positioned.fill(
                                 child: Overlay.wrap(
+                                  // The timeline paints under the glass composer.
+                                  clipBehavior: Clip.none,
                                   child: ChatMessages(
                                     behind: behind,
                                     keyboard: keyboard,

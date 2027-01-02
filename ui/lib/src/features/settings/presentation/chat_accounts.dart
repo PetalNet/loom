@@ -28,10 +28,12 @@ import "../../../components/identity.dart";
 import "../../../components/network_mark.dart";
 import "../../../components/settings_rows.dart";
 import "../../conversation/application/outgoing_typing.dart";
+import "../../conversation/presentation/open_chat.dart";
 import "../../networks/network_limits.dart";
 import "../../networks/registry.dart" show roomMapProvider;
 import "../../openbubbles/application/network.dart";
 import "../../openbubbles/presentation/local_page.dart";
+import "../../people/application/people.dart";
 import "../../push/application/push.dart" show pushSupported;
 import "../../push/presentation/notification_settings.dart";
 import "../../session/application/account.dart";
@@ -125,9 +127,14 @@ class ChatAccounts extends ConsumerWidget {
         if (p.account(room.id) case final String key)
           key: p.scopeNetwork(key) ?? networkOf(room.network),
     };
+    final history = <RoomSummary>[];
     final unresolved = <Network, List<RoomSummary>>{};
     for (final room in rooms) {
       if (p.account(room.id) == null) {
+        if (room.localBridge && !room.invite && !room.isSpace) {
+          history.add(room);
+          continue;
+        }
         (unresolved[networkOf(room.network)] ??= []).add(room);
       }
     }
@@ -168,6 +175,15 @@ class ChatAccounts extends ConsumerWidget {
               for (final entry in accounts.entries)
                 accountRow(entry.key, entry.value),
             ]),
+            if (history.isNotEmpty)
+              SettingsGroup(null, [
+                SettingsRow(
+                  "Local bridge history",
+                  detail: "${_count(history.length)} · On other devices",
+                  leading: const Icon(Symbols.history_rounded),
+                  onTap: () => c.openPage<void>(const _LocalHistory()),
+                ),
+              ]),
             if (unresolved.isNotEmpty) ...[
               SettingsGroup(noAccountTitle, [
                 for (final group in unresolved.entries)
@@ -185,6 +201,55 @@ class ChatAccounts extends ConsumerWidget {
               "Assignments change preferences on this device only. Messages keep their original destination.",
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LocalHistory extends ConsumerWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext c, WidgetRef ref) {
+    final LoomSession session = ref.watch(currentSessionProvider);
+    final Control p = ref.watch(controlProvider(session));
+    final Map<String, Contact> contacts = {
+      for (final chat
+          in ref.watch(contactsProvider(session)).value ?? const <Contact>[])
+        for (final route in chat.routes) route.roomId: chat,
+    };
+    final List<RoomSummary> rooms = [
+      for (final room
+          in ref.watch(roomMapProvider(session)).value?.values ??
+              const <RoomSummary>[])
+        if (room.localBridge &&
+            !room.invite &&
+            !room.isSpace &&
+            p.account(room.id) == null)
+          room,
+    ];
+    return Scaffold(
+      appBar: AppBar(title: const Text("Local bridge history")),
+      body: SafeArea(
+        child: ListView.builder(
+          itemCount: rooms.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return const SettingsNote(Symbols.info_rounded, localBridgeLine);
+            }
+            final RoomSummary room = rooms[index - 1];
+            final Contact? chat = contacts[room.id];
+            final Network network = networkOf(room.network);
+            return SettingsRow(
+              chatName(room),
+              leading: Mark(network, size: 36),
+              detail: network.label,
+              onTap: chat == null
+                  ? null
+                  : () => openChat(c, chat, room: room.id),
+            );
+          },
         ),
       ),
     );

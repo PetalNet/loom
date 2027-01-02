@@ -17,6 +17,9 @@ typedef BridgeBotList = ({
   /// The bots Loom manages, by name.
   List<BridgeBot> managed,
 
+  /// Hidden from the inbox, but not verified for management commands.
+  List<({RoomSummary room, Contact chat})> other,
+
   /// Bots the person added whose chat is gone, or is not with the bot alone
   /// any more: the bot's Matrix ID by room. They get no buttons.
   Map<String, String> held,
@@ -53,23 +56,28 @@ AsyncValue<BridgeBotList> watchBridgeBots(WidgetRef ref, LoomSession session) {
   );
   final Set<String> ownIds = {for (final b in own) b.userId};
   return ref.watch(roomMapProvider(session)).derive((rooms) {
+    final other = <({RoomSummary room, Contact chat})>[];
+    final Map<String, Contact> byRoom = {
+      for (final chat in chats)
+        for (final route in chat.routes) route.roomId: chat,
+    };
     final managed = <BridgeBot>[];
     final candidates = <BridgeBot>[];
     final started = <String>{};
     final present = <String>{};
     for (final RoomSummary room in rooms.values) {
       final String? bot = managedBot(room, added: added[room.id], own: ownIds);
+      if (room.invite) continue;
+      final Contact? chat = byRoom[room.id];
+      if (chat == null) continue;
+      if (bot == null && room.isBridgeBot && !added.containsKey(room.id)) {
+        other.add((room: room, chat: chat));
+      }
+      final String? id = bot ?? room.loneMember;
+      if (id == null) continue;
       if (bot != null) {
         started.add(bot);
         present.add(room.id);
-      }
-      final String? id = bot ?? room.loneMember;
-      if (id == null || room.invite) continue;
-      final Contact? chat = chats
-          .where((p) => p.routes.any((r) => r.roomId == room.id))
-          .firstOrNull;
-      if (chat == null) continue;
-      if (bot != null) {
         managed.add((
           room: room,
           chat: chat,
@@ -85,6 +93,7 @@ AsyncValue<BridgeBotList> watchBridgeBots(WidgetRef ref, LoomSession session) {
         a.chat.name.toLowerCase().compareTo(b.chat.name.toLowerCase());
     return (
       managed: managed..sort(byName),
+      other: other,
       held: {
         for (final MapEntry(:key, :value) in added.entries)
           if (!present.contains(key)) key: value,

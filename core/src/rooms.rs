@@ -444,8 +444,11 @@ impl LoomClient {
         // wrong people.
         let accounts = bridge_accounts(&self.client).await;
         for room in self.client.get_dm_rooms(&user) {
-            // Sync lists it now, so it is a chat like any other.
-            started.retain(|id| id != room.room_id());
+            // A bot's DM listing can arrive before its invitation or join.
+            // Keep the creation receipt until the bot itself is confirmed.
+            if !guarded {
+                started.retain(|id| id != room.room_id());
+            }
             if guarded && portal(&room).await? {
                 continue;
             }
@@ -465,14 +468,26 @@ impl LoomClient {
                 return Ok(id.to_string());
             }
         }
-        if guarded && let Some(id) = self.invited_back(&user, &started).await? {
-            return Ok(id.to_string());
+        if guarded {
+            // Do not repeat createRoom (or invite) while a previous room
+            // is waiting for membership verification. Leaving it explicitly
+            // allows a fresh start.
+            started.retain(|id| {
+                self.client.get_room(id).is_none_or(|room| {
+                    !matches!(room.state(), RoomState::Left | RoomState::Banned)
+                        && !room.is_tombstoned()
+                })
+            });
+            ensure!(started.is_empty(), "waiting for the bot chat to sync");
+            if let Some(id) = self.invited_back(&user, &started).await? {
+                return Ok(id.to_string());
+            }
         }
         let (room, left) = self.created_direct(&user, &accounts, &mut started).await?;
         let id = room.room_id().to_owned();
-        self.encrypted(room).await?;
-        // Before anything else can fail.
+        // Record the outcome before any further fallible work.
         *started = vec![id.clone()];
+        self.encrypted(room).await?;
         self.listed_direct(&id, &user, left).await?;
         Ok(id.to_string())
     }

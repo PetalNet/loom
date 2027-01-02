@@ -56,6 +56,7 @@ class LinkCard extends HookConsumerWidget {
     required this.links,
     required this.ink,
     required this.text,
+    this.inset = true,
     super.key,
   });
 
@@ -66,6 +67,7 @@ class LinkCard extends HookConsumerWidget {
   /// The bubble's text colour, which the hairlines take.
   final Color ink;
   final Widget text;
+  final bool inset;
 
   static const width = 344.0;
 
@@ -74,6 +76,7 @@ class LinkCard extends HookConsumerWidget {
     super.debugFillProperties(properties);
     properties
       ..add(IterableProperty("links", links))
+      ..add(FlagProperty("inset", value: inset, ifTrue: "inset"))
       ..add(ColorProperty("ink", ink));
   }
 
@@ -134,7 +137,9 @@ class LinkCard extends HookConsumerWidget {
       [...links, ...?previews, brightness],
     );
     final List<_Loaded> all = [...?useFuture(loaded).data?.nonNulls];
-    final body = Padding(padding: bubblePadding, child: text);
+    final Widget body = inset
+        ? Padding(padding: bubblePadding, child: text)
+        : text;
     // The text alone until then: its links are already tappable.
     if (all.isEmpty) return body;
     final bool whole = links.first.whole;

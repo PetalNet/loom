@@ -729,6 +729,19 @@ void main() {
     check(find.text("Can't load your chats").evaluate()).length.equals(1);
   });
 
+  testWidgets(
+    "a bridge chat without a verified peer remains reachable without commands",
+    (t) async {
+      final session = _Bridged()..member = null;
+      await _bridges(t, session);
+      check(find.text("Other bridge chats").evaluate()).length.equals(1);
+      check(find.text("Signal bridge bot").evaluate()).length.equals(1);
+      check(find.text("mautrix bot manager").evaluate()).isEmpty();
+      check(session.asked).isEmpty();
+      check(session.sent).isEmpty();
+    },
+  );
+
   // Anyone can write "I am a bridge bot" into their own membership event.
   testWidgets("a member that only calls itself a bridge bot is not managed", (
     t,

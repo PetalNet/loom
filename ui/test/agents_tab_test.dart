@@ -6,6 +6,7 @@ import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/components/agent_badge.dart";
 import "package:loom_ui_shell/src/components/unread_dot.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/agent_turn.dart";
+import "package:loom_ui_shell/src/features/conversation/presentation/sender_face.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -57,6 +58,39 @@ void main() {
   Finder badge() => find.byWidgetPredicate(
     (w) => w is Semantics && w.properties.label == "Agent",
   );
+
+  testWidgets("agent byline and linked prose share one column", (t) async {
+    const room = "!weekenders-matrix:example.org";
+    final session = _Prompts();
+    await open(t, session);
+    await window(t, "Channels");
+    await t.tap(find.text("Weekend walks").hitTestable().first);
+    await t.pumpAndSettle();
+    final at = DateTime.utc(2027);
+    session
+      ..receive(room, "I found the trail.", at, sender: _agent)
+      ..receive(
+        room,
+        "Map https://example.org/trail",
+        at.add(const Duration(seconds: 1)),
+        sender: _agent,
+      );
+    await t.pumpAndSettle();
+    final Finder turns = find.byType(AgentTurn);
+    check(turns.evaluate().length).equals(2);
+    final Finder face = find.byType(SenderFace).last;
+    final Finder byline = find
+        .textContaining(RegExp("marquee", caseSensitive: false))
+        .last;
+    check(t.getCenter(face).dy).equals(t.getCenter(byline).dy);
+    for (final words in [
+      "I found the trail.",
+      "Map https://example.org/trail",
+    ]) {
+      check(t.getTopLeft(find.text(words, findRichText: true).last).dx)
+          .equals(t.getTopLeft(byline).dx);
+    }
+  });
 
   testWidgets("child stop and staged undo use only their advertised targets", (
     t,

@@ -77,6 +77,20 @@ class BridgeManager extends ConsumerWidget {
                           onTap: () => unawaited(_remove(c, ref, room, id)),
                         ),
                     ]),
+                  if (bots.other.isNotEmpty)
+                    SettingsGroup("Other bridge chats", [
+                      for (final item in bots.other)
+                        SettingsRow(
+                          key: ValueKey(item.room.id),
+                          item.room.name,
+                          detail: "Open chat · Bot access unverified",
+                          leading: const Icon(
+                            Symbols.chat_bubble_outline_rounded,
+                          ),
+                          onTap: () =>
+                              openChat(c, item.chat, room: item.room.id),
+                        ),
+                    ]),
                   if (bots.unstarted.isNotEmpty)
                     SettingsGroup("Without a bot chat", [
                       for (final bot in bots.unstarted)
@@ -180,7 +194,7 @@ class BridgeStartRow extends HookConsumerWidget {
           openChat(c, chat, room: room);
         }
       } on Object {
-        if (c.mounted) notice.value = "Couldn’t start the chat. Try again.";
+        if (c.mounted) notice.value = "Couldn’t verify a private chat with this bot. Check your existing chats before trying again.";
       } finally {
         if (c.mounted) busy.value = false;
       }
@@ -284,7 +298,7 @@ class _AddBot extends HookConsumerWidget {
         if (c.mounted) Navigator.pop(c);
       } on Object {
         if (c.mounted) {
-          notice.value = "Couldn’t reach the server to check. Try again.";
+          notice.value = "Couldn’t verify a private chat with this bot. Check your existing chats before trying again.";
         }
       } finally {
         if (c.mounted) busy.value = false;

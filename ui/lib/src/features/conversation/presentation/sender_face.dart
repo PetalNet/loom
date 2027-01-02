@@ -28,22 +28,29 @@ Widget withFace({
   status: status,
   own: own,
   child: face
-      ? faceRow(
-          shown
-              ? SizedBox(
-                  key: faceKey,
-                  child: _agentFace(
-                    e.sender,
-                    SenderFace(
-                      name: eventSenderLabel(e),
-                      avatar: e.senderAvatar,
-                    ),
-                  ),
-                )
-              : const SizedBox(width: 28),
-          child,
-        )
+      ? faceRow(shown ? _face(e, faceKey) : const SizedBox(width: 28), child)
       : child,
+);
+
+Widget _face(Event e, Key? faceKey) => SizedBox(
+  key: faceKey,
+  child: _agentFace(
+    e.sender,
+    SenderFace(name: eventSenderLabel(e), avatar: e.senderAvatar),
+  ),
+);
+
+/// Unboxed replies start at the byline. Keep the face on the same line
+/// as its name even when later replies in the run include attachments.
+Widget agentByline(Event e, Key? faceKey) => Padding(
+  padding: const EdgeInsets.only(top: 6, bottom: 3),
+  child: Row(
+    spacing: 8,
+    children: [
+      _face(e, faceKey),
+      Flexible(child: SenderName.text(e)),
+    ],
+  ),
 );
 
 Widget _agentFace(String? sender, Widget face) => sender == null
