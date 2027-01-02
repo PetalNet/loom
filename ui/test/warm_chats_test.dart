@@ -5,6 +5,7 @@ import "package:flutter/gestures.dart";
 import "package:flutter_test/flutter_test.dart" hide setUp, test, testWidgets;
 import "package:hooks_riverpod/hooks_riverpod.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/conversation_page.dart";
+import "package:loom_ui_shell/src/features/inbox/application/warm_chats.dart";
 import "package:loom_ui_shell/src/features/inbox/presentation/inbox_page.dart";
 import "package:loom_ui_shell/src/features/preview/application/preview.dart";
 import "package:loom_ui_shell/src/features/preview/data/mock_session.dart";
@@ -89,9 +90,7 @@ void main() {
     check(session.asked.length).isLessOrEqual(12);
   });
 
-  testWidgets("chats are loaded one after another, not all at once", (
-    t,
-  ) async {
+  testWidgets("chats are loaded one after another, not all at once", (t) async {
     final _Session session = await inbox(t);
     await t.pump(const Duration(milliseconds: 1010));
     check(session.asked.length).isLessOrEqual(2);
@@ -111,6 +110,34 @@ void main() {
     check(session.asked).isEmpty();
     await finger.up();
     await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets("a session restored while hidden defers speculative loads", (
+    t,
+  ) async {
+    await t.pumpWidget(const SizedBox());
+    final session = _Session();
+    final container = ProviderContainer.test(
+      overrides: previewOverrides(session),
+    );
+    void change(AppLifecycleState state) =>
+        t.binding.handleAppLifecycleStateChanged(state);
+    change(AppLifecycleState.inactive);
+    change(AppLifecycleState.hidden);
+    addTearDown(() {
+      if (t.binding.lifecycleState == AppLifecycleState.hidden) {
+        change(AppLifecycleState.inactive);
+      }
+      change(AppLifecycleState.resumed);
+    });
+    container.listen(warmChatsProvider(session), (_, _) {});
+    await t.pump();
+    await t.pump(const Duration(seconds: 3));
+    check(session.asked).isEmpty();
+    change(AppLifecycleState.inactive);
+    await t.pump();
+    await t.pump(const Duration(seconds: 3));
+    check(session.asked).contains("!ines-chat:example.org");
   });
 
   testWidgets("an app out of sight keeps no chats loaded", (t) async {

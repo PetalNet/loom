@@ -105,7 +105,7 @@ bool _unreadAmong(Ref ref, LoomSession session, Kind kind) {
 @riverpod
 DateTime codesTuckedBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
   ref.watch(
-        nowProvider(Tick.minute).select(
+        nowProvider(Tick.hour).select(
           (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
         ),
       ) *
@@ -117,7 +117,7 @@ DateTime codesTuckedBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
 @riverpod
 DateTime agentsQuietBefore(Ref ref) => DateTime.fromMillisecondsSinceEpoch(
   ref.watch(
-        nowProvider(Tick.minute).select(
+        nowProvider(Tick.hour).select(
           (now) => now.millisecondsSinceEpoch ~/ Duration.millisecondsPerHour,
         ),
       ) *

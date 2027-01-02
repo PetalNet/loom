@@ -13,6 +13,7 @@ import "../../../app/screens.dart";
 import "../../../app/theme.dart";
 import "../../../components/ago.dart";
 import "../../../components/settings_rows.dart";
+import "../../../shared/clock.dart";
 import "../../../shared/shown_id.dart";
 import "../../conversation/presentation/open_chat.dart";
 import "../../networks/down_networks.dart";
@@ -55,11 +56,21 @@ class BridgeDownPage extends HookConsumerWidget {
         }
       }
 
-      unawaited(look());
-      final timer = Timer.periodic(every, (_) => unawaited(look()));
+      Timer? timer;
+      final ProviderSubscription<bool> visibility = ref.listenManual(
+        screenVisibleProvider,
+        (_, visible) {
+          timer?.cancel();
+          if (!visible) return;
+          unawaited(look());
+          timer = Timer.periodic(every, (_) => unawaited(look()));
+        },
+        fireImmediately: true,
+      );
       return () {
         open = false;
-        timer.cancel();
+        visibility.close();
+        timer?.cancel();
       };
     }, [session]);
     final BridgeBotList? bots = watchBridgeBots(ref, session).value;
