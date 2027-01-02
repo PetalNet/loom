@@ -597,7 +597,7 @@ class _ServerMark extends StatelessWidget {
             style: type(
               size * .34,
               FontWeight.w600,
-              Color.lerp(initialInk, cs.onSecondaryContainer, selected)!,
+              Color.lerp(initialInk, cs.onSecondaryContainer, selected),
             ).copyWith(height: 1),
           )
         : Icon(
