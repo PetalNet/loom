@@ -21,6 +21,7 @@ import 'upstream/lib.dart' as u;
 abstract interface class OpenBubblesRuntimeBackend {
   Future<u.PushMessage?> next();
   Future<List<String>> currentHandles();
+  Future<void> reregister();
   Future<bool> send(u.MessageInst message);
   Future<bool?> sendControl(
       u.MessageInst message, Future<String> Function() authorize);
@@ -733,6 +734,17 @@ class OpenBubblesRuntime {
     if (space != null && !space.isCompleted) space.complete();
   }
 
+  /// Ask the existing IDS manager to refresh. The receive loop owns the
+  /// actual registration state and fresh handles. Disposal joins this lane.
+  Future<void> reregister() => _enqueue(() async {
+        try {
+          await _backend.reregister();
+        } catch (_) {
+          throw const OpenBubblesSessionException('reregister_failed');
+        }
+        _checkRunning();
+      });
+
   Future<void> _enqueue(Future<void> Function() action) {
     final result = _sendTail.then((_) async {
       _checkRunning();
@@ -1061,6 +1073,9 @@ class _OriginalRuntimeBackend implements OpenBubblesRuntimeBackend {
     return u.send(
         state: state.client, local: state.localBroadcast, msg: outbound);
   }
+
+  @override
+  Future<void> reregister() => u.doReregister(state: state.client);
 
   @override
   Future<List<String>> currentHandles() => u.getHandles(state: state.client);

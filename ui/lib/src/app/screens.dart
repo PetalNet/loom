@@ -61,6 +61,16 @@ Widget settingsPage({String? initialPage}) => Deferred(
   builder: (_) => settings.SettingsPage(initialPage: initialPage),
 );
 
+Widget localApplePage() => Deferred(
+  library: settingsLibrary,
+  builder: (_) => settings.LocalIMessagePage(),
+);
+
+Widget continueApplePage(String sender, String recipient) => Deferred(
+  library: settingsLibrary,
+  builder: (_) => settings.DirectPage(sender: sender, recipient: recipient),
+);
+
 /// What is wrong with the networks that are down.
 Widget bridgeDownPage() => Deferred(
   library: settingsLibrary,

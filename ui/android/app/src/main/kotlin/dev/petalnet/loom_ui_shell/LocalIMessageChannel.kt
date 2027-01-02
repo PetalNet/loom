@@ -71,7 +71,7 @@ class LocalIMessageChannel(private val activity: Activity) {
                     // worker window. Return the durable snapshot on next poll.
                     refreshRequired = true
                     main.post {
-                        owner.observed(state.optBoolean("connected"), state.optBoolean("historyUnavailable"))
+                        owner.observed(state.optBoolean("connected"), state.optBoolean("historyUnavailable"), state.renewingRegistration())
                     }
                 } catch (_: Exception) {
                     history?.disconnect()
@@ -190,7 +190,7 @@ class LocalIMessageChannel(private val activity: Activity) {
                             val response = state.put("backgroundRunning", owner.backgroundRunning()).toString()
                             first = false
                             activity.runOnUiThread {
-                                owner.observed(online, unavailable)
+                                owner.observed(online, unavailable, state.renewingRegistration())
                                 result.success(response)
                             }
                         } catch (_: Exception) {

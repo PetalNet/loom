@@ -86,7 +86,15 @@ Inbound typing expires in memory. No read event follows from polling.
 
 The Android host stores observed messages under a random login scope using
 a Keystore-backed encrypted snapshot. Reconnect restores the same scope.
-An explicit new login starts a new scope. A previous scope cannot be found
+Re-register iMessage asks the live IDS client to renew with the same Mac
+and login. During a retry the delivery service polls this client without
+spending its restart attempts. If registration fails, the inbox bridge
+warning opens iMessage settings. Reconnect releases the failed worker and
+restores saved credentials without replaying outgoing requests.
+
+An explicit new login starts a new scope. Continue chat on a previous
+login’s direct chat opens a review of the sender and recipient under the
+current login. The old room stays read-only and no draft is copied. A previous scope cannot be found
 by guessing a phone number. Clear live history before switching if you want
 the old snapshot deleted. A snapshot is bounded by 8 MiB and 20,000 rows.
 An error is visible if storage fails. This is not a durable delivery queue.

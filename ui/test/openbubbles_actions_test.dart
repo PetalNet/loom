@@ -203,6 +203,7 @@ class _Chat extends DeviceLoom {
     WidgetTester t, {
     bool unified = false,
     RoomSummary? archive,
+    bool restore = false,
   }) async {
     final network = OpenBubblesNetwork();
     addTearDown(network.dispose);
@@ -211,6 +212,7 @@ class _Chat extends DeviceLoom {
         t.binding.defaultBinaryMessenger
           ..setMockMethodCallHandler(record, (_) async => null);
     addTearDown(() => messenger.setMockMethodCallHandler(record, null));
+    if (restore) await network.request("restore");
     list = [archive ?? appleRoom(robin, last: "Theirs", time: clock.now())];
     final String room = list.single.id;
     final Contact original = book.contacts.firstWhere((p) => p.id == "ines");
@@ -475,6 +477,23 @@ void main() {
     await t.tap(find.text(text));
     await t.pumpAndSettle();
   }
+
+  testWidgets("an old login offers a reviewed new chat without sending", (
+    t,
+  ) async {
+    final phone = ApplePhone()..scope = "b" * 32;
+    final chat = _Chat();
+    await chat.open(
+      t,
+      archive: appleRoom(robin, readOnly: true),
+      restore: true,
+    );
+    await tap(t, "Continue chat");
+    check(find.text("New iMessage")).findsOne();
+    check(t.widget<TextField>(find.byType(TextField)).controller!.text)
+        .equals(robin.peer);
+    check(phone.requests.map((r) => r["type"])).deepEquals(["restore"]);
+  });
 
   testWidgets(
     "A backup uses the shared history without exposing a composer or live actions",

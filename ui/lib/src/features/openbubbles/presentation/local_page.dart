@@ -337,6 +337,7 @@ class _Connection extends HookConsumerWidget {
     final TextEditingController code = useTextEditingController();
     final ValueNotifier<String?> problem = useState<String?>(null);
     final String stage = n.stage;
+    final ValueNotifier<String?> refreshed = useState(null);
     Widget input(
       String label,
       TextEditingController controller, {
@@ -372,7 +373,22 @@ class _Connection extends HookConsumerWidget {
     return SettingsGroup(
       n.connected ? "Connected on this phone" : "Local connection",
       [
-        if (stage == "stopped")
+        if (n.renewing)
+          const SettingsRow(
+            "Reconnecting iMessage…",
+            detail:
+                "Keeping your current login while Apple retries registration.",
+          )
+        else if (n.needsAttention &&
+            stage != "needs_login" &&
+            stage != "needs_hardware" &&
+            stage != "stopped")
+          SettingsRow(
+            "Reconnect iMessage",
+            detail: "Try the saved login without signing out.",
+            onTap: busy ? null : n.reconnect,
+          )
+        else if (stage == "stopped")
           action("Set up or reconnect iMessage", "restore")
         else if (stage == "needs_hardware") ...[
           const Padding(
@@ -439,6 +455,22 @@ class _Connection extends HookConsumerWidget {
         else if (stage == "ready_to_restore")
           action("Restore registration", "restore")
         else if (n.connected) ...[
+          if (n.historyScope case final scope?)
+            SettingsRow(
+              "Re-register iMessage",
+              detail: refreshed.value == scope
+                  ? "Registration refresh requested"
+                  : "Refresh registration with Apple using this login and Mac.",
+              onTap: busy
+                  ? null
+                  : () async {
+                      refreshed.value = null;
+                      if (await n.request("reregister", {"login": scope}) &&
+                          c.mounted) {
+                        refreshed.value = scope;
+                      }
+                    },
+            ),
           for (final h in n.handles)
             SettingsRow(
               appleHandleLabel(h),
@@ -516,15 +548,16 @@ class _Connection extends HookConsumerWidget {
 
 /// Asks for an address to write to from [sender], and shows the chat with it.
 class DirectPage extends HookConsumerWidget {
-  const new({required this.sender, super.key});
+  const new({required this.sender, this.recipient, super.key});
   final String sender;
+  final String? recipient;
   @override
   Widget build(BuildContext c, WidgetRef ref) {
     final LoomSession? session = ref.watch(accountProvider).value;
     if (session == null) return const SizedBox.shrink();
     final ImessageRooms? chats = ref.watch(imessageRoomsProvider(session));
     final ValueNotifier<String?> opened = useState(null);
-    final TextEditingController to = useTextEditingController();
+    final TextEditingController to = useTextEditingController(text: recipient);
     final ValueNotifier<bool> invalid = useState(false);
     final ValueNotifier<bool> opening = useState(false);
     final String? room = opened.value;
@@ -592,9 +625,11 @@ class DirectPage extends HookConsumerWidget {
   @override
   void debugFillProperties(DiagnosticPropertiesBuilder properties) {
     super.debugFillProperties(properties);
-    properties.add(
-      FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"),
-    );
+    properties
+      ..add(
+        FlagProperty("hasRecipient", value: recipient != null, ifTrue: "yes"),
+      )
+      ..add(FlagProperty("hasSender", value: sender.isNotEmpty, ifTrue: "yes"));
   }
 }
 

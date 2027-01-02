@@ -24,6 +24,7 @@ final preview = ValueNotifier<MockLoom?>(null);
 List<Override> previewOverrides(
   MockLoom session, {
   bool signedIn = true,
+  bool localApple = false,
   SignIn? signIn,
 }) => [
   accountProvider.overrideWithBuild((_, _) => signedIn ? session : null),
@@ -54,7 +55,7 @@ List<Override> previewOverrides(
       "dispatch": Symbols.newspaper_rounded,
     },
   )),
-  localIMessageProvider.overrideWithValue(false),
+  localIMessageProvider.overrideWithValue(localApple),
   savedAddressBookProvider.overrideWith((_, _) => session.addressBook),
   sharedPhotosProvider.overrideWith(
     (_, personId) => {

@@ -15,6 +15,12 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A live IDS manager owns renewal. Poll it instead of starting another
+ * restoration or counting its retry delay as a failed worker restart. */
+internal fun JSONObject.renewingRegistration(): Boolean =
+    !optBoolean("connected") && isNull("errorCode") &&
+        optString("lifecycle") in setOf("registering", "recovering", "connecting")
+
 private const val MAX_HISTORY_BYTES = 8 * 1024 * 1024
 
 /** Only the private worker supplies the opaque login generation. Never infer an

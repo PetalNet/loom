@@ -156,6 +156,9 @@ class OpenBubblesNetwork extends ChangeNotifier {
         return;
       }
       if (state["challengeId"] != null) return;
+      // Android only enables delivery for a saved live login. The worker
+      // may already be asking for credentials on our first poll after boot.
+      _hadRegistration = true;
       await request("poll");
       if (!allowed() || state["challengeId"] != null) return;
       if (state["errorCode"] == "runtime_failed" ||
@@ -170,6 +173,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
         }
       }
       if (!connected &&
+          !renewing &&
           (stage == "stopped" ||
               stage == "needs_hardware" ||
               stage == "ready_to_restore")) {
@@ -215,6 +219,36 @@ class OpenBubblesNetwork extends ChangeNotifier {
   String? error;
   String get stage => state["stage"] as String? ?? "stopped";
   bool get connected => state["connected"] == true;
+
+  // Setup and an intentional stop are quiet. An established login which
+  // now requires intervention belongs in the same alert as other bridges.
+  bool _hadRegistration = false;
+  bool get needsAttention =>
+      !_stoppedByUser &&
+      !_signingOut &&
+      !connected &&
+      (state["errorCode"] == "registration_failed" ||
+          state["errorCode"] == "hardware_restore_failed" ||
+          state["errorCode"] == "registration_restore_failed" ||
+          state["errorCode"] == "history_scope_unavailable" ||
+          state["errorCode"] == "runtime_failed" ||
+          state["errorCode"] == "native_owner_restart_required" ||
+          _hadRegistration &&
+              const {
+                "needs_hardware",
+                "needs_login",
+                "unavailable",
+                "stopped",
+              }.contains(stage));
+
+  bool get renewing =>
+      !connected &&
+      state["errorCode"] == null &&
+      const {
+        "connecting",
+        "registering",
+        "recovering",
+      }.contains(state["lifecycle"]);
   List<String> get handles => (state["handles"] as List<Object?>? ?? const [])
       .whereType<String>()
       .toList();
@@ -495,6 +529,21 @@ class OpenBubblesNetwork extends ChangeNotifier {
     return ready();
   }
 
+  /// Release a failed native owner before reopening its saved credentials.
+  /// Unlike a user stop this does not turn off background delivery.
+  Future<void> reconnect() async {
+    if (connected || renewing || busy || _closed || _signingOut) return;
+    final int generation = _login;
+    final Wire? stopped = await _request("stop", const {}, recovering: true);
+    if (generation != _login ||
+        _closed ||
+        _signingOut ||
+        stopped?["stage"] != "stopped") {
+      return;
+    }
+    await request("restore");
+  }
+
   /// Asks the worker for something, and says whether it was done.
   Future<bool> request(String type, [Wire fields = const {}]) async =>
       _done(await _request(type, fields));
@@ -551,6 +600,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
       publish = !poll || value != _lastResponse;
       _lastResponse = value;
       final Object? code = next["errorCode"];
+      if (next["connected"] == true ||
+          next["stage"] == "registered" ||
+          type == "restore_background") {
+        _hadRegistration = true;
+      }
       final scope = next["historyScope"] as String?;
       if (next["lifecycle"] == "connecting" &&
           next["stage"] == "registered" &&
@@ -590,6 +644,11 @@ class OpenBubblesNetwork extends ChangeNotifier {
           "invalid_send" => "Check the recipient and message.",
           "invalid_challenge" =>
             "Verification expired. Reconnect to try again.",
+          "history_scope_unavailable" =>
+            "Couldn’t read the saved iMessage login. Unlock this phone and reconnect.",
+          "registration_failed" =>
+            "iMessage registration failed. Reconnect with your saved login.",
+          "reregister_failed" => "Couldn’t refresh iMessage registration. Check your connection and try again.",
           "hardware_restore_failed" =>
             "Could not restore this phone’s saved connection.",
           _ => "The iMessage connection needs attention. Check your account and try again.",
@@ -710,6 +769,7 @@ class OpenBubblesNetwork extends ChangeNotifier {
       // The worker may be gone even when the erase failed, so nothing here
       // goes on looking connected.
       _poll?.cancel();
+      _hadRegistration = false;
       state = const {};
       _scope = null;
       _lastResponse = null;

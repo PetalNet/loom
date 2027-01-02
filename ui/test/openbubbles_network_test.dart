@@ -13,6 +13,37 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel("dev.petalnet.loom/local_imessage");
 
+  testWidgets("restoration uses saved credentials and never replays a send", (
+    t,
+  ) async {
+    final network = OpenBubblesNetwork();
+    addTearDown(network.dispose);
+    final calls = <String>[];
+    final TestDefaultBinaryMessenger messenger =
+        t.binding.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final action = jsonDecode(call.arguments as String) as Wire;
+      final op = action["type"]! as String;
+      calls.add(op);
+      return switch (op) {
+        "stop" => '{"stage":"stopped"}',
+        "restore" => '{"stage":"registered","connected":true}',
+        _ => '{"stage":"needs_login"}',
+      };
+    });
+    check(network.needsAttention).isFalse();
+    await network.request("restore");
+    await network.request("poll");
+    check(network.needsAttention).isTrue();
+    await network.reconnect();
+    check(network.connected).isTrue();
+    check(network.needsAttention).isFalse();
+    check(calls).deepEquals(["restore", "poll", "stop", "restore"]);
+    await network.request("stop");
+    check(network.needsAttention).isFalse();
+  });
+
   test("OABS requires a Mac identity and never leaks bad input", () {
     final proto = [10, 8, 18, 6, 1, 2, 3, 4, 5, 6];
     String code(List<int> body) =>

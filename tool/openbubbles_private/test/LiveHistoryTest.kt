@@ -24,6 +24,13 @@ private class FakeSnapshots : LiveSnapshots {
 fun main() {
     val disk = FakeSnapshots()
     var history = LiveHistory(disk)
+    for (phase in listOf("connecting", "recovering", "registering")) {
+        val pending = JSONObject().put("connected", false).put("lifecycle", phase)
+        val poll = JSONObject(history.merge("poll", pending.toString(), false))
+        check(poll.renewingRegistration())
+        check(!poll.put("errorCode", "registration_failed").renewingRegistration())
+    }
+    check(!JSONObject().put("lifecycle", "offline").renewingRegistration())
     val a = "1".repeat(32)
     val b = "2".repeat(32)
     val me = "mailto:me@example.test"

@@ -686,6 +686,9 @@ class HistoryScope {
           16,
           (_) => random.nextInt(256).toRadixString(16).padLeft(2, "0"),
         ).join();
+        // A failed read need not mean an old installation without a scope.
+        // Only a missing file or an explicit reset permits a new identity.
+        await _file.create(exclusive: true);
         await _file.writeAsString(value, flush: true);
         return value;
       }
@@ -789,6 +792,11 @@ class OpenBubblesAdapter {
         await _sendMedia(action);
       } else if (type == "stop") {
         await _stop();
+      } else if (type == "reregister") {
+        if (!_connected || _historyScope == null || action["login"] != _historyScope) {
+          throw const OpenBubblesSessionException("offline");
+        }
+        await _runtime!.reregister();
       } else if (type == "restore_background") {
         if (await backgroundAllowed?.call() != true) {
           throw const OpenBubblesSessionException("background_disabled");
@@ -852,7 +860,7 @@ class OpenBubblesAdapter {
       ),
       if (_connected) "historyScope": ?_historyScope,
       "handles": _connected ? _messages.handles : const <String>[],
-      "errorCode": _failed ?? error ?? state?.errorCode,
+      "errorCode": _stopped ? error : _failed ?? error ?? state?.errorCode,
       if (_connected) "typing": _messages.typing,
       "messages": _messages.rows,
     });
@@ -1003,6 +1011,10 @@ class OpenBubblesAdapter {
       if (!_newLogin && _historyScope == null) {
         _historyScope = await _scope?.registered(newLogin: true);
       }
+      if (_scope != null && _historyScope == null) {
+        _failed = "history_scope_unavailable";
+        throw const OpenBubblesSessionException("history_scope_unavailable");
+      }
       _messages.handles = session.snapshot.handles;
       _connection = "connected";
       try {
@@ -1015,7 +1027,9 @@ class OpenBubblesAdapter {
           onSendConfirm: (id, success, {error}) async {
             _messages.confirm(id, success);
           },
-          onFailure: (code) async => _failed = "runtime_failed",
+          onFailure: (code) async => _failed = code == "registration_failed"
+              ? "registration_failed"
+              : "runtime_failed",
           onConnectionState: (state, handles) async {
             if (_stopped) return;
             _connection = state;
