@@ -7,10 +7,16 @@ import "../domain/room_events.dart" show isRoomChange;
 
 /// A timeline's newest 60 events, as the offline cache keeps them.
 String timelineToCache(Iterable<Event> events) {
-  final List<Event> all = events.toList();
+  // A paginated timeline can hold thousands of events. Read just the
+  // tail of the live immutable list without copying the entire history.
+  final List<Event> all = switch (events) {
+    final IList<Event> list => list.unlockView,
+    final List<Event> list => list,
+    _ => events.toList(),
+  };
   return jsonEncode([
-    for (final e in all.skip(all.length > 60 ? all.length - 60 : 0))
-      eventToJson(e),
+    for (int i = all.length > 60 ? all.length - 60 : 0; i < all.length; i++)
+      eventToJson(all[i]),
   ]);
 }
 
@@ -128,7 +134,8 @@ Event eventFromJson(Map<String, Object?> m) => Event(
   // Caches from before threads (#236) have neither.
   threadRoot: m["tr"] as String?,
   share: switch (m["sh"]) {
-    final Map<String, Object?> s => switch (ShareKind.values.asNameMap()[s["k"]]) {
+    final Map<String, Object?> s => switch (ShareKind.values
+        .asNameMap()[s["k"]]) {
       final ShareKind kind => SharedPost(
         kind: kind,
         url: s["u"] as String?,

@@ -115,45 +115,54 @@ class PeopleBook {
     Map<String, RoomFlags> asked = const {},
     Iterable<Contact>? people,
   }) {
-    bool muted(RoomSummary r) => asked[r.id]?.muted ?? r.muted;
-    bool low(RoomSummary r) => asked[r.id]?.low ?? r.lowPriority;
-    bool archived(RoomSummary r) => asked[r.id]?.archived ?? r.archived;
-    bool marked(RoomSummary r) => asked[r.id]?.marked ?? r.markedUnread;
-    final Map<String, RoomSummary> byId = {for (final r in rooms) r.id: r};
-    // The core already lists rooms newest message first.
-    // Preserve that order when selecting a merged person's preview and route.
+    // The core lists rooms newest first. Each route needs one lookup, even
+    // when a contact has several networks or some are outside this filter.
     final Map<String, int> rank = {for (final (i, r) in rooms.indexed) r.id: i};
     final rows = <ThreadRow>[];
     for (final Contact p in people ?? directory(rooms)) {
-      final List<RoomSummary> group =
-          p.routes.map((r) => byId[r.roomId]).nonNulls.toList()
-            ..sort((a, b) => rank[a.id]!.compareTo(rank[b.id]!));
-      if (group.isEmpty) continue;
-      final RoomSummary r = group.first;
-      final Iterable<RoomSummary> pending = group.where(
-        (room) => !readRooms.contains(room.id),
-      );
-      final int unread = pending.fold<int>(
-        0,
-        (n, room) => n + room.unread.toInt(),
-      );
+      int newest = rooms.length;
+      var invites = true;
+      var bots = true;
+      var archived = true;
+      var low = true;
+      var muted = true;
+      var marked = false;
+      var unread = 0;
+      for (final Endpoint route in p.routes) {
+        final int? index = rank[route.roomId];
+        if (index == null) continue;
+        if (index < newest) newest = index;
+        final RoomSummary room = rooms[index];
+        final RoomFlags? flag = asked[room.id];
+        invites = invites && room.invite;
+        bots = bots && room.isBridgeBot;
+        archived = archived && (flag?.archived ?? room.archived);
+        low = low && (flag?.low ?? room.lowPriority);
+        muted = muted && (flag?.muted ?? room.muted);
+        if (!readRooms.contains(room.id)) {
+          unread += room.unread.toInt();
+          marked = marked || (flag?.marked ?? room.markedUnread);
+        }
+      }
+      if (newest == rooms.length) continue;
+      final RoomSummary r = rooms[newest];
       rows.add(
         ThreadRow(
           contact: p,
           pinned: pins.contains(p.id),
-          folder: group.every((r) => r.invite)
+          folder: invites
               ? Folder.invites
-              : group.every((r) => r.isBridgeBot)
+              : bots
               ? Folder.bridges
-              : group.every(archived)
+              : archived
               ? Folder.archive
-              : group.every(low)
+              : low
               ? Folder.low
               : Folder.inbox,
-          muted: group.every(muted),
+          muted: muted,
           // A manual flag keeps a read conversation bold without inflating
           // actual message counts across merged routes.
-          unread: unread == 0 && pending.any(marked) ? 1 : unread,
+          unread: unread == 0 && marked ? 1 : unread,
           latest: Event(
             id: r.id,
             roomId: r.id,

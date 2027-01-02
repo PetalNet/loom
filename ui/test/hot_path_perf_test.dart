@@ -5,10 +5,12 @@ import "dart:typed_data";
 import "package:checks/checks.dart";
 import "package:clock/clock.dart";
 import "package:flutter/gestures.dart" show TapGestureRecognizer;
+import "package:flutter_checks/flutter_checks.dart";
 import "package:flutter_hooks/flutter_hooks.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:hooks_riverpod/experimental/persist.dart";
 import "package:hooks_riverpod/hooks_riverpod.dart";
+import "package:loom_ui_shell/src/app/app.dart";
 import "package:loom_ui_shell/src/features/conversation/application/derived.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/body_blocks.dart";
 import "package:loom_ui_shell/src/features/conversation/presentation/body_text.dart";
@@ -16,6 +18,7 @@ import "package:loom_ui_shell/src/features/conversation/presentation/conversatio
 import "package:loom_ui_shell/src/features/inbox/application/inbox_rows.dart";
 import "package:loom_ui_shell/src/features/inbox/application/room_flags.dart";
 import "package:loom_ui_shell/src/features/inbox/application/room_reads.dart";
+import "package:loom_ui_shell/src/features/inbox/data/room_list.dart";
 import "package:loom_ui_shell/src/features/media/application/media.dart";
 import "package:loom_ui_shell/src/features/people/application/address_book.dart";
 import "package:loom_ui_shell/src/features/people/application/people.dart";
@@ -133,6 +136,101 @@ class _MediaSession extends MockLoom {
 }
 
 void main() {
+  test("room cache follows replacement, reordering and removal", () {
+    final encoder = RoomCacheEncoder();
+    final RoomSummary a = _room("a", lastMessage: "old");
+    final RoomSummary b = _room("b", lastMessage: "line\n2");
+    final RoomSummary changed = _room("a", lastMessage: '"new"', unread: 1);
+    encoder.encode([a, b]);
+    final List<Map<String, Object?>> rows = (jsonDecode(
+      encoder.encode([b, changed]),
+    ) as List).cast<Map<String, Object?>>();
+    check(rows.map((r) => r["id"]).toList()).deepEquals(["b", "a"]);
+    check(rows.first["body"]).equals("line\n2");
+    check(rows.last["body"]).equals('"new"');
+    check(rows.last["unread"]).equals(1);
+    check(encoder.encode([])).equals("[]");
+  });
+
+  test("merged routes take the newest preview and only pending badges", () {
+    const contact = Contact(
+      id: "alex",
+      name: "Alex",
+      kind: Kind.chats,
+      routes: [
+        Endpoint(roomId: "old", network: Network.voice, handle: "Alex"),
+        Endpoint(roomId: "new", network: Network.signal, handle: "Alex"),
+      ],
+    );
+    const book = PeopleBook([contact], {});
+    final ThreadRow row = book
+        .inbox(
+          "me",
+          [
+            _room("new", lastMessage: "Here", muted: true, markedUnread: true),
+            _room("old", unread: 8, archived: true),
+          ],
+          readRooms: {"old"},
+          asked: {
+            "new": (muted: null, archived: true, low: null, marked: null),
+          },
+        )
+        .single;
+    check(row.latest.body).equals("Here");
+    check(row.unread).equals(1);
+    check(row.folder).equals(Folder.archive);
+    check(row.muted).isFalse();
+  });
+
+  testWidgets("Channels builds a large server only as it scrolls into view", (
+    t,
+  ) async {
+    final session = _StreamSession();
+    addTearDown(session.close);
+    t.view.physicalSize = const Size(420, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    session.emit([
+      for (var i = 0; i < 64; i++)
+        _room(
+          "!channel$i:test",
+          name: "Topic $i",
+          isDirect: false,
+          isChannel: true,
+          server: "Field test",
+          network: "discord",
+          lastTs: BigInt.from(1000 - i),
+        ),
+    ]);
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: previewOverrides(session),
+        child: const LoomApp(),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip("Channels"));
+    await t.pumpAndSettle();
+    check(find.text("Topic 0")).findsOne();
+    check(find.text("Topic 63")).findsNothing();
+    await t.tap(find.byTooltip("Field test"));
+    await t.pumpAndSettle();
+    check(find.text("Topic 0")).findsOne();
+    check(find.text("Topic 63")).findsNothing();
+    await t.scrollUntilVisible(
+      find.text("Topic 63"),
+      600,
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await t.pumpAndSettle();
+    check(find.text("Topic 63")).findsOne();
+  });
+
   group("AddressBook.update structural diff", () {
     test(
       "skips rebuild and notification when only dynamic message fields change",

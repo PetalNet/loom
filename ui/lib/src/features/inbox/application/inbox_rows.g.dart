@@ -508,7 +508,7 @@ final class InboxRowsProvider
   }
 }
 
-String _$inboxRowsHash() => r'8d090715757a7f609138c47556d424e20b9f3da5';
+String _$inboxRowsHash() => r'd3e0a43c1b7766aac7acaa0479557a750a4ea486';
 
 final class InboxRowsFamily extends $Family
     with
@@ -536,4 +536,101 @@ final class InboxRowsFamily extends $Family
 
   @override
   String toString() => r'inboxRowsProvider';
+}
+
+/// The thread header moves with every tab. Its palette only needs a new
+/// traversal when rooms or their network marks change.
+
+@ProviderFor(threadMarks)
+final threadMarksProvider = ThreadMarksFamily._();
+
+/// The thread header moves with every tab. Its palette only needs a new
+/// traversal when rooms or their network marks change.
+
+final class ThreadMarksProvider
+    extends
+        $FunctionalProvider<
+          ISet<(Network, String)>?,
+          ISet<(Network, String)>?,
+          ISet<(Network, String)>?
+        >
+    with $Provider<ISet<(Network, String)>?> {
+  /// The thread header moves with every tab. Its palette only needs a new
+  /// traversal when rooms or their network marks change.
+  ThreadMarksProvider._({
+    required ThreadMarksFamily super.from,
+    required LoomSession super.argument,
+  }) : super(
+         retry: null,
+         name: r'threadMarksProvider',
+         isAutoDispose: true,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$threadMarksHash();
+
+  @override
+  String toString() {
+    return r'threadMarksProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $ProviderElement<ISet<(Network, String)>?> $createElement(
+    $ProviderPointer pointer,
+  ) => $ProviderElement(pointer);
+
+  @override
+  ISet<(Network, String)>? create(Ref ref) {
+    final argument = this.argument as LoomSession;
+    return threadMarks(ref, argument);
+  }
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(ISet<(Network, String)>? value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<ISet<(Network, String)>?>(value),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ThreadMarksProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$threadMarksHash() => r'c67161247af08bed8d4833ee29ce9e7120e089ae';
+
+/// The thread header moves with every tab. Its palette only needs a new
+/// traversal when rooms or their network marks change.
+
+final class ThreadMarksFamily extends $Family
+    with $FunctionalFamilyOverride<ISet<(Network, String)>?, LoomSession> {
+  ThreadMarksFamily._()
+    : super(
+        retry: null,
+        name: r'threadMarksProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: true,
+      );
+
+  /// The thread header moves with every tab. Its palette only needs a new
+  /// traversal when rooms or their network marks change.
+
+  ThreadMarksProvider call(LoomSession session) =>
+      ThreadMarksProvider._(argument: session, from: this);
+
+  @override
+  String toString() => r'threadMarksProvider';
 }

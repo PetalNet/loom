@@ -921,18 +921,18 @@ Future<void> _openMenu(
   await actions.apply(entry, action);
 }
 
-/// One chat row, under a scope of its own: a new order moves the rows and
-/// builds none of them again.
+/// Moving a row keeps its subtree intact. Each mounted row remembers just
+/// its own layout, without creating a separate provider container. The tile
+/// still watches the current entry, picks and actions in the inbox scope.
 @Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
-Widget _tile(InboxRowSpec spec) => ProviderScope(
+Widget _tile(InboxRowSpec spec) => HookBuilder(
   key: ValueKey("${spec.prefix}${spec.id}"),
-  overrides: [inboxRowProvider.overrideWithValue(spec)],
-  // Every row's fill stops short of its place, so rows that are both filled,
-  // ticked, open or hovered, stay two shapes with a split between them. Edges
-  // that only met showed one or not by where they fell between pixels.
-  child: const Padding(
-    padding: EdgeInsets.symmetric(vertical: _rowSplit / 2),
-    child: _InboxTile(),
+  builder: (_) => useMemoized(
+    () => Padding(
+      padding: const EdgeInsets.symmetric(vertical: _rowSplit / 2),
+      child: _InboxTile(spec),
+    ),
+    [spec],
   ),
 );
 
@@ -941,9 +941,10 @@ Widget _tile(InboxRowSpec spec) => ProviderScope(
 const _rowSplit = 2.0;
 
 /// A chat row with its swipe, ghost wash, hover actions and hold menu.
-@Dependencies([inboxView, inboxRow, InboxFilters, InboxPicks, InboxActions])
+@Dependencies([inboxView, InboxFilters, InboxPicks, InboxActions])
 class _InboxTile extends HookConsumerWidget {
-  const new();
+  const new(this._spec);
+  final InboxRowSpec _spec;
 
   @override
   Widget build(BuildContext c, WidgetRef ref) {
@@ -954,9 +955,7 @@ class _InboxTile extends HookConsumerWidget {
       :bool compact,
       :bool hash,
       :bool grouped,
-    ) = ref.watch(
-      inboxRowProvider,
-    );
+    ) = _spec;
     final LoomSession session = ref.watch(currentSessionProvider);
     // Kept once the chat has gone from the list, for as long as its row takes
     // to close (#390).

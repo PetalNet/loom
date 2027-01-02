@@ -242,6 +242,11 @@ AsyncValue<IList<ThreadRow>> inboxRows(
           )
           .toList();
     }
+    // The thread and Search already use the full directory. When every
+    // chat is included in All, reuse that projection including its ordering.
+    if (all && account == null && list.length == rs.length) {
+      return ref.watch(inboxRowsProvider(session)).requireValue;
+    }
     return book
         .inbox(
           session.userId(),
@@ -258,4 +263,27 @@ AsyncValue<IList<ThreadRow>> inboxRows(
   }
 
   return rooms.derive(rows);
+}
+
+/// The thread header moves with every tab. Its palette only needs a new
+/// traversal when rooms or their network marks change.
+@riverpod
+ISet<(Network, String)>? threadMarks(Ref ref, LoomSession session) {
+  final IList<ThreadRow>? rows = ref.watch(inboxRowsProvider(session)).value;
+  if (rows == null) return null;
+  return ref.watch(
+    controlProvider(session).select(
+      (controls) => {
+        for (final row in rows)
+          for (final r in row.contact.routes)
+            (
+              r.network,
+              switch (controls.mark(r.roomId)) {
+                final String app when app.startsWith(appMark) => "",
+                final String mark => mark,
+              },
+            ),
+      }.lock,
+    ),
+  );
 }

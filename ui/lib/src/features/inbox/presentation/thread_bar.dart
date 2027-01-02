@@ -404,24 +404,12 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
     return 0;
   }
 
-  void _recolor(IList<ThreadRow> rows, ColorScheme cs, Duration motion) {
+  void _recolor(
+    ISet<(Network, String)> marks,
+    ColorScheme cs,
+    Duration motion,
+  ) {
     final LoomSession session = ref.read(currentSessionProvider);
-    // Each network, and each mark that is drawn in place of its own.
-    final ISet<(Network, String)> marks = ref.watch(
-      controlProvider(session).select(
-        (controls) => {
-          for (final row in rows)
-            for (final r in row.contact.routes)
-              (
-                r.network,
-                switch (controls.mark(r.roomId)) {
-                  final String app when app.startsWith(appMark) => "",
-                  final String mark => mark,
-                },
-              ),
-        }.lock,
-      ),
-    );
     final Set<Network> networks = {for (final (Network n, _) in marks) n};
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted && networks.isNotEmpty) {
@@ -478,10 +466,9 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
         ref.read(threadWordProvider(session).notifier).torn(down);
       }
     });
-    final AsyncValue<IList<ThreadRow>> rows = ref.watch(
-      inboxRowsProvider(session),
-    );
-    if (rows.hasValue) _recolor(rows.requireValue, cs, c.motion);
+    if (ref.watch(threadMarksProvider(session)) case final marks?) {
+      _recolor(marks, cs, c.motion);
+    }
     final (:bool chats, :ChatsView view, :bool empty) = ref.watch(
       inboxFiltersProvider.select(
         (f) => (chats: f.chats, view: f.view, empty: f.query.isEmpty),
@@ -504,6 +491,24 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
       head("Channels").right,
       head("Agents").right,
     ].reduce(math.max);
+    // The account button does not change as the thread animates or
+    // between windows. Only the trip into Search scales its picture.
+    Widget account(double run) => Positioned(
+      top: inset + 10,
+      right: 12,
+      child: IconButton(
+        tooltip: "Account and Settings",
+        onPressed: () => c.openSettings(settingsPage()),
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+        icon: Transform.scale(
+          // Inside the loop, and then inside the search bar.
+          scale: (22.8 - 5.8 * threadBend(.8, 1, run)) / 23,
+          child: const AccountPhoto(size: 46),
+        ),
+      ),
+    );
+    final Widget restingAccount = account(0);
     return LayoutBuilder(
       builder: (c, box) => AnimatedBuilder(
         animation: Listenable.merge([
@@ -558,24 +563,7 @@ class _ThreadBarState extends ConsumerState<_ThreadBar>
                   height: _barHeight,
                   child: _touch(saying, beside),
                 ),
-              Positioned(
-                top: inset + 10,
-                right: 12,
-                child: IconButton(
-                  tooltip: "Account and Settings",
-                  onPressed: () => c.openSettings(settingsPage()),
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 48,
-                    height: 48,
-                  ),
-                  icon: Transform.scale(
-                    // Inside the loop, and then inside the search bar.
-                    scale: (22.8 - 5.8 * threadBend(.8, 1, now.run)) / 23,
-                    child: const AccountPhoto(size: 46),
-                  ),
-                ),
-              ),
+              if (now.run == 0) restingAccount else account(now.run),
               Positioned.fill(
                 child: IgnorePointer(
                   child: RepaintBoundary(
