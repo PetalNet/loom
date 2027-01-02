@@ -293,7 +293,7 @@ final class CodesTuckedBeforeProvider
   }
 }
 
-String _$codesTuckedBeforeHash() => r'a1e417fd00d9ab6c27a808fb32e58f56eef40a3d';
+String _$codesTuckedBeforeHash() => r'cc8fa4ec16900b6bef39d8a31b3d52860d1ab4c0';
 
 /// An agent's chat last heard from before this has been quiet for 72 hours.
 /// It moves on the hour, as [codesTuckedBefore] does.
@@ -342,7 +342,7 @@ final class AgentsQuietBeforeProvider
   }
 }
 
-String _$agentsQuietBeforeHash() => r'0d4cfe965d268d27af246faa096e281dd0cec648';
+String _$agentsQuietBeforeHash() => r'd886c1bdd76ce33b812338709e1f825d2755882b';
 
 /// Whether anything waits to be read, which the web tab's icon says: a chat
 /// that Chats' Unread lists, or one that lights the dot on Channels or on

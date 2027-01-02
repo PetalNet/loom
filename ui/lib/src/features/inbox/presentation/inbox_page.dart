@@ -70,6 +70,7 @@ import "../../../components/unfold.dart";
 import "../../../components/unread_dot.dart";
 import "../../../shared/browser_menu.dart";
 import "../../../shared/carried.dart";
+import "../../../shared/clock.dart" show screenVisibleProvider;
 import "../../conversation/application/gallery.dart";
 import "../../conversation/application/members.dart";
 import "../../conversation/application/message_search.dart";

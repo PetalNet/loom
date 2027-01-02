@@ -8,6 +8,68 @@ part of 'clock.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
+/// Routes can stay mounted while the whole app is out of sight. Keep clocks
+/// and speculative loads alive in split screen, including when unfocused.
+
+@ProviderFor(ScreenVisible)
+final screenVisibleProvider = ScreenVisibleProvider._();
+
+/// Routes can stay mounted while the whole app is out of sight. Keep clocks
+/// and speculative loads alive in split screen, including when unfocused.
+final class ScreenVisibleProvider
+    extends $NotifierProvider<ScreenVisible, bool> {
+  /// Routes can stay mounted while the whole app is out of sight. Keep clocks
+  /// and speculative loads alive in split screen, including when unfocused.
+  ScreenVisibleProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'screenVisibleProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$screenVisibleHash();
+
+  @$internal
+  @override
+  ScreenVisible create() => ScreenVisible();
+
+  /// {@macro riverpod.override_with_value}
+  Override overrideWithValue(bool value) {
+    return $ProviderOverride(
+      origin: this,
+      providerOverride: $SyncValueProvider<bool>(value),
+    );
+  }
+}
+
+String _$screenVisibleHash() => r'fc8b6830fe4752b852f344488d57b1de24c6022b';
+
+/// Routes can stay mounted while the whole app is out of sight. Keep clocks
+/// and speculative loads alive in split screen, including when unfocused.
+
+abstract class _$ScreenVisible extends $Notifier<bool> {
+  bool build();
+  @$mustCallSuper
+  @override
+  WhenComplete runBuild() {
+    final ref = this.ref as $Ref<bool, bool>;
+    final element =
+        ref.element
+            as $ClassProviderElement<
+              AnyNotifier<bool, bool>,
+              bool,
+              Object?,
+              Object?
+            >;
+    return element.handleCreate(ref, build);
+  }
+}
+
 /// The current time, refreshed on [tick]'s next boundary. Auto-dispose and
 /// Riverpod pausing hidden consumers stop the timer for labels off screen.
 
@@ -71,7 +133,7 @@ final class NowProvider
   }
 }
 
-String _$nowHash() => r'd6d36c8d0caa2cacce940c34f78dc3ea3c0ee358';
+String _$nowHash() => r'fba7edaac4601fc113986de958b76214f9813ea6';
 
 /// The current time, refreshed on [tick]'s next boundary. Auto-dispose and
 /// Riverpod pausing hidden consumers stop the timer for labels off screen.

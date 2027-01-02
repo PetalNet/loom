@@ -152,6 +152,14 @@ class _Bridged extends MockLoom {
     this.joinRule = "invite",
   });
 
+  int checks = 0;
+
+  @override
+  Future<List<BridgeDown>> bridgesDown() {
+    checks++;
+    return super.bridgesDown();
+  }
+
   /// Who may join the chat.
   String joinRule;
 
@@ -348,6 +356,35 @@ Future<void> _settings(WidgetTester t, _Bridged session) async {
 }
 
 void main() {
+  testWidgets(
+    "bridge details stop checking while hidden and refresh on return",
+    (t) async {
+      final session = _Bridged();
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: previewOverrides(session),
+          child: const MaterialApp(home: BridgeDownPage()),
+        ),
+      );
+      await t.pumpAndSettle();
+      void change(AppLifecycleState state) =>
+          t.binding.handleAppLifecycleStateChanged(state);
+      change(AppLifecycleState.inactive);
+      change(AppLifecycleState.hidden);
+      change(AppLifecycleState.paused);
+      final int before = session.checks;
+      await t.pump(BridgeDownPage.every * 3);
+      final int after = session.checks;
+      change(AppLifecycleState.hidden);
+      change(AppLifecycleState.inactive);
+      change(AppLifecycleState.resumed);
+      await t.pump();
+      check(before).isGreaterThan(0);
+      check(after).equals(before);
+      check(session.checks).isGreaterThan(after);
+    },
+  );
+
   testWidgets("a bridge that is down is signed in to from its own page", (
     t,
   ) async {

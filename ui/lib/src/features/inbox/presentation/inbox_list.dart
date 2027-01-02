@@ -145,12 +145,6 @@ class _ListHeader extends ConsumerWidget {
   }
 }
 
-/// Whether an app in this [state] can be seen; a window without the focus can.
-bool _onScreen(AppLifecycleState? state) => switch (state) {
-  null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
-  _ => false,
-};
-
 /// Whether at least half the height of [line] is in view where it [scroll]s.
 bool _inView(BuildContext? line, ScrollPosition? scroll) {
   final RenderObject? box = line?.findRenderObject();
@@ -182,17 +176,20 @@ class _MovedNotice extends HookConsumerWidget {
         TickerMode.valuesOf(c).enabled;
     final ScrollPosition? scroll = Scrollable.maybeOf(c)?.position;
     final GlobalKey line = useMemoized(GlobalKey.new);
-    final ValueNotifier<bool> awake = useState(
-      _onScreen(WidgetsBinding.instance.lifecycleState),
-    );
-    useOnAppLifecycleStateChange((_, now) => awake.value = _onScreen(now));
+    final bool awake = ref.watch(screenVisibleProvider);
+    final ObjectRef<bool> previous = useRef(open);
     final Duration motion = c.motion;
     useEffect(() {
-      if (!front || !awake.value) return null;
+      final opening = !previous.value && open;
+      previous.value = open;
+      if (!front || !awake) return null;
       var done = false;
-      late final Timer opened;
+      Timer? opened;
       void look() {
-        if (done || opened.isActive || !_inView(line.currentContext, scroll)) {
+        if (done ||
+            (opened?.isActive ?? false) ||
+            !ref.read(screenVisibleProvider) ||
+            !_inView(line.currentContext, scroll)) {
           return;
         }
         done = true;
@@ -203,15 +200,20 @@ class _MovedNotice extends HookConsumerWidget {
       void moved() =>
           WidgetsBinding.instance.addPostFrameCallback((_) => look());
 
-      // Once it has opened.
-      opened = Timer(motion, look);
+      // Only a closed-to-open transition animates. A notice that was
+      // already open while hidden can be checked on the first visible frame.
+      if (opening && motion != Duration.zero) {
+        opened = Timer(motion, look);
+      } else {
+        moved();
+      }
       scroll?.addListener(moved);
       return () {
         done = true;
-        opened.cancel();
+        opened?.cancel();
         scroll?.removeListener(moved);
       };
-    }, [front, awake.value, scroll, notice, motion]);
+    }, [front, awake, scroll, notice, motion, open]);
     final ColorScheme s = Theme.of(c).colorScheme;
     return Unfold(
       open: open,

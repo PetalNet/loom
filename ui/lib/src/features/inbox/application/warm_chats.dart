@@ -2,11 +2,11 @@ import "dart:async";
 
 import "package:collection/collection.dart" show IterableExtension;
 import "package:fast_immutable_collections/fast_immutable_collections.dart";
-import "package:flutter/widgets.dart" show AppLifecycleListener;
 import "package:hooks_riverpod/hooks_riverpod.dart"
     show AsyncData, AsyncValue, ProviderListenableSelect, ProviderSubscription;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../../shared/clock.dart";
 import "../../conversation/application/timeline.dart";
 import "../../networks/registry.dart";
 import "../../people/application/people.dart";
@@ -52,19 +52,11 @@ class WarmChats extends _$WarmChats {
   @override
   void build(LoomSession session) {
     Timer? start;
-    final lifecycle = AppLifecycleListener(
-      onHide: () {
-        _away = true;
-        _next?.cancel();
-        // A closed chat keeps its streams a while, so a quick look elsewhere
-        // costs nothing.
-        _close((_) => true);
-      },
-      onShow: () {
-        _away = false;
-        _keep();
-      },
-    );
+    List<String> latest = const [];
+    // Unsubscribe from the room list too: there is no need to build a
+    // contact directory or schedule a fresh warm-up on every hidden sync.
+    _away = !ref.watch(screenVisibleProvider);
+    if (_away) return;
     ref
       ..listen(
         unifiedRoomsProvider(session).select(
@@ -84,19 +76,19 @@ class WarmChats extends _$WarmChats {
           ].lock,
         ),
         (_, top) {
-          _newest = _chats(top.unlockView);
-          // Always after a moment: a chat that has only just appeared is
+          latest = top.unlockView;
+          // After a moment: a chat that has only just appeared is
           // left to whoever is opening it. A list that keeps reordering
           // doesn't put it off.
           start ??= Timer(warmAfter, () {
             start = null;
+            _newest = _chats(latest);
             _keep();
           });
         },
         fireImmediately: true,
       )
       ..onDispose(() {
-        lifecycle.dispose();
         start?.cancel();
         _next?.cancel();
         _close((_) => true);
@@ -108,13 +100,19 @@ class WarmChats extends _$WarmChats {
   List<String> _chats(List<String> top) {
     final IList<Contact> people =
         ref.read(contactsProvider(session)).value ?? const IListConst([]);
+    // A burst of replies can reorder the entire top twelve. Look up their
+    // owners in one pass even when each is near the end of a large directory.
+    final Set<String> missing = top.toSet();
+    final owners = <String, Contact>{};
+    for (final person in people) {
+      if (missing.isEmpty) break;
+      for (final Endpoint route in person.routes) {
+        if (missing.remove(route.roomId)) owners[route.roomId] = person;
+      }
+    }
     return <String>{
       for (final room in top)
-        ...people
-                .firstWhereOrNull((p) => p.routes.any((r) => r.roomId == room))
-                ?.routes
-                .map((r) => r.roomId) ??
-            [room],
+        ...owners[room]?.routes.map((r) => r.roomId) ?? [room],
     }.take(warmRooms).toList();
   }
 
@@ -128,7 +126,7 @@ class WarmChats extends _$WarmChats {
     while (_recent.length > _pressed) {
       _recent.removeAt(0);
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted || _away) return;
     // These alone: the rest wait their turn.
     _drop();
     _recent.forEach(_hold);

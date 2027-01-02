@@ -98,6 +98,7 @@ RoomSummary _room(_Flags flags) => RoomSummary(
 
 @Dependencies([InboxActions])
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _Server server;
   late ProviderContainer container;
 
