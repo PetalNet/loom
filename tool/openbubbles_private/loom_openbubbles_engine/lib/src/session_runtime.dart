@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:loom_openbubbles_frb/flutter_rust_bridge.dart'
-    show AnyhowException;
+    show AnyhowException, PanicException;
 
 import 'session.dart';
 import 'call_session.dart';
@@ -591,6 +591,7 @@ class OpenBubblesRuntime {
   }
 
   Future<void> _receive() async {
+    var lagged = 0;
     try {
       while (!_stopping) {
         if (_incoming.length >= _maxPendingIncoming) {
@@ -598,7 +599,21 @@ class OpenBubblesRuntime {
           await _incomingSpace!.future;
           if (_stopping) break;
         }
-        final event = await _backend.next();
+        final u.PushMessage? event;
+        try {
+          event = await _backend.next();
+          lagged = 0;
+        } on PanicException catch (error) {
+          // The pinned recv_wait unwraps broadcast::Receiver.recv(). A
+          // lagged receiver has already advanced to the oldest available
+          // event. Keep reading that watcher like OpenBubbles doPoll. Don't
+          // mistake a closed queue or an unrelated panic for this condition.
+          if (++lagged > 3 ||
+              !RegExp(r'\bLagged\([0-9]+\)').hasMatch(error.message)) {
+            rethrow;
+          }
+          continue;
+        }
         if (event != null) _eventDiagnostics.nativeOutput(event);
         if (event == null) {
           if (!_stopping) await _fail('receiver_stopped');

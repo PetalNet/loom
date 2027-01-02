@@ -12,6 +12,7 @@ import dev.petalnet.loom_ui_shell.DeliveryConnection
 import dev.petalnet.loom_ui_shell.DeliveryService
 import dev.petalnet.loom_ui_shell.LocalIMessageChannel
 import dev.petalnet.loom_ui_shell.R
+import dev.petalnet.loom_ui_shell.retireForRecovery
 import dev.petalcat.loom.openbubbles.IMessageAlerts
 import org.json.JSONObject
 import java.util.concurrent.CompletableFuture
@@ -131,7 +132,14 @@ internal class LocalMessaging private constructor(private val app: Context) {
                 failed(broker)
                 return@whenComplete
             }
-            broker.saveBackground(value)
+            if (reply.retireForRecovery()) {
+                restoring = true
+                broker.retireRuntime().whenComplete retired@{ _, failure ->
+                    restoring = false
+                    if (owner !== broker || active !== this) return@retired
+                    if (failure != null) failed(broker) else recover(broker)
+                }
+            } else broker.saveBackground(value)
         }
     }
 

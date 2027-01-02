@@ -146,3 +146,18 @@ loom_openbubbles_frb/LICENSE. The integration uses Loom's existing Android
 worker and account adapter. Only the verified file path is passed to FRB
 and UniFFI, preserving their ABI checks. Updating the binary pin requires
 reviewing and testing both bindings together.
+
+## Recovery compared with OpenBubbles 1.15.0
+
+In the [pinned receiver](https://github.com/OpenBubbles/openbubbles-app/blob/eed1b6332efbb17adbf5ebfa2263ad770169f75e/rust/src/api/api.rs#L1738)
+a lagged broadcast queue can throw while advancing to the oldest event
+still available. [OpenBubbles keeps polling](https://github.com/OpenBubbles/openbubbles-app/blob/eed1b6332efbb17adbf5ebfa2263ad770169f75e/lib/services/rustpush/rustpush_service.dart#L4507).
+Loom continues on that specific error up to three consecutive times. Events
+already evicted from the native queue cannot be recovered by polling.
+
+If an idle worker reports a terminal runtime failure, Android keeps the
+delivery service, closes that worker and waits for confirmed process death
+before restoring the saved login with the remaining recovery budget.
+No send is replayed. A sign-in challenge or terminal registration failure
+still needs the user. A registered client does not prove the Apple push
+socket is healthy. The imported engine exposes no socket health query.

@@ -143,14 +143,29 @@ class OpenBubblesBroker(context: Context) {
     }
 
     /** Fence the registry before calling this. Completion means the worker process is gone. */
-    fun stop(): CompletableFuture<Unit> {
+    fun stop(): CompletableFuture<Unit> = stopOwner(recovery = false)
+
+    // A stopped runtime cannot restore itself. Retire its process first,
+    // keeping the foreground service and its bounded attempt count. Never
+    // cancel another command to do this or carry it over to a new owner.
+    internal fun retireRuntime(): CompletableFuture<Unit> = stopOwner(recovery = true)
+
+    private var retiring = false
+    private fun stopOwner(recovery: Boolean): CompletableFuture<Unit> {
+        val requestedEpoch = session
         val result = CompletableFuture<Unit>()
         main.post {
+            if (recovery && (session != requestedEpoch || !backgroundRunning() || online || renewing ||
+                    stopping || failed || requests.isNotEmpty())) {
+                result.completeExceptionally(failure("worker_busy"))
+                return@post
+            }
+            if (!recovery) LocalMessaging.stop(this)
             stopResult?.let { current ->
                 current.whenComplete { _, error -> if (error == null) result.complete(Unit) else result.completeExceptionally(failure("worker_stop_failed")) }
                 return@post
             }
-            LocalMessaging.stop(this)
+            retiring = recovery
             stopping = true
             coreAllowed = false
             stopResult = result
@@ -163,6 +178,7 @@ class OpenBubblesBroker(context: Context) {
             val timer = Runnable {
                 if (session != epoch || stopResult !== result) return@Runnable
                 // Without a stop acknowledgement, retain the bound owner for an explicit retry.
+                retiring = false
                 stopResult?.completeExceptionally(failure("worker_stop_timeout"))
                 stopResult = null
                 stopTimer = null
@@ -347,7 +363,9 @@ class OpenBubblesBroker(context: Context) {
         val result = stopResult
         stopResult = null
         stopTimer?.let { main.removeCallbacks(it) }; stopTimer = null
-        resetTransport()
+        resetTransport(keepService = retiring && backgroundRunning())
+        if (retiring) disconnectHandler?.invoke("worker_retired", true)
+        retiring = false
         stopping = false
         failed = false
         failureReported = false
