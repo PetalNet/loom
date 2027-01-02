@@ -278,8 +278,12 @@ class _AgentMissions extends HookConsumerWidget {
                         "Gallery",
                         Symbols.layers_rounded,
                         false,
-                        () =>
-                            unawaited(c.openPage<void>(const _AgentGallery())),
+                        () => unawaited(
+                          Navigator.of(
+                            c,
+                            rootNavigator: true,
+                          ).context.openPage<void>(const _AgentGallery()),
+                        ),
                       ),
                     ])
                   IconButton.filledTonal(

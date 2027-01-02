@@ -215,20 +215,7 @@ class PieceView extends HookConsumerWidget {
               }
             }
 
-            final Widget? piece = switch (history.kind) {
-              "questions" ||
-              "choices" => _questions(history, version, send, state),
-              "form" => _form(version.data, send, state),
-              "cards" || "list" => _items(
-                version.data,
-                send,
-                cards: history.kind == "cards",
-              ),
-              "chart" => _chart(version.data),
-              "diagram" => _diagram(version.data),
-              "table" => _table(version.data, state),
-              _ => null,
-            };
+            final Widget? piece = _pieceBody(history, version, send, state);
             if (piece == null) return fallback;
             final bool readOnly =
                 !latest ||
@@ -325,6 +312,34 @@ String? _label(Object? value) {
   return value;
 }
 
+/// Gallery has no active chat route. Keep drafts and sends in the source chat.
+Widget? galleryPiece(PieceHistory history) {
+  final Widget? body = _pieceBody(
+    history,
+    history.current,
+    (_, _, _) async {},
+    PieceState(null, ""),
+  );
+  if (body == null) return null;
+  if (const {"chart", "diagram", "table"}.contains(history.kind)) return body;
+  return ExcludeFocus(child: IgnorePointer(child: body));
+}
+
+Widget? _pieceBody(
+  PieceHistory history,
+  PieceVersion version,
+  PieceSend send,
+  PieceState state,
+) => switch (history.kind) {
+  "questions" || "choices" => _questions(history, version, send, state),
+  "form" => _form(version.data, send, state),
+  "cards" ||
+  "list" => _items(version.data, send, cards: history.kind == "cards"),
+  "chart" => _chart(version.data),
+  "diagram" => _diagram(version.data),
+  "table" => _table(version.data, state),
+  _ => null,
+};
 Widget? _table(AgentMap data, PieceState state) {
   final Object? columns = data["columns"];
   final Object? rows = data["rows"];
@@ -864,7 +879,9 @@ Widget? _diagram(AgentMap data) {
   );
 }
 
-Widget? _chart(AgentMap data) {
+Widget? galleryChart(AgentMap data) => _chart(data, miniature: true);
+
+Widget? _chart(AgentMap data, {bool miniature = false}) {
   final Object? type = data["kind"];
   final Object? series = data["series"];
   final Object? rows = data["rows"];
@@ -917,6 +934,9 @@ Widget? _chart(AgentMap data) {
         cs.onSurface,
         cs.outline,
       ];
+      if (miniature) {
+        return CustomPaint(painter: _Plot(type, values, colors, cursor.value));
+      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
