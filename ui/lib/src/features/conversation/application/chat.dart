@@ -78,9 +78,21 @@ ISet<String>? shownRooms(Ref ref) {
   final List<Endpoint> routes = person.routes;
   if (routes.length < 2) return null;
   final String picked = ref.watch(chatRouteProvider.select((r) => r.roomId));
-  final ISet<String> combined = ref.watch(
-    controlProvider(session)
-        .select((prefs) => combinedWith(prefs, routes, picked)),
+  final IMap<String, String> history = ref.watch(
+    previousLoginsProvider(session, person.id),
+  );
+  // Apply network preferences once per sender. Old per-room settings may
+  // predate the new login and must not pull in unrelated networks.
+  final Iterable<Endpoint> senders = routes.where(
+    (r) => !history.containsKey(r.roomId),
+  );
+  final ISet<String> selected = ref.watch(
+    controlProvider(session).select(
+      (prefs) => combinedWith(prefs, senders, history[picked] ?? picked),
+    ),
+  );
+  final ISet<String> combined = selected.addAll(
+    history.entries.where((e) => selected.contains(e.value)).map((e) => e.key),
   );
   return routes.every((r) => combined.contains(r.roomId)) ? null : combined;
 }
@@ -210,16 +222,21 @@ IMap<String, String> networkNames(Ref ref) {
   final List<Endpoint> chips = ref
       .watch(chipOrderProvider(session, person.id))
       .unlockView;
+  final IMap<String, String> history = ref.watch(
+    previousLoginsProvider(session, person.id),
+  );
   return ref.watch(
-    controlProvider(session).select(
-      (policy) => IMap(
-        senderLabels(
-          policy,
-          chips,
-          senderLabel: (room) => registry.forRoom(room).senderLabel(room),
-        ),
-      ),
-    ),
+    controlProvider(session).select((policy) {
+      final Map<String, String> names = senderLabels(
+        policy,
+        chips,
+        senderLabel: (room) => registry.forRoom(room).senderLabel(room),
+      );
+      return IMap({
+        ...names,
+        for (final e in history.entries) e.key: ?names[e.value],
+      });
+    }),
   );
 }
 

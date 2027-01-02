@@ -8,6 +8,8 @@ import "package:material_ui/material_ui.dart";
 import "../../../components/identity.dart";
 import "../../../components/settings_rows.dart";
 import "../../../shared/shown_id.dart";
+import "../../conversation/application/derived.dart"
+    show previousLoginsProvider;
 import "../../networks/registry.dart"
     show NetworkRegistry, networkRegistryProvider;
 import "../../session/application/account.dart";
@@ -30,7 +32,15 @@ class CombineNetworksPage extends ConsumerWidget {
     final NetworkRegistry registry = ref.watch(
       networkRegistryProvider(session),
     );
-    final List<Endpoint> routes = person.routes;
+    final IMap<String, String> history = ref.watch(
+      previousLoginsProvider(session, person.id),
+    );
+    final List<Endpoint> routes = [
+      for (final r in person.routes)
+        if (!history.containsKey(r.roomId) ||
+            !person.routes.any((other) => other.roomId == history[r.roomId]))
+          r,
+    ];
     final IMap<String, int> groups = networkGroups(prefs, routes);
     final Map<String, String> names = senderLabels(
       prefs,

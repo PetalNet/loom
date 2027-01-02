@@ -121,10 +121,12 @@ class ComposerBar extends HookConsumerWidget {
       currentChatProvider,
     );
     final Endpoint route = ref.watch(chatRouteProvider);
+    final List<Endpoint> chips = ref
+        .watch(chipOrderProvider(session, p.id))
+        .unlockView;
     final bool grouped = ref.watch(
-      controlProvider(
-        session,
-      ).select((prefs) => chipGroups(prefs, p.routes).any((g) => g.length > 1)),
+      controlProvider(session)
+          .select((prefs) => chipGroups(prefs, chips).any((g) => g.length > 1)),
     );
     final ChatAdapter adapter = ref.watch(chatAdapterProvider);
     final ChatControls controls = ref.watch(chatControlsProvider);
@@ -228,9 +230,6 @@ class ComposerBar extends HookConsumerWidget {
       12,
       math.max<double>(4, 12 - padding) + keyboard,
     );
-    final List<Endpoint> chips = ref
-        .watch(chipOrderProvider(session, p.id))
-        .unlockView;
     final Map<String, String> names = ref
         .watch(networkNamesProvider)
         .unlockView;
@@ -238,7 +237,7 @@ class ComposerBar extends HookConsumerWidget {
     final bool canSwitch = state.editing == null && !state.busy;
     // Swiping anywhere on the bar: only with an empty box (NetworkSwipe.idle)
     // and nothing staged that a switch would drop.
-    final bool wideSwipe = canSwitch && p.routes.length > 1 && !state.hasMedia;
+    final bool wideSwipe = canSwitch && chips.length > 1 && !state.hasMedia;
 
     /// The picker's people for the "@name" being typed, if it shows.
     List<Typer> mentioned() => !adapter.members || text.mention.value == null
@@ -658,7 +657,7 @@ class ComposerBar extends HookConsumerWidget {
         // Beside a rail the header's chips never scroll off, and the field
         // names the network. A group's chip can't pick within it, so this
         // does there too.
-        if (p.routes.length > 1 && (!c.hasRail || grouped))
+        if (chips.length > 1 && (!c.hasRail || grouped))
           Align(
             alignment: AlignmentDirectional.centerStart,
             // Each room's newest message, watched here: the label

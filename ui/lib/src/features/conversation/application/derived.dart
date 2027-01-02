@@ -3,6 +3,7 @@ import "package:hooks_riverpod/hooks_riverpod.dart"
     show ProviderListenableSelect;
 import "package:riverpod_annotation/riverpod_annotation.dart";
 
+import "../../networks/registry.dart" show roomMapProvider;
 import "../../people/application/address_book.dart";
 import "../../people/application/people.dart";
 import "../../people/domain/app_profile.dart";
@@ -59,16 +60,48 @@ IList<Event> timelineList(
 bool _blank(Event e) =>
     e.delivery == Delivery.system && e.kind != "utd" && e.body.trim().isEmpty;
 
-/// D4 chip order: the network with the newest message first. Typing never
-/// reorders; only a message does.
+/// A previous local login contributes history but is no longer a sender.
+/// Resolve only within this contact, even when it was linked by hand.
 @riverpod
-IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) =>
-    // The contact projection also drives pin badges. A partially loaded
-    // timeline (especially missing a split route) must never reorder them.
-    ref.watch(
-      contactByIdProvider((session, personId))
-          .select((person) => person?.routes.toIList() ?? const IListConst([])),
-    );
+IMap<String, String> previousLogins(
+  Ref ref,
+  LoomSession session,
+  String personId,
+) {
+  final IList<Endpoint> routes = ref.watch(
+    contactByIdProvider((session, personId)).select(
+      (person) => person?.routes.toIList() ?? const IListConst<Endpoint>([]),
+    ),
+  );
+  if (routes.where((r) => r.network == Network.imessage).length < 2) {
+    return const IMapConst({});
+  }
+  return ref.watch(
+    roomMapProvider(session).select(
+      (rooms) => IMap({
+        for (final r in routes)
+          r.roomId: ?currentAppleRoute(r.roomId, routes, rooms.value),
+      }),
+    ),
+  );
+}
+
+/// Keep the contact's recency order, including news from prior logins.
+/// Partially loaded timelines and typing must never reorder the chips.
+@riverpod
+IList<Endpoint> chipOrder(Ref ref, LoomSession session, String personId) {
+  final IList<Endpoint> routes = ref.watch(
+    contactByIdProvider((session, personId)).select(
+      (person) => person?.routes.toIList() ?? const IListConst<Endpoint>([]),
+    ),
+  );
+  final IMap<String, String> history = ref.watch(
+    previousLoginsProvider(session, personId),
+  );
+  if (history.isEmpty) return routes;
+  final Map<String, Endpoint> byId = {for (final r in routes) r.roomId: r};
+  return IList({for (final r in routes) byId[history[r.roomId]] ?? r});
+}
 
 /// A reader under a bubble, with the name and photo to show for them.
 typedef RowReader = ({ReadReceipt receipt, String name, String? avatar});
