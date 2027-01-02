@@ -121,6 +121,8 @@ Future<bool> startPush() async {
   return true;
 }
 
+final pushRouteChanged = ValueNotifier<int>(0);
+
 const _endpointKey = "push.endpoint";
 
 // Persist a monotonically increasing local generation across logout. Neither
@@ -164,6 +166,7 @@ Future<void> _register(String endpoint) async {
   final LiveSession? session = await LiveSession.restore();
   if (session == null) return;
   if (await _recall() case final old? when old != endpoint) {
+    await (await SharedPreferences.getInstance()).remove(_proofKey);
     try {
       await session.setPusher(pushkey: old);
     } on Object catch (e) {
@@ -207,7 +210,9 @@ Future<void> _onMessage(Uint8List content) async {
           event.length > 1024) {
         return;
       }
-      await _deliver(room, event, await _generation());
+      final int generation = await _generation();
+      await _deliver(room, event, generation);
+      await recordRemotePush(event, generation);
     }
   } on Object {
     trace("Push could not be handled");
@@ -496,7 +501,56 @@ Future<void> commitPush(
   await post();
   if (await _generation() != generation) return;
   await prefs.setStringList(_seenKey, seen);
-  await prefs.setInt("push.received", clock.now().millisecondsSinceEpoch);
+}
+
+// Only the distributor callback supplies evidence. The shared notification
+// gate also receives direct sync events, often before the same push arrives.
+const _proofKey = "push.remoteProof";
+String _route(String endpoint, int generation) =>
+    "$generation:${sha256.convert(utf8.encode(endpoint))}";
+
+Future<void> recordRemotePush(String event, int generation) async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  await reloadPrefs(prefs);
+  final String? endpoint = prefs.getString(_endpointKey);
+  if (endpoint == null ||
+      prefs.getString("push.registration") != "Accepted by Matrix" ||
+      (prefs.getInt(_generationKey) ?? 0) != generation ||
+      !(prefs.getStringList(_seenKey) ?? []).contains(event)) {
+    return;
+  }
+  final first = remotePushStamp(prefs) == null;
+  await prefs.setStringList(_proofKey, [
+    _route(endpoint, generation),
+    clock.now().millisecondsSinceEpoch.toString(),
+  ]);
+  if (first) pushRouteChanged.value++;
+}
+
+int? remotePushStamp(SharedPreferences prefs) {
+  final String? endpoint = prefs.getString(_endpointKey);
+  if (endpoint == null) return null;
+  if (prefs.getStringList(_proofKey) case [final route, final stamp]
+      when route == _route(endpoint, prefs.getInt(_generationKey) ?? 0)) {
+    return int.tryParse(stamp);
+  }
+  return null;
+}
+
+Future<bool> recentRemotePush() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    await reloadPrefs(prefs);
+    final int? stamp = remotePushStamp(prefs);
+    if (stamp == null ||
+        prefs.getString("push.registration") != "Accepted by Matrix") {
+      return false;
+    }
+    final int age = clock.now().millisecondsSinceEpoch - stamp;
+    return age >= 0 && age < const Duration(days: 7).inMilliseconds;
+  } on Object {
+    return false;
+  }
 }
 
 const _seenKey = "push.seen";
@@ -1222,7 +1276,11 @@ Future<void> _showRestricted(
 
 Future<void> _registration(String status) async {
   final SharedPreferences prefs = await SharedPreferences.getInstance();
+  if (status != "Accepted by Matrix" && status != "Requested") {
+    await prefs.remove(_proofKey);
+  }
   await prefs.setString("push.registration", status);
+  pushRouteChanged.value++;
 }
 
 Future<void> sendLocalTest() async {
@@ -1241,6 +1299,7 @@ Future<void> clearAccountPush() async {
   if (!await prefs.setInt(_generationKey, next)) {
     throw StateError("Could not reset notification actions");
   }
+  await prefs.remove(_proofKey);
   if (kIsWeb) closeAllNotices();
   if (pushSupported) {
     try {

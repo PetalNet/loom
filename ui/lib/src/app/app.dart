@@ -175,6 +175,7 @@ class LoomApp extends HookConsumerWidget {
         }
       }
 
+      pushRouteChanged.addListener(resume);
       final lifecycle = AppLifecycleListener(onResume: resume);
       WidgetsBinding.instance.addPostFrameCallback((_) => resume());
       final StreamSubscription<rust.InAppNotice> sub = listenAndroidNotices(
@@ -192,6 +193,7 @@ class LoomApp extends HookConsumerWidget {
         ),
       );
       return () {
+        pushRouteChanged.removeListener(resume);
         lifecycle.dispose();
         unawaited(sub.cancel());
       };

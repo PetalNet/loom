@@ -70,6 +70,39 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets(
+    "setup offers Battery and Paranoid only when background delivery is enabled",
+    (t) async {
+      const gate = MethodChannel("dev.petalnet.loom/matrix_delivery");
+      final TestDefaultBinaryMessenger messenger =
+          t.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(gate, null));
+      for (final enabled in [true, false]) {
+        messenger.setMockMethodCallHandler(
+          gate,
+          (call) async => call.method == "globalEnabled"
+              ? enabled
+              : {"pinned": false, "enabled": true},
+        );
+        await t.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              key: ValueKey(enabled),
+              theme: theme(night: true),
+              home: const Scaffold(body: DeliveryChoices()),
+            ),
+          ),
+        );
+        await t.pumpAndSettle();
+        check(shows("Battery")).equals(enabled);
+        check(shows("Paranoid")).equals(enabled);
+        check(shows("Background delivery is paused on this device."))
+            .equals(!enabled);
+      }
+    },
+  );
+
   testWidgets("an account that was already open is not stopped", (t) async {
     await open(t);
     check(shows("inbox")).isTrue();

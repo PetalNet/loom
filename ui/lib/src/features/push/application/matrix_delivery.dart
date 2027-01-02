@@ -68,7 +68,13 @@ Future<({String scope, String user})?> _identity() async {
   );
 }
 
-typedef MatrixDeliveryStatus = ({bool enabled, bool running, bool ready});
+typedef MatrixDeliveryStatus = ({
+  bool enabled,
+  bool running,
+  bool ready,
+  bool pinned,
+  bool disabled,
+});
 
 Future<MatrixDeliveryStatus> matrixDeliveryStatus() async {
   final Map<String, Object?>? result = await _delivery
@@ -76,7 +82,13 @@ Future<MatrixDeliveryStatus> matrixDeliveryStatus() async {
   if (result == null) throw StateError("No delivery status");
   final running = result["running"] == true;
   final bool ready = running && result["ready"] == true;
-  return (enabled: result["enabled"] == true, running: running, ready: ready);
+  return (
+    pinned: result["pinned"] == true,
+    disabled: result["disabled"] == true,
+    enabled: result["enabled"] == true,
+    running: running,
+    ready: ready,
+  );
 }
 
 // An asynchronous restore or resume must not re-enable a logging-out session.
@@ -108,6 +120,7 @@ void recoverMatrixDelivery(LiveSession session) {
 Future<bool> enableMatrixDelivery(
   LiveSession session, {
   bool automatic = false,
+  bool battery = false,
   bool Function()? current,
 }) async {
   if (!pushSupported || _signingOut[session] == true) return false;
@@ -117,9 +130,14 @@ Future<bool> enableMatrixDelivery(
   if (device != null && id.scope != matrixDeliveryScope(id.user, device)) {
     return false;
   }
+  final bool push = (automatic || battery) && await recentRemotePush();
   if (_signingOut[session] == true || current?.call() == false) return false;
   return await _delivery.invokeMethod<bool>(
-        automatic ? "autoEnable" : "enable",
+        battery
+            ? (push ? "batteryPush" : "battery")
+            : automatic
+            ? (push ? "autoPush" : "autoEnable")
+            : "enable",
         id.scope,
       ) ??
       false;

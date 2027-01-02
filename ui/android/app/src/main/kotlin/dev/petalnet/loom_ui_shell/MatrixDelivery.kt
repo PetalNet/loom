@@ -62,12 +62,13 @@ internal class MatrixDelivery private constructor(private val app: Context) {
             MatrixDeliveryPreference(
                 getString("scope", null)?.takeIf { it.matches(validScope) },
                 getBoolean("disabled", false),
+                getBoolean("pinned", false),
             )
         }
 
         private fun save(context: Context, value: MatrixDeliveryPreference) =
             preferences(context).edit().putString("scope", value.scope)
-                .putBoolean("disabled", value.disabled).commit()
+                .putBoolean("disabled", value.disabled).putBoolean("pinned", value.pinned).commit()
 
         private fun scope(context: Context): String? = runCatching {
             preference(context).takeUnless { it.disabled }?.scope
@@ -86,6 +87,8 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                 current.account == saved && saved != null
             return mapOf(
                 "enabled" to (saved != null),
+                "pinned" to preference(context).pinned,
+                "disabled" to preference(context).disabled,
                 "running" to running,
                 "ready" to (running && current.state == "connected"),
                 "state" to (current?.state ?: if (pending != null) "starting" else "stopped"),
@@ -121,7 +124,7 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                         }
                     }
                     "foregroundStartAllowed" -> result.success(foreground() && allowed(app))
-                    "enable", "autoEnable" -> {
+                    "enable", "autoEnable", "autoPush", "battery", "batteryPush" -> {
                         val requested = call.arguments as? String
                         if (requested == null || !requested.matches(validScope) || !foreground() ||
                             !allowed(app) || active?.closing == true) {
@@ -129,9 +132,18 @@ internal class MatrixDelivery private constructor(private val app: Context) {
                             return@setMethodCallHandler
                         }
                         val current = preference(app)
-                        val next = current.enroll(requested, automatic = call.method == "autoEnable")
+                        val next = current.enroll(
+                            requested, automatic = call.method.startsWith("auto"),
+                            push = call.method.endsWith("Push"), battery = call.method.startsWith("battery"),
+                        )
                         if (next == null || (current != next && !save(app, next))) {
                             result.success(false)
+                        } else if (next.scope == null) {
+                            needsNetworkRecovery = false
+                            stopDelivery().whenComplete { _, _ ->
+                                NetworkMonitor.maybeStop()
+                                result.success(true)
+                            }
                         } else {
                             // Keep enrollment on transient start failure so resume
                             // can retry. Concurrent callers join the same start.
