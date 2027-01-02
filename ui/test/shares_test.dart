@@ -71,6 +71,10 @@ final class _NoWeb extends HttpOverrides {
 /// Says how loud each video was told to be.
 class _Player extends FakePlayer {
   final volumes = <double>[];
+  final speeds = <double>[];
+  @override
+  Future<void> setPlaybackSpeed(int playerId, double speed) async =>
+      speeds.add(speed);
 
   @override
   Future<void> setVolume(int playerId, double volume) async =>
@@ -152,9 +156,7 @@ void main() {
   // By its tooltip over a picture, by its name under a post.
   Finder button(String name) => inViewer(
     find.byWidgetPredicate(
-      (w) =>
-          w is Tooltip && w.message == name ||
-          w is Text && w.data == name,
+      (w) => w is Tooltip && w.message == name || w is Text && w.data == name,
       description: "the $name button",
     ),
   );
@@ -178,8 +180,8 @@ void main() {
     await settle(t);
   }
 
-  Future<void> swipeUp(WidgetTester t) async {
-    await t.fling(viewer, const Offset(0, -300), 1500);
+  Future<void> swipeToOlder(WidgetTester t) async {
+    await t.fling(viewer, const Offset(0, 300), 1500);
     await settle(t);
   }
 
@@ -247,9 +249,7 @@ void main() {
     check(find.text("Sent a story")).findsOne();
   });
 
-  testWidgets("the bubble's corners cut nothing off a story's line", (
-    t,
-  ) async {
+  testWidgets("the bubble's corners cut nothing off a story's line", (t) async {
     await open(t);
     await show(t, "share-story");
     final Iterable<ClipRRect> clips = t.widgetList<ClipRRect>(
@@ -377,7 +377,7 @@ void main() {
     await open(t);
     await view(t, "share-reel");
     for (var i = 0; i < 5; i++) {
-      await swipeUp(t);
+      await swipeToOlder(t);
     }
     check(launched).isEmpty();
     check(account.previewed).isEmpty();
@@ -402,33 +402,35 @@ void main() {
     check(viewer).findsOne();
   });
 
-  testWidgets("swiping up goes through both networks, newest first", (t) async {
+  testWidgets("pulling down reaches older shares across both networks", (
+    t,
+  ) async {
     await open(t);
     await view(t, "share-reel");
     check(words("last swim")).findsOne();
-    await swipeUp(t);
+    await swipeToOlder(t);
     // The Instagram reel: the story and the reply to one are not in the feed.
     check(words("last swim")).findsNothing();
     check(button("Open")).findsOne();
-    await swipeUp(t);
+    await swipeToOlder(t);
     check(words("Opening the kiln")).findsOne();
-    await swipeUp(t);
+    await swipeToOlder(t);
     check(words("Slow morning")).findsOne();
   });
 
   testWidgets("the arrow that would do nothing is not there", (t) async {
     await open(t, size: wide);
     await view(t, "share-reel");
-    check(button("Previous")).findsNothing();
-    check(button("Next")).findsOne();
+    check(button("Next")).findsNothing();
+    check(button("Previous")).findsOne();
     for (var i = 0; i < 3; i++) {
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await settle(t);
     }
     check(words("Slow morning")).findsOne();
-    check(button("Previous")).findsOne();
-    check(button("Next")).findsNothing();
-    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    check(button("Next")).findsOne();
+    check(button("Previous")).findsNothing();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await settle(t);
     check(words("Opening the kiln")).findsOne();
   });
@@ -439,11 +441,11 @@ void main() {
     final mouse = TestPointer(1, PointerDeviceKind.mouse)
       ..hover(t.getCenter(viewer));
     for (var i = 0; i < 6; i++) {
-      await t.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+      await t.sendEventToBinding(mouse.scroll(const Offset(0, -120)));
       await t.pump(const Duration(milliseconds: 40));
     }
     await settle(t);
-    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     await settle(t);
     // Two on from the first: one for the wheel, one for the key.
     check(words("Opening the kiln")).findsOne();
@@ -453,9 +455,9 @@ void main() {
     await open(t);
     await view(t, "share-reel");
     final int asked = account.paged;
-    await swipeUp(t);
+    await swipeToOlder(t);
     check(account.paged).equals(asked);
-    await swipeUp(t);
+    await swipeToOlder(t);
     check(account.paged).isGreaterThan(asked);
   });
 
@@ -463,9 +465,58 @@ void main() {
     await open(t, size: wide);
     await view(t, "share-story");
     check(button("Open")).findsOne();
-    check(button("Next")).findsNothing();
     check(button("Previous")).findsNothing();
+    check(button("Next")).findsNothing();
   });
+
+  testWidgets("a short upward flick brings the newer reel into view", (
+    t,
+  ) async {
+    await open(t);
+    await view(t, "share-reel");
+    await swipeToOlder(t);
+    check(words("last swim")).findsNothing();
+    await t.fling(viewer, const Offset(0, -86), 1050);
+    await settle(t);
+    check(words("last swim")).findsOne();
+  });
+  testWidgets("edge hold doubles speed and releasing restores playback", (
+    t,
+  ) async {
+    await open(t);
+    await view(t, "share-reel");
+    final TestGesture finger = await t.startGesture(const Offset(38, 410));
+    await t.pump(const Duration(milliseconds: 650));
+    check(player.speeds.last).equals(2);
+    check(find.text("2×")).findsOne();
+    await finger.up();
+    await settle(t);
+    check(player.speeds.last).equals(1);
+    check(find.text("2×")).findsNothing();
+  });
+  testWidgets(
+    "the progress rail seeks on tap and commits just the final drag position",
+    (t) async {
+      await open(t);
+      await view(t, "share-reel");
+      final Rect rail = t.getRect(
+        inViewer(find.byType(LinearProgressIndicator)).last,
+      );
+      Offset at(double fraction) =>
+          Offset(rail.left + fraction * rail.width, rail.bottom - 14);
+      await t.tapAt(at(.25));
+      await settle(t);
+      check(player.at).equals(const Duration(seconds: 15));
+      final TestGesture finger = await t.startGesture(at(.1));
+      await finger.moveTo(at(.45));
+      await finger.moveTo(at(.8));
+      await t.pump();
+      check(player.at).equals(const Duration(seconds: 15));
+      await finger.up();
+      await settle(t);
+      check(player.at).equals(const Duration(seconds: 48));
+    },
+  );
 
   testWidgets("a reel plays silent", (t) async {
     await open(t);
@@ -481,8 +532,8 @@ void main() {
     await t.tap(button("Turn sound on"));
     await settle(t);
     check(player.volumes.last).equals(1);
-    await swipeUp(t);
-    await t.fling(viewer, const Offset(0, 300), 1500);
+    await swipeToOlder(t);
+    await t.fling(viewer, const Offset(0, -300), 1500);
     await settle(t);
     check(player.volumes.last).equals(1);
     await t.tap(button("Close"));
@@ -504,9 +555,9 @@ void main() {
     await view(t, "share-reel");
     await t.tap(button("Turn sound on"));
     await settle(t);
-    await swipeUp(t);
+    await swipeToOlder(t);
     player.volumes.clear();
-    await swipeUp(t);
+    await swipeToOlder(t);
     check(player.volumes).isNotEmpty();
     check(player.volumes).every((v) => v.equals(0));
     check(button("Turn sound off")).findsNothing();
@@ -621,7 +672,7 @@ void main() {
   ) async {
     await open(t);
     await view(t, "share-reel");
-    await swipeUp(t);
+    await swipeToOlder(t);
     await t.tap(button("Close"));
     await t.pump();
     await t.pump(const Duration(milliseconds: 90));
@@ -648,7 +699,7 @@ void main() {
   ) async {
     await open(t, still: true);
     await view(t, "share-reel");
-    await t.fling(viewer, const Offset(0, -300), 1500);
+    await t.fling(viewer, const Offset(0, 300), 1500);
     await t.pump();
     await t.pump();
     final ScrollPosition pages = t

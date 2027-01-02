@@ -76,10 +76,12 @@ class ShareViewer extends HookConsumerWidget {
         : last.value.clamp(0, items.length - 1);
     final PageController pager = usePageController(initialPage: at);
     final ValueNotifier<int> page = useState(at);
+    final ObjectRef<int> origin = useRef(at);
     // A newer share arriving moves every page along: stay on this one,
     // before the list is laid out again.
     if (items.isNotEmpty && at != last.value && pager.hasClients) {
       final ScrollPosition p = pager.position;
+      origin.value += at - last.value;
       p.correctBy((at - last.value) * p.viewportDimension);
       page.value = at;
     }
@@ -140,7 +142,7 @@ class ShareViewer extends HookConsumerWidget {
       final bool running = wheel.value?.isActive ?? false;
       wheel.value?.cancel();
       wheel.value = Timer(const Duration(milliseconds: 250), () {});
-      if (!running && e.scrollDelta.dy != 0) go(e.scrollDelta.dy.sign.toInt());
+      if (!running && e.scrollDelta.dy != 0) go(-e.scrollDelta.dy.sign.toInt());
     }
 
     void close() => Navigator.of(c).maybePop();
@@ -152,8 +154,8 @@ class ShareViewer extends HookConsumerWidget {
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): close,
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () => go(-1),
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () => go(1),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () => go(1),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () => go(-1),
         },
         child: Focus(
           autofocus: true,
@@ -163,37 +165,42 @@ class ShareViewer extends HookConsumerWidget {
               child: Stack(
                 children: [
                   Positioned.fill(
-                    child: PageView.builder(
-                      controller: pager,
-                      scrollDirection: Axis.vertical,
-                      // The view's own snapping would take the spring's
-                      // place: _OnePage snaps.
-                      pageSnapping: false,
-                      physics: _OnePage(
-                        still: MediaQuery.disableAnimationsOf(c),
-                      ),
-                      itemCount: items.length,
-                      onPageChanged: (i) {
-                        page.value = i;
-                        last.value = i;
-                        current.value = shareKey(items[i]);
-                        fruitless.value = 0;
-                        onCurrent(shareKey(items[i]));
-                      },
-                      itemBuilder: (_, i) => Listener(
-                        key: ValueKey(shareKey(items[i])),
-                        behavior: HitTestBehavior.opaque,
-                        onPointerSignal: (e) {
-                          if (e is! PointerScrollEvent) return;
-                          GestureBinding.instance.pointerSignalResolver
-                              .register(e, (_) => onWheel(e));
+                    child: Listener(
+                      onPointerDown: (_) => origin.value = page.value,
+                      child: PageView.builder(
+                        controller: pager,
+                        scrollDirection: Axis.vertical,
+                        reverse: true,
+                        // The view's own snapping would take the spring's
+                        // place: _OnePage snaps.
+                        pageSnapping: false,
+                        physics: _OnePage(
+                          origin: origin,
+                          still: MediaQuery.disableAnimationsOf(c),
+                        ),
+                        itemCount: items.length,
+                        onPageChanged: (i) {
+                          page.value = i;
+                          last.value = i;
+                          current.value = shareKey(items[i]);
+                          fruitless.value = 0;
+                          onCurrent(shareKey(items[i]));
                         },
-                        child: _Page(
-                          event: items[i],
-                          actions: actions,
-                          wide: wide,
-                          current: i == page.value,
-                          sound: sound,
+                        itemBuilder: (_, i) => Listener(
+                          key: ValueKey(shareKey(items[i])),
+                          behavior: HitTestBehavior.opaque,
+                          onPointerSignal: (e) {
+                            if (e is! PointerScrollEvent) return;
+                            GestureBinding.instance.pointerSignalResolver
+                                .register(e, (_) => onWheel(e));
+                          },
+                          child: _Page(
+                            event: items[i],
+                            actions: actions,
+                            wide: wide,
+                            current: i == page.value,
+                            sound: sound,
+                          ),
                         ),
                       ),
                     ),
@@ -235,19 +242,19 @@ class ShareViewer extends HookConsumerWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         spacing: 12,
                         children: [
-                          if (page.value > 0)
+                          if (page.value < items.length - 1)
                             _Round(
                               tonal: true,
                               tooltip: "Previous",
                               icon: Symbols.keyboard_arrow_up_rounded,
-                              onPressed: () => go(-1),
+                              onPressed: () => go(1),
                             ),
-                          if (page.value < items.length - 1)
+                          if (page.value > 0)
                             _Round(
                               tonal: true,
                               tooltip: "Next",
                               icon: Symbols.keyboard_arrow_down_rounded,
-                              onPressed: () => go(1),
+                              onPressed: () => go(-1),
                             ),
                         ],
                       ),
@@ -277,24 +284,71 @@ class ShareViewer extends HookConsumerWidget {
 /// One swipe, one item, on the page's spring; with reduced motion it is there
 /// as the finger lifts.
 class _OnePage extends PageScrollPhysics {
-  const new({required this.still, super.parent});
+  const new({required this.origin, required this.still, super.parent});
+  final ObjectRef<int> origin;
   final bool still;
 
   @override
   _OnePage applyTo(ScrollPhysics? ancestor) =>
-      _OnePage(still: still, parent: buildParent(ancestor));
+      _OnePage(origin: origin, still: still, parent: buildParent(ancestor));
 
   @override
-  SpringDescription get spring => pageSpring;
+  SpringDescription get spring => _snap;
+  static final _snap = SpringDescription.withDampingRatio(
+    mass: 1,
+    stiffness: 490,
+  );
+
+  @override
+  double get minFlingDistance => 12;
+  @override
+  double get minFlingVelocity => 120;
+  @override
+  double get dragStartDistanceMotionThreshold => 3;
 
   @override
   Simulation? createBallisticSimulation(
     ScrollMetrics position,
     double velocity,
   ) {
-    final Simulation? run = super.createBallisticSimulation(position, velocity);
-    if (!still || run == null) return run;
-    return _Arrived(run.x(60));
+    final double extent = position.viewportDimension;
+    if (extent <= 0 || position.outOfRange) {
+      return super.createBallisticSimulation(position, velocity);
+    }
+    if (velocity == 0 &&
+        (position.pixels / extent - (position.pixels / extent).round()).abs() <
+            .00001) {
+      return null;
+    }
+    // Keep the release speed, but land on one neighbour at most. A slow
+    // drag must cross a quarter screen. A short flick only needs velocity.
+    final double delta = position.pixels / extent - origin.value;
+    final int direction = velocity.abs() >= minFlingVelocity
+        ? velocity.sign.toInt()
+        : delta.abs() >= .25
+        ? delta.sign.toInt()
+        : 0;
+    final int target = origin.value + (direction == delta.sign ? direction : 0);
+    final double end = (target * extent).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    final double distance = end - position.pixels;
+    if (distance == 0) return null;
+    if (still) return _Arrived(end);
+    // Limit entry speed to the critical spring's non-overshooting solution.
+    final double limit =
+        distance.abs() * math.sqrt(spring.stiffness / spring.mass);
+    final double speed = velocity.sign == distance.sign
+        ? velocity.clamp(-limit, limit)
+        : 0;
+    return ScrollSpringSimulation(
+      spring,
+      position.pixels,
+      end,
+      speed,
+      tolerance: toleranceFor(position),
+    );
   }
 }
 
@@ -827,6 +881,14 @@ class _Reel extends HookConsumerWidget {
     }, [playing, loud]);
     // Holding clears everything off the video.
     final ValueNotifier<bool> held = useState(false);
+    final ValueNotifier<bool> fast = useState(false);
+    void release() {
+      held.value = false;
+      if (!fast.value) return;
+      fast.value = false;
+      if (playing != null) unawaited(playing.setPlaybackSpeed(1));
+    }
+
     void toggle() {
       if (playing == null) return;
       unawaited(playing.value.isPlaying ? playing.pause() : playing.play());
@@ -843,9 +905,19 @@ class _Reel extends HookConsumerWidget {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: video ? toggle : null,
-          onLongPressStart: (_) => held.value = true,
-          onLongPressEnd: (_) => held.value = false,
-          onLongPressCancel: () => held.value = false,
+          onLongPressStart: (details) {
+            held.value = true;
+            final double x = details.localPosition.dx / box.maxWidth;
+            if (playing != null &&
+                playing.value.isPlaying &&
+                event.share?.kind == ShareKind.reel &&
+                (x < .25 || x > .75)) {
+              fast.value = true;
+              unawaited(playing.setPlaybackSpeed(2));
+            }
+          },
+          onLongPressEnd: (_) => release(),
+          onLongPressCancel: release,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -862,6 +934,33 @@ class _Reel extends HookConsumerWidget {
                 )
               else
                 SharePoster(event, fit: fit),
+              if (fast.value)
+                const Positioned(
+                  top: 24,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.black54,
+                        borderRadius: BorderRadius.all(Radius.circular(20)),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 7,
+                        ),
+                        child: Text(
+                          "2×",
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               AnimatedOpacity(
                 opacity: held.value ? 0 : 1,
                 duration: c.motion,
@@ -899,7 +998,7 @@ class _Reel extends HookConsumerWidget {
                         PositionedDirectional(
                           start: 16,
                           end: 8,
-                          bottom: 24,
+                          bottom: 44,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             spacing: 12,
@@ -954,32 +1053,50 @@ class _Progress extends HookWidget {
     final double done = total == 0
         ? 0
         : (value.position.inMilliseconds / total).clamp(0, 1);
-    void seek(double x) {
-      final double width = (c.findRenderObject()! as RenderBox).size.width;
-      unawaited(
-        controller.seekTo(value.duration * (x / width).clamp(0, 1).toDouble()),
-      );
+    final ValueNotifier<double?> scrub = useState<double?>(null);
+    final double fraction = scrub.value ?? done;
+    Future<void> commit(double target) async {
+      if (total <= 0) return;
+      scrub.value = target;
+      try {
+        await controller.seekTo(value.duration * target);
+      } finally {
+        if (c.mounted && scrub.value == target) scrub.value = null;
+      }
     }
 
-    return Semantics(
-      label: "Progress",
-      value: "${(done * 100).round()}%",
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
-        onTapDown: (d) => seek(d.localPosition.dx),
-        child: SizedBox(
-          height: 20,
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: LinearProgressIndicator(
-              value: done,
-              minHeight: 3,
-              backgroundColor: const Color(0x55ffffff),
+    return LayoutBuilder(
+      builder: (context, box) {
+        double at(double x) => (x / box.maxWidth).clamp(0.0, 1.0);
+        return Semantics(
+          label: "Progress",
+          value: "${(fraction * 100).round()}%",
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (d) => unawaited(commit(at(d.localPosition.dx))),
+            onHorizontalDragStart: (d) => scrub.value = at(d.localPosition.dx),
+            onHorizontalDragUpdate: (d) => scrub.value = at(d.localPosition.dx),
+            onHorizontalDragEnd: (_) {
+              if (scrub.value case final target?) unawaited(commit(target));
+            },
+            onHorizontalDragCancel: () => scrub.value = null,
+            child: SizedBox(
+              height: 44,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    minHeight: scrub.value == null ? 3 : 8,
+                    backgroundColor: const Color(0x55ffffff),
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

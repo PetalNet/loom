@@ -78,7 +78,7 @@ wider than the bubble column.
   it works for messages from before the patch too.
 - A post that is gone keeps its card, says "No longer available", and has no
   buttons but Open.
-- The inbox and notifications say "Reel", "Post from kilnandoak", "Story" or
+- The inbox says "Reel" and notifications say "Sent a Reel". Other shares show "Post from kilnandoak", "Story" or
   "Profile", never the link.
 - Text the sender wrote with a share is a message of its own under the card.
 
@@ -87,8 +87,8 @@ wider than the bubble column.
 Opening grows it out of the card; Back, Escape or the system's back gesture
 returns it there. If another post is on screen by then, it fades instead.
 
-**The feed** is every reel and post in this chat, newest first; swiping up goes
-to older ones. It covers the networks the chat has combined, and loads older
+**The feed** is every reel and post in this chat, with newer items below. Flick up
+for newer shares and pull down for older ones. It covers the networks the chat has combined, and loads older
 history as the end comes near. Stories and profiles are not in it: a story opens
 by itself in the reel layout, and a profile only has Open.
 
@@ -104,8 +104,9 @@ that would do nothing is not there.
   colours, with the words to its left, the buttons to its right, and up and down
   buttons at the window's edge.
 - It plays by itself, silent until sound is turned on; that choice holds until
-  the viewer closes. Tap pauses, double-tap likes, holding clears everything off
-  the video.
+  the viewer closes. Tap pauses, double-tap likes, holding the middle hides the controls.
+  Hold either edge for 2× speed until release. Tap the progress line or drag
+  and release to seek.
 
 ### A post
 
