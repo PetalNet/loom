@@ -40,6 +40,7 @@ internal object NetworkMonitor {
                     (call.arguments as? Boolean)?.let { mobile.enabled = it }
                     result.success(mobile.enabled)
                 }
+                "syncStarted" -> { mobile.started(); result.success(null) }
                 "syncFailed" -> { mobile.failed(); result.success(null) }
                 "syncRecovered" -> { mobile.synced(); result.success(null) }
                 "syncStopped" -> { mobile.stop(); result.success(null) }

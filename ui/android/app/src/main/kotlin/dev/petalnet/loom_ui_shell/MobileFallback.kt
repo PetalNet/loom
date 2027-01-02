@@ -28,6 +28,7 @@ internal class MobileFallback(
     private var request: ConnectivityManager.NetworkCallback? = null
     private var cellular: Network? = null
     private var bound = false
+    private var syncing = false
     private var failing = false
     private var wifi: Network? = runCatching { cm.activeNetwork }.getOrNull()
     private val deadline = Runnable { release() }
@@ -37,7 +38,7 @@ internal class MobileFallback(
         set(value) {
             prefs.edit().putBoolean("fallback", value).apply()
             route.enabled = value
-            if (!value) release() else if (failing) failed()
+            if (!value) release(0L) else checkRoute()
         }
 
     fun defaultChanged(network: Network?) {
@@ -47,6 +48,20 @@ internal class MobileFallback(
         } else if (request != null && !eligible(network)) {
             release()
         }
+        checkRoute()
+    }
+
+    fun started() {
+        syncing = true
+        checkRoute()
+    }
+
+    private fun captive(network: Network): Boolean =
+        cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
+
+    private fun checkRoute() {
+        val current = wifi ?: return
+        if (syncing && enabled && request == null && (failing || captive(current))) failed()
     }
 
     fun lost(network: Network) {
@@ -54,11 +69,13 @@ internal class MobileFallback(
     }
 
     fun synced() {
+        syncing = true
         failing = false
         if (bound) main.removeCallbacks(deadline) else if (enabled) release(0L)
     }
 
     fun stop() {
+        syncing = false
         failing = false
         release(0L)
     }
@@ -68,23 +85,19 @@ internal class MobileFallback(
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) &&
             cm.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
     }
 
     fun failed() {
+        syncing = true
         if (bound && !failing) main.postDelayed(deadline, 90_000)
         failing = true
         val current = wifi ?: return
         if (!eligible(current) || !route.begin(current.networkHandle, SystemClock.elapsedRealtime())) return
         val attempt = route.generation
         main.postDelayed(deadline, 30_000)
-        probe(current, attempt) { url, reachable ->
-            if (url == null || reachable) release() else requestMobile(attempt, url)
-        }
-    }
-
-    private fun requestMobile(attempt: Long, url: URL) {
+        // A block page can answer anonymous checks while authenticated sync
+        // stalls. Let sync itself confirm the new route.
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 main.post {
@@ -101,20 +114,16 @@ internal class MobileFallback(
                     }
                     if (cellular != null) return@post
                     cellular = network
-                    probe(network, attempt, url) { _, reachable ->
-                        if (!reachable || cm.boundNetworkForProcess != null ||
-                            !runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)) {
-                            release()
-                        } else {
-                            bound = true
-                            main.removeCallbacks(deadline)
-                            // A successful anonymous probe is only provisional.
-                            // Give authenticated sync time to confirm the route.
-                            main.postDelayed(deadline, 90_000)
-                            kick()
-                            checkWifi(attempt, url)
-                        }
+                    if (cm.boundNetworkForProcess != null ||
+                        !runCatching { cm.bindProcessToNetwork(network) }.getOrDefault(false)) {
+                        release()
+                        return@post
                     }
+                    bound = true
+                    main.removeCallbacks(deadline)
+                    main.postDelayed(deadline, 90_000)
+                    kick()
+                    checkWifi(attempt)
                 }
             }
 
@@ -138,12 +147,16 @@ internal class MobileFallback(
         return false
     }
 
-    private fun checkWifi(attempt: Long, url: URL) {
+    private fun checkWifi(attempt: Long) {
         main.postDelayed({
             val network = wifi ?: return@postDelayed
             if (valid(attempt)) {
-                probe(network, attempt, url) { _, reachable ->
-                    if (reachable) release() else checkWifi(attempt, url)
+                if (captive(network)) {
+                    checkWifi(attempt)
+                    return@postDelayed
+                }
+                probe(network, attempt) { reachable ->
+                    if (reachable && !failing) release() else checkWifi(attempt)
                 }
             }
         }, 60_000)
@@ -163,11 +176,11 @@ internal class MobileFallback(
     }
 
     private fun probe(
-        network: Network, attempt: Long, server: URL? = null,
-        done: (URL?, Boolean) -> Unit,
+        network: Network, attempt: Long,
+        done: (Boolean) -> Unit,
     ) {
         io.execute {
-            val url = server ?: runCatching {
+            val url = runCatching {
                 val file = File(app.filesDir, "loom/session.json")
                 require(file.length() in 1..1048576L)
                 val base = URL(JSONObject(file.readText()).getString("homeserver"))
@@ -198,7 +211,7 @@ internal class MobileFallback(
                     connection.disconnect()
                 }
             }.getOrDefault(false)
-            main.post { if (valid(attempt)) done(url, reachable) }
+            main.post { if (valid(attempt)) done(reachable) }
         }
     }
 
