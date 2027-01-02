@@ -24,6 +24,7 @@ import "package:material_ui/material_ui.dart";
 
 import "../features/auth/presentation/login_page.dart";
 import "../features/composer/application/draft_sync.dart";
+import "../features/composer/application/scheduled.dart";
 import "../features/conversation/application/codes.dart";
 import "../features/conversation/application/message_search.dart"
     show noticedMessageProvider;
@@ -163,6 +164,9 @@ class LoomApp extends HookConsumerWidget {
     // Copies a code as it arrives when Settings say so (#443). Watched
     // here, the one place that is never under another page.
     if (session != null) ref.watch(codeArrivalsProvider(session));
+    if (!kIsWeb && session is PieceStorage && session != null) {
+      ref.watch(scheduledProvider(session).select((_) => true));
+    }
     useEffect(() {
       if (!pushSupported || session is! LiveSession) return null;
       bool current() =>

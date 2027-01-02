@@ -25,6 +25,7 @@ import "package:riverpod_annotation/riverpod_annotation.dart";
 import "../../../shared/storage.dart";
 import "../../composer/application/draft_sync.dart";
 import "../../composer/application/room_drafts.dart";
+import "../../composer/application/scheduled.dart";
 import "../../composer/data/clipboard_image.dart";
 import "../../composer/data/load_attachment.dart";
 import "../../composer/data/location.dart";
@@ -1727,11 +1728,50 @@ class Composer extends _$Composer {
     }
   }
 
+  bool _scheduling = false;
+
+  Future<void> schedule(String room, String draft, DateTime at) async {
+    bool unchanged() =>
+        ref.mounted &&
+        !_readOnly &&
+        !_now.busy &&
+        !_now.hasMedia &&
+        _now.editing == null &&
+        _now.reply == null &&
+        _thread == null &&
+        _route.roomId == room &&
+        draft == _draft.text &&
+        draft.trim().isNotEmpty;
+    if (_scheduling || !unchanged()) return;
+    final String text = _controls.text.draft.toMarkdown(draft.trim());
+    _scheduling = true;
+    final bool saved;
+    try {
+      saved = await ref
+          .read(scheduledProvider(_session))
+          .change(add: (room: room, body: text, at: at, claimed: false));
+    } finally {
+      _scheduling = false;
+    }
+    if (!unchanged()) return;
+    if (!saved) {
+      return report(
+        "Couldn’t schedule. Check the time and verify this device.",
+      );
+    }
+    _typing.stop();
+    _draft.clear();
+    _loaded = (text: "", reply: null);
+    _loadedAt = _touched;
+    saveDraft();
+    report(null);
+  }
+
   Future<void> send({
     ({AgentMessages sender, String mode, String room})? delivery,
   }) async {
     // Stop first: words may still be on their way.
-    if (_now.dictating) return;
+    if (_scheduling || _now.dictating) return;
     if (_readOnly || _now.busy) return;
     final String raw = _draft.text.trim();
     if (raw.isEmpty) return;
