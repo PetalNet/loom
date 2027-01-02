@@ -74,8 +74,9 @@ Stream<String> watchMobileData(Stream<String> statuses) {
       onError: out.addErrorSync,
       onDone: () {
         stall?.cancel();
-        out.onCancel = null;
-        out.closeSync();
+        out
+          ..onCancel = null
+          ..closeSync();
       },
     );
     out
